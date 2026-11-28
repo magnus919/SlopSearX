@@ -1,0 +1,36 @@
+name: Disposable integration protection pilot
+'on':
+  push:
+    branches:
+    - codex/integration-pilot-base
+  pull_request:
+    branches:
+    - codex/integration-pilot-base
+permissions:
+  contents: read
+jobs:
+  compatibility:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+    - name: Allow one fixture marker
+      run: test ! -f .github/integration-pilot/a || test ! -f .github/integration-pilot/b
+  integration-ci:
+    name: SlopSearX integration CI
+    if: ${{ always() }}
+    needs:
+    - compatibility
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+    - name: Require all CI prerequisites to succeed
+      env:
+        CI_NEEDS: ${{ toJSON(needs) }}
+      run: "python3 - <<'PY'\nimport json\nimport os\n\njobs = json.loads(os.environ['CI_NEEDS'])\n\
+        if not jobs:\n    raise SystemExit('No CI prerequisite results were reported.')\n\
+        for job, details in sorted(jobs.items()):\n    print(f\"{job}: {details.get('result',\
+        \ 'missing')}\")\nif any(details.get('result') != 'success' for details in\
+        \ jobs.values()):\n    raise SystemExit('All CI prerequisites must succeed.')\n\
+        PY\n"
