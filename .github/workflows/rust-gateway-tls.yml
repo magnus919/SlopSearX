@@ -14,6 +14,8 @@ name: Installed gateway TLS
       - Cargo.toml
       - Cargo.lock
       - rust-toolchain.toml
+      - .github/workflows/rust.yml
+      - crates/xtask/**
   workflow_dispatch:
 
 permissions:
@@ -77,7 +79,7 @@ jobs:
           const [evidencePath, installedPath, retainedPath, fixturePath] = process.argv.slice(2);
           const evidence = JSON.parse(fs.readFileSync(evidencePath, 'utf8'));
           const sha256 = (path) => crypto.createHash('sha256').update(fs.readFileSync(path)).digest('hex');
-          const fail = (message) => { throw new Error(`T07 hosted evidence ${message}`); };
+          const fail = (message) => { throw new Error('T07 hosted evidence ' + message); };
           if (evidence.revision !== process.env.GITHUB_SHA) fail('source revision mismatch');
           if (evidence.runner_os !== 'darwin' || evidence.runner_arch !== 'arm64') fail('runner is not Apple Silicon macOS');
           if (evidence.installed_gateway_sha256 !== sha256(installedPath)) fail('does not identify the installed gateway');

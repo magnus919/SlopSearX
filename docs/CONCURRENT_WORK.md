@@ -71,10 +71,12 @@ merge queue requires an organization-owned repository. [GitHub merge queue eligi
 2. Review the current native workflow failures before rollout. Establish a
    healthy baseline and identify which always-running native and security
    checks also belong in branch protection. Preserve each scoped workflow's
-   evidence requirements. Confirm automated release and maintenance PRs receive
-   the required checks. Reconcile the existing experiment-only `[skip ci]`
-   procedure before activation because skipped workflows can leave required
-   checks pending.
+   evidence requirements. For a bot-created release or maintenance PR, approve
+   pending workflow runs after inspecting the diff. If an older bot PR has no
+   runs, refresh the branch through the normal GitHub branch update or reopen
+   the PR to request checks. Experiment-only PRs follow the signed-commit and
+   required-check procedure in the [experiment guide](experiments/README.md).
+   [Workflow runs for automation-created PRs](https://docs.github.com/en/actions/concepts/security/github_token#when-github_token-triggers-workflow-runs)
 3. Protect the exact `main` branch with PR-only updates, strict up-to-date
    status checks, and enforcement for administrators. Require
    `SlopSearX integration CI` from GitHub Actions and the other agreed checks.

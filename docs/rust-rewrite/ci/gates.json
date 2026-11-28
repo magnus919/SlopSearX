@@ -40,7 +40,15 @@
               "branches": [
                 "main"
               ]
+            },
+            "merge_group": {
+              "types": [
+                "checks_requested"
+              ]
             }
+          },
+          "permissions": {
+            "contents": "read"
           }
         }
       },
@@ -74,7 +82,15 @@
               "branches": [
                 "main"
               ]
+            },
+            "merge_group": {
+              "types": [
+                "checks_requested"
+              ]
             }
+          },
+          "permissions": {
+            "contents": "read"
           }
         }
       },
@@ -138,7 +154,15 @@
               "branches": [
                 "main"
               ]
+            },
+            "merge_group": {
+              "types": [
+                "checks_requested"
+              ]
             }
+          },
+          "permissions": {
+            "contents": "read"
           }
         }
       },
@@ -180,7 +204,15 @@
               "branches": [
                 "main"
               ]
+            },
+            "merge_group": {
+              "types": [
+                "checks_requested"
+              ]
             }
+          },
+          "permissions": {
+            "contents": "read"
           }
         }
       },
@@ -236,7 +268,15 @@
               "branches": [
                 "main"
               ]
+            },
+            "merge_group": {
+              "types": [
+                "checks_requested"
+              ]
             }
+          },
+          "permissions": {
+            "contents": "read"
           }
         }
       },
@@ -285,7 +325,15 @@
               "branches": [
                 "main"
               ]
+            },
+            "merge_group": {
+              "types": [
+                "checks_requested"
+              ]
             }
+          },
+          "permissions": {
+            "contents": "read"
           }
         }
       },
@@ -370,7 +418,15 @@
               "branches": [
                 "main"
               ]
+            },
+            "merge_group": {
+              "types": [
+                "checks_requested"
+              ]
             }
+          },
+          "permissions": {
+            "contents": "read"
           }
         }
       },
@@ -415,7 +471,15 @@
               "branches": [
                 "main"
               ]
+            },
+            "merge_group": {
+              "types": [
+                "checks_requested"
+              ]
             }
+          },
+          "permissions": {
+            "contents": "read"
           }
         }
       },
@@ -478,7 +542,15 @@
               "branches": [
                 "main"
               ]
+            },
+            "merge_group": {
+              "types": [
+                "checks_requested"
+              ]
             }
+          },
+          "permissions": {
+            "contents": "read"
           }
         }
       },
@@ -537,7 +609,15 @@
               "branches": [
                 "main"
               ]
+            },
+            "merge_group": {
+              "types": [
+                "checks_requested"
+              ]
             }
+          },
+          "permissions": {
+            "contents": "read"
           }
         }
       },
@@ -2236,7 +2316,15 @@
               "branches": [
                 "main"
               ]
+            },
+            "merge_group": {
+              "types": [
+                "checks_requested"
+              ]
             }
+          },
+          "permissions": {
+            "contents": "read"
           }
         }
       },
@@ -3245,13 +3333,80 @@
               "branches": [
                 "main"
               ]
+            },
+            "merge_group": {
+              "types": [
+                "checks_requested"
+              ]
             }
+          },
+          "permissions": {
+            "contents": "read"
           }
         }
       },
       "owner": "T03",
       "state": "additive",
       "successor": "cargo xtask check T03 validates source-bound real Rust HTTP and synthetic Chromium acceptance, exact 11-test/104-observation/12-process inventories, five browser fixture modes, receipt hashes, no outbound traffic, and joined cleanup; actual Safari, manual visual/accessibility review, and real 200% browser zoom remain required before #898 closure"
+    },
+    "ci.yml:integration-ci": {
+      "source": {
+        "job": {
+          "name": "SlopSearX integration CI",
+          "if": "${{ always() }}",
+          "needs": [
+            "duplicate-detection",
+            "analysis",
+            "quality",
+            "valkey-integration",
+            "searxng-api-contract",
+            "jev-optional-modes",
+            "portal-contract",
+            "portal-browser",
+            "native-portal-theme-browser",
+            "native-t03-browser",
+            "test",
+            "monitoring-rules"
+          ],
+          "runs-on": "ubuntu-latest",
+          "permissions": {},
+          "steps": [
+            {
+              "name": "Require all CI prerequisites to succeed",
+              "env": {
+                "CI_NEEDS": "${{ toJSON(needs) }}"
+              },
+              "run": "python3 - <<'PY'\nimport json\nimport os\n\njobs = json.loads(os.environ['CI_NEEDS'])\nif not jobs:\n    raise SystemExit('No CI prerequisite results were reported.')\nfor job, details in sorted(jobs.items()):\n    print(f\"{job}: {details.get('result', 'missing')}\")\nif any(details.get('result') != 'success' for details in jobs.values()):\n    raise SystemExit('All CI prerequisites must succeed.')\nPY\n"
+            }
+          ]
+        },
+        "workflow": {
+          "name": "CI",
+          "on": {
+            "push": {
+              "branches": [
+                "main"
+              ]
+            },
+            "pull_request": {
+              "branches": [
+                "main"
+              ]
+            },
+            "merge_group": {
+              "types": [
+                "checks_requested"
+              ]
+            }
+          },
+          "permissions": {
+            "contents": "read"
+          }
+        }
+      },
+      "owner": "O06",
+      "state": "additive",
+      "successor": "Report one integration check for the always-running CI workflow and require every declared prerequisite to succeed."
     }
   },
   "precommit_source": {

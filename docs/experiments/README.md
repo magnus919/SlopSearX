@@ -59,13 +59,14 @@ and product delivery remain unproven.
 
 ## Documentation-only PR delivery
 
-Automatically merge documentation-only experiment PRs, including the initial
-process documentation and ledger updates for every outcome. Do not request code
-review or run CI/pre-commit for these PRs. Before merging, inspect the changed
-paths and diff to confirm they contain only documentation and inert experiment
+Merge documentation-only experiment PRs after required checks pass, including
+the initial process documentation and ledger updates for every outcome. Before
+merging, inspect the changed paths and diff to confirm they contain only
+documentation and inert experiment
 evidence, with no executable code, configuration, dependencies, or workflows.
-Use a DCO-signed documentation commit with `[skip ci]` to suppress workflows
-that honor that marker. Do not request automated reviewer comments.
+Use a DCO-signed documentation commit so required CI can run. For an older PR
+whose current commit skips CI, push a signed commit without the skip marker to
+request a fresh run. Follow any review requirements set by branch protection.
 
 If supported implementation work remains under review, a separate documentation
 PR can persist its findings immediately; record the implementation PR as pending,
