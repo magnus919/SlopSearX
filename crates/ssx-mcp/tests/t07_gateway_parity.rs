@@ -39,6 +39,37 @@ async fn http_client(url: String) -> Result<Client> {
     Ok(client_config().serve(transport).await?)
 }
 
+fn resource_for_comparison(uri: &str, mut resource: Value) -> Value {
+    if uri != "slopsearx://health/summary" {
+        return resource;
+    }
+    let contents = resource["contents"]
+        .as_array_mut()
+        .expect("health contents");
+    assert_eq!(contents.len(), 1, "one health summary");
+    let text = contents[0]["text"].as_str().expect("health summary text");
+    const PREFIX: &str = "- freshness: ";
+    let mut values = text.lines().filter_map(|line| line.strip_prefix(PREFIX));
+    let timestamp = values.next().expect("health freshness timestamp");
+    assert!(values.next().is_none(), "one health freshness timestamp");
+    let bytes = timestamp.as_bytes();
+    assert!(
+        bytes.len() >= 20
+            && [0..4, 5..7, 8..10, 11..13, 14..16, 17..19]
+                .into_iter()
+                .all(|range| bytes[range].iter().all(u8::is_ascii_digit))
+            && [bytes[4], bytes[7], bytes[10], bytes[13], bytes[16]] == *b"--T::"
+            && (timestamp.ends_with('Z') || timestamp.ends_with("+00:00")),
+        "health freshness must be an ISO UTC timestamp: {timestamp}"
+    );
+    contents[0]["text"] = json!(text.replacen(
+        &format!("{PREFIX}{timestamp}"),
+        "- freshness: <freshness>",
+        1
+    ));
+    resource
+}
+
 #[tokio::test]
 async fn direct_and_gateway_clients_preserve_search_surface_contracts() -> Result<()> {
     let valkey = private_valkey::Server::start();
@@ -100,17 +131,12 @@ async fn direct_and_gateway_clients_preserve_search_surface_contracts() -> Resul
 
     for resource in direct_resources {
         let uri = resource.uri.clone();
+        let params = ReadResourceRequestParams::new(uri.clone());
+        let direct_result = serde_json::to_value(direct.read_resource(params.clone()).await?)?;
+        let forwarded_result = serde_json::to_value(forwarded.read_resource(params).await?)?;
         assert_eq!(
-            serde_json::to_value(
-                direct
-                    .read_resource(ReadResourceRequestParams::new(uri.clone()))
-                    .await?
-            )?,
-            serde_json::to_value(
-                forwarded
-                    .read_resource(ReadResourceRequestParams::new(uri.clone()))
-                    .await?
-            )?,
+            resource_for_comparison(&uri, direct_result),
+            resource_for_comparison(&uri, forwarded_result),
             "resource result for {uri}"
         );
     }
