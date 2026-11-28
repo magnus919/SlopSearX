@@ -1,6 +1,8 @@
 //! xtask-only controls; never included by historical A13 fixture binaries.
 
-use super::storage_document::{archive_path, is_path, verify, verify_historical, verify_successor};
+use super::storage_document::{
+    archive_path, integration_predecessor, is_path, verify, verify_historical, verify_successor,
+};
 const BINDINGS: &[(&str, &str)] = &[
     (
         "AGENTS.md",
@@ -48,15 +50,19 @@ fn exact_current_and_original_archives_are_accepted() {
     let capsule = include_bytes!("agents-successor-v2.json");
     let original = BINDINGS[0].1;
     let accepted_sha = "7d681485699a897464cf248d22fa83bd81e7b85d96a0163f6c9dabc019f988f6";
+    let predecessor = integration_predecessor("AGENTS.md", current("AGENTS.md")).unwrap();
     verify_historical("AGENTS.md", original, None, baseline, archive("AGENTS.md")).unwrap();
-    verify_successor(
-        "AGENTS.md",
-        accepted_sha,
-        baseline,
-        current("AGENTS.md"),
-        capsule,
-    )
-    .unwrap();
+    verify_successor("AGENTS.md", accepted_sha, baseline, &predecessor, capsule).unwrap();
+    assert!(
+        verify(
+            "AGENTS.md",
+            original,
+            None,
+            &predecessor,
+            archive("AGENTS.md")
+        )
+        .is_err()
+    );
     // Accepted504 is historical evidence; it cannot pass as live current.
     assert!(verify("AGENTS.md", original, None, baseline, archive("AGENTS.md")).is_err());
     assert!(
@@ -76,32 +82,25 @@ fn exact_current_and_original_archives_are_accepted() {
             "AGENTS.md",
             accepted_sha,
             &wrong_baseline,
-            current("AGENTS.md"),
+            &predecessor,
             capsule
         )
         .is_err()
     );
     assert!(
-        verify_successor(
-            "AGENTS.md",
-            "wrong-caller",
-            baseline,
-            current("AGENTS.md"),
-            capsule
-        )
-        .is_err()
+        verify_successor("AGENTS.md", "wrong-caller", baseline, &predecessor, capsule).is_err()
     );
     assert!(
         verify_successor(
             "CONTRIBUTING.md",
             accepted_sha,
             baseline,
-            current("AGENTS.md"),
+            &predecessor,
             capsule
         )
         .is_err()
     );
-    let mut wrong_current = current("AGENTS.md").to_vec();
+    let mut wrong_current = predecessor.clone();
     wrong_current.push(0);
     assert!(
         verify_successor("AGENTS.md", accepted_sha, baseline, &wrong_current, capsule).is_err()
@@ -113,7 +112,7 @@ fn exact_current_and_original_archives_are_accepted() {
             "AGENTS.md",
             accepted_sha,
             baseline,
-            current("AGENTS.md"),
+            &predecessor,
             &wrong_capsule
         )
         .is_err()
