@@ -145,7 +145,7 @@ const INTEGRATION_CONTRIBUTING_EDITS: &[(usize, usize, &str)] = &[
 ];
 
 // Preserve the original storage-policy proofs when the live guides evolve.
-pub(super) fn integration_predecessor(path: &str, current: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn integration_predecessor(path: &str, current: &[u8]) -> Result<Vec<u8>, String> {
     let (expected, edits) = match path {
         "AGENTS.md" => (INTEGRATION_AGENTS_SHA256, INTEGRATION_AGENTS_EDITS),
         "CONTRIBUTING.md" => (
