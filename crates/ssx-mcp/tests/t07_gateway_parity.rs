@@ -10,7 +10,7 @@ use rmcp::{
         CallToolRequestParams, ClientConfig, GetPromptRequestParams, ProtocolVersion,
         ReadResourceRequestParams,
     },
-    service::{RoleClient, RunningService},
+    service::{RoleClient, RunningService, ServiceError},
     transport::{
         StreamableHttpClientTransport, streamable_http_client::StreamableHttpClientTransportConfig,
     },
@@ -177,13 +177,35 @@ async fn direct_and_gateway_clients_preserve_search_surface_contracts() -> Resul
     );
 
     let unknown = CallToolRequestParams::new("not-a-real-search-tool");
-    let direct_error = direct.call_tool(unknown.clone()).await.unwrap_err();
-    let forwarded_error = forwarded.call_tool(unknown).await.unwrap_err();
+    let direct_error = direct.call_tool(unknown.clone()).await?;
+    let forwarded_error = forwarded.call_tool(unknown).await?;
     assert_eq!(
-        format!("{direct_error:?}"),
-        format!("{forwarded_error:?}"),
-        "MCP error envelope"
+        direct_error.is_error,
+        Some(true),
+        "unknown tool is an error"
     );
+    assert_eq!(
+        serde_json::to_value(direct_error)?,
+        serde_json::to_value(forwarded_error)?,
+        "unknown tool error result"
+    );
+
+    let missing_uri = "slopsearx://not-a-real-resource";
+    let missing = ReadResourceRequestParams::new(missing_uri);
+    let expected = json!({
+        "code": -32602,
+        "message": format!("Resource not found: '{missing_uri}'"),
+        "data": {"uri": missing_uri},
+    });
+    for error in [
+        direct.read_resource(missing.clone()).await.unwrap_err(),
+        forwarded.read_resource(missing).await.unwrap_err(),
+    ] {
+        let ServiceError::McpError(error) = error else {
+            panic!("expected an MCP protocol error, got {error:?}");
+        };
+        assert_eq!(serde_json::to_value(error)?, expected, "MCP error envelope");
+    }
 
     direct.cancel().await?;
     forwarded.cancel().await?;
