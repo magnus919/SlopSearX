@@ -26,14 +26,15 @@ experiment log. Open a ready-for-review implementation PR only for a supported
 result with all required checks passing. Persist unsuccessful, inconclusive,
 and blocked experiments through a documentation-only PR; discard their candidate
 implementation only after retaining evidence and reproduction material. Follow
-repository sign-off requirements. Automatically merge documentation-only
-experiment PRs, including initial process documentation and all ledger updates,
-without requesting code review or running CI/pre-commit. Confirm the diff contains
-only documentation and inert evidence; use `[skip ci]` in the signed commit.
+the [documentation-only delivery procedure](README.md#documentation-only-pr-delivery)
+for initial process documentation and all ledger updates. Inspect the diff for
+documentation and inert experiment evidence, use signed commits that allow CI
+to run, and merge only after required checks and review requirements are met.
 If necessary, persist supported findings in a separate documentation PR while
 implementation review is pending. Verify the merge and safely fast-forward local
-main. Report branch-protection blockers without disabling protections. Mixed or implementation PRs retain normal checks and the standing merge
-rule below. Do not deploy automatically. Report the
+main. Report branch-protection blockers without disabling protections. Mixed or
+implementation PRs retain normal checks and the standing merge rule below.
+Deployments require separate authorization. Report the
 experiment ID, measured effect and uncertainty, guardrails, decision, evidence
 location, PR links, and unresolved blockers. Do not describe work as running in
 the background unless a scheduler has actually been configured.

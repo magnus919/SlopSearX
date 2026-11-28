@@ -62,8 +62,8 @@ and product delivery remain unproven.
 Merge documentation-only experiment PRs after required checks pass, including
 the initial process documentation and ledger updates for every outcome. Before
 merging, inspect the changed paths and diff to confirm they contain only
-documentation and inert experiment
-evidence, with no executable code, configuration, dependencies, or workflows.
+documentation and inert experiment evidence, with no executable code,
+configuration, dependencies, or workflows.
 Use a DCO-signed documentation commit so required CI can run. For an older PR
 whose current commit skips CI, push a signed commit without the skip marker to
 request a fresh run. Follow any review requirements set by branch protection.
@@ -153,8 +153,11 @@ a revised rule is a new experiment linked to its predecessor.
 A recurring runner should read [RUNNER.md](RUNNER.md). The scheduler determines
 cadence; this document does not itself start background work. If a previous
 cycle is still active or its documentation is not persisted, resume it instead
-of opening a competing experiment. Automatically merge documentation-only
-experiment PRs as described below; merge implementation PRs only under the standing rule below. Do not deploy automatically.
+of opening a competing experiment. Follow the [documentation-only delivery
+procedure](#documentation-only-pr-delivery), including required checks, before
+merging experiment records. Use the [standing implementation merge
+rule](#standing-implementation-merge-rule--authorized-2026-10-03) for
+implementation PRs. Deployments require separate authorization.
 
 ## Ledger
 
