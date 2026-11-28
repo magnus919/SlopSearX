@@ -1,0 +1,31 @@
+name: Disposable integration cancellation pilot v2
+'on':
+  pull_request:
+    branches:
+    - codex/integration-cancel-v2-base
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Run fixture prerequisite
+      run: if [ "$GITHUB_HEAD_REF" = "codex/integration-cancel-v2-early" ]; then sleep
+        180; fi
+  integration-ci:
+    name: SlopSearX integration CI
+    if: ${{ !cancelled() }}
+    needs:
+    - fixture
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+    - name: Require all CI prerequisites to succeed
+      env:
+        CI_NEEDS: ${{ toJSON(needs) }}
+      run: "sleep 180\npython3 - <<'PY'\nimport json\nimport os\n\njobs = json.loads(os.environ['CI_NEEDS'])\n\
+        if not jobs:\n    raise SystemExit('No CI prerequisite results were reported.')\n\
+        for job, details in sorted(jobs.items()):\n    print(f\"{job}: {details.get('result',\
+        \ 'missing')}\")\nif any(details.get('result') != 'success' for details in\
+        \ jobs.values()):\n    raise SystemExit('All CI prerequisites must succeed.')\n\
+        PY\n"
