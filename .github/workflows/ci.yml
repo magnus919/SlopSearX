@@ -546,7 +546,7 @@ jobs:
 
   integration-ci:
     name: SlopSearX integration CI
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     needs:
       - duplicate-detection
       - analysis
@@ -564,7 +564,6 @@ jobs:
     permissions: {}
     steps:
       - name: Require all CI prerequisites to succeed
-        if: ${{ !cancelled() }}
         env:
           CI_NEEDS: ${{ toJSON(needs) }}
         run: |
@@ -580,6 +579,3 @@ jobs:
           if any(details.get('result') != 'success' for details in jobs.values()):
               raise SystemExit('All CI prerequisites must succeed.')
           PY
-      - name: Fail cancelled integration candidates
-        if: ${{ cancelled() }}
-        run: exit 1

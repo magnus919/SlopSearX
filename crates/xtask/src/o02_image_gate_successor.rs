@@ -105,18 +105,18 @@ const SAFARI_ROW_OFFSET: usize = 82295;
 const SAFARI_ROW_BYTES: usize = 3121;
 
 // Reverse the added integration trigger, token scope and job.
-const CI_WORKFLOW_BYTES: usize = 23041;
-const CI_WORKFLOW_SHA: &str = "e93e0ffa9c73973f0346c517035496a1c4e7b1ddb9406d71f4bccd7633ba4b3a";
+const CI_WORKFLOW_BYTES: usize = 22910;
+const CI_WORKFLOW_SHA: &str = "7d2503382c386fd9e59842b41fdac7c151f6c0141769434eeeef3b711718d405";
 const AUDITED_CI_WORKFLOW_BYTES: usize = 21764;
 const AUDITED_CI_WORKFLOW_SHA: &str =
     "9a861241b353c3123087609946db5ed870a939a1af1b00128c7fccc839278292";
 const CI_WORKFLOW_PATH: &str = ".github/workflows/ci.yml";
-const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1201)];
+const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
 // Reverse the T07 registration and integration CI inventory changes.
-const INTEGRATION_CATALOG_BYTES: usize = 199660;
+const INTEGRATION_CATALOG_BYTES: usize = 199457;
 const INTEGRATION_CATALOG_SHA: &str =
-    "7e8e8ffbd3e6ab663eee71bf21c9bb46a60496f560a0c1b856ce97bf457453b7";
+    "51408c3e6f764a2e52152812f8fe9254de15b9c080c1f9730eb683a60f294326";
 const INTEGRATION_CATALOG_EDITS: &[(usize, usize)] = &[
     (1625, 120),
     (1759, 71),
@@ -138,16 +138,11 @@ const INTEGRATION_CATALOG_EDITS: &[(usize, usize)] = &[
     (21930, 71),
     (23828, 120),
     (23962, 71),
-    (76337, 31),
-    (79126, 4),
-    (92577, 1553),
-    (95486, 81),
     (104192, 120),
     (104326, 71),
-    (133783, 188),
     (182448, 120),
     (182582, 71),
-    (183102, 2184),
+    (183102, 1981),
 ];
 
 fn hash(raw: &[u8]) -> String {

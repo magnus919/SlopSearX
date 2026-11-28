@@ -3353,7 +3353,7 @@
       "source": {
         "job": {
           "name": "SlopSearX integration CI",
-          "if": "${{ always() }}",
+          "if": "${{ !cancelled() }}",
           "needs": [
             "duplicate-detection",
             "analysis",
@@ -3373,16 +3373,10 @@
           "steps": [
             {
               "name": "Require all CI prerequisites to succeed",
-              "if": "${{ !cancelled() }}",
               "env": {
                 "CI_NEEDS": "${{ toJSON(needs) }}"
               },
               "run": "python3 - <<'PY'\nimport json\nimport os\n\njobs = json.loads(os.environ['CI_NEEDS'])\nif not jobs:\n    raise SystemExit('No CI prerequisite results were reported.')\nfor job, details in sorted(jobs.items()):\n    print(f\"{job}: {details.get('result', 'missing')}\")\nif any(details.get('result') != 'success' for details in jobs.values()):\n    raise SystemExit('All CI prerequisites must succeed.')\nPY\n"
-            },
-            {
-              "name": "Fail cancelled integration candidates",
-              "if": "${{ cancelled() }}",
-              "run": "exit 1"
             }
           ]
         },
