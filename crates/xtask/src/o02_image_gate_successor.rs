@@ -1,5 +1,5 @@
 //! Exact O02 image-promotion catalog endpoint projected into the unchanged
-//! Python dependency-audit current endpoint. All other catalog bytes stay fixed.
+//! Python dependency-audit current endpoint, including later reviewed CI edits.
 use sha2::{Digest, Sha256};
 type Result<T> = std::result::Result<T, String>;
 const PATH: &str = "docs/rust-rewrite/ci/gates.json";
@@ -104,6 +104,52 @@ const SAFARI_CATALOG_SHA: &str = "b3664f64c669d2e0b5417e0667152d381ca59d23c68f25
 const SAFARI_ROW_OFFSET: usize = 82295;
 const SAFARI_ROW_BYTES: usize = 3121;
 
+// Reverse the added integration trigger, token scope and job.
+const CI_WORKFLOW_BYTES: usize = 22910;
+const CI_WORKFLOW_SHA: &str = "7d2503382c386fd9e59842b41fdac7c151f6c0141769434eeeef3b711718d405";
+const AUDITED_CI_WORKFLOW_BYTES: usize = 21764;
+const AUDITED_CI_WORKFLOW_SHA: &str =
+    "9a861241b353c3123087609946db5ed870a939a1af1b00128c7fccc839278292";
+const CI_WORKFLOW_PATH: &str = ".github/workflows/ci.yml";
+const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
+
+// Reverse the T07 registration and integration CI inventory changes.
+const INTEGRATION_CATALOG_BYTES: usize = 199457;
+const INTEGRATION_CATALOG_SHA: &str =
+    "51408c3e6f764a2e52152812f8fe9254de15b9c080c1f9730eb683a60f294326";
+const INTEGRATION_CATALOG_EDITS: &[(usize, usize)] = &[
+    (1625, 120),
+    (1759, 71),
+    (2863, 120),
+    (2997, 71),
+    (4816, 120),
+    (4950, 71),
+    (6458, 120),
+    (6592, 71),
+    (8287, 120),
+    (8421, 71),
+    (9988, 120),
+    (10122, 71),
+    (16945, 120),
+    (17079, 71),
+    (18466, 120),
+    (18600, 71),
+    (21796, 120),
+    (21930, 71),
+    (23828, 120),
+    (23962, 71),
+    (76337, 31),
+    (79126, 4),
+    (92577, 1553),
+    (95486, 81),
+    (104192, 120),
+    (104326, 71),
+    (133783, 188),
+    (182448, 120),
+    (182582, 71),
+    (183102, 1981),
+];
+
 fn hash(raw: &[u8]) -> String {
     Sha256::digest(raw)
         .iter()
@@ -111,20 +157,54 @@ fn hash(raw: &[u8]) -> String {
         .collect()
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
-    if path == PATH && expected == PRIOR_BYTES {
-        INSTALLED_GATEWAY_CATALOG_BYTES
-    } else {
-        expected
+    match (path, expected) {
+        (PATH, PRIOR_BYTES) => INTEGRATION_CATALOG_BYTES,
+        (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CI_WORKFLOW_BYTES,
+        _ => expected,
     }
 }
+fn reverse_integration_edits(
+    mut raw: Vec<u8>,
+    current_bytes: usize,
+    current_sha: &str,
+    prior_bytes: usize,
+    prior_sha: &str,
+    edits: &[(usize, usize)],
+) -> Result<Vec<u8>> {
+    if raw.len() != current_bytes || hash(&raw) != current_sha {
+        return Err("O02 CI successor: exact current source required".into());
+    }
+    for &(offset, length) in edits.iter().rev() {
+        raw.drain(offset..offset + length);
+    }
+    if raw.len() != prior_bytes || hash(&raw) != prior_sha {
+        return Err("O02 CI successor: exact reconstructed predecessor required".into());
+    }
+    Ok(raw)
+}
+
 pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u8>> {
+    if path == CI_WORKFLOW_PATH && expected == AUDITED_CI_WORKFLOW_BYTES {
+        return reverse_integration_edits(
+            raw,
+            CI_WORKFLOW_BYTES,
+            CI_WORKFLOW_SHA,
+            AUDITED_CI_WORKFLOW_BYTES,
+            AUDITED_CI_WORKFLOW_SHA,
+            CI_WORKFLOW_EDITS,
+        );
+    }
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
-    if raw.len() != INSTALLED_GATEWAY_CATALOG_BYTES || hash(&raw) != INSTALLED_GATEWAY_CATALOG_SHA {
-        return Err("O02 catalog successor: exact installed-gateway catalog required".into());
-    }
-    let mut raw = raw;
+    let mut raw = reverse_integration_edits(
+        raw,
+        INTEGRATION_CATALOG_BYTES,
+        INTEGRATION_CATALOG_SHA,
+        INSTALLED_GATEWAY_CATALOG_BYTES,
+        INSTALLED_GATEWAY_CATALOG_SHA,
+        INTEGRATION_CATALOG_EDITS,
+    )?;
     raw.drain(
         INSTALLED_GATEWAY_ROW_OFFSET..INSTALLED_GATEWAY_ROW_OFFSET + INSTALLED_GATEWAY_ROW_BYTES,
     );
@@ -232,7 +312,16 @@ pub(super) fn controls(root: &std::path::Path) {
     let raw = std::fs::read(root.join(PATH)).unwrap();
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
-    let mut before_gateway = raw.clone();
+    let mut before_gateway = reverse_integration_edits(
+        raw.clone(),
+        INTEGRATION_CATALOG_BYTES,
+        INTEGRATION_CATALOG_SHA,
+        INSTALLED_GATEWAY_CATALOG_BYTES,
+        INSTALLED_GATEWAY_CATALOG_SHA,
+        INTEGRATION_CATALOG_EDITS,
+    )
+    .unwrap();
+    assert!(project(PATH, PRIOR_BYTES, before_gateway.clone()).is_err());
     before_gateway.drain(
         INSTALLED_GATEWAY_ROW_OFFSET..INSTALLED_GATEWAY_ROW_OFFSET + INSTALLED_GATEWAY_ROW_BYTES,
     );
@@ -249,9 +338,17 @@ pub(super) fn controls(root: &std::path::Path) {
     ] {
         assert!(project(PATH, PRIOR_BYTES, mutant).is_err());
     }
-    assert_eq!(
-        physical_bytes(PATH, PRIOR_BYTES),
-        INSTALLED_GATEWAY_CATALOG_BYTES
-    );
+    assert_eq!(physical_bytes(PATH, PRIOR_BYTES), INTEGRATION_CATALOG_BYTES);
     assert_eq!(physical_bytes("unlisted", 7), 7);
+    let mut ci_workflow = std::fs::read(root.join(CI_WORKFLOW_PATH)).unwrap();
+    let audit_workflow = project(
+        CI_WORKFLOW_PATH,
+        AUDITED_CI_WORKFLOW_BYTES,
+        ci_workflow.clone(),
+    )
+    .unwrap();
+    assert_eq!(hash(&audit_workflow), AUDITED_CI_WORKFLOW_SHA);
+    assert!(project(CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES, audit_workflow).is_err());
+    ci_workflow[0] ^= 1;
+    assert!(project(CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES, ci_workflow).is_err());
 }

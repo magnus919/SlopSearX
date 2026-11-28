@@ -249,6 +249,13 @@ const PRIOR_FOUNDATION_TEST: &str = r###"            // xtask unit tests are run
 const SNAPSHOT_BATCH_MAIN_BYTES: usize = 47874;
 const SNAPSHOT_BATCH_MAIN_SHA: &str =
     "dab6a82ff6f6d0c85112eda05e13ca46c640825a9b0a9d274d2f5eccf24adc53";
+const T07_MAIN_BYTES: usize = 48180;
+const T07_MAIN_SHA: &str = "0c43fa5336a3835d34c0715489f1b612e977e1716310b56c4b436e8476c6387c";
+const T07_MAIN_SPANS: [&str; 3] = [
+    "mod t07;\n",
+    "        \"T07\" => t07::check(root, records),\n",
+    "    } else if id == \"T07\" {\n        \"source-bound direct/gateway MCP surface parity, error envelopes and cancellation/session lifecycle; installed Apple Silicon public-root HTTPS is separately bound to its exact binary and source revision in hosted CI\"\n",
+];
 const SNAPSHOT_BATCH_SPANS: [(&str, &str); 2] = [
     (
         r###"    let mut sources = Vec::new();
@@ -304,6 +311,26 @@ const SNAPSHOT_BATCH_SPANS: [(&str, &str); 2] = [
 "###,
     ),
 ];
+
+fn t07_main_prior(current: &[u8], mode: u32) -> Result<Vec<u8>> {
+    need(
+        mode == 0o644 && current.len() == T07_MAIN_BYTES && digest(current) == T07_MAIN_SHA,
+        "exact T07 registration main bytes/hash/mode",
+    )?;
+    let mut prior = std::str::from_utf8(current)
+        .map_err(|e| e.to_string())?
+        .to_owned();
+    for insertion in T07_MAIN_SPANS {
+        need(prior.matches(insertion).count() == 1, "exact T07 main span")?;
+        prior = prior.replacen(insertion, "", 1);
+    }
+    need(
+        prior.len() == SNAPSHOT_BATCH_MAIN_BYTES
+            && digest(prior.as_bytes()) == SNAPSHOT_BATCH_MAIN_SHA,
+        "T07 registration reconstructs the exact snapshot batching main",
+    )?;
+    Ok(prior.into_bytes())
+}
 
 fn snapshot_batch_prior(current: &[u8], mode: u32) -> Result<Vec<u8>> {
     need(
@@ -384,7 +411,7 @@ fn qualification_prior(current: &[u8], mode: u32) -> Result<Vec<u8>> {
 
 pub(crate) fn frame(path: &str, current: &[u8], mode: u32) -> Result<Vec<u8>> {
     if path == "crates/xtask/src/main.rs" {
-        let predecessor = snapshot_batch_prior(current, mode)?;
+        let predecessor = snapshot_batch_prior(&t07_main_prior(current, mode)?, mode)?;
         return historical_frame(path, &qualification_prior(&predecessor, mode)?, mode);
     }
     historical_frame(path, current, mode)
@@ -557,7 +584,16 @@ pub(crate) fn controls(root: &Path, admitted_lock: &[u8]) -> Result<()> {
         let actual = if pin.path == "Cargo.lock" {
             admitted_lock.to_vec()
         } else {
-            let current = physical(root, pin.path, SNAPSHOT_BATCH_MAIN_BYTES)?;
+            let physical = physical(root, pin.path, T07_MAIN_BYTES)?;
+            let current = t07_main_prior(&physical, 0o644)?;
+            let mut changed_t07 = physical.clone();
+            changed_t07[0] ^= 1;
+            need(
+                t07_main_prior(&changed_t07, 0o644).is_err()
+                    && t07_main_prior(&current, 0o644).is_err()
+                    && t07_main_prior(&physical, 0o755).is_err(),
+                "T07 registration rejects altered, historical and executable main material",
+            )?;
             let serial = snapshot_batch_prior(&current, 0o644)?;
             let mut changed_snapshot = current.clone();
             changed_snapshot[0] ^= 1;

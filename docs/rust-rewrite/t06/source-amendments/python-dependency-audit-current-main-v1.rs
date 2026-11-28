@@ -1155,7 +1155,7 @@ fn physical_controls(proof_root: &Path) -> Result<()> {
         )?;
         let ci_path = ".github/workflows/ci.yml";
         let selected = pin(&doc, ci_path)?;
-        let ci = regular(proof_root, ci_path, selected.current_bytes)?;
+        let (ci, _) = physical_operand(proof_root, proof_root, ci_path, selected.current_bytes)?;
         fs::create_dir_all(owned.0.join("shadow/workflows")).map_err(|e| e.to_string())?;
         fs::write(owned.0.join("shadow/workflows/ci.yml"), &ci).map_err(|e| e.to_string())?;
         symlink(owned.0.join("shadow"), owned.0.join(".github")).map_err(|e| e.to_string())?;

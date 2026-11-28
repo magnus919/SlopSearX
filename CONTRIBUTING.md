@@ -12,6 +12,11 @@ Thanks for your interest. This project is in early development — the spec is s
 6. **Conventional Commits** — `feat:`, `fix:`, `docs:`, `chore:`, `ci:`, `refactor:`
 7. **DCO sign-off** — every commit must be signed (`git commit -s`). By signing you certify that the contribution is your own work or you have the right to submit it under the MIT license
 
+For parallel work, use one task branch and worktree per writer. Put shared
+interfaces, required predecessor PRs, and validation evidence in the PR.
+The [concurrent work runbook](docs/CONCURRENT_WORK.md) covers ownership and
+how to integrate a ready PR against current `main`.
+
 ## Measured improvement experiments
 
 For hypothesis-driven improvements, follow the [experiment loop](docs/experiments/README.md).
@@ -22,12 +27,12 @@ Register the metric and decision rule before testing, retain every outcome, and
 submit implementation PRs only when the evidence supports a useful improvement
 and all compatibility guardrails pass. Negative and inconclusive experiments
 remain in the documentation ledger even when their candidate code is discarded.
-Documentation-only experiment PRs are automatically merged without code review,
-CI, or pre-commit; follow the scope verification and signed `[skip ci]` commit
-procedure in the experiment guide. Implementation or mixed PRs retain the normal
-checks and review requirements. For experiment-loop implementation PRs authored
-under magnus919, the maintainer authorizes merging after all applicable CI passes
-and a positive Droid review, or a recorded substantive runner review if Droid
+Documentation-only experiment PRs follow the scope verification, DCO, and
+required-check procedure in the experiment guide. Implementation or mixed PRs
+retain the normal checks and review requirements. For experiment-loop
+implementation PRs authored under magnus919, the maintainer authorizes merging
+after all applicable CI passes and a positive Droid review, or a recorded
+substantive runner review if Droid
 is unavailable or not working. See the experiment guide for the exact gate.
 No production deployment is authorized by this standing rule.
 

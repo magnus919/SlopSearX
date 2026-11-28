@@ -15,8 +15,8 @@
     },
     {
       "path": ".github/workflows/ci.yml",
-      "bytes": 21764,
-      "sha256": "9a861241b353c3123087609946db5ed870a939a1af1b00128c7fccc839278292",
+      "bytes": 22910,
+      "sha256": "7d2503382c386fd9e59842b41fdac7c151f6c0141769434eeeef3b711718d405",
       "mode": 420,
       "unix_modes": [
         420
@@ -60,8 +60,8 @@
     },
     {
       "path": ".github/workflows/rust.yml",
-      "bytes": 68570,
-      "sha256": "ebc4d2969ab28095ff9712edfe94819c56f7102ef57cecae7435f70efa3748ad",
+      "bytes": 68755,
+      "sha256": "b477c5e0d62d02d81a0dd9bdc77d1e729e8cf95e2d8917a8842fdc0e82f3f860",
       "mode": 420,
       "unix_modes": [
         420
@@ -348,8 +348,8 @@
     },
     {
       "path": "crates/xtask/src/main.rs",
-      "bytes": 47874,
-      "sha256": "dab6a82ff6f6d0c85112eda05e13ca46c640825a9b0a9d274d2f5eccf24adc53",
+      "bytes": 48180,
+      "sha256": "0c43fa5336a3835d34c0715489f1b612e977e1716310b56c4b436e8476c6387c",
       "mode": 420,
       "unix_modes": [
         420
@@ -393,8 +393,8 @@
     },
     {
       "path": "crates/xtask/src/o02_image_gate_successor.rs",
-      "bytes": 26978,
-      "sha256": "bb402bbd86ca74053460f21081305ee2e141ca0e1aa2a37d48b95bce0327d7ee",
+      "bytes": 30087,
+      "sha256": "22e95e633f06a902427fdf8aa273ff2ed8849611b4be8403ee5a0a45aac8c638",
       "mode": 420,
       "unix_modes": [
         420
@@ -663,8 +663,8 @@
     },
     {
       "path": "docs/rust-rewrite/ci/gates.json",
-      "bytes": 193327,
-      "sha256": "404f6c8812f158ecec2faa65f23f1db0fe1e9255cfe5c05b72609300301f6f0e",
+      "bytes": 199457,
+      "sha256": "51408c3e6f764a2e52152812f8fe9254de15b9c080c1f9730eb683a60f294326",
       "mode": 420,
       "unix_modes": [
         420
@@ -717,8 +717,8 @@
     },
     {
       "path": "docs/rust-rewrite/o02/upstream-contracts-source-successor-v1.rs",
-      "bytes": 44355,
-      "sha256": "5b45d53ed014ef16719666b10d70ab44e5f6c9fedd406d2ffa81b698a82652d5",
+      "bytes": 46093,
+      "sha256": "1fc400466afdfe904f8429a36ff91552cbacf0e0a8b4db42a93b378ff9673263",
       "mode": 420,
       "unix_modes": [
         420
@@ -861,8 +861,8 @@
     },
     {
       "path": "docs/rust-rewrite/t06/source-amendments/python-dependency-audit-current-main-v1.rs",
-      "bytes": 45376,
-      "sha256": "7e98c6b6084ca5cbc866e3205136c665a802b90a258baf865c5bcb403c9f6d7a",
+      "bytes": 45402,
+      "sha256": "b1185e6ca77540af2e0695678d0fdac937ac6771d399882e34130662cf80150f",
       "mode": 420,
       "unix_modes": [
         420

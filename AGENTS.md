@@ -37,6 +37,20 @@ After delivering and merging changes, safely fast-forward the primary local
 `main` again and verify it against a fresh fetch. Do not leave the primary
 checkout on an obsolete task branch for the next session.
 
+## Concurrent Agent Work
+
+Use one task branch and worktree per writer. Record the owner, issue or outcome,
+baseline, affected paths and shared contracts, dependencies, and validation in the
+issue, PR, or task handoff. Confirm active ownership before taking over a branch
+or touching another task's worktree. Keep shared contract changes with one owner
+and use compatible transitions so consumer work can proceed in parallel.
+
+Keep review parallel and integrate one ready PR at a time through the
+[concurrent work runbook](docs/CONCURRENT_WORK.md). Refresh the selected PR at
+integration time. Treat a changed PR head or main revision as a new integration
+candidate and recheck its evidence before landing. Continue to use the Rust
+storage ledger and host resource limits for shared build resources.
+
 ## Project Structure
 
 ```
