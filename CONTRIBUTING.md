@@ -12,6 +12,11 @@ Thanks for your interest. This project is in early development — the spec is s
 6. **Conventional Commits** — `feat:`, `fix:`, `docs:`, `chore:`, `ci:`, `refactor:`
 7. **DCO sign-off** — every commit must be signed (`git commit -s`). By signing you certify that the contribution is your own work or you have the right to submit it under the MIT license
 
+For parallel work, use one task branch and worktree per writer. Put shared
+interfaces, required predecessor PRs, and validation evidence in the PR.
+The [concurrent work runbook](docs/CONCURRENT_WORK.md) covers ownership and
+how to integrate a ready PR against current `main`.
+
 ## Measured improvement experiments
 
 For hypothesis-driven improvements, follow the [experiment loop](docs/experiments/README.md).

@@ -6,6 +6,9 @@ Brief description of the change.
 
 Closes #N
 
+<!-- If coordinating parallel work, list the owner, shared paths or contracts,
+required predecessor PRs, and the baseline used for validation. -->
+
 ## Type of Change
 
 - [ ] Bug fix

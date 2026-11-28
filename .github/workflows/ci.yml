@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  contents: read
 
 jobs:
   duplicate-detection:
@@ -538,3 +543,39 @@ jobs:
         run: |
           docker run --rm --entrypoint /bin/promtool -v "$PWD/docs/alerting:/rules:ro" prom/prometheus:v3.2.1 check rules /rules/rules.yml
           docker run --rm --entrypoint /bin/promtool -v "$PWD/docs/alerting:/rules:ro" prom/prometheus:v3.2.1 test rules /rules/rules.test.yml
+
+  integration-ci:
+    name: SlopSearX integration CI
+    if: ${{ always() }}
+    needs:
+      - duplicate-detection
+      - analysis
+      - quality
+      - valkey-integration
+      - searxng-api-contract
+      - jev-optional-modes
+      - portal-contract
+      - portal-browser
+      - native-portal-theme-browser
+      - native-t03-browser
+      - test
+      - monitoring-rules
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Require all CI prerequisites to succeed
+        env:
+          CI_NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+
+          jobs = json.loads(os.environ['CI_NEEDS'])
+          if not jobs:
+              raise SystemExit('No CI prerequisite results were reported.')
+          for job, details in sorted(jobs.items()):
+              print(f"{job}: {details.get('result', 'missing')}")
+          if any(details.get('result') != 'success' for details in jobs.values()):
+              raise SystemExit('All CI prerequisites must succeed.')
+          PY
