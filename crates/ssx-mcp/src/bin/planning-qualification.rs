@@ -7,10 +7,13 @@ async fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let [mode, url] = args.as_slice() else {
         return Err(
-            "usage: planning-qualification (stdio|stdio-with-evidence) PRIVATE_VALKEY_URL".into(),
+            "usage: planning-qualification (stdio|stdio-with-evidence|stdio-with-staged) PRIVATE_VALKEY_URL".into(),
         );
     };
-    if mode != "stdio" && mode != "stdio-with-evidence" {
+    if !matches!(
+        mode.as_str(),
+        "stdio" | "stdio-with-evidence" | "stdio-with-staged"
+    ) {
         return Err("qualification requires stdio".into());
     }
     // Accept only this test suite's exclusive private directory, including a
@@ -40,7 +43,11 @@ async fn main() -> Result<()> {
         return Err("qualification requires an owned exclusive private fixture socket".into());
     }
 
-    let (registry, fixture) = support::setup(url).await;
+    let (registry, fixture) = if mode == "stdio-with-staged" {
+        support::setup_with_staged(url, true).await
+    } else {
+        support::setup(url).await
+    };
     let registry = if mode == "stdio-with-evidence" {
         use ssx_mcp::evidence::{
             authority::{EvidenceAuthoritySnapshot, EvidenceOwner},
@@ -79,9 +86,56 @@ async fn main() -> Result<()> {
             support::planning(&fixture),
             evidence.surface().clone(),
         )
+    } else if mode == "stdio-with-staged" {
+        use ssx_application::staged::Limits;
+        use ssx_infra::{
+            staged_runner::{NoEvents, StagedRunner, StaticStagedAuthority},
+            staged_service::Service,
+            valkey::snapshot::SystemSnapshotClock,
+        };
+        use ssx_mcp::staged_tools::StagedTools;
+        use std::{sync::Arc, time::Duration};
+
+        let limits = Limits {
+            granted: true,
+            ..Limits::default()
+        };
+        let authority = Arc::new(StaticStagedAuthority {
+            policy: fixture.policy.clone(),
+            limits: limits.clone(),
+        });
+        let clock = Arc::new(SystemSnapshotClock);
+        let snapshots = fixture.surface.state().snapshots.clone();
+        let events = Arc::new(NoEvents);
+        let runner = StagedRunner::new(
+            fixture.store.clone(),
+            fixture.service.clone(),
+            snapshots.clone(),
+            authority.clone(),
+            clock.clone(),
+            events.clone(),
+        );
+        let service = Service {
+            store: fixture.store.clone(),
+            policy: fixture.policy.clone(),
+            limits,
+            authority,
+            clock,
+            snapshots,
+            sources: None,
+            events,
+        };
+        registry.with_staged(StagedTools::new(
+            service,
+            runner,
+            Duration::from_millis(20),
+            fixture.surface.state().max_results,
+            Some(support::tenant()),
+        )?)
     } else {
         registry
     };
+    registry.start_staged_worker().await;
     let bound = registry.clone();
     let result = ssx_mcp::opaque::stdio_with_factory(
         move |wire| bound.bind_connection(wire, None),

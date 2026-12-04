@@ -1,5 +1,8 @@
 //! W03 real planning/admission bindings, composed with the accepted T06 surface.
-use crate::search_surface::SearchSurface;
+use crate::{
+    search_surface::SearchSurface,
+    staged_tools::{self, StagedTools},
+};
 use rmcp::{ErrorData, RoleServer, ServerHandler, model::*, service::RequestContext};
 use ssx_domain::TenantId;
 use ssx_infra::research_planning::{AdaptiveResearch, job_summary};
@@ -22,6 +25,7 @@ pub const TOOL_NAMES: [&str; 9] = [
 pub struct PlanningRegistry {
     planning: AdaptiveResearch,
     search: SearchSurface,
+    staged: Option<Arc<StagedTools>>,
     stop: watch::Sender<bool>,
     tasks: Arc<Mutex<tokio::task::JoinSet<()>>>,
     closed: Arc<RwLock<bool>>,
@@ -34,11 +38,22 @@ impl PlanningRegistry {
         Self {
             planning,
             search,
+            staged: None,
             stop,
             tasks: Default::default(),
             closed: Default::default(),
             connection_tenant: None,
             wire: None,
+        }
+    }
+    pub fn with_staged(mut self, staged: StagedTools) -> Self {
+        self.staged = Some(Arc::new(staged));
+        self
+    }
+    /// Start durable discovery on the trusted owner before accepting requests.
+    pub async fn start_staged_worker(&self) {
+        if let Some(staged) = &self.staged {
+            staged.start(self.stop.subscribe()).await;
         }
     }
     pub fn bind_connection(
@@ -71,12 +86,23 @@ impl PlanningRegistry {
         drop(closed);
         let mut tasks = self.tasks.lock().await;
         while tasks.join_next().await.is_some() {}
+        drop(tasks);
+        if let Some(staged) = &self.staged {
+            staged.wait().await;
+        }
     }
     pub fn descriptors() -> serde_json::Value {
         Self::with_planning_descriptors(SearchSurface::descriptors())
     }
     fn runtime_descriptors(&self) -> serde_json::Value {
-        Self::with_planning_descriptors(self.search.runtime_descriptors())
+        let mut descriptors = Self::with_planning_descriptors(self.search.runtime_descriptors());
+        if self.staged.is_some() {
+            descriptors["tools"]
+                .as_array_mut()
+                .expect("planning tools")
+                .extend(staged_tools::descriptors());
+        }
+        descriptors
     }
     fn with_planning_descriptors(mut catalog: serde_json::Value) -> serde_json::Value {
         let source: serde_json::Value = serde_json::from_str(include_str!(
@@ -94,15 +120,24 @@ impl PlanningRegistry {
         catalog
     }
     pub fn catalogs() -> Arc<crate::opaque::Catalogs> {
-        Self::with_planning_catalogs(SearchSurface::catalogs(), Self::descriptors())
+        Self::with_planning_catalogs(SearchSurface::catalogs(), Self::descriptors(), &[])
     }
     /// The transport must use the catalog for the same registry it dispatches.
     pub fn runtime_catalogs(&self) -> Arc<crate::opaque::Catalogs> {
-        Self::with_planning_catalogs(self.search.runtime_catalogs(), self.runtime_descriptors())
+        Self::with_planning_catalogs(
+            self.search.runtime_catalogs(),
+            self.runtime_descriptors(),
+            if self.staged.is_some() {
+                &staged_tools::TOOL_NAMES
+            } else {
+                &[]
+            },
+        )
     }
     fn with_planning_catalogs(
         search_catalogs: Arc<crate::opaque::Catalogs>,
         descriptors: serde_json::Value,
+        extension_names: &[&str],
     ) -> Arc<crate::opaque::Catalogs> {
         let mut catalog = search_catalogs.as_ref().clone();
         catalog.insert(
@@ -113,7 +148,12 @@ impl PlanningRegistry {
         for key in ["ssx/native-tools", "ssx/native-raw-arguments"] {
             let mut names: Vec<String> =
                 serde_json::from_str(catalog[key].get()).expect("search tool names");
-            names.extend(TOOL_NAMES.into_iter().map(str::to_owned));
+            names.extend(
+                TOOL_NAMES
+                    .into_iter()
+                    .chain(extension_names.iter().copied())
+                    .map(str::to_owned),
+            );
             catalog.insert(
                 key.into(),
                 serde_json::value::to_raw_value(&names).expect("planning tool names"),
@@ -317,15 +357,19 @@ impl ServerHandler for PlanningRegistry {
         r: CallToolRequestParams,
         ctx: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        if !TOOL_NAMES.contains(&r.name.as_ref()) {
+        let name = r.name.as_ref();
+        let staged = self
+            .staged
+            .as_ref()
+            .filter(|_| staged_tools::TOOL_NAMES.contains(&name));
+        if staged.is_none() && !TOOL_NAMES.contains(&name) {
             return self.search.call_tool(r, ctx).await;
         }
         let parts = ctx.extensions.get::<axum::http::request::Parts>();
         let tenant = parts
             .and_then(|p| p.extensions.get::<crate::oauth::AuthenticatedClient>())
             .map(|c| c.0.clone())
-            .or_else(|| self.connection_tenant.clone())
-            .unwrap_or_else(|| TenantId::new("default").unwrap());
+            .or_else(|| self.connection_tenant.clone());
         let raw = parts
             .and_then(|p| p.extensions.get::<crate::opaque::OriginalRequest>())
             .map(|r| r.json().to_owned())
@@ -344,7 +388,21 @@ impl ServerHandler for PlanningRegistry {
         };
         let (cancel, stop) = watch::channel(false);
         let mut global = self.stop.subscribe();
-        let task = self.execute_with_stop(&r.name, args, tenant, stop);
+        let task = async {
+            if let Some(staged) = staged {
+                let admission = self.closed.read().await;
+                if *admission || *self.stop.borrow() {
+                    return Err(ErrorData::internal_error("planning registry closed", None));
+                }
+                let tenant = tenant.as_ref().or(staged.fallback_tenant.as_ref());
+                staged
+                    .execute(name, args, tenant, self.stop.subscribe())
+                    .await
+            } else {
+                let tenant = tenant.unwrap_or_else(|| TenantId::new("default").unwrap());
+                self.execute_with_stop(name, args, tenant, stop).await
+            }
+        };
         tokio::pin!(task);
         let result = tokio::select! {result=&mut task=>result,_=ctx.ct.cancelled()=>{cancel.send_replace(true);let _=task.await;Err(ErrorData::internal_error("cancelled",None))},_=global.changed()=>{cancel.send_replace(true);let _=task.await;Err(ErrorData::internal_error("registry closing",None))}};
         if let Some(w) = &self.wire {

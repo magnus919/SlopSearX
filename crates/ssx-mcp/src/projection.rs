@@ -1,6 +1,7 @@
 //! Pure MCP result-card projection helpers. Tool routing and snapshot storage
 //! remain outside this module.
 use ssx_domain::{ArtifactKind, ArtifactRef, ResultId, SearchResult};
+use ssx_json::{Value, json};
 use ssx_wire::{
     McpCardDto, McpCitationDto, McpMediaDto, McpRetrievalDto, inline_payload, nonempty,
     paper_fields,
@@ -97,4 +98,46 @@ mod tests {
         assert!(value.get("content").is_none());
         assert_eq!(value["retrieval"]["url_status"], "ok");
     }
+}
+
+pub(crate) fn wire_result_card(r: &SearchResult, id: Option<&str>, requested: bool) -> Value {
+    let c = ssx_application::retrieval::classify_retrieval_url(&r.url);
+    let typed = id.and_then(|v| {
+        let (s, i) = v.rsplit_once(':')?;
+        Some(ResultId::new(
+            ssx_domain::SnapshotId::new(s).ok()?,
+            i.parse().ok()?,
+        ))
+    });
+    let dto = result_card(
+        r,
+        typed.as_ref(),
+        ssx_wire::McpRetrievalDto {
+            contract: "slopsearx.retrieval_handoff".into(),
+            version: 1,
+            eligible: c.status == "ok",
+            url_status: c.status.into(),
+            url_reason: c.reason,
+            scheme: c.scheme,
+        },
+    );
+    let mut out = ssx_json::to_value(&dto).expect("card serialization");
+    if let Some(id) = id {
+        out["result_id"] = json!(id);
+        out["artifact"] =
+            json!({"contract":"slopsearx.artifact_ref","version":1,"kind":"result","id":id});
+    }
+    let persisted = ssx_domain::storage::encode_result(r)
+        .ok()
+        .and_then(|v| v.get("payload").cloned())
+        .filter(|v| v.is_object());
+    if let Some(payload) = persisted.filter(|p| {
+        requested
+            || ssx_json::to_vec(p).is_ok_and(|v| v.len() <= ssx_wire::PUBLIC_PAYLOAD_INLINE_BYTES)
+    }) {
+        out["payload"] = payload;
+    } else {
+        out.as_object_mut().expect("card").shift_remove("payload");
+    }
+    out
 }

@@ -565,7 +565,81 @@ async fn real_native_stdio_process_preserves_complete_descriptors_preview_and_ev
         .await?;
     assert_eq!(denied["error"]["code"], "tool_disabled");
     composed.finish().await?;
+    verify_staged_stdio(server.url()).await?;
     Ok(())
+}
+
+async fn verify_staged_stdio(url: &str) -> Result<()> {
+    let mut client = ProcessClient::start(url, "stdio-with-staged").await?;
+    let catalog = client.rpc("tools/list", json!({})).await?;
+    let baseline = PlanningRegistry::descriptors();
+    let frozen: Value = serde_json::from_str(include_str!("../fixtures/python-sse.json"))?;
+    let staged_names = [
+        "slopsearx_preview_staged_search",
+        "slopsearx_search_staged",
+        "slopsearx_get_staged_search",
+        "slopsearx_retry_staged_search",
+    ];
+    let expected: Vec<_> = baseline["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(
+            frozen["observations"]["public_tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|tool| {
+                    tool["name"]
+                        .as_str()
+                        .is_some_and(|name| staged_names.contains(&name))
+                }),
+        )
+        .cloned()
+        .collect();
+    assert_eq!(catalog["tools"], json!(expected));
+
+    let input = json!({"query":"staged native eligibility","initial_scope":{"engines":["wikipedia"]},"objectives":{"deadline_ms":10000,"max_engine_calls":2}});
+    let preview = client.call(staged_names[0], input.clone()).await?;
+    assert_eq!(preview["dispatch"], false);
+    assert!(preview["plan_digest"].is_string());
+    let mut submission = input;
+    submission["idempotency_key"] = json!("w09-staged-stdio");
+    submission["max_results"] = json!(0);
+    let invalid = client.call(staged_names[1], submission.clone()).await?;
+    assert_eq!(invalid["error"]["field"], "max_results");
+    submission["max_results"] = json!(1);
+    let admitted = client.call(staged_names[1], submission.clone()).await?;
+    assert_eq!(admitted["plan_digest"], preview["plan_digest"]);
+    let id = &admitted["operation_id"];
+    assert!(id.is_string());
+    let replay = client.call(staged_names[1], submission).await?;
+    assert_eq!(&replay["operation_id"], id);
+    let get_args = json!({"operation_id":id, "max_results":1});
+    let until = tokio::time::Instant::now() + Duration::from_secs(6);
+    let completed = loop {
+        let current = client.call(staged_names[2], get_args.clone()).await?;
+        assert!(current["error"].is_null(), "{current}");
+        if !matches!(current["state"].as_str(), Some("queued" | "running")) {
+            break current;
+        }
+        assert!(tokio::time::Instant::now() < until, "{current}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(
+        completed["meta"]["result_status"], "available",
+        "{completed}"
+    );
+    assert_eq!(completed["results"].as_array().unwrap().len(), 1);
+    assert!(completed["results"][0]["result_id"].is_string());
+    let refused = client
+        .call(
+            staged_names[3],
+            json!({"operation_id":id,"retry_key":"finished-native-stage"}),
+        )
+        .await?;
+    assert_eq!(refused["error"]["code"], "no_retryable_work");
+    client.finish().await
 }
 async fn legacy_event(
     stream: &mut reqwest::Response,
