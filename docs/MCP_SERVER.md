@@ -318,9 +318,18 @@ startup with a clear message.
   available via `MCP_REMOTE_OAUTH`, `MCP_REMOTE_OAUTH_CALLBACK_PORT`,
   `MCP_REMOTE_OAUTH_NO_BROWSER`, and `MCP_REMOTE_TOKEN_FILE` (§3.2).
 
-  The native `ssx-gateway` executable on Unix accepts the same OAuth
-  flags and environment variables. Use HTTPS for remote OAuth servers.
-  Local development can use HTTP on a loopback origin. For example:
+  On x86-64 Linux, arm64 Linux, or Apple Silicon macOS, install the native
+  gateway from a SlopSearX source checkout using the checkout's Rust toolchain.
+
+  ```bash
+  cargo install --locked --path crates/ssx-gateway
+  ```
+
+  Change the remote client's command to the installed `ssx-gateway` executable.
+  Keep its `MCP_REMOTE_URL` and, for static bearer access, `MCP_REMOTE_TOKEN`.
+  The native gateway accepts the same OAuth flags and environment variables.
+  Use HTTPS for remote OAuth servers. Local development can use HTTP on a
+  loopback origin.
 
   ```bash
   ssx-gateway --remote https://slopsearx.example/mcp --oauth --oauth-no-browser
