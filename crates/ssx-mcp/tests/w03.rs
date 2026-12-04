@@ -430,9 +430,9 @@ struct ProcessClient {
     id: u64,
 }
 impl ProcessClient {
-    async fn start(url: &str) -> Result<Self> {
+    async fn start(url: &str, mode: &str) -> Result<Self> {
         let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_planning-qualification"))
-            .args(["stdio", url])
+            .args([mode, url])
             .env_clear()
             .env("PATH", "")
             .stdin(std::process::Stdio::piped())
@@ -498,7 +498,7 @@ impl ProcessClient {
 async fn real_native_stdio_process_preserves_complete_descriptors_preview_and_evidence_replay()
 -> Result<()> {
     let server = private_valkey::Server::start();
-    let mut c = ProcessClient::start(server.url()).await?;
+    let mut c = ProcessClient::start(server.url(), "stdio").await?;
     assert_eq!(
         c.call("slopsearx_get_job", json!({"job_id":"missing"}))
             .await?,
@@ -538,6 +538,33 @@ async fn real_native_stdio_process_preserves_complete_descriptors_preview_and_ev
     assert_eq!(replay["queries"], extended["queries"]);
     assert_eq!(replay["budgets"], extended["budgets"]);
     c.finish().await?;
+
+    let mut composed = ProcessClient::start(server.url(), "stdio-with-evidence").await?;
+    let mut expected = ssx_mcp::search_surface::SearchSurface::descriptors();
+    let tools = expected["tools"].as_array_mut().unwrap();
+    tools.extend(ssx_mcp::evidence::tools::descriptors());
+    let planning = PlanningRegistry::descriptors();
+    tools.extend(
+        planning["tools"].as_array().unwrap()[ssx_mcp::search_surface::TOOL_NAMES.len()..]
+            .iter()
+            .cloned(),
+    );
+    assert_eq!(
+        composed.rpc("tools/list", json!({})).await?["tools"],
+        expected["tools"]
+    );
+    assert_eq!(
+        composed.rpc("prompts/list", json!({})).await?["prompts"],
+        expected["prompts"]
+    );
+    let denied = composed
+        .call(
+            "slopsearx_read_retrieval_receipts",
+            json!({"result_id":"missing"}),
+        )
+        .await?;
+    assert_eq!(denied["error"]["code"], "tool_disabled");
+    composed.finish().await?;
     Ok(())
 }
 async fn legacy_event(

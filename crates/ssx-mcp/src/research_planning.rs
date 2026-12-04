@@ -73,7 +73,12 @@ impl PlanningRegistry {
         while tasks.join_next().await.is_some() {}
     }
     pub fn descriptors() -> serde_json::Value {
-        let mut catalog = SearchSurface::descriptors();
+        Self::with_planning_descriptors(SearchSurface::descriptors())
+    }
+    fn runtime_descriptors(&self) -> serde_json::Value {
+        Self::with_planning_descriptors(self.search.runtime_descriptors())
+    }
+    fn with_planning_descriptors(mut catalog: serde_json::Value) -> serde_json::Value {
         let source: serde_json::Value = serde_json::from_str(include_str!(
             "../../../docs/rust-rewrite/w03/source-observation-001.json"
         ))
@@ -89,23 +94,29 @@ impl PlanningRegistry {
         catalog
     }
     pub fn catalogs() -> Arc<crate::opaque::Catalogs> {
-        let mut catalog = SearchSurface::catalogs().as_ref().clone();
-        let tools = Self::descriptors()["tools"].clone();
-        let names: Vec<_> = crate::search_surface::TOOL_NAMES
-            .into_iter()
-            .chain(TOOL_NAMES)
-            .collect();
-        for (key, value) in [
-            ("tools/list", serde_json::json!({"tools":tools})),
-            ("ssx/native-tools", serde_json::json!(names)),
-            ("ssx/native-raw-arguments", serde_json::json!(names)),
-        ] {
+        Self::with_planning_catalogs(SearchSurface::catalogs(), Self::descriptors())
+    }
+    /// The transport must use the catalog for the same registry it dispatches.
+    pub fn runtime_catalogs(&self) -> Arc<crate::opaque::Catalogs> {
+        Self::with_planning_catalogs(self.search.runtime_catalogs(), self.runtime_descriptors())
+    }
+    fn with_planning_catalogs(
+        search_catalogs: Arc<crate::opaque::Catalogs>,
+        descriptors: serde_json::Value,
+    ) -> Arc<crate::opaque::Catalogs> {
+        let mut catalog = search_catalogs.as_ref().clone();
+        catalog.insert(
+            "tools/list".into(),
+            serde_json::value::to_raw_value(&serde_json::json!({"tools":descriptors["tools"]}))
+                .expect("tool catalog"),
+        );
+        for key in ["ssx/native-tools", "ssx/native-raw-arguments"] {
+            let mut names: Vec<String> =
+                serde_json::from_str(catalog[key].get()).expect("search tool names");
+            names.extend(TOOL_NAMES.into_iter().map(str::to_owned));
             catalog.insert(
                 key.into(),
-                serde_json::value::RawValue::from_string(
-                    serde_json::to_string(&value).expect("catalog serialization"),
-                )
-                .expect("raw catalog"),
+                serde_json::value::to_raw_value(&names).expect("planning tool names"),
             );
         }
         Arc::new(catalog)
@@ -264,7 +275,7 @@ impl ServerHandler for PlanningRegistry {
         _: Option<PaginatedRequestParams>,
         _: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        parsed(serde_json::json!({"tools":Self::descriptors()["tools"]}))
+        parsed(serde_json::json!({"tools":self.runtime_descriptors()["tools"]}))
     }
     async fn list_resources(
         &self,
