@@ -1,5 +1,6 @@
 //! W03 real planning/admission bindings, composed with the accepted T06 surface.
 use crate::{
+    dossier_read::{self, DossierRead},
     search_surface::SearchSurface,
     staged_tools::{self, StagedTools},
 };
@@ -26,6 +27,7 @@ pub struct PlanningRegistry {
     planning: AdaptiveResearch,
     search: SearchSurface,
     staged: Option<Arc<StagedTools>>,
+    dossier_read: Option<Arc<DossierRead>>,
     stop: watch::Sender<bool>,
     tasks: Arc<Mutex<tokio::task::JoinSet<()>>>,
     closed: Arc<RwLock<bool>>,
@@ -39,6 +41,7 @@ impl PlanningRegistry {
             planning,
             search,
             staged: None,
+            dossier_read: None,
             stop,
             tasks: Default::default(),
             closed: Default::default(),
@@ -48,6 +51,10 @@ impl PlanningRegistry {
     }
     pub fn with_staged(mut self, staged: StagedTools) -> Self {
         self.staged = Some(Arc::new(staged));
+        self
+    }
+    pub fn with_dossier_read(mut self, dossier: DossierRead) -> Self {
+        self.dossier_read = Some(Arc::new(dossier));
         self
     }
     /// Start durable discovery on the trusted owner before accepting requests.
@@ -96,11 +103,12 @@ impl PlanningRegistry {
     }
     fn runtime_descriptors(&self) -> serde_json::Value {
         let mut descriptors = Self::with_planning_descriptors(self.search.runtime_descriptors());
+        let tools = descriptors["tools"].as_array_mut().expect("planning tools");
         if self.staged.is_some() {
-            descriptors["tools"]
-                .as_array_mut()
-                .expect("planning tools")
-                .extend(staged_tools::descriptors());
+            tools.extend(staged_tools::descriptors());
+        }
+        if self.dossier_read.is_some() {
+            tools.push(dossier_read::descriptor());
         }
         descriptors
     }
@@ -124,14 +132,17 @@ impl PlanningRegistry {
     }
     /// The transport must use the catalog for the same registry it dispatches.
     pub fn runtime_catalogs(&self) -> Arc<crate::opaque::Catalogs> {
+        let mut extensions = Vec::new();
+        if self.staged.is_some() {
+            extensions.extend(staged_tools::TOOL_NAMES);
+        }
+        if self.dossier_read.is_some() {
+            extensions.push(dossier_read::TOOL_NAME);
+        }
         Self::with_planning_catalogs(
             self.search.runtime_catalogs(),
             self.runtime_descriptors(),
-            if self.staged.is_some() {
-                &staged_tools::TOOL_NAMES
-            } else {
-                &[]
-            },
+            &extensions,
         )
     }
     fn with_planning_catalogs(
@@ -362,7 +373,11 @@ impl ServerHandler for PlanningRegistry {
             .staged
             .as_ref()
             .filter(|_| staged_tools::TOOL_NAMES.contains(&name));
-        if staged.is_none() && !TOOL_NAMES.contains(&name) {
+        let dossier = self
+            .dossier_read
+            .as_ref()
+            .filter(|_| name == dossier_read::TOOL_NAME);
+        if staged.is_none() && dossier.is_none() && !TOOL_NAMES.contains(&name) {
             return self.search.call_tool(r, ctx).await;
         }
         let parts = ctx.extensions.get::<axum::http::request::Parts>();
@@ -398,6 +413,13 @@ impl ServerHandler for PlanningRegistry {
                 staged
                     .execute(name, args, tenant, self.stop.subscribe())
                     .await
+            } else if let Some(dossier) = dossier {
+                let admission = self.closed.read().await;
+                if *admission || *self.stop.borrow() {
+                    return Err(ErrorData::internal_error("planning registry closed", None));
+                }
+                let tenant = tenant.as_ref().or(dossier.fallback_tenant.as_ref());
+                Ok(dossier.execute(&args, tenant, stop).await)
             } else {
                 let tenant = tenant.unwrap_or_else(|| TenantId::new("default").unwrap());
                 self.execute_with_stop(name, args, tenant, stop).await

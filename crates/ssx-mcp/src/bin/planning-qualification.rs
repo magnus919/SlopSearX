@@ -1,4 +1,6 @@
 //! Explicit W03 qualification process; production never selects fake engines.
+#[path = "planning_qualification/dossier.rs"]
+mod dossier;
 #[path = "../../tests/w03_support/mod.rs"]
 mod support;
 use ssx_mcp::Result;
@@ -7,12 +9,12 @@ async fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let [mode, url] = args.as_slice() else {
         return Err(
-            "usage: planning-qualification (stdio|stdio-with-evidence|stdio-with-staged) PRIVATE_VALKEY_URL".into(),
+            "usage: planning-qualification (stdio|stdio-with-evidence|stdio-with-staged|stdio-with-dossier) PRIVATE_VALKEY_URL".into(),
         );
     };
     if !matches!(
         mode.as_str(),
-        "stdio" | "stdio-with-evidence" | "stdio-with-staged"
+        "stdio" | "stdio-with-evidence" | "stdio-with-staged" | "stdio-with-dossier"
     ) {
         return Err("qualification requires stdio".into());
     }
@@ -45,6 +47,8 @@ async fn main() -> Result<()> {
 
     let (registry, fixture) = if mode == "stdio-with-staged" {
         support::setup_with_staged(url, true).await
+    } else if mode == "stdio-with-dossier" {
+        dossier::setup(url).await?
     } else {
         support::setup(url).await
     };
@@ -143,6 +147,16 @@ async fn main() -> Result<()> {
     )
     .await;
     registry.close().await;
+    if mode == "stdio-with-dossier" {
+        use std::sync::atomic::Ordering;
+
+        assert!(
+            fixture
+                .engines
+                .values()
+                .all(|engine| engine.calls.load(Ordering::Relaxed) == 0)
+        );
+    }
     fixture.service.shutdown().await;
     result
 }
