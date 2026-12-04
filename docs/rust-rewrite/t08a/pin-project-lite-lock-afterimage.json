@@ -1,0 +1,14 @@
+{
+  "path": "Cargo.lock",
+  "current_bytes": 101588,
+  "current_sha256": "3ab49b0cd99b183e05d37fb25897dd96b844981ec1fdbb05f7639f7dd21362ef",
+  "prior_bytes": 101588,
+  "prior_sha256": "5aec5f07b1143105a5100447e16d1696f15515e1524b9d9feb55683dcc8c035b",
+  "spans": [
+    {
+      "at": 49252,
+      "current": "name = \"pin-project-lite\"\nversion = \"0.2.19\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe\"\n",
+      "prior": "name = \"pin-project-lite\"\nversion = \"0.2.17\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd\"\n"
+    }
+  ]
+}
