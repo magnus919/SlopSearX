@@ -566,6 +566,63 @@ async fn real_native_stdio_process_preserves_complete_descriptors_preview_and_ev
     assert_eq!(denied["error"]["code"], "tool_disabled");
     composed.finish().await?;
     verify_staged_stdio(server.url()).await?;
+    verify_dossier_read_stdio(server.url()).await?;
+    Ok(())
+}
+
+async fn verify_dossier_read_stdio(url: &str) -> Result<()> {
+    let mut client = ProcessClient::start(url, "stdio-with-dossier").await?;
+    let tool = "slopsearx_get_dependency_dossier";
+    let frozen: Value = serde_json::from_str(include_str!("../fixtures/python-sse.json"))?;
+    let descriptor = frozen["observations"]["public_tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["name"] == tool)
+        .unwrap();
+    let mut expected = PlanningRegistry::descriptors();
+    expected["tools"]
+        .as_array_mut()
+        .unwrap()
+        .push(descriptor.clone());
+    assert_eq!(
+        client.rpc("tools/list", json!({})).await?["tools"],
+        expected["tools"]
+    );
+    let report = client
+        .call(tool, json!({"job_id": "w09-owned-dossier"}))
+        .await?;
+    assert_eq!(report["contract"], "slopsearx.dependency_dossier");
+    assert_eq!(report["job_id"], "w09-owned-dossier");
+    assert_eq!(report["requested_identity"]["package"], "requests");
+    assert_eq!(report["state"], "queued");
+    let foreign = client
+        .call(tool, json!({"job_id": "w09-foreign-dossier"}))
+        .await?;
+    let missing = client
+        .call(tool, json!({"job_id": "w09-missing-dossier"}))
+        .await?;
+    assert_eq!(foreign, missing);
+    assert_eq!(foreign["error"]["code"], "invalid_job_id");
+    for bad in [json!(0), json!(1.0), json!(true)] {
+        let invalid = client
+            .call(
+                tool,
+                json!({"job_id": "w09-owned-dossier", "max_results": bad}),
+            )
+            .await?;
+        assert_eq!(invalid["error"]["code"], "invalid_input");
+    }
+    assert_eq!(
+        client
+            .call(
+                tool,
+                json!({"job_id": "w09-foreign-dossier", "tenant": "other-tenant"})
+            )
+            .await?["error"]["code"],
+        "invalid_input"
+    );
+    client.finish().await?;
     Ok(())
 }
 

@@ -253,5 +253,6 @@ pub fn compare_descriptor(expected: &Value, actual: &Value) -> Result<()> {
 
 pub mod saved_events;
 
+pub mod dossier_read;
 pub mod research_planning;
 pub mod staged_tools;
