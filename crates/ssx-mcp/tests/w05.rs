@@ -106,6 +106,94 @@ async fn call<S: rmcp::Service<rmcp::RoleClient>>(
     );
     parsed
 }
+async fn verify_saved_report_page<S: rmcp::Service<rmcp::RoleClient>>(
+    client: &rmcp::service::RunningService<rmcp::RoleClient, S>,
+    server: &w05_support::Server,
+    tenant: &TenantId,
+    search_id: &str,
+) {
+    let name = "slopsearx_read_saved_search_reports";
+    let first = call(client, name, json!({"search_id":search_id,"limit":1})).await;
+    assert_eq!(first["search_id"], search_id);
+    let reports = first["reports"].as_array().unwrap();
+    assert_eq!(reports.len(), 1);
+    let retained = &reports[0];
+    let latest = retained["run_id"].as_str().unwrap();
+    assert_eq!(first["latest_run_id"], latest);
+    let composite = ssx_domain::canonical::composite_artifact_id(&[search_id, latest]).unwrap();
+    assert_eq!(retained["artifact"]["id"], composite);
+    assert_eq!(
+        retained["lineage"],
+        json!([{
+            "from":retained["artifact"],"relation":"derived_from","to":first["artifact"]
+        }])
+    );
+    assert_eq!(
+        call(client, name, json!({"search_id":search_id,"limit":0})).await["error"]["code"],
+        "invalid_input"
+    );
+    assert_eq!(
+        call(client, name, json!({"search_id":"absent","limit":1})).await["error"]["code"],
+        "invalid_search_id"
+    );
+
+    // Retain a historical fixture row with a different engine scope. The new
+    // definition is eligible, so only per-row authorization can deny the page.
+    let historical_run = "run-historical-fixture";
+    let mut historical = retained.clone();
+    historical.as_object_mut().unwrap().remove("artifact");
+    historical.as_object_mut().unwrap().remove("lineage");
+    historical["run_id"] = json!(historical_run);
+    let report_key = ssx_infra::valkey::keys::saved(
+        "report",
+        tenant,
+        Some(&format!("{search_id}:{historical_run}")),
+    )
+    .unwrap();
+    let index = ssx_infra::valkey::keys::saved("reports", tenant, Some(search_id)).unwrap();
+    let mut control = redis::Client::open(server.url.as_str())
+        .unwrap()
+        .get_connection()
+        .unwrap();
+    let store_row = |conn: &mut redis::Connection, row: &Value| {
+        let _: () = redis::cmd("SET")
+            .arg(&report_key)
+            .arg(row.to_string())
+            .arg("EX")
+            .arg(60)
+            .query(conn)
+            .unwrap();
+    };
+    store_row(&mut control, &historical);
+    let _: u64 = redis::cmd("ZADD")
+        .arg(&index)
+        .arg(retained["finished_at"].as_f64().unwrap() - 1.0)
+        .arg(historical_run)
+        .query(&mut control)
+        .unwrap();
+    let page = call(client, name, json!({"search_id":search_id,"limit":2})).await;
+    assert_eq!(page["reports"][0]["run_id"], latest);
+    assert_eq!(page["reports"][1]["run_id"], historical_run);
+
+    historical["observation"]["window"]["engines"] = json!(["unavailable-historical-engine"]);
+    store_row(&mut control, &historical);
+    let denied = call(client, name, json!({"search_id":search_id,"limit":2})).await;
+    assert_eq!(denied["error"]["code"], "invalid_scope");
+    assert!(denied.get("reports").is_none());
+
+    let _: u64 = redis::cmd("DEL")
+        .arg(&report_key)
+        .query(&mut control)
+        .unwrap();
+    let page = call(client, name, json!({"search_id":search_id,"limit":2})).await;
+    assert_eq!(page["reports"].as_array().unwrap().len(), 1);
+    let _: u64 = redis::cmd("ZREM")
+        .arg(&index)
+        .arg(historical_run)
+        .query(&mut control)
+        .unwrap();
+}
+
 async fn verify_definition_controls<S: rmcp::Service<rmcp::RoleClient>>(
     client: &rmcp::service::RunningService<rmcp::RoleClient, S>,
 ) {
@@ -348,6 +436,7 @@ async fn actual_native_transport_create_wait_repeat_ack_restart_resume_and_grant
         for name in [
             "slopsearx_create_saved_search",
             "slopsearx_get_saved_search",
+            "slopsearx_read_saved_search_reports",
             "slopsearx_update_saved_search",
             "slopsearx_pause_saved_search",
             "slopsearx_delete_saved_search",
@@ -417,6 +506,13 @@ async fn actual_native_transport_create_wait_repeat_ack_restart_resume_and_grant
         if granted {
             assert_eq!(batch["events"][0]["saved_search_id"], created["search_id"]);
             assert_eq!(batch["acknowledged_cursor"], "0-0");
+            verify_saved_report_page(
+                &client,
+                &server,
+                store.tenant(),
+                created["search_id"].as_str().unwrap(),
+            )
+            .await;
             let repeated = call(
                 &client,
                 "slopsearx_read_saved_search_events",

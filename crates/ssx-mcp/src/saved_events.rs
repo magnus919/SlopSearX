@@ -3,12 +3,15 @@
 //! Complete production workflow/auth composition remains W09.
 use rmcp::{ErrorData, ServerHandler, model::*};
 use ssx_application::saved::{SavedPolicy, prepare_create};
-use ssx_domain::{SavedSearchId, saved::SavedDefinition};
+use ssx_domain::{
+    ArtifactKind, ArtifactRef, SavedSearchId, canonical::composite_artifact_id,
+    saved::SavedDefinition,
+};
 use ssx_infra::{
     saved_events::EventService,
     saved_runner::{SavedRunner, StaticSavedAuthority},
     search::SearchService,
-    valkey::saved::{Error as SavedStoreError, SavedStore},
+    valkey::saved::{Error as SavedStoreError, SavedStore, events::SavedReportPageError},
 };
 use ssx_json::{Value, json};
 use std::{
@@ -22,9 +25,10 @@ const CONTROL_TOOLS: [&str; 3] = [
     "slopsearx_pause_saved_search",
     "slopsearx_delete_saved_search",
 ];
-const TOOL_NAMES: [&str; 7] = [
+const TOOL_NAMES: [&str; 8] = [
     "slopsearx_create_saved_search",
     "slopsearx_get_saved_search",
+    "slopsearx_read_saved_search_reports",
     CONTROL_TOOLS[0],
     CONTROL_TOOLS[1],
     CONTROL_TOOLS[2],
@@ -140,6 +144,7 @@ impl SavedEventRegistry {
             "slopsearx_read_saved_search_events" => &["consumer_id", "cursor", "limit"],
             "slopsearx_ack_saved_search_events" => &["consumer_id", "cursor"],
             "slopsearx_get_saved_search" => &["search_id"],
+            "slopsearx_read_saved_search_reports" => &["search_id", "limit"],
             "slopsearx_update_saved_search" => &[
                 "search_id",
                 "expected_revision",
@@ -195,6 +200,10 @@ impl SavedEventRegistry {
             return self
                 .get_definition(args["search_id"].as_str().ok_or_else(invalid)?)
                 .await;
+        }
+        if name == "slopsearx_read_saved_search_reports" {
+            let id = args["search_id"].as_str().ok_or_else(invalid)?;
+            return self.read_reports(id, object.get("limit")).await;
         }
         if CONTROL_TOOLS.contains(&name) {
             return Ok(self.control_definition(name, object).await);
@@ -372,6 +381,92 @@ impl SavedEventRegistry {
             }
             Err(_) => unavailable(),
         }
+    }
+
+    async fn read_reports(&self, id: &str, limit: Option<&Value>) -> Result<Value, ErrorData> {
+        use ssx_infra::saved_events::error;
+
+        if !self.authority.saved_granted {
+            return Ok(error(
+                "tool_disabled",
+                "saved-search tools require the saved-search grant (MCP_GRANT_SAVED_SEARCHES=1)",
+            ));
+        }
+        let limit = match limit {
+            Some(value) => value.as_u64(),
+            None => Some(20),
+        };
+        let Some(limit) =
+            limit.filter(|limit| (1..=self.authority.limits.reports.min(100)).contains(limit))
+        else {
+            return Ok(error(
+                "invalid_input",
+                "limit is outside the configured report bound",
+            ));
+        };
+        let unknown = || error("invalid_search_id", "unknown saved search");
+        let Ok(id) = SavedSearchId::new(id) else {
+            return Ok(unknown());
+        };
+        let policy = SavedPolicy {
+            search: &self.authority.search,
+            saved_granted: self.authority.saved_granted,
+            auth_configured: &self.authority.auth_configured,
+            limits: &self.authority.limits,
+        };
+        let mut page = match self.events.store().report_page(&id, limit, &policy).await {
+            Ok(Some(page)) => page,
+            Ok(None) | Err(SavedReportPageError::Storage(SavedStoreError::Missing)) => {
+                return Ok(unknown());
+            }
+            Err(SavedReportPageError::EnginePolicy(denied)) => return Ok(denied.to_value()),
+            Err(SavedReportPageError::UnverifiableScope) => {
+                return Ok(error(
+                    "tool_disabled",
+                    "retained report has no policy-verifiable engine scope",
+                ));
+            }
+            Err(SavedReportPageError::OutputBound) => {
+                return Ok(error(
+                    "resource_limit",
+                    "saved report page exceeds the response bound; use a smaller limit",
+                ));
+            }
+            Err(SavedReportPageError::Storage(SavedStoreError::Conflict)) => {
+                return Ok(error("revision_conflict", "saved search changed"));
+            }
+            Err(SavedReportPageError::Storage(_)) => {
+                return Ok(error(
+                    "store_unavailable",
+                    "saved searches require connected Valkey",
+                ));
+            }
+        };
+        let invalid = |_| ErrorData::internal_error("invalid saved report artifact identity", None);
+        let parent = ArtifactRef::new(ArtifactKind::SavedSearch, id.as_str())
+            .map_err(invalid)?
+            .to_value();
+        for report in &mut page.reports {
+            let run = report["run_id"].as_str().ok_or_else(|| {
+                ErrorData::internal_error("saved report has no run identity", None)
+            })?;
+            let composite = composite_artifact_id(&[id.as_str(), run]).map_err(invalid)?;
+            let artifact = ArtifactRef::new(ArtifactKind::SavedReport, composite)
+                .map_err(invalid)?
+                .to_value();
+            report["lineage"] = json!([{"from":artifact,"relation":"derived_from","to":parent}]);
+            report["artifact"] = artifact;
+        }
+        let mut result = json!({
+            "search_id":id.as_str(),
+            "artifact":parent,
+            "revision":page.definition.revision,
+            "reports":null,
+            "latest_run_id":page.definition.latest_run_id,
+            "note":"not_observed_in_latest_run is bounded observation, never a deletion or closure claim"
+        });
+        result["reports"] = Value::Array(page.reports);
+        Ok(result)
     }
 
     async fn get_definition(&self, id: &str) -> Result<Value, ErrorData> {

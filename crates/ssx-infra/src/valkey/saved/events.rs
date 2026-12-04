@@ -2,6 +2,8 @@
 use super::*;
 use crate::saved_events::codec::{ConsumerId, Cursor, Event};
 use ssx_json::{Value, json};
+mod report_page;
+pub use report_page::{SavedReportPage, SavedReportPageError};
 #[derive(Debug, Clone, Copy)]
 pub struct EventLimits {
     capacity: u32,
