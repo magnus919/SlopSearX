@@ -64,42 +64,6 @@ fn sorted_engines(result: &SearchResult) -> Vec<String> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-    use ssx_domain::SearchResult;
-    use ssx_json::json as ssxjson;
-
-    #[test]
-    fn card_sorts_provenance_hides_work_group_and_has_no_content_field() {
-        let result = SearchResult {
-            url: "https://example.test/item".into(),
-            content: "x".repeat(301),
-            engine: "primary".into(),
-            engines: ["z", "a"].into_iter().map(str::to_owned).collect(),
-            work_group: Some(ssxjson!({"paper":{"doi":"10.1234/ABC"},"private":true})),
-            ..Default::default()
-        };
-        let retrieval = McpRetrievalDto {
-            contract: "slopsearx.retrieval_handoff".into(),
-            version: 1,
-            eligible: true,
-            url_status: "ok".into(),
-            url_reason: None,
-            scheme: Some("https".into()),
-        };
-        let value = serde_json::to_value(result_card(&result, None, retrieval)).unwrap();
-        assert_eq!(value["source_engines"], json!(["a", "z"]));
-        assert_eq!(value["source_count"], 2);
-        assert_eq!(value["snippet"].as_str().unwrap().chars().count(), 300);
-        assert_eq!(value["doi"], "10.1234/abc");
-        assert!(value.get("work_group").is_none());
-        assert!(value.get("content").is_none());
-        assert_eq!(value["retrieval"]["url_status"], "ok");
-    }
-}
-
 pub(crate) fn wire_result_card(r: &SearchResult, id: Option<&str>, requested: bool) -> Value {
     let c = ssx_application::retrieval::classify_retrieval_url(&r.url);
     let typed = id.and_then(|v| {
@@ -140,4 +104,40 @@ pub(crate) fn wire_result_card(r: &SearchResult, id: Option<&str>, requested: bo
         out.as_object_mut().expect("card").shift_remove("payload");
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use ssx_domain::SearchResult;
+    use ssx_json::json as ssxjson;
+
+    #[test]
+    fn card_sorts_provenance_hides_work_group_and_has_no_content_field() {
+        let result = SearchResult {
+            url: "https://example.test/item".into(),
+            content: "x".repeat(301),
+            engine: "primary".into(),
+            engines: ["z", "a"].into_iter().map(str::to_owned).collect(),
+            work_group: Some(ssxjson!({"paper":{"doi":"10.1234/ABC"},"private":true})),
+            ..Default::default()
+        };
+        let retrieval = McpRetrievalDto {
+            contract: "slopsearx.retrieval_handoff".into(),
+            version: 1,
+            eligible: true,
+            url_status: "ok".into(),
+            url_reason: None,
+            scheme: Some("https".into()),
+        };
+        let value = serde_json::to_value(result_card(&result, None, retrieval)).unwrap();
+        assert_eq!(value["source_engines"], json!(["a", "z"]));
+        assert_eq!(value["source_count"], 2);
+        assert_eq!(value["snippet"].as_str().unwrap().chars().count(), 300);
+        assert_eq!(value["doi"], "10.1234/abc");
+        assert!(value.get("work_group").is_none());
+        assert!(value.get("content").is_none());
+        assert_eq!(value["retrieval"]["url_status"], "ok");
+    }
 }

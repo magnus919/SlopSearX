@@ -1,0 +1,2 @@
+# FastMCP 4 calls the pre-1.46 OpenTelemetry get_logger signature.
+opentelemetry-api<1.46

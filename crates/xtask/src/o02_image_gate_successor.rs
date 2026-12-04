@@ -111,6 +111,10 @@ const AUDITED_CI_WORKFLOW_BYTES: usize = 21764;
 const AUDITED_CI_WORKFLOW_SHA: &str =
     "9a861241b353c3123087609946db5ed870a939a1af1b00128c7fccc839278292";
 const CI_WORKFLOW_PATH: &str = ".github/workflows/ci.yml";
+const CONSTRAINED_CI_WORKFLOW_BYTES: usize = 22996;
+const CONSTRAINED_CI_WORKFLOW_SHA: &str =
+    "300d4034d01e17a95fb1a08730bd4ba052870855ef298dcb49d5c22d20eb8409";
+const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
 // Reverse the T07 registration and integration CI inventory changes.
@@ -159,7 +163,7 @@ fn hash(raw: &[u8]) -> String {
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
         (PATH, PRIOR_BYTES) => INTEGRATION_CATALOG_BYTES,
-        (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CI_WORKFLOW_BYTES,
+        (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CONSTRAINED_CI_WORKFLOW_BYTES,
         _ => expected,
     }
 }
@@ -185,6 +189,14 @@ fn reverse_integration_edits(
 
 pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u8>> {
     if path == CI_WORKFLOW_PATH && expected == AUDITED_CI_WORKFLOW_BYTES {
+        let raw = reverse_integration_edits(
+            raw,
+            CONSTRAINED_CI_WORKFLOW_BYTES,
+            CONSTRAINED_CI_WORKFLOW_SHA,
+            CI_WORKFLOW_BYTES,
+            CI_WORKFLOW_SHA,
+            PYTHON_CONSTRAINT_EDIT,
+        )?;
         return reverse_integration_edits(
             raw,
             CI_WORKFLOW_BYTES,
@@ -348,6 +360,12 @@ pub(super) fn controls(root: &std::path::Path) {
     )
     .unwrap();
     assert_eq!(hash(&audit_workflow), AUDITED_CI_WORKFLOW_SHA);
+    let mut unbound = ci_workflow.clone();
+    for &(offset, len) in PYTHON_CONSTRAINT_EDIT.iter().rev() {
+        unbound.drain(offset..offset + len);
+    }
+    assert_eq!(hash(&unbound), CI_WORKFLOW_SHA);
+    assert!(project(CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES, unbound).is_err());
     assert!(project(CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES, audit_workflow).is_err());
     ci_workflow[0] ^= 1;
     assert!(project(CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES, ci_workflow).is_err());

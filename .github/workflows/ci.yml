@@ -11,6 +11,9 @@ on:
 permissions:
   contents: read
 
+env:
+  PIP_CONSTRAINT: ${{ github.workspace }}/.github/constraints/legacy-python.txt
+
 jobs:
   duplicate-detection:
     runs-on: ubuntu-latest

@@ -14,9 +14,18 @@
       ]
     },
     {
+      "path": ".github/constraints/legacy-python.txt",
+      "bytes": 90,
+      "sha256": "c7d3ab98bef5e95b8106b85e783de1bb2e0ed08cf5d23a713576217d54616821",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ]
+    },
+    {
       "path": ".github/workflows/ci.yml",
-      "bytes": 22910,
-      "sha256": "7d2503382c386fd9e59842b41fdac7c151f6c0141769434eeeef3b711718d405",
+      "bytes": 22996,
+      "sha256": "300d4034d01e17a95fb1a08730bd4ba052870855ef298dcb49d5c22d20eb8409",
       "mode": 420,
       "unix_modes": [
         420
@@ -393,8 +402,8 @@
     },
     {
       "path": "crates/xtask/src/o02_image_gate_successor.rs",
-      "bytes": 30087,
-      "sha256": "22e95e633f06a902427fdf8aa273ff2ed8849611b4be8403ee5a0a45aac8c638",
+      "bytes": 30875,
+      "sha256": "786229df35d4a7983fc8377afd8cd6a9cb848231e0bb5071d1bbcabdddc0dec6",
       "mode": 420,
       "unix_modes": [
         420
