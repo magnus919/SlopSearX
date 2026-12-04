@@ -79,7 +79,7 @@
     {
       "path": "Cargo.lock",
       "bytes": 101588,
-      "sha256": "5aec5f07b1143105a5100447e16d1696f15515e1524b9d9feb55683dcc8c035b",
+      "sha256": "3ab49b0cd99b183e05d37fb25897dd96b844981ec1fdbb05f7639f7dd21362ef",
       "mode": 420,
       "unix_modes": [
         420
@@ -1288,8 +1288,8 @@
       "unix_modes": [
         420
       ],
-      "bytes": 18653,
-      "sha256": "e20f2b28f8dc9637e6e477d4cbd4b1e4b6222d33e91381232ad06d9aef4c1370"
+      "bytes": 19500,
+      "sha256": "a72099eddced0174fffb6d2637299a45827da7d275486b3c022cb2a12dd82547"
     },
     {
       "path": "docs/rust-rewrite/t08a/legacy-input-successor-v2.json",
@@ -3694,6 +3694,15 @@
       "unix_modes": [
         420
       ]
+    },
+    {
+      "path": "docs/rust-rewrite/t08a/pin-project-lite-lock-afterimage.json",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ],
+      "bytes": 741,
+      "sha256": "40e5896532229607fd45611c17400aba8ec4917222d287a5eb7e0eeb0daacf1c"
     }
   ]
 }

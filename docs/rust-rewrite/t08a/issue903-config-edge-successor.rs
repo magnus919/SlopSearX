@@ -42,6 +42,11 @@ const GATEWAY_MCP_SHA: &str = "85fedc8fa655401a1899115274963b6b3f526f2e03ca5928e
 const OAUTH_LOCK_SOURCE: &str = include_str!("t07-gateway-oauth-lock-afterimage.json");
 const OAUTH_LOCK_SOURCE_SHA: &str =
     "9a129a5b09562ae193e757f2f2992fb0f9d4ad23bb969ba11e3b18f908753dd8";
+const PIN_PROJECT_LITE_LOCK_SOURCE: &str = include_str!("pin-project-lite-lock-afterimage.json");
+const PIN_PROJECT_LITE_LOCK_SOURCE_SHA: &str =
+    "40e5896532229607fd45611c17400aba8ec4917222d287a5eb7e0eeb0daacf1c";
+const PIN_PROJECT_LITE_LOCK_SHA: &str =
+    "3ab49b0cd99b183e05d37fb25897dd96b844981ec1fdbb05f7639f7dd21362ef";
 const OAUTH_LOCK_BYTES: usize = 101588;
 const OAUTH_LOCK_SHA: &str = "5aec5f07b1143105a5100447e16d1696f15515e1524b9d9feb55683dcc8c035b";
 const OAUTH_MCP_SOURCE: &str = include_str!("t07-gateway-oauth-mcp-afterimage.json");
@@ -152,7 +157,11 @@ pub(crate) fn current_lock_identity() -> Result<(usize, String)> {
         sha(OAUTH_LOCK_SOURCE.as_bytes()) == OAUTH_LOCK_SOURCE_SHA,
         "T07 installed OAuth lock receipt identity",
     )?;
-    Ok((OAUTH_LOCK_BYTES, OAUTH_LOCK_SHA.to_owned()))
+    need(
+        sha(PIN_PROJECT_LITE_LOCK_SOURCE.as_bytes()) == PIN_PROJECT_LITE_LOCK_SOURCE_SHA,
+        "pin-project-lite lock receipt identity",
+    )?;
+    Ok((OAUTH_LOCK_BYTES, PIN_PROJECT_LITE_LOCK_SHA.to_owned()))
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
@@ -179,11 +188,22 @@ pub(crate) fn owns(path: &str) -> bool {
     )
 }
 fn t07_codec_lock_prior(current: &[u8]) -> Result<Vec<u8>> {
+    let oauth_lock = source_afterimage::prior(
+        PIN_PROJECT_LITE_LOCK_SOURCE,
+        PIN_PROJECT_LITE_LOCK_SOURCE_SHA,
+        "Cargo.lock",
+        current,
+        0o644,
+    )?;
+    need(
+        oauth_lock.len() == OAUTH_LOCK_BYTES && sha(&oauth_lock) == OAUTH_LOCK_SHA,
+        "pin-project-lite lock predecessor identity",
+    )?;
     let installed_gateway_lock = source_afterimage::prior(
         OAUTH_LOCK_SOURCE,
         OAUTH_LOCK_SOURCE_SHA,
         "Cargo.lock",
-        current,
+        &oauth_lock,
         0o644,
     )?;
     need(
