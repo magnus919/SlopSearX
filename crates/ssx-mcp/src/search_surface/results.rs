@@ -1,5 +1,5 @@
 use super::artifact;
-use ssx_domain::{ResultId, SearchResult, SearchSnapshot};
+use ssx_domain::{SearchResult, SearchSnapshot};
 use ssx_json::{Value, json};
 
 const NOTE: &str = "SlopSearX did not fetch or verify the linked page";

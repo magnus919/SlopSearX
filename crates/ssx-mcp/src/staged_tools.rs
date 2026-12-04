@@ -6,7 +6,7 @@ use ssx_infra::{
     staged_runner::StagedRunner,
     staged_service::{Service, Submission, View},
 };
-use ssx_json::{Value, json};
+use ssx_json::Value;
 use std::time::Duration;
 use tokio::{
     sync::{Mutex, watch},
