@@ -29,6 +29,9 @@
           ]
         },
         "workflow": {
+          "env": {
+            "PIP_CONSTRAINT": "${{ github.workspace }}/.github/constraints/legacy-python.txt"
+          },
           "name": "CI",
           "on": {
             "pull_request": {
@@ -71,6 +74,9 @@
           ]
         },
         "workflow": {
+          "env": {
+            "PIP_CONSTRAINT": "${{ github.workspace }}/.github/constraints/legacy-python.txt"
+          },
           "name": "CI",
           "on": {
             "pull_request": {
@@ -143,6 +149,9 @@
           }
         },
         "workflow": {
+          "env": {
+            "PIP_CONSTRAINT": "${{ github.workspace }}/.github/constraints/legacy-python.txt"
+          },
           "name": "CI",
           "on": {
             "pull_request": {
@@ -193,6 +202,9 @@
           ]
         },
         "workflow": {
+          "env": {
+            "PIP_CONSTRAINT": "${{ github.workspace }}/.github/constraints/legacy-python.txt"
+          },
           "name": "CI",
           "on": {
             "pull_request": {
@@ -257,6 +269,9 @@
           ]
         },
         "workflow": {
+          "env": {
+            "PIP_CONSTRAINT": "${{ github.workspace }}/.github/constraints/legacy-python.txt"
+          },
           "name": "CI",
           "on": {
             "pull_request": {
@@ -314,6 +329,9 @@
           ]
         },
         "workflow": {
+          "env": {
+            "PIP_CONSTRAINT": "${{ github.workspace }}/.github/constraints/legacy-python.txt"
+          },
           "name": "CI",
           "on": {
             "pull_request": {
@@ -407,6 +425,9 @@
           ]
         },
         "workflow": {
+          "env": {
+            "PIP_CONSTRAINT": "${{ github.workspace }}/.github/constraints/legacy-python.txt"
+          },
           "name": "CI",
           "on": {
             "push": {
@@ -460,6 +481,9 @@
           ]
         },
         "workflow": {
+          "env": {
+            "PIP_CONSTRAINT": "${{ github.workspace }}/.github/constraints/legacy-python.txt"
+          },
           "name": "CI",
           "on": {
             "pull_request": {
@@ -531,6 +555,9 @@
           }
         },
         "workflow": {
+          "env": {
+            "PIP_CONSTRAINT": "${{ github.workspace }}/.github/constraints/legacy-python.txt"
+          },
           "name": "CI",
           "on": {
             "pull_request": {
@@ -598,6 +625,9 @@
           ]
         },
         "workflow": {
+          "env": {
+            "PIP_CONSTRAINT": "${{ github.workspace }}/.github/constraints/legacy-python.txt"
+          },
           "name": "CI",
           "on": {
             "pull_request": {
@@ -2305,6 +2335,9 @@
           ]
         },
         "workflow": {
+          "env": {
+            "PIP_CONSTRAINT": "${{ github.workspace }}/.github/constraints/legacy-python.txt"
+          },
           "name": "CI",
           "on": {
             "push": {
@@ -3322,6 +3355,9 @@
           "timeout-minutes": 60
         },
         "workflow": {
+          "env": {
+            "PIP_CONSTRAINT": "${{ github.workspace }}/.github/constraints/legacy-python.txt"
+          },
           "name": "CI",
           "on": {
             "pull_request": {
@@ -3381,6 +3417,9 @@
           ]
         },
         "workflow": {
+          "env": {
+            "PIP_CONSTRAINT": "${{ github.workspace }}/.github/constraints/legacy-python.txt"
+          },
           "name": "CI",
           "on": {
             "push": {
