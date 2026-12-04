@@ -1,6 +1,7 @@
 //! W03 real planning/admission bindings, composed with the accepted T06 surface.
 use crate::{
     dossier_read::{self, DossierRead, Operation},
+    saved_events::{self, SavedEventRegistry},
     search_surface::SearchSurface,
     staged_tools::{self, StagedTools},
 };
@@ -11,7 +12,7 @@ use ssx_infra::{
     research_planning::{AdaptiveResearch, job_summary},
 };
 use ssx_json::Value;
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::{Mutex, RwLock, watch};
 
 pub const TOOL_NAMES: [&str; 9] = [
@@ -29,6 +30,7 @@ pub const TOOL_NAMES: [&str; 9] = [
 pub struct PlanningRegistry {
     planning: AdaptiveResearch,
     search: SearchSurface,
+    saved: Arc<BTreeMap<TenantId, SavedEventRegistry>>,
     staged: Option<Arc<StagedTools>>,
     dossier_read: Option<Arc<DossierRead>>,
     dossier_admission: Option<Arc<DossierRead>>,
@@ -44,6 +46,7 @@ impl PlanningRegistry {
         Self {
             planning,
             search,
+            saved: Default::default(),
             staged: None,
             dossier_read: None,
             dossier_admission: None,
@@ -53,6 +56,21 @@ impl PlanningRegistry {
             connection_tenant: None,
             wire: None,
         }
+    }
+    /// Attach saved workflow stores supplied by the trusted runtime. The tenant
+    /// key comes from each store, so configuration cannot alias another owner.
+    pub fn with_saved_registries(
+        mut self,
+        registries: impl IntoIterator<Item = SavedEventRegistry>,
+    ) -> crate::Result<Self> {
+        let mut saved = BTreeMap::new();
+        for registry in registries {
+            if saved.insert(registry.tenant().clone(), registry).is_some() {
+                return Err("duplicate saved registry for tenant".into());
+            }
+        }
+        self.saved = Arc::new(saved);
+        Ok(self)
     }
     pub fn with_staged(mut self, staged: StagedTools) -> Self {
         self.staged = Some(Arc::new(staged));
@@ -123,6 +141,9 @@ impl PlanningRegistry {
         if let Some(staged) = &self.staged {
             staged.wait().await;
         }
+        for saved in self.saved.values() {
+            saved.close().await;
+        }
     }
     pub fn descriptors() -> serde_json::Value {
         Self::with_planning_descriptors(SearchSurface::descriptors())
@@ -130,6 +151,15 @@ impl PlanningRegistry {
     fn runtime_descriptors(&self) -> serde_json::Value {
         let mut descriptors = Self::with_planning_descriptors(self.search.runtime_descriptors());
         let tools = descriptors["tools"].as_array_mut().expect("planning tools");
+        if !self.saved.is_empty() {
+            tools.extend(
+                SavedEventRegistry::descriptors()
+                    .as_array()
+                    .expect("saved tools")
+                    .iter()
+                    .cloned(),
+            );
+        }
         if self.staged.is_some() {
             tools.extend(staged_tools::descriptors());
         }
@@ -157,7 +187,7 @@ impl PlanningRegistry {
         catalog
     }
     pub fn catalogs() -> Arc<crate::opaque::Catalogs> {
-        Self::with_planning_catalogs(SearchSurface::catalogs(), Self::descriptors(), &[])
+        Self::with_planning_catalogs(SearchSurface::catalogs(), Self::descriptors(), &[], false)
     }
     /// The transport must use the catalog for the same registry it dispatches.
     pub fn runtime_catalogs(&self) -> Arc<crate::opaque::Catalogs> {
@@ -175,12 +205,14 @@ impl PlanningRegistry {
             self.search.runtime_catalogs(),
             self.runtime_descriptors(),
             &extensions,
+            !self.saved.is_empty(),
         )
     }
     fn with_planning_catalogs(
         search_catalogs: Arc<crate::opaque::Catalogs>,
         descriptors: serde_json::Value,
         extension_names: &[&str],
+        include_saved: bool,
     ) -> Arc<crate::opaque::Catalogs> {
         let mut catalog = search_catalogs.as_ref().clone();
         catalog.insert(
@@ -197,6 +229,14 @@ impl PlanningRegistry {
                     .chain(extension_names.iter().copied())
                     .map(str::to_owned),
             );
+            if include_saved {
+                let saved_names = if key == "ssx/native-tools" {
+                    saved_events::TOOL_NAMES.as_slice()
+                } else {
+                    saved_events::CONTROL_TOOLS.as_slice()
+                };
+                names.extend(saved_names.iter().map(|name| (*name).to_owned()));
+            }
             catalog.insert(
                 key.into(),
                 serde_json::value::to_raw_value(&names).expect("planning tool names"),
@@ -404,10 +444,11 @@ impl ServerHandler for PlanningRegistry {
     }
     async fn call_tool(
         &self,
-        r: CallToolRequestParams,
+        mut r: CallToolRequestParams,
         ctx: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let name = r.name.as_ref();
+        let name = r.name.clone();
+        let name = name.as_ref();
         let staged = self
             .staged
             .as_ref()
@@ -427,7 +468,8 @@ impl ServerHandler for PlanningRegistry {
             }),
             _ => None,
         };
-        if staged.is_none() && dossier.is_none() && !TOOL_NAMES.contains(&name) {
+        let saved_tool = !self.saved.is_empty() && saved_events::TOOL_NAMES.contains(&name);
+        if !saved_tool && staged.is_none() && dossier.is_none() && !TOOL_NAMES.contains(&name) {
             return self.search.call_tool(r, ctx).await;
         }
         let parts = ctx.extensions.get::<axum::http::request::Parts>();
@@ -443,17 +485,33 @@ impl ServerHandler for PlanningRegistry {
                     .as_ref()
                     .and_then(|w| w.lock().unwrap().original_request(&ctx.id).ok().flatten())
             });
-        let args: Value = if let Some(raw) = raw {
-            let request: Value = ssx_json::from_str(&raw)
+        let args = if saved_tool {
+            None
+        } else if let Some(raw) = raw.as_deref() {
+            let request: Value = ssx_json::from_str(raw)
                 .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?;
-            request["params"]["arguments"].clone()
+            Some(request["params"]["arguments"].clone())
         } else {
-            ssx_json::to_value(r.arguments.unwrap_or_default())
-                .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?
+            Some(
+                ssx_json::to_value(r.arguments.take().unwrap_or_default())
+                    .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?,
+            )
         };
         let (cancel, stop) = watch::channel(false);
         let mut global = self.stop.subscribe();
         let task = async {
+            if saved_tool {
+                let admission = self.closed.read().await;
+                if *admission || *self.stop.borrow() {
+                    return Err(ErrorData::internal_error("planning registry closed", None));
+                }
+                let registry = tenant
+                    .as_ref()
+                    .and_then(|tenant| self.saved.get(tenant))
+                    .ok_or_else(saved_events::unavailable_tenant)?;
+                return registry.invoke_wire(r, raw.as_deref()).await;
+            }
+            let args = args.expect("parsed planning tool arguments");
             if let Some(staged) = staged {
                 let admission = self.closed.read().await;
                 if *admission || *self.stop.borrow() {
@@ -493,6 +551,7 @@ impl ServerHandler for PlanningRegistry {
         }
         let result = match result {
             Ok(value) => value,
+            Err(e) if saved_tool => return Err(e),
             Err(e) => return parsed::<CallToolResult>(
                 serde_json::json!({"content":[{"type":"text","text":e.message}],"isError":true}),
             )

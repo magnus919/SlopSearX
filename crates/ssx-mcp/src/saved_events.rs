@@ -20,12 +20,12 @@ use std::{
     time::Duration,
 };
 use tokio::sync::{Mutex, RwLock, watch};
-const CONTROL_TOOLS: [&str; 3] = [
+pub(crate) const CONTROL_TOOLS: [&str; 3] = [
     "slopsearx_update_saved_search",
     "slopsearx_pause_saved_search",
     "slopsearx_delete_saved_search",
 ];
-const TOOL_NAMES: [&str; 8] = [
+pub(crate) const TOOL_NAMES: [&str; 8] = [
     "slopsearx_create_saved_search",
     "slopsearx_get_saved_search",
     "slopsearx_read_saved_search_reports",
@@ -71,7 +71,10 @@ impl SavedEventRegistry {
         let mut tasks = self.tasks.lock().await;
         while tasks.join_next().await.is_some() {}
     }
-    fn descriptors() -> serde_json::Value {
+    pub(crate) fn tenant(&self) -> &ssx_domain::TenantId {
+        self.events.store().tenant()
+    }
+    pub(crate) fn descriptors() -> serde_json::Value {
         let source: serde_json::Value =
             serde_json::from_str(include_str!("../fixtures/python-sse.json"))
                 .expect("captured descriptor fixture");
@@ -501,6 +504,45 @@ impl SavedEventRegistry {
         }
         Ok(saved_summary(&definition))
     }
+    pub(crate) async fn invoke_wire(
+        &self,
+        request: CallToolRequestParams,
+        original: Option<&str>,
+    ) -> Result<Value, ErrorData> {
+        let invalid = || ErrorData::invalid_params("invalid arguments", None);
+        let name = request.name.as_ref();
+        let args = if let Some(original) = original.filter(|_| CONTROL_TOOLS.contains(&name)) {
+            let request: Value = ssx_json::from_str(original).map_err(|_| invalid())?;
+            request["params"]
+                .as_object()
+                .and_then(|params| params.get("arguments"))
+                .cloned()
+                .unwrap_or_else(|| json!({}))
+        } else {
+            let raw = serde_json::to_vec(&request.arguments.unwrap_or_default())
+                .map_err(|_| invalid())?;
+            if raw.len() > 65536 {
+                return Err(ErrorData::invalid_params(
+                    "saved event arguments exceed bound",
+                    None,
+                ));
+            }
+            ssx_json::from_slice(&raw).map_err(|_| invalid())?
+        };
+        if CONTROL_TOOLS.contains(&name)
+            && ssx_json::to_vec(&args).map_err(|_| invalid())?.len() > 65536
+        {
+            return Err(ErrorData::invalid_params(
+                "saved event arguments exceed bound",
+                None,
+            ));
+        }
+        self.invoke(name, &args).await
+    }
+}
+
+pub(crate) fn unavailable_tenant() -> ErrorData {
+    ErrorData::invalid_params("saved registry is unavailable for this tenant", None)
 }
 
 fn saved_summary(d: &SavedDefinition) -> Value {
@@ -526,44 +568,13 @@ impl ServerHandler for SavedEventRegistry {
         let parts = ctx.extensions.get::<axum::http::request::Parts>();
         let client =
             parts.and_then(|parts| parts.extensions.get::<crate::oauth::AuthenticatedClient>());
-        if client.is_some_and(|client| &client.0 != self.events.store().tenant()) {
-            return Err(ErrorData::invalid_params(
-                "saved registry is unavailable for this tenant",
-                None,
-            ));
+        if client.is_some_and(|client| &client.0 != self.tenant()) {
+            return Err(unavailable_tenant());
         }
-        let invalid = || ErrorData::invalid_params("invalid arguments", None);
-        let name = request.name.as_ref();
-        let args = if let Some(original) = parts
-            .filter(|_| CONTROL_TOOLS.contains(&name))
+        let original = parts
             .and_then(|parts| parts.extensions.get::<crate::opaque::OriginalRequest>())
-        {
-            let request: Value = ssx_json::from_str(original.json()).map_err(|_| invalid())?;
-            request["params"]
-                .as_object()
-                .and_then(|params| params.get("arguments"))
-                .cloned()
-                .unwrap_or_else(|| json!({}))
-        } else {
-            let raw = serde_json::to_vec(&request.arguments.unwrap_or_default())
-                .map_err(|_| invalid())?;
-            if raw.len() > 65536 {
-                return Err(ErrorData::invalid_params(
-                    "saved event arguments exceed bound",
-                    None,
-                ));
-            }
-            ssx_json::from_slice(&raw).map_err(|_| invalid())?
-        };
-        if CONTROL_TOOLS.contains(&name)
-            && ssx_json::to_vec(&args).map_err(|_| invalid())?.len() > 65536
-        {
-            return Err(ErrorData::invalid_params(
-                "saved event arguments exceed bound",
-                None,
-            ));
-        }
-        let value = self.invoke(request.name.as_ref(), &args).await?;
+            .map(crate::opaque::OriginalRequest::json);
+        let value = self.invoke_wire(request, original).await?;
         let text = ssx_json::to_string(&value).map_err(|_| {
             ErrorData::internal_error("saved event response serialization failed", None)
         })?;

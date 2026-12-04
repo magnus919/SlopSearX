@@ -1,6 +1,8 @@
 //! W03 complete calls over the actual authenticated native HTTP transport.
 #[path = "t06_support/server.rs"]
 mod private_valkey;
+#[path = "w03_support/saved_tenants.rs"]
+mod saved_tenants;
 mod w03_support;
 use rmcp::{
     ServiceExt,
@@ -365,6 +367,7 @@ async fn actual_authenticated_http_preview_execute_followup_replay_and_completio
     client.cancel().await?;
     registry.close().await;
     host.shutdown().await?;
+    saved_tenants::verify(&fixture).await?;
     fixture.service.shutdown().await;
     Ok(())
 }

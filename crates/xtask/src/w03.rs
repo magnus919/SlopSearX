@@ -277,8 +277,10 @@ fn freeze(root: &Path, inventory: &Value) -> Result<Vec<(String, String)>> {
             "crates/ssx-infra/src/valkey/research.rs",
             "crates/ssx-infra/src/valkey/scripts.rs",
             "crates/ssx-mcp/src/research_planning.rs",
+            "crates/ssx-mcp/src/saved_events.rs",
             "crates/ssx-mcp/src/bin/planning-qualification.rs",
             "crates/ssx-mcp/tests/w03_support/mod.rs",
+            "crates/ssx-mcp/tests/w03_support/saved_tenants.rs",
             "crates/xtask/src/w03.rs",
         ]
         .into_iter()
