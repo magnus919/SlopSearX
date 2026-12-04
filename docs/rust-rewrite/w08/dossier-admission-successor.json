@@ -1,0 +1,61 @@
+{
+  "schema": "W09_DOSSIER_ADMISSION_SOURCE_SUCCESSOR_V1",
+  "baseline": "5ea91e91e13ed47580ace27f87637dd8a8de9032",
+  "rows": [
+    {
+      "path": "crates/ssx-infra/src/research_planning.rs",
+      "prior": {
+        "bytes": 94378,
+        "sha256": "758be7ab933b3d2ef0229f041e0a181047298a7185005434d62534fae4f696df",
+        "mode": "0644"
+      },
+      "current": {
+        "bytes": 94850,
+        "sha256": "d52b3bce48ae61fa8ef94b526d3dc40224a3a2123ee5cb60d6202887858e97f5",
+        "mode": "0644"
+      },
+      "edits": [
+        {
+          "at": 22704,
+          "remove_utf8": "",
+          "insert_utf8": "    }\n    /// Install the dossier's source resolver on this registry's sole worker\n    /// pool and restrict durable discovery to the owner-bound tenant.\n    pub fn with_tenant_dossier_runner(\n        mut self,\n        dossier: &crate::dependency_dossier::DossierService,\n    ) -> Self {\n        self.runner = dossier.runner(self.runner).with_tenant_discovery();\n        self\n    }\n    pub fn default_deadline_seconds(&self) -> u64 {\n        self.default_deadline_seconds\n"
+        }
+      ]
+    },
+    {
+      "path": "crates/ssx-infra/src/research_runner.rs",
+      "prior": {
+        "bytes": 37535,
+        "sha256": "c47c355424910198683c5ccad231b87ed7ed0da1db6d73eef9fef97a953cfc76",
+        "mode": "0644"
+      },
+      "current": {
+        "bytes": 38233,
+        "sha256": "b157a04df2c2b61e0131c5781e3b067edf9dc3fa0ed151beab2096efa25ea0c5",
+        "mode": "0644"
+      },
+      "edits": [
+        {
+          "at": 2115,
+          "remove_utf8": "",
+          "insert_utf8": "    tenant_discovery: bool,\n"
+        },
+        {
+          "at": 4242,
+          "remove_utf8": "",
+          "insert_utf8": "            tenant_discovery: false,\n"
+        },
+        {
+          "at": 4553,
+          "remove_utf8": "",
+          "insert_utf8": "        self\n    }\n    /// A composition owner with tenant-bound source authority must only claim\n    /// jobs in its own partition. Other runners keep global discovery.\n    pub(crate) fn with_tenant_discovery(mut self) -> Self {\n        self.tenant_discovery = true;\n"
+        },
+        {
+          "at": 5694,
+          "remove_utf8": "        let claim = self\n            .jobs\n            .claim_next_any_tenant(\n                &self.config.owner,\n                self.config.lease_seconds,\n                &mut RandomTokens,\n                self.now(),\n                attempt,\n            )\n            .await?;\n",
+          "insert_utf8": "        let claim = if self.tenant_discovery {\n            self.jobs\n                .claim_next(\n                    &self.config.owner,\n                    self.config.lease_seconds,\n                    &mut RandomTokens,\n                    self.now(),\n                    attempt,\n                )\n                .await?\n        } else {\n            self.jobs\n                .claim_next_any_tenant(\n                    &self.config.owner,\n                    self.config.lease_seconds,\n                    &mut RandomTokens,\n                    self.now(),\n                    attempt,\n                )\n                .await?\n        };\n"
+        }
+      ]
+    }
+  ]
+}

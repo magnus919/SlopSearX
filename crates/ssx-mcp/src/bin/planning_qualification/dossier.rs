@@ -5,14 +5,19 @@ use ssx_application::{
     dependency_dossier::{Identity, Limits, plan},
     policy::{PolicyService, SearchPolicy},
     receipts::service::Clock,
+    snapshot::SnapshotRepository,
 };
-use ssx_domain::{EngineStatus, TenantId, WallClockTimestamp};
+use ssx_domain::{
+    EngineStatus, JobId, QueryId, ScopeDecision, SearchResult, SearchSnapshot, SnapshotId,
+    TenantId, WallClockExpiry, WallClockTimestamp,
+};
 use ssx_infra::{
     dependency_dossier::{DossierService, RandomJobIds, saved_reports::NativeSavedReports},
     search::SystemSearchClock,
     valkey::{
-        research::ResearchStore,
+        research::{JobRead, ResearchStore},
         retrieval::lineage::{self, NativeRecords},
+        snapshot::ValkeySnapshots,
     },
 };
 use ssx_mcp::{
@@ -20,7 +25,11 @@ use ssx_mcp::{
     evidence::{EvidenceClock, EvidenceEntities},
     research_planning::PlanningRegistry,
 };
-use std::{sync::Arc, time::Duration};
+use std::{
+    num::NonZeroU64,
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
 
 struct CurrentPolicy(PolicyService);
 
@@ -45,7 +54,10 @@ impl lineage::Authority for CurrentPolicy {
     }
 }
 
-pub async fn setup(url: &str) -> ssx_mcp::Result<(PlanningRegistry, support::fixture::Fixture)> {
+pub async fn setup(
+    url: &str,
+    admission: bool,
+) -> ssx_mcp::Result<(PlanningRegistry, support::fixture::Fixture)> {
     let fixture = support::fixture::Fixture::with_policy(
         url,
         SearchPolicy {
@@ -61,7 +73,7 @@ pub async fn setup(url: &str) -> ssx_mcp::Result<(PlanningRegistry, support::fix
                 name: name.into(),
                 calls: Default::default(),
                 dispatch_receipt: None,
-                count: 0,
+                count: usize::from(admission),
                 status: EngineStatus::Ok,
                 delay: Duration::ZERO,
                 results: None,
@@ -99,9 +111,12 @@ pub async fn setup(url: &str) -> ssx_mcp::Result<(PlanningRegistry, support::fix
     let now = clock.now();
     let deadline = WallClockTimestamp::new(now.seconds() + 300.0)?;
     for (owner, id) in [
-        (tenant.clone(), "w09-owned-dossier"),
-        (TenantId::new("other-tenant")?, "w09-foreign-dossier"),
-    ] {
+        Some((TenantId::new("other-tenant")?, "w09-foreign-dossier")),
+        (!admission).then(|| (tenant.clone(), "w09-owned-dossier")),
+    ]
+    .into_iter()
+    .flatten()
+    {
         let identity = Identity::new("pypi", "requests", Some("2.0"), None, None)
             .map_err(|error| error.message)?;
         let job = plan(identity, &owner, id, now, deadline, None, None, &limits)
@@ -118,7 +133,67 @@ pub async fn setup(url: &str) -> ssx_mcp::Result<(PlanningRegistry, support::fix
         ids: Arc::new(RandomJobIds),
         limits,
     };
-    let registry = PlanningRegistry::new(support::planning(&fixture), fixture.surface.clone())
-        .with_dossier_read(DossierRead::new(service, Some(tenant)));
+    let registry = PlanningRegistry::new(support::planning(&fixture), fixture.surface.clone());
+    let registry = if admission {
+        let snapshot = SearchSnapshot::new(
+            SnapshotId::new("w09-dossier-source")?,
+            "retained package seed".into(),
+            QueryId::new("w09-dossier-source-query")?,
+            vec![SearchResult {
+                url: "https://pypi.org/project/requests".into(),
+                engine: "pypi".into(),
+                ..Default::default()
+            }],
+            ScopeDecision {
+                selected_engines: vec!["pypi".into()],
+                ..Default::default()
+            },
+            tenant.clone(),
+            now,
+            Some(WallClockExpiry::new(now.seconds() + 300.0)?),
+        )?;
+        ValkeySnapshots::new(fixture.store.clone())
+            .create(&snapshot, NonZeroU64::new(360).unwrap())
+            .await
+            .map_err(|error| format!("private dossier source could not be stored: {error:?}"))?;
+        let registry = registry.with_dossier_admission(service, Some(tenant));
+        let denied = registry
+            .execute(
+                "slopsearx_start_research",
+                ssx_json::json!({"question":"foreign admission must fail"}),
+                TenantId::new("other-tenant")?,
+            )
+            .await
+            .map_err(|error| error.message.to_string())?;
+        assert_eq!(
+            denied["error"]["code"].as_str(),
+            Some("source_policy_denied")
+        );
+        registry
+    } else {
+        registry.with_dossier_read(DossierRead::new(service, Some(tenant)))
+    };
     Ok((registry, fixture))
+}
+
+pub async fn verify_dispatch(
+    fixture: &support::fixture::Fixture,
+    admission: bool,
+) -> ssx_mcp::Result<()> {
+    let expected_calls = usize::from(admission);
+    for engine in fixture.engines.values() {
+        assert_eq!(
+            engine.calls.load(Ordering::Relaxed),
+            expected_calls,
+            "{}",
+            engine.name
+        );
+    }
+    let store = ResearchStore::new(fixture.store.clone(), TenantId::new("other-tenant")?);
+    let JobRead::Found(foreign) = store.load(&JobId::new("w09-foreign-dossier")?).await else {
+        return Err("foreign fixture dossier missing".into());
+    };
+    assert_eq!(foreign.state, "queued");
+    assert!(foreign.owner_id.is_none());
+    Ok(())
 }

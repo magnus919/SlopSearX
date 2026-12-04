@@ -69,6 +69,7 @@ pub struct ResearchRunner {
     config: RunnerConfig,
     clock: Arc<dyn SearchClock>,
     source_validator: Option<Arc<dyn SourceValidator>>,
+    tenant_discovery: bool,
 }
 struct OwnedRenewal {
     cancellation: SearchCancellation,
@@ -127,12 +128,19 @@ impl ResearchRunner {
             config,
             clock: Arc::new(SystemSearchClock),
             source_validator: None,
+            tenant_discovery: false,
         })
     }
     /// Uncomposed jobs need no source port. Composed work fails closed until
     /// the native composition root supplies the same resolver as admission.
     pub fn with_source_validator(mut self, validator: Arc<dyn SourceValidator>) -> Self {
         self.source_validator = Some(validator);
+        self
+    }
+    /// A composition owner with tenant-bound source authority must only claim
+    /// jobs in its own partition. Other runners keep global discovery.
+    pub(crate) fn with_tenant_discovery(mut self) -> Self {
+        self.tenant_discovery = true;
         self
     }
     fn now(&self) -> WallClockTimestamp {
@@ -162,16 +170,27 @@ impl ResearchRunner {
         if *shutdown.borrow() {
             return Err(RunnerError::Shutdown);
         }
-        let claim = self
-            .jobs
-            .claim_next_any_tenant(
-                &self.config.owner,
-                self.config.lease_seconds,
-                &mut RandomTokens,
-                self.now(),
-                attempt,
-            )
-            .await?;
+        let claim = if self.tenant_discovery {
+            self.jobs
+                .claim_next(
+                    &self.config.owner,
+                    self.config.lease_seconds,
+                    &mut RandomTokens,
+                    self.now(),
+                    attempt,
+                )
+                .await?
+        } else {
+            self.jobs
+                .claim_next_any_tenant(
+                    &self.config.owner,
+                    self.config.lease_seconds,
+                    &mut RandomTokens,
+                    self.now(),
+                    attempt,
+                )
+                .await?
+        };
         match claim {
             Some(claim) => self.execute_claim(claim, shutdown).await.map(Some),
             None => Ok(None),

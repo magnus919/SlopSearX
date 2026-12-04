@@ -647,6 +647,18 @@ impl AdaptiveResearch {
         self.default_deadline_seconds = seconds;
         Ok(self)
     }
+    /// Install the dossier's source resolver on this registry's sole worker
+    /// pool and restrict durable discovery to the owner-bound tenant.
+    pub fn with_tenant_dossier_runner(
+        mut self,
+        dossier: &crate::dependency_dossier::DossierService,
+    ) -> Self {
+        self.runner = dossier.runner(self.runner).with_tenant_discovery();
+        self
+    }
+    pub fn default_deadline_seconds(&self) -> u64 {
+        self.default_deadline_seconds
+    }
     pub fn store(&self) -> &ResearchStore {
         &self.jobs
     }

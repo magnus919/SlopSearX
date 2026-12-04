@@ -71,6 +71,10 @@ fn frozen(root: &Path, path: &str, expected: &str) -> Result<Vec<u8>> {
                 "docs/rust-rewrite/a06/source-amendments/w07-t02-joint.rs",
                 "07ffa419b6324171042fdb1bba37b4e3a4827f38ae18e0150c39bf962896a3f6",
             ) => snapshot_helper_amendment::w08_qualification_operand(root, path, expected, &raw)?,
+            (
+                "crates/ssx-infra/src/research_runner.rs",
+                "c47c355424910198683c5ccad231b87ed7ed0da1db6d73eef9fef97a953cfc76",
+            ) => crate::t08a::source_custody::dossier_admission_prior(path, &raw, "0644")?,
             _ => return Err(format!("W08 source drift requires explicit review: {path}")),
         };
         if digest(&prior) != expected {
@@ -187,6 +191,19 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         snapshot_selection_successor::controls(&root).unwrap();
         source_successor::controls(&root).unwrap();
+        for path in [
+            "crates/ssx-infra/src/research_runner.rs",
+            "crates/ssx-infra/src/research_planning.rs",
+        ] {
+            use crate::t08a::source_custody::dossier_admission_prior;
+
+            let mut current = fs::read(root.join(path)).unwrap();
+            let prior = dossier_admission_prior(path, &current, "0644").unwrap();
+            assert!(dossier_admission_prior(path, &prior, "0644").is_err());
+            assert!(dossier_admission_prior(path, &current, "0755").is_err());
+            current[0] ^= 1;
+            assert!(dossier_admission_prior(path, &current, "0644").is_err());
+        }
     }
     #[test]
     fn semantic_completion_rejects_missing_ignored_failed_and_duplicates() {

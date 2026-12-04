@@ -9,12 +9,16 @@ async fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let [mode, url] = args.as_slice() else {
         return Err(
-            "usage: planning-qualification (stdio|stdio-with-evidence|stdio-with-staged|stdio-with-dossier) PRIVATE_VALKEY_URL".into(),
+            "usage: planning-qualification (stdio|stdio-with-evidence|stdio-with-staged|stdio-with-dossier|stdio-with-dossier-admission) PRIVATE_VALKEY_URL".into(),
         );
     };
     if !matches!(
         mode.as_str(),
-        "stdio" | "stdio-with-evidence" | "stdio-with-staged" | "stdio-with-dossier"
+        "stdio"
+            | "stdio-with-evidence"
+            | "stdio-with-staged"
+            | "stdio-with-dossier"
+            | "stdio-with-dossier-admission"
     ) {
         return Err("qualification requires stdio".into());
     }
@@ -45,10 +49,12 @@ async fn main() -> Result<()> {
         return Err("qualification requires an owned exclusive private fixture socket".into());
     }
 
+    let admission = mode == "stdio-with-dossier-admission";
+    let dossier = admission || mode == "stdio-with-dossier";
     let (registry, fixture) = if mode == "stdio-with-staged" {
         support::setup_with_staged(url, true).await
-    } else if mode == "stdio-with-dossier" {
-        dossier::setup(url).await?
+    } else if dossier {
+        dossier::setup(url, admission).await?
     } else {
         support::setup(url).await
     };
@@ -140,6 +146,7 @@ async fn main() -> Result<()> {
         registry
     };
     registry.start_staged_worker().await;
+    registry.start_dossier_worker().await;
     let bound = registry.clone();
     let result = ssx_mcp::opaque::stdio_with_factory(
         move |wire| bound.bind_connection(wire, None),
@@ -147,15 +154,8 @@ async fn main() -> Result<()> {
     )
     .await;
     registry.close().await;
-    if mode == "stdio-with-dossier" {
-        use std::sync::atomic::Ordering;
-
-        assert!(
-            fixture
-                .engines
-                .values()
-                .all(|engine| engine.calls.load(Ordering::Relaxed) == 0)
-        );
+    if dossier && result.is_ok() {
+        dossier::verify_dispatch(&fixture, admission).await?;
     }
     fixture.service.shutdown().await;
     result
