@@ -187,3 +187,49 @@ need evidence for the binaries actually shipped. Each handoff records
 production install, upgrade, and uninstall remain in O04 scope.
 [Installation guide](../t08a/README.md#build-and-source-installation)
 · [O04 release composition](https://github.com/magnus919/SlopSearX/issues/921)
+
+## December 4 release handoff
+
+The retained T08 and T08A runs checked out merged source
+`c2d6567fd62f43ed90f6c401c15d57759a2f4d5a` with Rust 1.99.0 and Cargo.lock
+SHA-256 `3ab49b0cd99b183e05d37fb25897dd96b844981ec1fdbb05f7639f7dd21362ef`.
+T02 [#897](https://github.com/magnus919/SlopSearX/issues/897) and T08A
+[#1062](https://github.com/magnus919/SlopSearX/issues/1062) are accepted predecessors.
+
+The Linux runtime jobs ran `cargo xtask check T08` with private Valkey.
+The gate first runs T08A on the normal build and the independent
+`cargo install --debug --locked --path crates/ssx-cli --root "$SSX_INSTALL_ROOT"`
+executable. Both integration phases use the actual executables from that
+job's T08A receipts. The separate platform matrix also runs the T08A corpus
+and source install. Its binaries have their own identities in the matrix
+receipts. [Runtime workflow](https://github.com/magnus919/SlopSearX/actions/runs/47263703774)
+· [Standalone workflow](https://github.com/magnus919/SlopSearX/actions/runs/47263703704)
+
+| Target | Installed standalone CLI SHA-256 | T08A evidence |
+| --- | --- | --- |
+| x86-64 Linux | `5186c0348ea71ad85dd8ccec0af3c64168c1d20d1dc3074d470d82f6d453bb5c` | [Archive](https://github.com/magnus919/SlopSearX/actions/runs/47263703704/artifacts/15808471033) |
+| ARM64 Linux | `b4307022ab2b238e66e69ebbb24fb44a97a67e9a01ee7196e3a4f19c6bdd430c` | [Archive](https://github.com/magnus919/SlopSearX/actions/runs/47263703704/artifacts/15807614236) |
+| Apple Silicon macOS | `bf334a9ecc7db5071a952192bcebde0f954e2ea16f4049af4c7dc905ac3a1b17` | [Archive](https://github.com/magnus919/SlopSearX/actions/runs/47263703704/artifacts/15808177022) |
+| x86-64 Windows (advisory) | `c3e0a1e560a118382a07fe86df4f1f147234c404f70d022cf289c0a695cfe6d7` | [Archive](https://github.com/magnus919/SlopSearX/actions/runs/47263703704/artifacts/15808896604) |
+
+| Linux target | Default and installed T08 CLI SHA-256 | HTTP assembly SHA-256 | O04 handoff SHA-256 | T08 evidence |
+| --- | --- | --- | --- | --- |
+| x86-64 | `dd52503601dc72125a2306f35617b91c41ad031379c438929483da07cdd206f2` | `faac41113fca1bbf1c79f8ca0028bffec17817825a56a7c7cdc4f1e0eda93e33` | `7f86b6dfdb1625ff123ab86f188314aec1cf0aebd22b5fd6a9fe43c4c097b4ae` | [Archive](https://github.com/magnus919/SlopSearX/actions/runs/47263703774/artifacts/15810665170) |
+| ARM64 | `adb1c96f348111b38bd3289bc10f6cd802dfcc353703fc1f118106a8bd0f38e7` | `52cb87d526f76c8acd921d60102c360a73dbca5af4ac4503b2ea147911b3b865` | `3d7edff6b74da7fbcd5d7fa209d53ce240864bb123d12cc33b690d31da4660a9` | [Archive](https://github.com/magnus919/SlopSearX/actions/runs/47263703774/artifacts/15810238680) |
+
+Both archives contain `T08.json`, the matching embedded and separate
+`O04-HANDOFF.json`, and both actual 17-case receipts. Each CLI phase covered the
+four commands, their machine formats, Unicode, unavailable server, malformed
+upstream output, and exact propagation of `18446744073709551616` and
+`18446744073709551617`. Each page produced its own cache miss and repeat hit.
+The raw adapter JSONL records both first requests and neither repeat. Both
+phases record joined fixture tasks, reaped children, and private socket removal.
+
+The optional Python `ssx` retained during migration uses the standalone stdlib
+wire client. The native CLI and backend neither invoke it nor import it.
+Use the [source-install instructions](../t08a/README.md#build-and-source-installation)
+and [intentional differences](../t08a/intentional-differences.json) for release
+composition. [O04/#921](https://github.com/magnus919/SlopSearX/issues/921)
+owns qualification of the actual release binaries, archives, signing,
+promotion, and production installation, upgrade, and uninstall. The T08
+receipts record `production_activation=false`.
