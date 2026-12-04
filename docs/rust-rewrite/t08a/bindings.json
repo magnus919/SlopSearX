@@ -465,8 +465,8 @@
     },
     {
       "path": "crates/xtask/src/t08a_custody.rs",
-      "bytes": 37916,
-      "sha256": "727b9146a453e9c99a29742ce2bcb8505682917bd57a27b206dc7a2c78b6e2e0",
+      "bytes": 39534,
+      "sha256": "e207d0d5d826820a23ef327b52c5252439f3983327bc45c5a03f6c7232f90356",
       "mode": 420,
       "unix_modes": [
         420
@@ -1529,6 +1529,15 @@
       "path": "docs/rust-rewrite/t08a/rmcp-provenance.json",
       "bytes": 9714,
       "sha256": "70ac69cdb418a8be8d426724c263710e844ccb227218299abee10f7b2a036d4e",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ]
+    },
+    {
+      "path": "docs/rust-rewrite/w08/dossier-admission-successor.json",
+      "bytes": 3248,
+      "sha256": "5fdeebdaf0c9381a22c6b41dc00d9c6a1b99b143d44a48f2b5b97d32a8454f7b",
       "mode": 420,
       "unix_modes": [
         420

@@ -567,6 +567,7 @@ async fn real_native_stdio_process_preserves_complete_descriptors_preview_and_ev
     composed.finish().await?;
     verify_staged_stdio(server.url()).await?;
     verify_dossier_read_stdio(server.url()).await?;
+    verify_dossier_admission_stdio().await?;
     Ok(())
 }
 
@@ -622,6 +623,75 @@ async fn verify_dossier_read_stdio(url: &str) -> Result<()> {
             .await?["error"]["code"],
         "invalid_input"
     );
+    client.finish().await?;
+    Ok(())
+}
+
+async fn verify_dossier_admission_stdio() -> Result<()> {
+    let server = private_valkey::Server::start();
+    let mut client = ProcessClient::start(server.url(), "stdio-with-dossier-admission").await?;
+    let start = "slopsearx_start_dependency_dossier";
+    let read = "slopsearx_get_dependency_dossier";
+    let catalog = client.rpc("tools/list", json!({})).await?;
+    let frozen: Value = serde_json::from_str(include_str!("../fixtures/python-sse.json"))?;
+    let descriptor = frozen["observations"]["public_tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["name"] == start)
+        .unwrap();
+    assert_eq!(
+        catalog["tools"].as_array().unwrap().last(),
+        Some(descriptor)
+    );
+    let source = json!({"contract":"slopsearx.artifact_ref","version":1,"kind":"snapshot","id":"w09-dossier-source"});
+    let mut args = json!({"ecosystem":"pypi","package":"requests","version":"2.0","idempotency_key":"w09-dossier-request","source":source});
+    let mut missing = args.clone();
+    missing["source"]["id"] = json!("w09-missing-source");
+    assert_eq!(
+        client.call(start, missing).await?["error"]["code"],
+        "source_not_found"
+    );
+    let mut invalid = args.clone();
+    invalid["tenant"] = json!("other-tenant");
+    assert_eq!(
+        client.call(start, invalid).await?["error"]["code"],
+        "invalid_input"
+    );
+
+    let queued = client.call(start, args.clone()).await?;
+    assert_eq!(queued["contract"], "slopsearx.dependency_dossier");
+    assert_eq!(queued["replay"], false);
+    assert_eq!(queued["source"]["artifact"], source);
+    let id = queued["job_id"]
+        .as_str()
+        .expect("admitted dossier identity");
+    let replay = client.call(start, args.clone()).await?;
+    assert_eq!(replay["job_id"], id);
+    assert_eq!(replay["replay"], true);
+    args["version"] = json!("3.0");
+    assert_eq!(
+        client.call(start, args).await?["error"]["code"],
+        "idempotency_conflict"
+    );
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let dossier = client.call(read, json!({"job_id":id})).await?;
+        match dossier["state"].as_str() {
+            Some("queued" | "running") => {
+                assert!(tokio::time::Instant::now() < deadline, "{dossier}");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            Some("succeeded") => {
+                assert_eq!(dossier["source"]["artifact"], source);
+                assert_eq!(dossier["budget"]["used_adapter_calls"], 2);
+                assert_eq!(dossier["lineage"][0]["to"], source);
+                break;
+            }
+            _ => panic!("unexpected dossier state: {dossier}"),
+        }
+    }
     client.finish().await?;
     Ok(())
 }

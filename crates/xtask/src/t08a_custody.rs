@@ -200,6 +200,40 @@ const RMCP_RUNTIME_SOURCES: &str =
     include_str!("../../../docs/rust-rewrite/t08a/rmcp-runtime-afterimages.json");
 const RMCP_RUNTIME_SHA: &str = "562478fd0d40d0cfae8a2b93e1958d0e80b41feb44359caca9a79c15b899c402";
 
+// Verify the current W09 worker sources before reconstructing the prior W08
+// runner and the RMCP planning operand. Frozen earlier receipts stay intact.
+const DOSSIER_ADMISSION: &str =
+    include_str!("../../../docs/rust-rewrite/w08/dossier-admission-successor.json");
+const DOSSIER_ADMISSION_SHA: &str =
+    "5fdeebdaf0c9381a22c6b41dc00d9c6a1b99b143d44a48f2b5b97d32a8454f7b";
+const DOSSIER_ADMISSION_ROWS: [(&str, usize); 2] = [
+    ("crates/ssx-infra/src/research_planning.rs", 1),
+    ("crates/ssx-infra/src/research_runner.rs", 4),
+];
+
+pub(crate) fn dossier_admission_prior(path: &str, current: &[u8], mode: &str) -> Result<Vec<u8>> {
+    need(
+        digest(DOSSIER_ADMISSION.as_bytes()) == DOSSIER_ADMISSION_SHA,
+        "compiled W09 dossier admission source successor",
+    )?;
+    let data: Value = serde_json::from_str(DOSSIER_ADMISSION).map_err(|error| error.to_string())?;
+    need(
+        data["schema"] == "W09_DOSSIER_ADMISSION_SOURCE_SUCCESSOR_V1"
+            && data["rows"]
+                .as_array()
+                .is_some_and(|rows| rows.len() == DOSSIER_ADMISSION_ROWS.len()),
+        "closed W09 source paths",
+    )?;
+    let (index, (_, count)) = DOSSIER_ADMISSION_ROWS
+        .iter()
+        .enumerate()
+        .find(|(_, (source, _))| *source == path)
+        .ok_or("unowned W09 dossier admission source path")?;
+    let row = &data["rows"][index];
+    need(row["path"] == path, "exact W09 source path")?;
+    inverse(row, current, mode, *count)
+}
+
 pub(crate) fn rmcp_historical_operand(
     path: &str,
     physical: &[u8],
@@ -208,6 +242,8 @@ pub(crate) fn rmcp_historical_operand(
     let mode = u32::from_str_radix(mode, 8).map_err(|error| error.to_string())?;
     let projected = if path == "crates/ssx-infra/Cargo.toml" {
         Some(issue903_config_successor::project_current(path, physical)?)
+    } else if path == "crates/ssx-infra/src/research_planning.rs" {
+        Some(dossier_admission_prior(path, physical, "0644")?)
     } else {
         None
     };
