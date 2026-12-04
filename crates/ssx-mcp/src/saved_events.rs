@@ -3,6 +3,7 @@
 //! Complete production workflow/auth composition remains W09.
 use rmcp::{ErrorData, ServerHandler, model::*};
 use ssx_application::saved::{SavedPolicy, prepare_create};
+use ssx_domain::{SavedSearchId, saved::SavedDefinition};
 use ssx_infra::{
     saved_events::EventService,
     saved_runner::{SavedRunner, StaticSavedAuthority},
@@ -16,8 +17,9 @@ use std::{
     time::Duration,
 };
 use tokio::sync::{Mutex, RwLock, watch};
-const TOOL_NAMES: [&str; 3] = [
+const TOOL_NAMES: [&str; 4] = [
     "slopsearx_create_saved_search",
+    "slopsearx_get_saved_search",
     "slopsearx_read_saved_search_events",
     "slopsearx_ack_saved_search_events",
 ];
@@ -125,6 +127,7 @@ impl SavedEventRegistry {
         let fields: &[&str] = match name {
             "slopsearx_read_saved_search_events" => &["consumer_id", "cursor", "limit"],
             "slopsearx_ack_saved_search_events" => &["consumer_id", "cursor"],
+            "slopsearx_get_saved_search" => &["search_id"],
             "slopsearx_create_saved_search" => &[
                 "query",
                 "engines",
@@ -164,6 +167,11 @@ impl SavedEventRegistry {
                 )
                 .await);
         }
+        if name == "slopsearx_get_saved_search" {
+            return self
+                .get_definition(args["search_id"].as_str().ok_or_else(invalid)?)
+                .await;
+        }
         if !self.authority.saved_granted {
             return Ok(ssx_infra::saved_events::error(
                 "tool_disabled",
@@ -199,8 +207,6 @@ impl SavedEventRegistry {
                 "saved search could not be created",
             ));
         }
-        let d = prepared.definition();
-        let output = json!({"search_id":d.search_id,"artifact":{"contract":"slopsearx.artifact_ref","version":1,"kind":"saved_search","id":d.search_id},"revision":d.revision,"query":d.query,"engines":d.engines,"interval_seconds":d.interval_seconds,"retention_seconds":d.retention_seconds,"max_results":d.max_results,"max_reports":d.max_reports,"created_at":d.created_at.get(),"expires_at":d.expires_at.get(),"next_due":d.next_due.get(),"paused":d.paused,"latest_run_id":d.latest_run_id,"comparison":{"window":"fixed_first_page","identity_version":"url-source-window-v1","absence_event":"not_observed_in_latest_run","absence_is_deletion":false}});
         if args["start_immediately"] == Value::Bool(true) {
             let runner = self.runner.clone();
             let stop = self.stop.subscribe();
@@ -210,8 +216,45 @@ impl SavedEventRegistry {
                 let _ = runner.run_one(id, stop).await;
             });
         }
-        Ok(output)
+        Ok(saved_summary(prepared.definition()))
     }
+
+    async fn get_definition(&self, id: &str) -> Result<Value, ErrorData> {
+        use ssx_infra::saved_events::error;
+
+        if !self.authority.saved_granted {
+            return Ok(error(
+                "tool_disabled",
+                "saved-search tools require the saved-search grant (MCP_GRANT_SAVED_SEARCHES=1)",
+            ));
+        }
+        let unknown = || error("invalid_search_id", "unknown saved search");
+        let Ok(id) = SavedSearchId::new(id) else {
+            return Ok(unknown());
+        };
+        let definition = match self.events.store().load(&id).await {
+            Ok(Some(definition)) => definition,
+            Ok(None) => return Ok(unknown()),
+            Err(_) => {
+                return Ok(error(
+                    "store_unavailable",
+                    "saved searches require connected Valkey",
+                ));
+            }
+        };
+        if let Err(denied) = self
+            .authority
+            .search
+            .retained_engine_rejection(&definition.engines, "engines")
+        {
+            return Ok(denied.to_value());
+        }
+        Ok(saved_summary(&definition))
+    }
+}
+
+fn saved_summary(d: &SavedDefinition) -> Value {
+    json!({"search_id":d.search_id,"artifact":{"contract":"slopsearx.artifact_ref","version":1,"kind":"saved_search","id":d.search_id},"revision":d.revision,"query":d.query,"engines":d.engines,"interval_seconds":d.interval_seconds,"retention_seconds":d.retention_seconds,"max_results":d.max_results,"max_reports":d.max_reports,"created_at":d.created_at.get(),"expires_at":d.expires_at.get(),"next_due":d.next_due.get(),"paused":d.paused,"latest_run_id":d.latest_run_id,"comparison":{"window":"fixed_first_page","identity_version":"url-source-window-v1","absence_event":"not_observed_in_latest_run","absence_is_deletion":false}})
 }
 impl ServerHandler for SavedEventRegistry {
     fn get_info(&self) -> ServerConfig {
@@ -228,8 +271,18 @@ impl ServerHandler for SavedEventRegistry {
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        _: rmcp::service::RequestContext<rmcp::RoleServer>,
+        ctx: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        let client = ctx
+            .extensions
+            .get::<axum::http::request::Parts>()
+            .and_then(|parts| parts.extensions.get::<crate::oauth::AuthenticatedClient>());
+        if client.is_some_and(|client| &client.0 != self.events.store().tenant()) {
+            return Err(ErrorData::invalid_params(
+                "saved registry is unavailable for this tenant",
+                None,
+            ));
+        }
         let raw = serde_json::to_vec(&request.arguments.unwrap_or_default())
             .map_err(|_| ErrorData::invalid_params("invalid arguments", None))?;
         if raw.len() > 65536 {
