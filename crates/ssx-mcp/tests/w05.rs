@@ -106,6 +106,98 @@ async fn call<S: rmcp::Service<rmcp::RoleClient>>(
     );
     parsed
 }
+async fn verify_definition_controls<S: rmcp::Service<rmcp::RoleClient>>(
+    client: &rmcp::service::RunningService<rmcp::RoleClient, S>,
+) {
+    let created = call(
+        client,
+        "slopsearx_create_saved_search",
+        json!({"query":"original schedule","engines":["brave"],"interval_seconds":60}),
+    )
+    .await;
+    let id = &created["search_id"];
+    assert!(id.is_string());
+    let revision = &created["revision"];
+    let updated = call(
+        client,
+        "slopsearx_update_saved_search",
+        json!({"search_id":id,"expected_revision":revision,"query":"updated schedule","max_results":3}),
+    ).await;
+    assert_eq!(updated["query"], "updated schedule");
+    assert_eq!(updated["max_results"], 3);
+    assert_eq!(updated["artifact"], created["artifact"]);
+    assert_eq!(
+        updated["revision"].as_u64(),
+        revision.as_u64().map(|n| n + 1)
+    );
+
+    for stale in [revision.clone(), json!(u64::MAX)] {
+        let denied = call(
+            client,
+            "slopsearx_update_saved_search",
+            json!({"search_id":id,"expected_revision":stale,"query":"must not persist"}),
+        )
+        .await;
+        assert_eq!(
+            denied,
+            json!({"error":{"code":"revision_conflict","message":"saved search changed","current_revision":updated["revision"]}})
+        );
+    }
+    let paused = call(
+        client,
+        "slopsearx_pause_saved_search",
+        json!({"search_id":id,"expected_revision":updated["revision"]}),
+    )
+    .await;
+    assert_eq!(paused["paused"], true);
+    assert_eq!(paused["query"], "updated schedule");
+    let resumed = call(
+        client,
+        "slopsearx_pause_saved_search",
+        json!({"search_id":id,"expected_revision":paused["revision"],"paused":false}),
+    )
+    .await;
+    assert_eq!(resumed["paused"], false);
+    assert_eq!(
+        resumed["revision"].as_u64(),
+        paused["revision"].as_u64().map(|n| n + 1)
+    );
+
+    let events = call(
+        client,
+        "slopsearx_read_saved_search_events",
+        json!({"consumer_id":"wire-agent"}),
+    )
+    .await;
+    assert_eq!(events["returned"], 1);
+    assert_eq!(events["events"][0]["event_type"], "definition_paused");
+    assert_eq!(&events["events"][0]["saved_search_id"], id);
+
+    let conflict = call(
+        client,
+        "slopsearx_delete_saved_search",
+        json!({"search_id":id,"expected_revision":-1}),
+    )
+    .await;
+    assert_eq!(conflict["error"]["current_revision"], resumed["revision"]);
+    let deleted = call(
+        client,
+        "slopsearx_delete_saved_search",
+        json!({"search_id":id,"expected_revision":resumed["revision"]}),
+    )
+    .await;
+    assert_eq!(deleted, json!({"search_id":id,"state":"deleted"}));
+    assert_eq!(
+        call(
+            client,
+            "slopsearx_get_saved_search",
+            json!({"search_id":id})
+        )
+        .await["error"]["code"],
+        "invalid_search_id"
+    );
+}
+
 async fn verify_definition_oauth_scope(
     server: &w05_support::Server,
     registry: &SavedEventRegistry,
@@ -256,6 +348,9 @@ async fn actual_native_transport_create_wait_repeat_ack_restart_resume_and_grant
         for name in [
             "slopsearx_create_saved_search",
             "slopsearx_get_saved_search",
+            "slopsearx_update_saved_search",
+            "slopsearx_pause_saved_search",
+            "slopsearx_delete_saved_search",
             "slopsearx_read_saved_search_events",
             "slopsearx_ack_saved_search_events",
         ] {
@@ -428,6 +523,7 @@ async fn actual_native_transport_create_wait_repeat_ack_restart_resume_and_grant
                 .query(&mut connection)
                 .unwrap();
             assert_eq!(preserved, cursor);
+            verify_definition_controls(&restarted).await;
             restarted.cancel().await.unwrap();
         } else {
             assert_eq!(
