@@ -36,10 +36,24 @@ fn run_suite(root: &Path, target: &str, expected: &[&str], records: &mut Vec<Val
 pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     run_suite(root, "t07_gateway_parity", PARITY, records)?;
     run_suite(root, "gateway_startup", STARTUP, records)?;
+    if cfg!(target_os = "linux") {
+        let output = command(
+            root,
+            "bash",
+            &["crates/xtask/fixtures/t07-linux-install.sh"],
+            records,
+        )?;
+        if !output.lines().any(|line| {
+            line == "test installed_gateway_instances_keep_sessions_tools_and_credentials_isolated ... ok"
+        }) || !output.lines().any(|line| line == "install_root_retired=true")
+        {
+            return Err("T07 installed Linux gateway session or fixture retirement missing".into());
+        }
+    }
     records.push(json!({
         "plan_id": "T07",
         "status": "passed",
-        "scope": "exact native direct/gateway search-surface parity, structured and protocol errors, and cancellable gateway startup/session retirement; installed public-root HTTPS is a separate required Apple Silicon hosted check"
+        "scope": "exact native direct/gateway search-surface parity, structured and protocol errors, and cancellable gateway startup/session retirement; Linux source installs run isolated MCP sessions; installed public-root HTTPS is a separate required Apple Silicon hosted check"
     }));
     Ok(())
 }

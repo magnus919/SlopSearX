@@ -120,11 +120,13 @@ struct Gateway {
 }
 
 fn spawn(url: &str, token: &str) -> io::Result<Gateway> {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ssx-gateway"))
+    let binary = std::env::var_os("SSX_TEST_GATEWAY_BINARY")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_ssx-gateway").into());
+    let mut child = Command::new(binary)
+        .env_clear()
+        .env("PATH", "")
         .env("MCP_REMOTE_URL", url)
         .env("MCP_REMOTE_TOKEN", token)
-        .env_remove("MCP_REMOTE_OAUTH")
-        .env_remove("MCP_REMOTE_CA_BUNDLE")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
