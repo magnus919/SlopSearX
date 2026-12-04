@@ -51,10 +51,13 @@ fn fixture_url(address: std::net::SocketAddr) -> String {
     url
 }
 fn fixture_http() -> reqwest::Client {
+    fixture_http_with_bearer("w05-native-fixture")
+}
+fn fixture_http_with_bearer(token: &str) -> reqwest::Client {
     let mut headers = reqwest::header::HeaderMap::new();
     headers.insert(
         reqwest::header::AUTHORIZATION,
-        reqwest::header::HeaderValue::from_static("Bearer w05-native-fixture"),
+        format!("Bearer {token}").parse().unwrap(),
     );
     reqwest::Client::builder()
         .no_proxy()
@@ -102,6 +105,77 @@ async fn call<S: rmcp::Service<rmcp::RoleClient>>(
         "source dict tool result must retain structuredContent"
     );
     parsed
+}
+async fn verify_definition_oauth_scope(
+    server: &w05_support::Server,
+    registry: &SavedEventRegistry,
+    owner: &TenantId,
+    args: Value,
+) {
+    use ssx_domain::oauth::{ClientRegistration, CodeGrant, OAuthSettings, OAuthTtls};
+    use ssx_infra::valkey::oauth::OAuthStore;
+    use ssx_mcp::oauth::OAuthEndpoints;
+
+    let ttls = OAuthTtls::default();
+    let tokens =
+        Arc::new(OAuthStore::new(Arc::new(server.store()), "w05-saved-read", ttls).unwrap());
+    let settings = OAuthSettings::new("http://127.0.0.1", ttls).unwrap();
+    let auth = NetworkAuth::OAuth(OAuthEndpoints::new(tokens.clone(), settings).unwrap());
+    let stop = CancellationToken::new();
+    let host = Host::start(
+        http_router(registry.clone(), auth, stop.clone()).unwrap(),
+        stop,
+    )
+    .await
+    .unwrap();
+    let url = fixture_url(host.address);
+    for tenant in [owner.as_str(), "second-fixture-tenant"] {
+        tokens.register_client(ClientRegistration {
+            client_id: tenant.into(),
+            client_secret: None,
+            metadata: json!({"redirect_uris":["http://127.0.0.1/callback"],"token_endpoint_auth_method":"none"})
+                .as_object().unwrap().clone(),
+        }).await.unwrap();
+        let grant = CodeGrant {
+            client_id: tenant.into(),
+            scopes: vec![],
+            code_challenge: "a".repeat(43),
+            redirect_uri: "http://127.0.0.1/callback".into(),
+            redirect_uri_provided_explicitly: true,
+            resource: None,
+            subject: Some("w05-fixture".into()),
+        };
+        let code = tokens.create_code(grant.clone()).await.unwrap();
+        let pair = tokens.redeem_code(&code.code, &grant).await.unwrap();
+        let transport = StreamableHttpClientTransport::with_client(
+            fixture_http_with_bearer(pair.access_token.expose()),
+            StreamableHttpClientTransportConfig::with_uri(url.clone()),
+        );
+        let client = ClientConfig::default()
+            .with_protocol_version(ProtocolVersion::V_2025_11_25)
+            .serve(transport)
+            .await
+            .unwrap();
+        if tenant == owner.as_str() {
+            let definition = call(&client, "slopsearx_get_saved_search", args.clone()).await;
+            assert_eq!(definition["search_id"], args["search_id"]);
+        } else {
+            let result = client
+                .call_tool(
+                    CallToolRequestParams::new("slopsearx_get_saved_search".to_owned())
+                        .with_arguments(args.as_object().unwrap().clone()),
+                )
+                .await;
+            let error = result.unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("saved registry is unavailable for this tenant")
+            );
+        }
+        client.cancel().await.unwrap();
+    }
+    host.shutdown().await.unwrap();
 }
 #[tokio::test]
 async fn actual_native_transport_create_wait_repeat_ack_restart_resume_and_grant() {
@@ -181,6 +255,7 @@ async fn actual_native_transport_create_wait_repeat_ack_restart_resume_and_grant
         let tools = client.list_tools(None).await.unwrap().tools;
         for name in [
             "slopsearx_create_saved_search",
+            "slopsearx_get_saved_search",
             "slopsearx_read_saved_search_events",
             "slopsearx_ack_saved_search_events",
         ] {
@@ -209,6 +284,24 @@ async fn actual_native_transport_create_wait_repeat_ack_restart_resume_and_grant
         }
         let created=call(&client,"slopsearx_create_saved_search",json!({"query":"release changes","engines":["brave"],"interval_seconds":60,"start_immediately":true})).await;
         assert!(created["error"].is_null());
+        let get = json!({"search_id":created["search_id"]});
+        let fetched = call(&client, "slopsearx_get_saved_search", get.clone()).await;
+        assert_eq!(fetched["artifact"], created["artifact"]);
+        assert_eq!(fetched["query"], created["query"]);
+        assert_eq!(fetched["comparison"], created["comparison"]);
+        assert!(fetched.get("tenant").is_none());
+        assert_eq!(
+            call(
+                &client,
+                "slopsearx_get_saved_search",
+                json!({"search_id":"absent"})
+            )
+            .await,
+            json!({"error":{"code":"invalid_search_id","message":"unknown saved search"}})
+        );
+        if granted {
+            verify_definition_oauth_scope(&server, &registry, store.tenant(), get).await;
+        }
         let until = tokio::time::Instant::now() + Duration::from_secs(3);
         let batch = loop {
             let value = call(
