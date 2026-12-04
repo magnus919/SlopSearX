@@ -8,7 +8,7 @@ use ssx_infra::{
     saved_events::EventService,
     saved_runner::{SavedRunner, StaticSavedAuthority},
     search::SearchService,
-    valkey::saved::SavedStore,
+    valkey::saved::{Error as SavedStoreError, SavedStore},
 };
 use ssx_json::{Value, json};
 use std::{
@@ -17,9 +17,17 @@ use std::{
     time::Duration,
 };
 use tokio::sync::{Mutex, RwLock, watch};
-const TOOL_NAMES: [&str; 4] = [
+const CONTROL_TOOLS: [&str; 3] = [
+    "slopsearx_update_saved_search",
+    "slopsearx_pause_saved_search",
+    "slopsearx_delete_saved_search",
+];
+const TOOL_NAMES: [&str; 7] = [
     "slopsearx_create_saved_search",
     "slopsearx_get_saved_search",
+    CONTROL_TOOLS[0],
+    CONTROL_TOOLS[1],
+    CONTROL_TOOLS[2],
     "slopsearx_read_saved_search_events",
     "slopsearx_ack_saved_search_events",
 ];
@@ -107,6 +115,10 @@ impl SavedEventRegistry {
                     "ssx/native-tools".into(),
                     RawValue::from_string(serde_json::to_string(&TOOL_NAMES)?)?,
                 ),
+                (
+                    "ssx/native-raw-arguments".into(),
+                    RawValue::from_string(serde_json::to_string(&CONTROL_TOOLS)?)?,
+                ),
             ]
             .into_iter()
             .collect(),
@@ -128,6 +140,18 @@ impl SavedEventRegistry {
             "slopsearx_read_saved_search_events" => &["consumer_id", "cursor", "limit"],
             "slopsearx_ack_saved_search_events" => &["consumer_id", "cursor"],
             "slopsearx_get_saved_search" => &["search_id"],
+            "slopsearx_update_saved_search" => &[
+                "search_id",
+                "expected_revision",
+                "query",
+                "engines",
+                "interval_seconds",
+                "retention_seconds",
+                "max_results",
+                "max_reports",
+            ],
+            "slopsearx_pause_saved_search" => &["search_id", "expected_revision", "paused"],
+            "slopsearx_delete_saved_search" => &["search_id", "expected_revision"],
             "slopsearx_create_saved_search" => &[
                 "query",
                 "engines",
@@ -171,6 +195,9 @@ impl SavedEventRegistry {
             return self
                 .get_definition(args["search_id"].as_str().ok_or_else(invalid)?)
                 .await;
+        }
+        if CONTROL_TOOLS.contains(&name) {
+            return Ok(self.control_definition(name, object).await);
         }
         if !self.authority.saved_granted {
             return Ok(ssx_infra::saved_events::error(
@@ -217,6 +244,134 @@ impl SavedEventRegistry {
             });
         }
         Ok(saved_summary(prepared.definition()))
+    }
+
+    async fn control_definition(&self, name: &str, fields: &ssx_json::Map<String, Value>) -> Value {
+        use ssx_infra::saved_events::error;
+
+        if !self.authority.saved_granted {
+            return error(
+                "tool_disabled",
+                "saved-search tools require the saved-search grant (MCP_GRANT_SAVED_SEARCHES=1)",
+            );
+        }
+        let delete = name == "slopsearx_delete_saved_search";
+        let pause = name == "slopsearx_pause_saved_search";
+        let revision_error = if pause {
+            "expected_revision and paused have invalid types"
+        } else if delete {
+            "expected_revision must be an integer"
+        } else {
+            "expected_revision must be a positive integer"
+        };
+        let Some(Value::Number(expected)) = fields.get("expected_revision") else {
+            return error("invalid_input", revision_error);
+        };
+        if expected.is_f64()
+            || !delete && (expected.as_str() == "0" || expected.as_str().starts_with('-'))
+        {
+            return error("invalid_input", revision_error);
+        }
+        let paused = match fields.get("paused") {
+            None => true,
+            Some(Value::Bool(value)) => *value,
+            Some(_) => return error("invalid_input", revision_error),
+        };
+        let Some(id) = fields.get("search_id").and_then(Value::as_str) else {
+            return error("invalid_input", "search_id must be a string");
+        };
+        let unknown = || error("invalid_search_id", "unknown saved search");
+        let unavailable = || {
+            error(
+                "store_unavailable",
+                "saved searches require connected Valkey",
+            )
+        };
+        let Ok(id) = SavedSearchId::new(id) else {
+            return unknown();
+        };
+        let store = self.events.store();
+        let current = match store.load(&id).await {
+            Ok(Some(current)) => current,
+            Ok(None) => return unknown(),
+            Err(_) => return unavailable(),
+        };
+        let conflict = |current_revision| json!({"error":{"code":"revision_conflict","message":"saved search changed","current_revision":current_revision}});
+        if expected.as_u64() != Some(current.revision) {
+            return conflict(current.revision);
+        }
+        let policy = SavedPolicy {
+            search: &self.authority.search,
+            saved_granted: self.authority.saved_granted,
+            auth_configured: &self.authority.auth_configured,
+            limits: &self.authority.limits,
+        };
+        let result = match name {
+            "slopsearx_update_saved_search" => {
+                let mut changes = fields.clone();
+                changes.shift_remove("search_id");
+                changes.shift_remove("expected_revision");
+                let engines = match changes.get("engines").filter(|value| !value.is_null()) {
+                    Some(Value::Array(values))
+                        if !values.is_empty() && values.len() <= policy.limits.engines =>
+                    {
+                        let Some(engines) = values
+                            .iter()
+                            .map(|value| value.as_str().map(str::to_owned))
+                            .collect::<Option<Vec<_>>>()
+                        else {
+                            return error("invalid_input", "engines must contain strings");
+                        };
+                        engines
+                    }
+                    Some(_) => {
+                        return error(
+                            "invalid_input",
+                            "engines must be a nonempty list within the configured bound",
+                        );
+                    }
+                    None => current.engines.clone(),
+                };
+                if let Err(denied) = policy.search.retained_engine_rejection(&engines, "engines") {
+                    return denied.to_value();
+                }
+                store
+                    .update(&id, current.revision, &Value::Object(changes), &policy)
+                    .await
+                    .map(|definition| saved_summary(&definition))
+            }
+            "slopsearx_pause_saved_search" => {
+                if let Err(denied) = policy
+                    .search
+                    .retained_engine_rejection(&current.engines, "engines")
+                {
+                    return denied.to_value();
+                }
+                self.events
+                    .pause(&id, current.revision, paused, &policy)
+                    .await
+                    .map(|definition| saved_summary(&definition))
+            }
+            "slopsearx_delete_saved_search" => store
+                .delete(&id, current.revision)
+                .await
+                .map(|()| json!({"search_id":id.as_str(),"state":"deleted"})),
+            _ => unreachable!("control tool selected by registry"),
+        };
+        match result {
+            Ok(value) => value,
+            Err(SavedStoreError::Missing) => unknown(),
+            Err(SavedStoreError::Conflict) => match store.load(&id).await {
+                Ok(Some(current)) => conflict(current.revision),
+                Ok(None) => unknown(),
+                Err(_) => unavailable(),
+            },
+            Err(SavedStoreError::Invalid(error_value)) => error("invalid_input", error_value.0),
+            Err(SavedStoreError::OutboxCapacity) => {
+                error("resource_limit", "saved-search event outbox is at capacity")
+            }
+            Err(_) => unavailable(),
+        }
     }
 
     async fn get_definition(&self, id: &str) -> Result<Value, ErrorData> {
@@ -273,26 +428,46 @@ impl ServerHandler for SavedEventRegistry {
         request: CallToolRequestParams,
         ctx: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let client = ctx
-            .extensions
-            .get::<axum::http::request::Parts>()
-            .and_then(|parts| parts.extensions.get::<crate::oauth::AuthenticatedClient>());
+        let parts = ctx.extensions.get::<axum::http::request::Parts>();
+        let client =
+            parts.and_then(|parts| parts.extensions.get::<crate::oauth::AuthenticatedClient>());
         if client.is_some_and(|client| &client.0 != self.events.store().tenant()) {
             return Err(ErrorData::invalid_params(
                 "saved registry is unavailable for this tenant",
                 None,
             ));
         }
-        let raw = serde_json::to_vec(&request.arguments.unwrap_or_default())
-            .map_err(|_| ErrorData::invalid_params("invalid arguments", None))?;
-        if raw.len() > 65536 {
+        let invalid = || ErrorData::invalid_params("invalid arguments", None);
+        let name = request.name.as_ref();
+        let args = if let Some(original) = parts
+            .filter(|_| CONTROL_TOOLS.contains(&name))
+            .and_then(|parts| parts.extensions.get::<crate::opaque::OriginalRequest>())
+        {
+            let request: Value = ssx_json::from_str(original.json()).map_err(|_| invalid())?;
+            request["params"]
+                .as_object()
+                .and_then(|params| params.get("arguments"))
+                .cloned()
+                .unwrap_or_else(|| json!({}))
+        } else {
+            let raw = serde_json::to_vec(&request.arguments.unwrap_or_default())
+                .map_err(|_| invalid())?;
+            if raw.len() > 65536 {
+                return Err(ErrorData::invalid_params(
+                    "saved event arguments exceed bound",
+                    None,
+                ));
+            }
+            ssx_json::from_slice(&raw).map_err(|_| invalid())?
+        };
+        if CONTROL_TOOLS.contains(&name)
+            && ssx_json::to_vec(&args).map_err(|_| invalid())?.len() > 65536
+        {
             return Err(ErrorData::invalid_params(
                 "saved event arguments exceed bound",
                 None,
             ));
         }
-        let args = ssx_json::from_slice(&raw)
-            .map_err(|_| ErrorData::invalid_params("invalid arguments", None))?;
         let value = self.invoke(request.name.as_ref(), &args).await?;
         let text = ssx_json::to_string(&value).map_err(|_| {
             ErrorData::internal_error("saved event response serialization failed", None)
