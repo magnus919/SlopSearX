@@ -34,6 +34,7 @@ enum ExitMode {
     Signal,
     SignalWithFullOutput,
     StartupEof,
+    DeniedStartup,
 }
 
 #[derive(Clone)]
@@ -62,6 +63,10 @@ async fn remote(
     let method = message["method"].as_str().unwrap();
     if method == "initialize" {
         assert!(session.is_none());
+        if mode == ExitMode::DeniedStartup {
+            observed.send("initialize".into()).unwrap();
+            return (StatusCode::UNAUTHORIZED, "private upstream diagnostic").into_response();
+        }
         return (
             [("mcp-session-id", SESSION)],
             Json(json!({"jsonrpc":"2.0","id":id,"result":{
@@ -216,4 +221,45 @@ async fn installed_gateway_joins_with_stdout_pipe_full() -> Result<(), Box<dyn s
 async fn installed_gateway_retires_session_when_stdin_closes_during_discovery()
 -> Result<(), Box<dyn std::error::Error>> {
     exercise(ExitMode::StartupEof).await
+}
+
+#[tokio::test]
+async fn gateway_reports_denied_startup_without_disclosing_credentials()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (observed, mut requests) = mpsc::unbounded_channel();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}{TARGET}", listener.local_addr()?);
+    let app = Router::new().fallback(any(remote)).with_state(Fixture {
+        observed,
+        mode: ExitMode::DeniedStartup,
+    });
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ssx-gateway"))
+        .env_clear()
+        .env("MCP_REMOTE_URL", url)
+        .env("MCP_REMOTE_TOKEN", TOKEN)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    // Keep the pipe open until the gateway exits so EOF cannot mask the denial.
+    let _stdin = child.stdin.take().unwrap();
+    let output = timeout(LIMIT, child.wait_with_output()).await;
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+    let output = output??;
+    assert_eq!(requests.try_recv()?.as_str(), "initialize");
+    assert!(matches!(
+        requests.try_recv(),
+        Err(mpsc::error::TryRecvError::Empty | mpsc::error::TryRecvError::Disconnected)
+    ));
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        output.stderr,
+        b"Could not connect to the remote MCP server
+"
+    );
+    Ok(())
 }

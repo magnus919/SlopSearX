@@ -1,4 +1,4 @@
-//! Direct-versus-native-gateway parity against the same real search surface.
+//! Direct-versus-shipping-gateway parity against the same real search surface.
 #[path = "t06_support/fixture.rs"]
 mod fixture;
 #[path = "t06_support/server.rs"]
@@ -18,8 +18,8 @@ use rmcp::{
 use serde_json::{Value, json};
 use ssx_mcp::{
     Result,
-    gateway::Gateway,
     harness::{Host, http_router_for},
+    opaque::RawGateway,
     search_surface::SearchSurface,
 };
 use std::time::Duration;
@@ -87,13 +87,14 @@ async fn direct_and_gateway_clients_preserve_search_surface_contracts() -> Resul
     let url = format!("http://{}/mcp", host.address);
 
     let direct = http_client(url.clone()).await?;
-    let gateway = Gateway::connect(url, None, Duration::from_secs(5)).await?;
-    let handler = gateway.handler();
+    let gateway = RawGateway::connect(url, None, Duration::from_secs(5)).await?;
     let (server_io, client_io) = tokio::io::duplex(65536);
-    let server = tokio::spawn(async move {
-        handler.serve(server_io).await?.waiting().await?;
-        Ok::<(), ssx_mcp::Error>(())
-    });
+    let (gateway_input, gateway_output) = tokio::io::split(server_io);
+    // Run the same raw stdio forwarder as the ssx-gateway executable.
+    let gateway_stop = CancellationToken::new();
+    let _stop_on_drop = gateway_stop.clone().drop_guard();
+    let server =
+        tokio::spawn(gateway.stdio_with_io(gateway_input, gateway_output, gateway_stop.clone()));
     let forwarded = client_config().serve(client_io).await?;
 
     assert_eq!(
@@ -209,8 +210,8 @@ async fn direct_and_gateway_clients_preserve_search_surface_contracts() -> Resul
 
     direct.cancel().await?;
     forwarded.cancel().await?;
-    server.await??;
-    gateway.shutdown().await?;
+    gateway_stop.cancel();
+    tokio::time::timeout(Duration::from_secs(5), server).await???;
     host.shutdown().await?;
     fixture.service.shutdown().await;
     Ok(())
