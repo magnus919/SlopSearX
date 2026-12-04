@@ -9,11 +9,16 @@ use ssx_infra::{
 use ssx_mcp::research_planning::PlanningRegistry;
 use std::{num::NonZeroU64, time::Duration};
 pub async fn setup(url: &str) -> (PlanningRegistry, fixture::Fixture) {
+    setup_with_staged(url, false).await
+}
+
+pub async fn setup_with_staged(url: &str, staged: bool) -> (PlanningRegistry, fixture::Fixture) {
     let fixture = fixture::Fixture::with_policy(
         url,
         SearchPolicy {
             grants: ["research", "science"]
                 .into_iter()
+                .chain(staged.then_some("staged_search"))
                 .map(str::to_owned)
                 .collect(),
             ..Default::default()

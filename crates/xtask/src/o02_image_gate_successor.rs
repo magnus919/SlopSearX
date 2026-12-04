@@ -111,7 +111,30 @@ const AUDITED_CI_WORKFLOW_BYTES: usize = 21764;
 const AUDITED_CI_WORKFLOW_SHA: &str =
     "9a861241b353c3123087609946db5ed870a939a1af1b00128c7fccc839278292";
 const CI_WORKFLOW_PATH: &str = ".github/workflows/ci.yml";
+const CONSTRAINED_CI_WORKFLOW_BYTES: usize = 22996;
+const CONSTRAINED_CI_WORKFLOW_SHA: &str =
+    "300d4034d01e17a95fb1a08730bd4ba052870855ef298dcb49d5c22d20eb8409";
+const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
+
+const CONSTRAINED_CATALOG_BYTES: usize = 201095;
+const CONSTRAINED_CATALOG_SHA: &str =
+    "98bf1a76d3ef108eebbff2962f858c522593e1072d76fd469f588bfda7d0fc2e";
+const CATALOG_CONSTRAINT_EDITS: &[(usize, usize)] = &[
+    (1382, 126),
+    (2746, 126),
+    (4825, 126),
+    (6593, 126),
+    (8548, 126),
+    (10375, 126),
+    (17458, 126),
+    (19105, 126),
+    (22561, 126),
+    (24719, 126),
+    (105209, 126),
+    (183591, 126),
+    (185930, 126),
+];
 
 // Reverse the T07 registration and integration CI inventory changes.
 const INTEGRATION_CATALOG_BYTES: usize = 199457;
@@ -158,8 +181,8 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => INTEGRATION_CATALOG_BYTES,
-        (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CI_WORKFLOW_BYTES,
+        (PATH, PRIOR_BYTES) => CONSTRAINED_CATALOG_BYTES,
+        (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CONSTRAINED_CI_WORKFLOW_BYTES,
         _ => expected,
     }
 }
@@ -185,6 +208,14 @@ fn reverse_integration_edits(
 
 pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u8>> {
     if path == CI_WORKFLOW_PATH && expected == AUDITED_CI_WORKFLOW_BYTES {
+        let raw = reverse_integration_edits(
+            raw,
+            CONSTRAINED_CI_WORKFLOW_BYTES,
+            CONSTRAINED_CI_WORKFLOW_SHA,
+            CI_WORKFLOW_BYTES,
+            CI_WORKFLOW_SHA,
+            PYTHON_CONSTRAINT_EDIT,
+        )?;
         return reverse_integration_edits(
             raw,
             CI_WORKFLOW_BYTES,
@@ -197,6 +228,14 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
+    let raw = reverse_integration_edits(
+        raw,
+        CONSTRAINED_CATALOG_BYTES,
+        CONSTRAINED_CATALOG_SHA,
+        INTEGRATION_CATALOG_BYTES,
+        INTEGRATION_CATALOG_SHA,
+        CATALOG_CONSTRAINT_EDITS,
+    )?;
     let mut raw = reverse_integration_edits(
         raw,
         INTEGRATION_CATALOG_BYTES,
@@ -312,8 +351,18 @@ pub(super) fn controls(root: &std::path::Path) {
     let raw = std::fs::read(root.join(PATH)).unwrap();
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
-    let mut before_gateway = reverse_integration_edits(
+    let before_constraint = reverse_integration_edits(
         raw.clone(),
+        CONSTRAINED_CATALOG_BYTES,
+        CONSTRAINED_CATALOG_SHA,
+        INTEGRATION_CATALOG_BYTES,
+        INTEGRATION_CATALOG_SHA,
+        CATALOG_CONSTRAINT_EDITS,
+    )
+    .unwrap();
+    assert!(project(PATH, PRIOR_BYTES, before_constraint.clone()).is_err());
+    let mut before_gateway = reverse_integration_edits(
+        before_constraint,
         INTEGRATION_CATALOG_BYTES,
         INTEGRATION_CATALOG_SHA,
         INSTALLED_GATEWAY_CATALOG_BYTES,
@@ -338,7 +387,7 @@ pub(super) fn controls(root: &std::path::Path) {
     ] {
         assert!(project(PATH, PRIOR_BYTES, mutant).is_err());
     }
-    assert_eq!(physical_bytes(PATH, PRIOR_BYTES), INTEGRATION_CATALOG_BYTES);
+    assert_eq!(physical_bytes(PATH, PRIOR_BYTES), CONSTRAINED_CATALOG_BYTES);
     assert_eq!(physical_bytes("unlisted", 7), 7);
     let mut ci_workflow = std::fs::read(root.join(CI_WORKFLOW_PATH)).unwrap();
     let audit_workflow = project(
@@ -348,6 +397,12 @@ pub(super) fn controls(root: &std::path::Path) {
     )
     .unwrap();
     assert_eq!(hash(&audit_workflow), AUDITED_CI_WORKFLOW_SHA);
+    let mut unbound = ci_workflow.clone();
+    for &(offset, len) in PYTHON_CONSTRAINT_EDIT.iter().rev() {
+        unbound.drain(offset..offset + len);
+    }
+    assert_eq!(hash(&unbound), CI_WORKFLOW_SHA);
+    assert!(project(CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES, unbound).is_err());
     assert!(project(CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES, audit_workflow).is_err());
     ci_workflow[0] ^= 1;
     assert!(project(CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES, ci_workflow).is_err());
