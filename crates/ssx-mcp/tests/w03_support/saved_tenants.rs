@@ -306,7 +306,7 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     let settings = OAuthSettings::new(issuer, ttls)?;
     let tokens = OAuthStore::new(fixture.store.clone(), namespace, ttls).unwrap();
     let mut issued = Vec::new();
-    for tenant in [owner, foreign] {
+    for tenant in [owner, foreign, second_owner] {
         tokens.register_client(ClientRegistration {
             client_id: tenant.into(),
             client_secret: None,
@@ -443,6 +443,7 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         .env("MCP_NATIVE_TENANTS", format!("{owner},{second_owner}"))
         .env("MCP_GRANT_SAVED_SEARCHES", "1")
         .env("MCP_GRANT_SAVED_SEARCH_EVENTS", "1")
+        .env("MCP_GRANT_RETRIEVAL_RECEIPTS", "1")
         .env("MCP_GRANT_RESEARCH", "1")
         .env("VALKEY_URL", valkey)
         .stdout(std::process::Stdio::piped())
@@ -491,11 +492,32 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     let result = call(
         &client,
         "slopsearx_search",
-        json!({"query":"migration","engines":["wikipedia"]}),
+        json!({"query":"migration","engines":["wikipedia"],"include":["results"]}),
     )
     .await;
     assert_eq!(result["results"][0]["title"], "Migration");
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    let result_id = result["results"][0]["result_id"]
+        .as_str()
+        .expect("native result handle");
+    let mut second_headers = reqwest::header::HeaderMap::new();
+    second_headers.insert(
+        reqwest::header::AUTHORIZATION,
+        format!("Bearer {}", issued[2].expose()).parse()?,
+    );
+    let second_client = ()
+        .serve(StreamableHttpClientTransport::with_client(
+            reqwest::Client::builder()
+                .no_proxy()
+                .default_headers(second_headers)
+                .build()?,
+            StreamableHttpClientTransportConfig::with_uri(url.clone()),
+        ))
+        .await?;
+    let receipts = verify_installed_evidence(&client, &second_client, result_id).await?;
+    second_client.cancel().await?;
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+
     let args = json!({
         "question":"migration",
         "max_queries":1,
@@ -602,6 +624,13 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     )
     .await;
     assert_eq!(created, forwarded_definition);
+    let forwarded_receipts = call(
+        &forwarded,
+        ssx_mcp::evidence::tools::TOOL_NAMES[1],
+        json!({"result_id": result_id}),
+    )
+    .await;
+    assert_eq!(receipts, forwarded_receipts);
     forwarded.cancel().await?;
     stop.cancel();
     tokio::time::timeout(Duration::from_secs(5), forwarder).await???;
@@ -620,4 +649,57 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     provider.shutdown().await?;
     println!("W09_INSTALLED_MCP_COMPLETE");
     Ok(())
+}
+
+#[cfg(unix)]
+async fn verify_installed_evidence<S: rmcp::Service<rmcp::RoleClient>>(
+    owner: &rmcp::service::RunningService<rmcp::RoleClient, S>,
+    other_tenant: &rmcp::service::RunningService<rmcp::RoleClient, S>,
+    result_id: &str,
+) -> Result<serde_json::Value> {
+    let [submit, read, export, resolve] = ssx_mcp::evidence::tools::TOOL_NAMES;
+    let tools = owner.list_all_tools().await?;
+    for name in [submit, read, export, resolve] {
+        assert!(
+            tools.iter().any(|tool| tool.name.as_ref() == name),
+            "{name}"
+        );
+    }
+    let observation = json!({
+        "result_id": result_id,
+        "retriever": "installed-fixture",
+        "idempotency_key": "same-observation",
+        "status": "succeeded",
+        "captured_at": "2026-09-11T04:00:00Z",
+        "final_url": "https://captured.example/final",
+        "capture_ref": "capture://installed-fixture",
+    });
+    let created = call(owner, submit, observation.clone()).await;
+    assert_eq!(created["state"], "created", "{created}");
+    assert_eq!(created["receipt"]["observations_verified"], false);
+    let replayed = call(owner, submit, observation).await;
+    assert_eq!(replayed["state"], "replayed");
+    assert_eq!(
+        replayed["receipt"]["receipt_id"],
+        created["receipt"]["receipt_id"]
+    );
+
+    let args = json!({"result_id": result_id});
+    let receipts = call(owner, read, args.clone()).await;
+    assert_eq!(receipts["total"], 1);
+    assert_eq!(receipts["source_snapshot_status"], "live");
+    let denied = call(other_tenant, read, args).await;
+    assert_eq!(denied["error"]["code"], "invalid_result_id");
+    let manifest = call(owner, export, json!({"result_ids":[result_id]})).await;
+    assert_eq!(
+        manifest["items"][0]["receipts"][0]["receipt_id"],
+        created["receipt"]["receipt_id"]
+    );
+    let artifact = &created["receipt"]["artifact"];
+    let lineage = call(owner, resolve, json!({"artifact":artifact,"max_depth":1})).await;
+    assert_eq!(lineage["root"], *artifact);
+    assert_eq!(lineage["nodes"][0]["status"], "live");
+    let malformed = call(owner, resolve, json!({"artifact":{"version":1}})).await;
+    assert_eq!(malformed["error"]["code"], "invalid_input");
+    Ok(receipts)
 }

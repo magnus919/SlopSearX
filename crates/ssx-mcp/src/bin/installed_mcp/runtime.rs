@@ -37,11 +37,13 @@ use ssx_infra::{
 };
 use ssx_mcp::{
     Result,
+    evidence::{
+        authority::{EvidenceAuthoritySnapshot, EvidenceOwner},
+        factory::EvidenceFactory,
+    },
     research_planning::PlanningRegistry,
     saved_events::SavedEventRegistry,
-    search_surface::{
-        RuntimeDiagnostics, RuntimeDiagnosticsState, RuntimeDiscovery, SearchState, SearchSurface,
-    },
+    search_surface::{RuntimeDiagnostics, RuntimeDiagnosticsState, RuntimeDiscovery, SearchState},
 };
 use ssx_registry::{AuthClass, Registry};
 use std::{
@@ -57,12 +59,18 @@ use std::{
 
 const ENGINES: [&str; 3] = ["wikipedia", "npm", "crates"];
 
+struct RuntimePorts {
+    connected: Arc<AtomicBool>,
+    clock: Arc<SystemSearchClock>,
+    metrics: Arc<NoopSink>,
+}
+
 pub async fn assemble(
     store: Arc<Valkey>,
     tenants: BTreeSet<TenantId>,
     connected: Arc<AtomicBool>,
     env: &BTreeMap<String, String>,
-) -> Result<(PlanningRegistry, SearchService)> {
+) -> Result<(PlanningRegistry, SearchService, EvidenceOwner)> {
     let config = load_config_with(env.get("SLOPSEARX_CONFIG").map(Path::new), env)?;
     let engine_names = selected_engines(env)?;
     let search_config = SearchSettings::from_environment(env, &config.ranking.strategy)
@@ -154,6 +162,7 @@ pub async fn assemble(
         ("MCP_GRANT_RESEARCH", "research"),
         ("MCP_GRANT_SAVED_SEARCHES", "saved_searches"),
         ("MCP_GRANT_SAVED_SEARCH_EVENTS", "saved_search_events"),
+        ("MCP_GRANT_RETRIEVAL_RECEIPTS", "retrieval_receipts"),
     ] {
         if enabled(env, variable) {
             policy.grants.insert(grant.into());
@@ -168,6 +177,11 @@ pub async fn assemble(
         Arc::new(ValkeyCache::new(store.clone())),
         CacheTtls::default(),
     ));
+    let ports = RuntimePorts {
+        connected,
+        clock: Arc::new(SystemSearchClock),
+        metrics: Arc::new(NoopSink),
+    };
     let search = SearchService::new(
         search_config.execution,
         SearchDependencies {
@@ -194,13 +208,13 @@ pub async fn assemble(
             suggestions: None,
             jev: None,
             routing_cache: None,
-            metrics: Arc::new(NoopSink),
+            metrics: ports.metrics.clone(),
             supervisor: Arc::new(NoopSink),
             audit: Arc::new(NoopSink),
             cooldowns: Some(quota),
             owned_http: vec![http],
             owned_stores: vec![store.clone()],
-            clock: Arc::new(SystemSearchClock),
+            clock: ports.clock.clone(),
             reranker: None,
         },
     )
@@ -213,15 +227,20 @@ pub async fn assemble(
         Arc::new(config),
         policy,
         search.clone(),
-        connected,
+        ports,
     );
-    match assembled {
-        Ok(registry) => Ok((registry, search)),
+    let (registry, evidence_owner) = match assembled {
+        Ok(assembled) => assembled,
         Err(error) => {
             search.shutdown().await;
-            Err(error)
+            return Err(error);
         }
+    };
+    if evidence_owner.establish_readiness().await.is_err() {
+        search.shutdown().await;
+        return Err("Valkey is unavailable".into());
     }
+    Ok((registry, search, evidence_owner))
 }
 
 fn enabled(env: &BTreeMap<String, String>, variable: &str) -> bool {
@@ -314,8 +333,8 @@ fn workflows(
     config: Arc<Config>,
     policy: PolicyService,
     search: SearchService,
-    connected: Arc<AtomicBool>,
-) -> Result<PlanningRegistry> {
+    ports: RuntimePorts,
+) -> Result<(PlanningRegistry, EvidenceOwner)> {
     let base = tenants.first().ok_or("no provisioned MCP tenants")?.clone();
     let snapshots = SnapshotService::new(
         Arc::new(ValkeySnapshots::new(store.clone())),
@@ -372,20 +391,14 @@ fn workflows(
         policy.policy.clone(),
         Arc::new(Diagnostics {
             profile: diagnostics,
-            connected,
+            connected: ports.connected,
         }),
         600.,
     )?;
-    let surface = SearchSurface::new(SearchState::new(
-        search.clone(),
-        snapshots.clone(),
-        Arc::new(discovery),
-        100,
-    )?);
     let planning = AdaptiveResearch::new(
         ResearchStore::new(store.clone(), base).with_discovery_tenants(&tenants),
         search.clone(),
-        snapshots,
+        snapshots.clone(),
         runner,
         policy.policy.max_query_length,
     )
@@ -408,6 +421,23 @@ fn workflows(
             .collect(),
         limits: Default::default(),
     });
+    let evidence_owner = EvidenceOwner::new(
+        EvidenceAuthoritySnapshot {
+            search: policy.clone(),
+            saved_limits: authority.limits.clone(),
+            staged_limits: Default::default(),
+            auth_configured: authority.auth_configured.clone(),
+            valkey_connected: false,
+        },
+        store.clone(),
+    )?;
+    let evidence = EvidenceFactory::new(
+        SearchState::new(search.clone(), snapshots, Arc::new(discovery), 100)?,
+        store.clone(),
+        evidence_owner.authority(),
+        ports.clock,
+        ports.metrics,
+    )?;
     let publisher = EventPublisher {
         authority: Arc::new(StaticEventAuthority {
             search: policy.clone(),
@@ -435,5 +465,7 @@ fn workflows(
             .map_err(|_| "invalid native MCP saved workflow settings".into())
         })
         .collect::<Result<Vec<_>>>()?;
-    PlanningRegistry::new(planning, surface).with_saved_registries(saved)
+    let registry =
+        PlanningRegistry::new(planning, evidence.surface().clone()).with_saved_registries(saved)?;
+    Ok((registry, evidence_owner))
 }

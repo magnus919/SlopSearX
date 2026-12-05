@@ -43,7 +43,6 @@ async fn main() -> Result<()> {
         Valkey::new(required(&env, "VALKEY_URL")?, Duration::from_secs(2))
             .map_err(|_| "invalid VALKEY_URL")?,
     );
-    store.ping().await.map_err(|_| "Valkey is unavailable")?;
     let authority = Arc::new(
         OAuthStore::new(
             store.clone(),
@@ -57,12 +56,13 @@ async fn main() -> Result<()> {
         .with_resource_tenants(tenants.clone());
     let listener = TcpListener::bind(address).await?;
     let connected = Arc::new(AtomicBool::new(true));
-    let (registry, search) =
+    let (registry, search, evidence_owner) =
         runtime::assemble(store.clone(), tenants, connected.clone(), &env).await?;
     let stop = CancellationToken::new();
     let host = match WorkflowHttp::start(listener, registry, authority, stop).await {
         Ok(host) => host,
         Err(error) => {
+            evidence_owner.stop_admission();
             search.shutdown().await;
             return Err(error);
         }
@@ -72,6 +72,7 @@ async fn main() -> Result<()> {
         serde_json::json!({"address":host.address().to_string()})
     );
     let signal = observe_until_shutdown(&store, &connected).await;
+    evidence_owner.stop_admission();
     let drained = host.shutdown().await;
     search.shutdown().await;
     signal?;
