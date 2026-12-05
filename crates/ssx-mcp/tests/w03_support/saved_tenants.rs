@@ -1,3 +1,7 @@
+#[cfg(unix)]
+#[path = "catalog.rs"]
+mod catalog;
+
 use super::{PlanningRegistry, Result, call, w03_support};
 use rmcp::{
     ServiceExt,
@@ -742,6 +746,15 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         .unwrap()
         .unwrap();
     assert_eq!(found.query, "installed MCP");
+    catalog::verify(
+        RawGateway::connect(
+            url.clone(),
+            Some(issued[0].expose().to_owned()),
+            Duration::from_secs(5),
+        )
+        .await?,
+    )
+    .await?;
     let gateway = RawGateway::connect(
         url,
         Some(issued[0].expose().to_owned()),
