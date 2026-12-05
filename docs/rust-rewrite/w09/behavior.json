@@ -1,0 +1,252 @@
+{
+  "schema": 1,
+  "cases": {
+    "search": {
+      "target": "t06_transport",
+      "test": "full_frozen_subset_and_argument_calls_over_authenticated_http",
+      "transport": "direct authenticated HTTP"
+    },
+    "search_stdio": {
+      "target": "t06_transport",
+      "test": "full_frozen_subset_and_argument_calls_over_native_stdio_process",
+      "transport": "native stdio"
+    },
+    "specialists": {
+      "target": "t06_transport",
+      "test": "source_specialist_success_and_failure_envelopes_use_actual_pipeline",
+      "transport": "direct HTTP with injected engine state"
+    },
+    "research": {
+      "target": "w03",
+      "test": "actual_authenticated_http_preview_execute_followup_replay_and_completion",
+      "transport": "direct authenticated HTTP"
+    },
+    "research_cancel": {
+      "target": "w03",
+      "test": "bounded_workers::authenticated_multistart_uses_configured_durable_workers_and_joins_shutdown",
+      "transport": "direct authenticated HTTP"
+    },
+    "research_stdio": {
+      "target": "w03",
+      "test": "real_native_stdio_process_preserves_complete_descriptors_preview_and_evidence_replay",
+      "transport": "native stdio"
+    },
+    "saved": {
+      "target": "w05",
+      "test": "actual_native_transport_create_wait_repeat_ack_restart_resume_and_grant",
+      "transport": "direct authenticated HTTP"
+    },
+    "evidence": {
+      "target": "w07_mcp",
+      "test": "authenticated_http_four_tools_replay_lineage_tenant_grants_and_no_source_fetch",
+      "transport": "direct authenticated HTTP"
+    },
+    "evidence_stdio": {
+      "target": "w07_mcp",
+      "test": "actual_owned_stdio_four_tools_tenant_inert_urls_and_pending_receipt_eof_drain",
+      "transport": "native stdio"
+    },
+    "installed": {
+      "target": "w03",
+      "test": "actual_authenticated_http_preview_execute_followup_replay_and_completion",
+      "transport": "installed authenticated HTTP and gateway stdio"
+    }
+  },
+  "capabilities": [
+    {
+      "kind": "tool",
+      "native": "crates/ssx-mcp/src/search_surface/mod.rs",
+      "cases": [
+        "search",
+        "search_stdio"
+      ],
+      "ids": [
+        "slopsearx_search",
+        "slopsearx_explain_search_scope",
+        "slopsearx_read_results",
+        "slopsearx_read_result",
+        "slopsearx_read_entities"
+      ]
+    },
+    {
+      "kind": "tool",
+      "native": "crates/ssx-mcp/src/search_surface/mod.rs",
+      "cases": [
+        "search",
+        "search_stdio",
+        "installed"
+      ],
+      "ids": [
+        "slopsearx_search_targeted",
+        "slopsearx_list_capabilities",
+        "slopsearx_get_service_status"
+      ]
+    },
+    {
+      "kind": "tool",
+      "native": "crates/ssx-mcp/src/search_surface/mod.rs",
+      "cases": [
+        "specialists"
+      ],
+      "ids": [
+        "slopsearx_search_jobs",
+        "slopsearx_search_security",
+        "slopsearx_search_science"
+      ]
+    },
+    {
+      "kind": "tool",
+      "native": "crates/ssx-mcp/src/research_planning.rs",
+      "cases": [
+        "research"
+      ],
+      "ids": [
+        "slopsearx_plan_research",
+        "slopsearx_plan_query_variants",
+        "slopsearx_plan_research_followup",
+        "slopsearx_start_research",
+        "slopsearx_retry_research",
+        "slopsearx_extend_research",
+        "slopsearx_update_research"
+      ]
+    },
+    {
+      "kind": "tool",
+      "native": "crates/ssx-mcp/src/research_planning.rs",
+      "cases": [
+        "research",
+        "installed"
+      ],
+      "ids": [
+        "slopsearx_get_job"
+      ]
+    },
+    {
+      "kind": "tool",
+      "native": "crates/ssx-mcp/src/research_planning.rs",
+      "cases": [
+        "research_cancel"
+      ],
+      "ids": [
+        "slopsearx_cancel_job"
+      ]
+    },
+    {
+      "kind": "tool",
+      "native": "crates/ssx-mcp/src/saved_events.rs",
+      "cases": [
+        "saved"
+      ],
+      "ids": [
+        "slopsearx_create_saved_search",
+        "slopsearx_update_saved_search",
+        "slopsearx_pause_saved_search",
+        "slopsearx_delete_saved_search",
+        "slopsearx_read_saved_search_reports",
+        "slopsearx_read_saved_search_events",
+        "slopsearx_ack_saved_search_events"
+      ]
+    },
+    {
+      "kind": "tool",
+      "native": "crates/ssx-mcp/src/saved_events.rs",
+      "cases": [
+        "saved",
+        "installed"
+      ],
+      "ids": [
+        "slopsearx_get_saved_search"
+      ]
+    },
+    {
+      "kind": "tool",
+      "native": "crates/ssx-mcp/src/evidence/tools.rs",
+      "cases": [
+        "evidence",
+        "evidence_stdio"
+      ],
+      "ids": [
+        "slopsearx_submit_retrieval_receipt",
+        "slopsearx_export_research_manifest"
+      ]
+    },
+    {
+      "kind": "tool",
+      "native": "crates/ssx-mcp/src/evidence/tools.rs",
+      "cases": [
+        "evidence",
+        "evidence_stdio",
+        "installed"
+      ],
+      "ids": [
+        "slopsearx_read_retrieval_receipts",
+        "slopsearx_get_artifact_lineage"
+      ]
+    },
+    {
+      "kind": "tool",
+      "native": "crates/ssx-mcp/src/staged_tools.rs",
+      "cases": [
+        "research_stdio",
+        "installed"
+      ],
+      "ids": [
+        "slopsearx_preview_staged_search",
+        "slopsearx_search_staged",
+        "slopsearx_get_staged_search",
+        "slopsearx_retry_staged_search"
+      ]
+    },
+    {
+      "kind": "tool",
+      "native": "crates/ssx-mcp/src/dossier_read.rs",
+      "cases": [
+        "research_stdio",
+        "installed"
+      ],
+      "ids": [
+        "slopsearx_start_dependency_dossier",
+        "slopsearx_get_dependency_dossier"
+      ]
+    },
+    {
+      "kind": "resource",
+      "native": "crates/ssx-mcp/src/search_surface/mod.rs",
+      "cases": [
+        "search",
+        "search_stdio"
+      ],
+      "ids": [
+        "slopsearx://capabilities",
+        "slopsearx://routing-profiles",
+        "slopsearx://health/summary"
+      ]
+    },
+    {
+      "kind": "resource_template",
+      "native": "crates/ssx-mcp/src/search_surface/mod.rs",
+      "cases": [
+        "search",
+        "search_stdio"
+      ],
+      "ids": [
+        "slopsearx://capabilities/{engine}"
+      ]
+    },
+    {
+      "kind": "prompt",
+      "native": "crates/ssx-mcp/src/search_surface/mod.rs",
+      "cases": [
+        "search",
+        "search_stdio"
+      ],
+      "ids": [
+        "research_with_source_coverage",
+        "investigate_vulnerability",
+        "find_company_jobs",
+        "compare_package_or_project",
+        "plan_research_with_evidence"
+      ]
+    }
+  ]
+}

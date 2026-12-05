@@ -767,6 +767,27 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     let _stop_on_drop = stop.clone().drop_guard();
     let forwarder = tokio::spawn(gateway.stdio_with_io(input, output, stop.clone()));
     let forwarded = ().serve(client_io).await?;
+    let job_args = json!({"job_id":owner_job_id.as_str()});
+    let direct_job = call(&client, "slopsearx_get_job", job_args.clone()).await;
+    assert_eq!(direct_job["job_id"], owner_job_id.as_str());
+    assert_eq!(
+        call(&forwarded, "slopsearx_get_job", job_args).await,
+        direct_job
+    );
+    let calls_at_boundary = calls.load(std::sync::atomic::Ordering::SeqCst);
+    verify_gateway_workflow_boundaries(
+        &client,
+        &forwarded,
+        existing[1].1.as_str(),
+        recovered_dossiers[1].as_str(),
+        staged_ids[1].as_str(),
+        &dossier["job_id"],
+    )
+    .await;
+    assert_eq!(
+        calls.load(std::sync::atomic::Ordering::SeqCst),
+        calls_at_boundary
+    );
     let forwarded_definition = call(
         &forwarded,
         "slopsearx_get_saved_search",
@@ -820,6 +841,60 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     provider.shutdown().await?;
     println!("W09_INSTALLED_MCP_COMPLETE");
     Ok(())
+}
+
+#[cfg(unix)]
+async fn verify_gateway_workflow_boundaries<
+    S: rmcp::Service<rmcp::RoleClient>,
+    G: rmcp::Service<rmcp::RoleClient>,
+>(
+    direct: &rmcp::service::RunningService<rmcp::RoleClient, S>,
+    gateway: &rmcp::service::RunningService<rmcp::RoleClient, G>,
+    foreign_job: &str,
+    foreign_dossier: &str,
+    foreign_operation: &str,
+    owned_dossier: &serde_json::Value,
+) {
+    for (tool, args, expected) in [
+        (
+            "slopsearx_get_job",
+            json!({"job_id":foreign_job}),
+            "invalid_job_id",
+        ),
+        (
+            "slopsearx_get_dependency_dossier",
+            json!({"job_id":foreign_dossier}),
+            "invalid_job_id",
+        ),
+        (
+            "slopsearx_get_staged_search",
+            json!({"operation_id":foreign_operation}),
+            "invalid_operation_id",
+        ),
+        (
+            "slopsearx_get_dependency_dossier",
+            json!({"job_id":owned_dossier,"max_results":0}),
+            "invalid_input",
+        ),
+        (
+            "slopsearx_get_artifact_lineage",
+            json!({"artifact":{"version":1}}),
+            "invalid_input",
+        ),
+        (
+            "slopsearx_search_targeted",
+            json!({"query":"installed policy boundary","engines":["wikipedia","hibp"]}),
+            "invalid_scope",
+        ),
+    ] {
+        let result = call(direct, tool, args.clone()).await;
+        assert_eq!(result["error"]["code"], expected, "{tool}: {result}");
+        assert_eq!(
+            call(gateway, tool, args).await,
+            result,
+            "{tool} via gateway"
+        );
+    }
 }
 
 #[cfg(unix)]
