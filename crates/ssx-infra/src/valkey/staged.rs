@@ -8,6 +8,7 @@ use ssx_domain::{
     LeaseToken, StagedSearchId, TenantId, WallClockExpiry, WallClockTimestamp, staged::Record,
 };
 use ssx_json::{Value, json};
+use std::collections::{BTreeSet, HashSet};
 const READY: &str = keys::STAGED_READY;
 const RUNNING: &str = keys::STAGED_RUNNING;
 const LEASE_SECONDS: u64 = 60;
@@ -545,6 +546,66 @@ impl<'a> StagedStore<'a> {
         }
         Ok(count)
     }
+    async fn scan_records(&self, cursor: u64) -> Result<(u64, Vec<String>), Failure> {
+        let mut cmd = redis::cmd("SCAN");
+        cmd.arg(cursor)
+            .arg("MATCH")
+            .arg(keys::literal_scan_prefix(&keys::staged_record_prefix()))
+            .arg("COUNT")
+            .arg(128);
+        self.command(cmd, false).await
+    }
+
+    /// Discover queued records and acknowledge orphaned attempts for the
+    /// installed worker's configured tenants. Global queue hints are shared
+    /// with other workers and cannot establish tenant membership.
+    pub(crate) async fn discover_tenant_page(
+        &self,
+        cursor: u64,
+        now: WallClockTimestamp,
+        tenants: &BTreeSet<TenantId>,
+        mut acknowledged: impl FnMut(Record),
+    ) -> Result<(u64, Vec<(TenantId, StagedSearchId)>), Failure> {
+        let prefixes: HashSet<_> = tenants
+            .iter()
+            .map(|tenant| key("record", tenant, None))
+            .collect();
+        let Some(prefix_len) = prefixes.iter().next().map(String::len) else {
+            return Ok((0, Vec::new()));
+        };
+        let (next, keys) = self.scan_records(cursor).await?;
+        let mut queued = Vec::new();
+        for rk in keys {
+            // Skip foreign keys before reading them. The decoded tenant must
+            // also match, since the key uses a truncated tenant digest.
+            let Some((prefix, suffix)) = rk.split_at_checked(prefix_len) else {
+                continue;
+            };
+            if !suffix.starts_with(':') || !prefixes.contains(prefix) {
+                continue;
+            }
+            let Some(record) = self.record_key(&rk).await? else {
+                continue;
+            };
+            let tenant = record.tenant();
+            if record.expires_at() <= now.seconds() || !tenants.contains(&tenant) {
+                continue;
+            }
+            match record.state() {
+                "queued" => queued.push((tenant, record.id())),
+                "running" => {
+                    if let Some(interrupted) =
+                        self.interrupt_acknowledged(&rk, &record, now).await?
+                    {
+                        acknowledged(interrupted);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok((next, queued))
+    }
+
     /// Caller persists cursor in its worker loop; hints never authorize execution.
     /// Races only create stale hints; claims/interruption recheck record and lease.
     pub async fn reconcile_indexes(
@@ -552,13 +613,7 @@ impl<'a> StagedStore<'a> {
         cursor: u64,
         now: WallClockTimestamp,
     ) -> Result<u64, Failure> {
-        let mut cmd = redis::cmd("SCAN");
-        cmd.arg(cursor)
-            .arg("MATCH")
-            .arg("mcp:staged:v1:record:*")
-            .arg("COUNT")
-            .arg(128);
-        let (next, keys): (u64, Vec<String>) = self.command(cmd, false).await?;
+        let (next, keys) = self.scan_records(cursor).await?;
         for rk in keys {
             let Some(r) = self.record_key(&rk).await? else {
                 continue;
@@ -648,13 +703,7 @@ impl<'a> StagedStore<'a> {
         now: WallClockTimestamp,
         mut acknowledged: impl FnMut(Record),
     ) -> Result<u64, Failure> {
-        let mut cmd = redis::cmd("SCAN");
-        cmd.arg(cursor)
-            .arg("MATCH")
-            .arg("mcp:staged:v1:record:*")
-            .arg("COUNT")
-            .arg(128);
-        let (next, keys): (u64, Vec<String>) = self.command(cmd, false).await?;
+        let (next, keys) = self.scan_records(cursor).await?;
         for rk in keys {
             let Some(r) = self.record_key(&rk).await? else {
                 continue;

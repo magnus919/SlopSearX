@@ -15,7 +15,7 @@ use ssx_application::{
 use ssx_domain::{
     ArtifactKind, ArtifactRef, DomainError, LeaseToken, StagedSearchId, TenantId, staged::Record,
 };
-use std::{sync::Arc, time::Duration};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use tokio::sync::watch;
 
 pub trait StagedAuthority: Send + Sync {
@@ -321,6 +321,52 @@ impl StagedRunner {
         });
         Ok(next)
     }
+    /// Recover durable work only for provisioned tenants, including records
+    /// whose shared scheduling hints were lost before restart.
+    pub async fn run_for_tenants(
+        &self,
+        tenants: &BTreeSet<TenantId>,
+        poll: Duration,
+        mut shutdown: watch::Receiver<bool>,
+    ) -> Result<(), Error> {
+        if poll.is_zero() || tokio::time::Instant::now().checked_add(poll).is_none() {
+            return Err(DomainError("invalid staged polling interval").into());
+        }
+        if tenants.is_empty() {
+            return Ok(());
+        }
+        let store = StagedStore::new(&self.store);
+        let mut cursor = 0;
+        loop {
+            let page = store.discover_tenant_page(cursor, self.clock.now(), tenants, |record| {
+                self.events.acknowledged(Event {
+                    from: Some("running"),
+                    to: "interrupted".into(),
+                    record,
+                });
+            });
+            let result = tokio::select! {
+                biased;
+                _ = stopped(&mut shutdown) => return Ok(()),
+                result = page => result,
+            };
+            if let Ok((next, queued)) = result {
+                cursor = next;
+                for (tenant, id) in queued {
+                    if *shutdown.borrow() {
+                        return Ok(());
+                    }
+                    let _ = self.run_one(tenant, id, shutdown.clone()).await;
+                }
+            }
+            tokio::select! {
+                biased;
+                _ = stopped(&mut shutdown) => return Ok(()),
+                _ = tokio::time::sleep(poll) => {}
+            }
+        }
+    }
+
     /// Bounded discovery never authorizes execution. Durable records and lease
     /// fencing remain authoritative after index loss and process restart.
     pub async fn run(

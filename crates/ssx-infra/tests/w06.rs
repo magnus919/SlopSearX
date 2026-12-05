@@ -11,7 +11,7 @@ use ssx_infra::{
 };
 use ssx_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::Read as _,
     path::PathBuf,
@@ -2412,11 +2412,124 @@ async fn background_discovery_rebuilds_ready_index_and_joins_shutdown() {
         vec!["queued", "running", "queued", "running", "completed"]
     );
     h.close().await;
+    verify_installed_tenant_recovery().await;
     case_complete(
         "native.background_discovery_index_loss",
         "background_discovery_rebuilds_ready_index_and_joins_shutdown",
     );
 }
+async fn verify_installed_tenant_recovery() {
+    let h = Harness::new("[]", "[]", false).await;
+    let second = TenantId::new("staged-second-provisioned").unwrap();
+    let foreign = TenantId::new("staged-unprovisioned").unwrap();
+    let admitted = h.admit("scoped-ready").await;
+    let admitted_second = h
+        .service
+        .submit(&second, &h.submission("second-scoped-ready"))
+        .await
+        .unwrap();
+    let ignored = h
+        .service
+        .submit(&foreign, &h.submission("foreign-ready"))
+        .await
+        .unwrap();
+    let orphan = h.admit("scoped-orphan").await;
+    let ignored_orphan = h
+        .service
+        .submit(&foreign, &h.submission("foreign-orphan"))
+        .await
+        .unwrap();
+    let store = StagedStore::new(&h.backend);
+    for (tenant, record, attempt) in [
+        (&h.tenant, &orphan, "lost-owner"),
+        (&foreign, &ignored_orphan, "foreign-owner"),
+    ] {
+        let id = record.id();
+        assert!(
+            store
+                .claim(
+                    tenant,
+                    &id,
+                    LeaseToken::new(attempt).unwrap(),
+                    attempt,
+                    h.clock.now()
+                )
+                .await
+                .unwrap()
+                .is_some()
+        );
+        let lease = keys::staged("lease", tenant, Some(id.as_str())).unwrap();
+        let removed: i64 = redis::cmd("DEL")
+            .arg(lease)
+            .query(&mut h.server.connection())
+            .unwrap();
+        assert_eq!(removed, 1);
+    }
+    let _: i64 = redis::cmd("DEL")
+        .arg(keys::STAGED_READY)
+        .arg(keys::STAGED_RUNNING)
+        .query(&mut h.server.connection())
+        .unwrap();
+    let before = h.events.0.lock().unwrap().len();
+    let runner = h.runner.clone();
+    let tenants = BTreeSet::from([h.tenant.clone(), second.clone()]);
+    let (stop, rx) = watch::channel(false);
+    let task = tokio::spawn(async move {
+        runner
+            .run_for_tenants(&tenants, Duration::from_millis(5), rx)
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let first = h.service.get(&h.tenant, &admitted.id()).await.unwrap();
+            let second = h.service.get(&second, &admitted_second.id()).await.unwrap();
+            let recovered = h.service.get(&h.tenant, &orphan.id()).await.unwrap();
+            if first.state() == "completed"
+                && second.state() == "completed"
+                && recovered.state() == "interrupted"
+            {
+                assert_eq!(recovered.value()["budget"]["reserved"], json!(1));
+                assert_eq!(recovered.value()["budget"]["observed"], Value::Null);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("recover queued and abandoned work for both provisioned tenants");
+    stop.send_replace(true);
+    tokio::time::timeout(Duration::from_millis(250), task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(
+        h.service
+            .get(&foreign, &ignored.id())
+            .await
+            .unwrap()
+            .state(),
+        "queued"
+    );
+    assert_eq!(
+        h.service
+            .get(&foreign, &ignored_orphan.id())
+            .await
+            .unwrap()
+            .state(),
+        "running"
+    );
+    assert_eq!(h.alpha.received.lock().unwrap().len(), 2);
+    assert_eq!(h.beta.received.lock().unwrap().len(), 2);
+    assert!(
+        h.events.0.lock().unwrap()[before..]
+            .iter()
+            .all(|e| e.record.tenant() != foreign)
+    );
+    h.close().await;
+}
+
 #[tokio::test]
 async fn deadline_after_acknowledged_renewal_is_rechecked_without_dispatch() {
     let h = Harness::new("[]", "[]", false).await;
