@@ -7,7 +7,7 @@ use ssx_infra::{
     staged_service::{Service, Submission, View},
 };
 use ssx_json::Value;
-use std::time::Duration;
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use tokio::{
     sync::{Mutex, watch},
     task::JoinSet,
@@ -44,6 +44,7 @@ pub struct StagedTools {
     runner: StagedRunner,
     poll_interval: Duration,
     max_results: u64,
+    discovery_tenants: Option<Arc<BTreeSet<TenantId>>>,
     pub(crate) fallback_tenant: Option<TenantId>,
     worker: Mutex<JoinSet<()>>,
 }
@@ -69,9 +70,16 @@ impl StagedTools {
             runner,
             poll_interval,
             max_results,
+            discovery_tenants: None,
             fallback_tenant,
             worker: Mutex::new(JoinSet::new()),
         })
+    }
+
+    /// Limit background recovery to the resource owner's configured tenants.
+    pub fn with_discovery_tenants(mut self, tenants: BTreeSet<TenantId>) -> Self {
+        self.discovery_tenants = Some(Arc::new(tenants));
+        self
     }
 
     pub(crate) async fn start(&self, stop: watch::Receiver<bool>) {
@@ -80,8 +88,12 @@ impl StagedTools {
         if worker.is_empty() && !*stop.borrow() && self.service.limits.granted {
             let runner = self.runner.clone();
             let poll_interval = self.poll_interval;
+            let tenants = self.discovery_tenants.clone();
             worker.spawn(async move {
-                let _ = runner.run(poll_interval, stop).await;
+                let _ = match tenants {
+                    Some(tenants) => runner.run_for_tenants(&tenants, poll_interval, stop).await,
+                    None => runner.run(poll_interval, stop).await,
+                };
             });
         }
     }

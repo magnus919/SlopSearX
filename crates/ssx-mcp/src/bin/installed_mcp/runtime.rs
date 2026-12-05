@@ -6,6 +6,7 @@ use ssx_application::{
     rate::RateLimiter,
     scope::{CatalogSnapshot, EngineCapability, ScopeResolver},
     snapshot::{SnapshotService, SnapshotTtl},
+    staged::Limits as StagedLimits,
 };
 use ssx_config::{Config, load_config_with};
 use ssx_domain::{TenantId, rate::QuotaConfig, research::ResearchCeilings};
@@ -26,6 +27,8 @@ use ssx_infra::{
         AdvisoryCatalog, DistributedClientAdmission, EngineBinding, SearchDependencies,
         SearchService, SearchSettings, SystemSearchClock,
     },
+    staged_runner::{NoEvents, StagedRunner, StaticStagedAuthority},
+    staged_service::{SavedReportSources, Service as StagedService},
     valkey::{
         Valkey,
         cache::ValkeyCache,
@@ -44,6 +47,7 @@ use ssx_mcp::{
     research_planning::PlanningRegistry,
     saved_events::SavedEventRegistry,
     search_surface::{RuntimeDiagnostics, RuntimeDiagnosticsState, RuntimeDiscovery, SearchState},
+    staged_tools::StagedTools,
 };
 use ssx_registry::{AuthClass, Registry};
 use std::{
@@ -59,10 +63,11 @@ use std::{
 
 const ENGINES: [&str; 3] = ["wikipedia", "npm", "crates"];
 
-struct RuntimePorts {
+struct WorkflowInputs {
     connected: Arc<AtomicBool>,
     clock: Arc<SystemSearchClock>,
     metrics: Arc<NoopSink>,
+    staged_limits: StagedLimits,
 }
 
 pub async fn assemble(
@@ -71,6 +76,7 @@ pub async fn assemble(
     connected: Arc<AtomicBool>,
     env: &BTreeMap<String, String>,
 ) -> Result<(PlanningRegistry, SearchService, EvidenceOwner)> {
+    let staged_limits = staged_limits(env)?;
     let config = load_config_with(env.get("SLOPSEARX_CONFIG").map(Path::new), env)?;
     let engine_names = selected_engines(env)?;
     let search_config = SearchSettings::from_environment(env, &config.ranking.strategy)
@@ -163,6 +169,7 @@ pub async fn assemble(
         ("MCP_GRANT_SAVED_SEARCHES", "saved_searches"),
         ("MCP_GRANT_SAVED_SEARCH_EVENTS", "saved_search_events"),
         ("MCP_GRANT_RETRIEVAL_RECEIPTS", "retrieval_receipts"),
+        ("MCP_GRANT_STAGED_SEARCH", "staged_search"),
     ] {
         if enabled(env, variable) {
             policy.grants.insert(grant.into());
@@ -177,10 +184,11 @@ pub async fn assemble(
         Arc::new(ValkeyCache::new(store.clone())),
         CacheTtls::default(),
     ));
-    let ports = RuntimePorts {
+    let ports = WorkflowInputs {
         connected,
         clock: Arc::new(SystemSearchClock),
         metrics: Arc::new(NoopSink),
+        staged_limits,
     };
     let search = SearchService::new(
         search_config.execution,
@@ -249,6 +257,25 @@ fn enabled(env: &BTreeMap<String, String>, variable: &str) -> bool {
             value.trim().to_ascii_lowercase().as_str(),
             "true" | "1" | "yes"
         )
+    })
+}
+
+fn staged_limits(env: &BTreeMap<String, String>) -> Result<StagedLimits> {
+    let defaults = StagedLimits::default();
+    let bound = |name, default| -> Result<u64> {
+        match env.get(name) {
+            None => Ok(default),
+            Some(value) => value
+                .trim()
+                .parse::<NonZeroU64>()
+                .map(NonZeroU64::get)
+                .map_err(|_| format!("{name} must be a positive integer").into()),
+        }
+    };
+    Ok(StagedLimits {
+        granted: enabled(env, "MCP_GRANT_STAGED_SEARCH"),
+        deadline_ms: bound("MCP_STAGED_MAX_DEADLINE_MS", defaults.deadline_ms)?,
+        engine_calls: bound("MCP_STAGED_MAX_ENGINE_CALLS", defaults.engine_calls)?,
     })
 }
 
@@ -333,7 +360,7 @@ fn workflows(
     config: Arc<Config>,
     policy: PolicyService,
     search: SearchService,
-    ports: RuntimePorts,
+    ports: WorkflowInputs,
 ) -> Result<(PlanningRegistry, EvidenceOwner)> {
     let base = tenants.first().ok_or("no provisioned MCP tenants")?.clone();
     let snapshots = SnapshotService::new(
@@ -376,6 +403,7 @@ fn workflows(
         router_enabled: false,
         workflow_availability: [
             ("research".into(), policy.policy.grants.contains("research")),
+            ("staged_search".into(), ports.staged_limits.granted),
             (
                 "saved_search".into(),
                 policy.policy.grants.contains("saved_searches"),
@@ -396,7 +424,7 @@ fn workflows(
         600.,
     )?;
     let planning = AdaptiveResearch::new(
-        ResearchStore::new(store.clone(), base).with_discovery_tenants(&tenants),
+        ResearchStore::new(store.clone(), base.clone()).with_discovery_tenants(&tenants),
         search.clone(),
         snapshots.clone(),
         runner,
@@ -425,14 +453,14 @@ fn workflows(
         EvidenceAuthoritySnapshot {
             search: policy.clone(),
             saved_limits: authority.limits.clone(),
-            staged_limits: Default::default(),
+            staged_limits: ports.staged_limits.clone(),
             auth_configured: authority.auth_configured.clone(),
             valkey_connected: false,
         },
         store.clone(),
     )?;
     let evidence = EvidenceFactory::new(
-        SearchState::new(search.clone(), snapshots, Arc::new(discovery), 100)?,
+        SearchState::new(search.clone(), snapshots.clone(), Arc::new(discovery), 100)?,
         store.clone(),
         evidence_owner.authority(),
         ports.clock,
@@ -448,7 +476,8 @@ fn workflows(
         observer: Arc::new(NoopEventObserver),
     };
     let saved = tenants
-        .into_iter()
+        .iter()
+        .cloned()
         .map(|tenant| {
             let principal = EventPrincipal::new(tenant.clone(), tenant.as_str().into())?;
             let events = EventService::new(
@@ -465,7 +494,47 @@ fn workflows(
             .map_err(|_| "invalid native MCP saved workflow settings".into())
         })
         .collect::<Result<Vec<_>>>()?;
-    let registry =
-        PlanningRegistry::new(planning, evidence.surface().clone()).with_saved_registries(saved)?;
+    let staged_clock = Arc::new(SystemSnapshotClock);
+    let staged_authority = Arc::new(StaticStagedAuthority {
+        policy: policy.clone(),
+        limits: ports.staged_limits.clone(),
+    });
+    let staged_events = Arc::new(NoEvents);
+    let staged_runner = StagedRunner::new(
+        store.clone(),
+        search,
+        snapshots.clone(),
+        staged_authority.clone(),
+        staged_clock.clone(),
+        staged_events.clone(),
+    );
+    let sources = Arc::new(SavedReportSources {
+        store: SavedStore::new(store.clone(), base),
+        search: policy.clone(),
+        granted: saved_granted,
+        auth_configured: authority.auth_configured.clone(),
+        limits: authority.limits.clone(),
+    });
+    let staged_service = StagedService {
+        store,
+        policy,
+        limits: ports.staged_limits,
+        authority: staged_authority,
+        clock: staged_clock,
+        snapshots,
+        sources: Some(sources),
+        events: staged_events,
+    };
+    let staged = StagedTools::new(
+        staged_service,
+        staged_runner,
+        Duration::from_secs(1),
+        evidence.surface().state().max_results,
+        None,
+    )?
+    .with_discovery_tenants(tenants);
+    let registry = PlanningRegistry::new(planning, evidence.surface().clone())
+        .with_saved_registries(saved)?
+        .with_staged(staged);
     Ok((registry, evidence_owner))
 }
