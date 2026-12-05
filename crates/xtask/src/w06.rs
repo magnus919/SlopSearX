@@ -48,7 +48,7 @@ const TENANT_DISCOVERY_SOURCES: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/valkey/staged.rs",
         "2af5c91484844d63f4d1b6d917c8f9eb9f7c9ee18b69237f1399c50f5c5e781c",
-        "4adb4f65f14ac6e437aec9c340a95747b5658adbbc327c4a97850996c38e43b6",
+        "db3ed2e294d7296aa7f763f9e3142757a3139606a70f704ea8f772d658b86e3b",
     ),
     (
         "crates/ssx-infra/tests/w06.rs",
@@ -337,6 +337,11 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
             frozen(root, path, expected)?;
         }
     }
+    frozen(
+        root,
+        "crates/ssx-infra/src/valkey/keys.rs",
+        "1c3bb323df4bd2c6c6816f0e0df237710d050b0544869d1a8182149017e110d4",
+    )?;
     if qualification.schema_version != 2
         || qualification.plan_id != "W06"
         || corpus["schema_version"] != 1

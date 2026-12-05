@@ -9,7 +9,6 @@ use ssx_domain::{
 };
 use ssx_json::{Value, json};
 use std::collections::{BTreeSet, HashSet};
-const RECORD_PREFIX: &str = "mcp:staged:v1:record:";
 const READY: &str = keys::STAGED_READY;
 const RUNNING: &str = keys::STAGED_RUNNING;
 const LEASE_SECONDS: u64 = 60;
@@ -551,7 +550,7 @@ impl<'a> StagedStore<'a> {
         let mut cmd = redis::cmd("SCAN");
         cmd.arg(cursor)
             .arg("MATCH")
-            .arg(format!("{RECORD_PREFIX}*"))
+            .arg(keys::literal_scan_prefix(&keys::staged_record_prefix()))
             .arg("COUNT")
             .arg(128);
         self.command(cmd, false).await
@@ -571,18 +570,18 @@ impl<'a> StagedStore<'a> {
             .iter()
             .map(|tenant| key("record", tenant, None))
             .collect();
+        let Some(prefix_len) = prefixes.iter().next().map(String::len) else {
+            return Ok((0, Vec::new()));
+        };
         let (next, keys) = self.scan_records(cursor).await?;
         let mut queued = Vec::new();
         for rk in keys {
-            let Some((hash, _)) = rk
-                .strip_prefix(RECORD_PREFIX)
-                .and_then(|s| s.split_once(':'))
-            else {
-                continue;
-            };
             // Skip foreign keys before reading them. The decoded tenant must
             // also match, since the key uses a truncated tenant digest.
-            if !prefixes.contains(&rk[..RECORD_PREFIX.len() + hash.len()]) {
+            let Some((prefix, suffix)) = rk.split_at_checked(prefix_len) else {
+                continue;
+            };
+            if !suffix.starts_with(':') || !prefixes.contains(prefix) {
                 continue;
             }
             let Some(record) = self.record_key(&rk).await? else {

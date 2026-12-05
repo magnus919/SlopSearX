@@ -44,12 +44,23 @@ pub fn saved(kind: &str, tenant: &TenantId, id: Option<&str>) -> Option<String> 
         None => format!("mcp:saved:v1:{kind}:{tenant}"),
     })
 }
+const STAGED_NAMESPACE: &str = "mcp:staged:v1";
+
+pub(crate) fn staged_record_prefix() -> String {
+    staged_kind_prefix("record")
+}
+
+fn staged_kind_prefix(kind: &str) -> String {
+    format!("{STAGED_NAMESPACE}:{kind}:")
+}
+
 pub fn staged(kind: &str, tenant: &TenantId, id: Option<&str>) -> Option<String> {
     if !["record", "index", "idem", "lease", "tenant"].contains(&kind) {
         return None;
     }
     let hash = digest(tenant.as_str());
-    let prefix = format!("mcp:staged:v1:{kind}:{}", &hash[..24]);
+    let mut prefix = staged_kind_prefix(kind);
+    prefix.push_str(&hash[..24]);
     Some(match id {
         Some(id) if kind == "idem" => format!("{prefix}:{}", digest(id)),
         Some(id) => format!("{prefix}:{id}"),
