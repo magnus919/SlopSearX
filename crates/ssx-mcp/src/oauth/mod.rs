@@ -79,6 +79,23 @@ impl OAuthEndpoints {
     fn metadata_url(&self) -> String {
         format!("{}/.well-known/oauth-protected-resource/mcp", self.base())
     }
+    /// Use an existing, provisioned OAuth token authority without mounting the
+    /// compatibility authorization or client registration endpoints.
+    pub(crate) fn mount_resource(self, transport: Router) -> Router {
+        let metadata = Router::new()
+            .route(
+                "/.well-known/oauth-protected-resource/mcp",
+                get(resource).options(preflight),
+            )
+            .layer(middleware::from_fn(cors))
+            .with_state(Arc::new(self.clone()));
+        transport
+            .layer(middleware::from_fn_with_state(
+                Gate::OAuthResource(self),
+                protected,
+            ))
+            .merge(metadata)
+    }
     fn routes(&self) -> Router {
         Router::new()
             .route(
@@ -156,6 +173,7 @@ impl NetworkAuth {
 enum Gate {
     Static(Secret),
     OAuth(OAuthEndpoints),
+    OAuthResource(OAuthEndpoints),
 }
 fn bearer(headers: &HeaderMap) -> Option<&str> {
     let mut values = headers.get_all("authorization").iter();
@@ -171,7 +189,7 @@ pub(crate) fn equal(a: &str, b: &str) -> bool {
 }
 async fn protected(State(gate): State<Gate>, mut request: Request, next: Next) -> Response {
     let credential = bearer(request.headers());
-    match gate {
+    match &gate {
         Gate::Static(token) => {
             if credential.is_some_and(|v| equal(v, token.expose())) {
                 next.run(request).await
@@ -184,12 +202,13 @@ async fn protected(State(gate): State<Gate>, mut request: Request, next: Next) -
                     .into_response()
             }
         }
-        Gate::OAuth(oauth) => {
+        Gate::OAuth(oauth) | Gate::OAuthResource(oauth) => {
+            let requires_audience = matches!(&gate, Gate::OAuthResource(_));
             let Some(raw) = credential else {
-                return challenge(&oauth, None);
+                return challenge(oauth, None);
             };
             let Ok(token) = Secret::new(raw.into()) else {
-                return challenge(&oauth, Some(INVALID_TOKEN));
+                return challenge(oauth, Some(INVALID_TOKEN));
             };
             match oauth.store.load_token(TokenKind::Access, &token).await {
                 Ok(grant)
@@ -197,16 +216,18 @@ async fn protected(State(gate): State<Gate>, mut request: Request, next: Next) -
                         .grant
                         .resource
                         .as_ref()
-                        .is_none_or(|v| v == &oauth.settings.resource_server_url) =>
+                        .map_or(!requires_audience, |v| {
+                            v == &oauth.settings.resource_server_url
+                        }) =>
                 {
                     let Ok(tenant) = ssx_domain::TenantId::new(grant.grant.client_id.clone())
                     else {
-                        return challenge(&oauth, Some(INVALID_TOKEN));
+                        return challenge(oauth, Some(INVALID_TOKEN));
                     };
                     request.extensions_mut().insert(AuthenticatedClient(tenant));
                     next.run(request).await
                 }
-                Ok(_) | Err(OAuthError::Denied(_)) => challenge(&oauth, Some(INVALID_TOKEN)),
+                Ok(_) | Err(OAuthError::Denied(_)) => challenge(oauth, Some(INVALID_TOKEN)),
                 Err(_) => protocol::unavailable(),
             }
         }

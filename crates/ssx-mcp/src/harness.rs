@@ -839,9 +839,16 @@ impl Host {
         router: impl Into<ManagedRouter>,
         cancel: CancellationToken,
     ) -> Result<Self> {
-        let ManagedRouter { router, cleanup } = router.into();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        Self::start_on(listener, router, cancel)
+    }
+    pub(crate) fn start_on(
+        listener: tokio::net::TcpListener,
+        router: impl Into<ManagedRouter>,
+        cancel: CancellationToken,
+    ) -> Result<Self> {
         let address = listener.local_addr()?;
+        let ManagedRouter { router, cleanup } = router.into();
         let ct = cancel.clone();
         let task = tokio::spawn(async move {
             axum::serve(listener, router)
