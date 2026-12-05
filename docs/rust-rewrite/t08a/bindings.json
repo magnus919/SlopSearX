@@ -69,8 +69,8 @@
     },
     {
       "path": ".github/workflows/rust.yml",
-      "bytes": 68755,
-      "sha256": "b477c5e0d62d02d81a0dd9bdc77d1e729e8cf95e2d8917a8842fdc0e82f3f860",
+      "bytes": 68993,
+      "sha256": "447b5906d7e869bb0c667f25cc6fe439f5b38063905114d05a532166f7be5f68",
       "mode": 420,
       "unix_modes": [
         420
@@ -357,8 +357,8 @@
     },
     {
       "path": "crates/xtask/src/main.rs",
-      "bytes": 48180,
-      "sha256": "0c43fa5336a3835d34c0715489f1b612e977e1716310b56c4b436e8476c6387c",
+      "bytes": 48282,
+      "sha256": "a10badc17af803c073c22ff14d45ee5419f525e7cbc24857e18201cef9be5c20",
       "mode": 420,
       "unix_modes": [
         420
@@ -402,8 +402,8 @@
     },
     {
       "path": "crates/xtask/src/o02_image_gate_successor.rs",
-      "bytes": 31907,
-      "sha256": "0a975757357bbf35935d497ea0d0d99f713612781b474b923b2776c03e39b124",
+      "bytes": 32545,
+      "sha256": "f2a012509a9e54ee2a14510656e2573b6f3a3265ac33a60665db7fc592a4b6e7",
       "mode": 420,
       "unix_modes": [
         420
@@ -672,8 +672,8 @@
     },
     {
       "path": "docs/rust-rewrite/ci/gates.json",
-      "bytes": 201095,
-      "sha256": "98bf1a76d3ef108eebbff2962f858c522593e1072d76fd469f588bfda7d0fc2e",
+      "bytes": 201406,
+      "sha256": "7e2baae20776746801ce22a5420f81e442285706167df5864657849d5447306b",
       "mode": 420,
       "unix_modes": [
         420
@@ -726,8 +726,8 @@
     },
     {
       "path": "docs/rust-rewrite/o02/upstream-contracts-source-successor-v1.rs",
-      "bytes": 46093,
-      "sha256": "1fc400466afdfe904f8429a36ff91552cbacf0e0a8b4db42a93b378ff9673263",
+      "bytes": 47579,
+      "sha256": "2427d2f73bdd68daeb93a6f1cf8668cf3d2331c76b3fe86382fe8a41b2a127c3",
       "mode": 420,
       "unix_modes": [
         420

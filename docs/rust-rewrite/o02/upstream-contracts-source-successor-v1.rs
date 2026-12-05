@@ -312,6 +312,32 @@ const SNAPSHOT_BATCH_SPANS: [(&str, &str); 2] = [
     ),
 ];
 
+const W09_MAIN_BYTES: usize = 48282;
+const W09_MAIN_SHA: &str = "a10badc17af803c073c22ff14d45ee5419f525e7cbc24857e18201cef9be5c20";
+
+fn w09_main_prior(current: &[u8], mode: u32) -> Result<Vec<u8>> {
+    need(
+        mode == 0o644 && current.len() == W09_MAIN_BYTES && digest(current) == W09_MAIN_SHA,
+        "exact W09 registration main bytes/hash/mode",
+    )?;
+    let mut prior = std::str::from_utf8(current)
+        .map_err(|error| error.to_string())?
+        .to_owned();
+    for insertion in [
+        "mod w09;\n",
+        "        \"W09\" => w09::check(root, records),\n",
+        "    } else if id == \"W09\" {\n        w09::scope()\n",
+    ] {
+        need(prior.matches(insertion).count() == 1, "exact W09 main span")?;
+        prior = prior.replacen(insertion, "", 1);
+    }
+    need(
+        prior.len() == T07_MAIN_BYTES && digest(prior.as_bytes()) == T07_MAIN_SHA,
+        "W09 registration reconstructs the exact T07 main",
+    )?;
+    Ok(prior.into_bytes())
+}
+
 fn t07_main_prior(current: &[u8], mode: u32) -> Result<Vec<u8>> {
     need(
         mode == 0o644 && current.len() == T07_MAIN_BYTES && digest(current) == T07_MAIN_SHA,
@@ -411,7 +437,8 @@ fn qualification_prior(current: &[u8], mode: u32) -> Result<Vec<u8>> {
 
 pub(crate) fn frame(path: &str, current: &[u8], mode: u32) -> Result<Vec<u8>> {
     if path == "crates/xtask/src/main.rs" {
-        let predecessor = snapshot_batch_prior(&t07_main_prior(current, mode)?, mode)?;
+        let t07 = w09_main_prior(current, mode)?;
+        let predecessor = snapshot_batch_prior(&t07_main_prior(&t07, mode)?, mode)?;
         return historical_frame(path, &qualification_prior(&predecessor, mode)?, mode);
     }
     historical_frame(path, current, mode)
@@ -584,7 +611,16 @@ pub(crate) fn controls(root: &Path, admitted_lock: &[u8]) -> Result<()> {
         let actual = if pin.path == "Cargo.lock" {
             admitted_lock.to_vec()
         } else {
-            let physical = physical(root, pin.path, T07_MAIN_BYTES)?;
+            let opened = physical(root, pin.path, W09_MAIN_BYTES)?;
+            let physical = w09_main_prior(&opened, 0o644)?;
+            let mut changed_w09 = opened.clone();
+            changed_w09[0] ^= 1;
+            need(
+                w09_main_prior(&changed_w09, 0o644).is_err()
+                    && w09_main_prior(&physical, 0o644).is_err()
+                    && w09_main_prior(&opened, 0o755).is_err(),
+                "W09 registration rejects altered, historical and executable main material",
+            )?;
             let current = t07_main_prior(&physical, 0o644)?;
             let mut changed_t07 = physical.clone();
             changed_t07[0] ^= 1;
