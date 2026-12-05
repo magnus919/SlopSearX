@@ -36,7 +36,7 @@ x-slopsearx-runtime: &slopsearx-runtime
 services:
   slopsearx:
     <<: *slopsearx-runtime
-    image: ghcr.io/magnus919/slopsearx@sha256:91194d146d205b1cf4688c1989da8f5f6b599a9627be23fd1ee7a4e488fda5b7
+    image: ghcr.io/magnus919/slopsearx@sha256:bed05d9dd8f73592ff1e7ac350322d2d3a72bf6f061a7a8c73e50621688f9e66
 
   slopsearx-build:
     <<: *slopsearx-runtime
