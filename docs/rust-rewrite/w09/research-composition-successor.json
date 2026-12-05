@@ -1,0 +1,89 @@
+{
+  "schema": "W09_RESEARCH_COMPOSITION_SOURCE_SUCCESSOR_V1",
+  "baseline": "ad06abadcc864fcd0ed9375f8de89682b806c2e2",
+  "row": {
+    "path": "crates/ssx-infra/src/research_planning.rs",
+    "prior": {
+      "bytes": 95484,
+      "sha256": "2ed371f39b0eeb3d168d1be2e1c59d2f2564e89cacc9b256c34892752c5d86a3",
+      "mode": "0644"
+    },
+    "current": {
+      "bytes": 99385,
+      "sha256": "a76617778e4bc488daec3597a7318e41b27a208896fd124ea366f88dc04df7e8",
+      "mode": "0644"
+    },
+    "edits": [
+      {
+        "at": 497,
+        "remove_utf8": "",
+        "insert_utf8": "    composition::{Destination, ResolvedSource, SourceResolver},\n"
+      },
+      {
+        "at": 542,
+        "remove_utf8": "",
+        "insert_utf8": "    receipts::Cancellation,\n"
+      },
+      {
+        "at": 784,
+        "remove_utf8": "",
+        "insert_utf8": "    time::Duration,\n"
+      },
+      {
+        "at": 21863,
+        "remove_utf8": "",
+        "insert_utf8": "    sources: BTreeMap<TenantId, Arc<SourceResolver>>,\n"
+      },
+      {
+        "at": 22473,
+        "remove_utf8": "",
+        "insert_utf8": "            sources: BTreeMap::new(),\n"
+      },
+      {
+        "at": 23271,
+        "remove_utf8": "        tenants: &BTreeSet<TenantId>,\n",
+        "insert_utf8": "        sources: BTreeMap<TenantId, Arc<SourceResolver>>,\n"
+      },
+      {
+        "at": 23404,
+        "remove_utf8": "        self.jobs = self.jobs.with_discovery_tenants(tenants);\n",
+        "insert_utf8": "        self.jobs = self\n            .jobs\n            .with_discovery_tenants(&sources.keys().cloned().collect());\n        self.sources = sources;\n"
+      },
+      {
+        "at": 44270,
+        "remove_utf8": "",
+        "insert_utf8": "        let (_sender, stop) = watch::channel(false);\n        self.admit_with_stop(tenant, args, stop).await\n    }\n\n    pub async fn admit_with_stop(\n        &self,\n        tenant: TenantId,\n        args: &Value,\n        mut stop: watch::Receiver<bool>,\n    ) -> Result<(ResearchJob, bool)> {\n"
+      },
+      {
+        "at": 45132,
+        "remove_utf8": "        if args.get(\"source\").is_some_and(|v| !v.is_null()) {\n            return Err(invalid(\n                \"artifact-composed research admission belongs to W09; source was not consumed\",\n            ));\n        }\n",
+        "insert_utf8": "        let strategy = args[\"strategy\"].as_str().unwrap_or(\"triangulate\");\n        let source = if args[\"source\"].is_null() {\n            None\n        } else {\n            Some(\n                self.resolve_admission_source(&tenant, &args[\"source\"], &mut stop)\n                    .await?,\n            )\n        };\n        let digest = source.as_ref().map(|source| {\n            sha(\n                &json!({\n                    \"source\": source.artifact.to_value(),\n                    \"question\": question,\n                    \"strategy\": strategy,\n                    \"max_queries\": args[\"max_queries\"],\n                    \"max_engines_per_query\": args[\"max_engines_per_query\"],\n                    \"deadline\": args[\"deadline\"],\n                    \"initial_plan\": args[\"initial_plan\"],\n                    \"subquestions\": args[\"subquestions\"],\n                    \"max_attempts\": args[\"max_attempts\"],\n                    \"max_engine_attempts\": args[\"max_engine_attempts\"],\n                    \"max_results\": args[\"max_results\"]\n                }),\n                true,\n            )\n        });\n"
+      },
+      {
+        "at": 46108,
+        "remove_utf8": "                    if existing\n                        .workflow\n                        .get(\"composition\")\n                        .and_then(|v| v.get(\"request_digest\"))\n                        .is_some_and(|v| !v.is_null())\n                    {\n                        return Err(bad(\n                            \"idempotency_conflict\",\n                            \"idempotency key refers to a different composed request\",\n                        ));\n                    }\n",
+        "insert_utf8": "                    self.check_admission_replay(&existing, digest.as_deref())?;\n"
+      },
+      {
+        "at": 49865,
+        "remove_utf8": "        let job = ResearchJob {\n",
+        "insert_utf8": "        let mut job = ResearchJob {\n"
+      },
+      {
+        "at": 50008,
+        "remove_utf8": "            strategy: args\n                .get(\"strategy\")\n                .and_then(Value::as_str)\n                .unwrap_or(\"triangulate\")\n                .into(),\n",
+        "insert_utf8": "            strategy: strategy.into(),\n"
+      },
+      {
+        "at": 50670,
+        "remove_utf8": "        self.jobs\n",
+        "insert_utf8": "        if let Some(source) = source {\n            let refreshed = self\n                .resolve_admission_source(&tenant, &source.artifact.to_value(), &mut stop)\n                .await?;\n            let stored = source.stored();\n            if refreshed.stored() != stored {\n                return Err(bad(\n                    \"source_malformed\",\n                    \"retained evidence changed during admission\",\n                ));\n            }\n            let from =\n                ArtifactRef::new(ArtifactKind::ResearchJob, job.job_id.as_str()).map_err(domain)?;\n            job.workflow.insert(\n                \"composition\".into(),\n                json!({\"source\": stored, \"request_digest\": digest}),\n            );\n            job.workflow.insert(\n                \"lineage\".into(),\n                json!([{\"from\": from.to_value(), \"relation\": \"derived_from\", \"to\": source.artifact.to_value()}]),\n            );\n        }\n        let (accepted, created) = self\n            .jobs\n"
+      },
+      {
+        "at": 50765,
+        "remove_utf8": "            .map_err(store_error)\n",
+        "insert_utf8": "            .map_err(store_error)?;\n        if !created {\n            self.check_admission_replay(&accepted, digest.as_deref())?;\n        }\n        Ok((accepted, created))\n    }\n\n    fn check_admission_replay(&self, existing: &ResearchJob, digest: Option<&str>) -> Result<()> {\n        let prior = existing\n            .workflow\n            .get(\"composition\")\n            .and_then(|value| value[\"request_digest\"].as_str());\n        if prior != digest {\n            return Err(bad(\n                \"idempotency_conflict\",\n                \"idempotency key refers to a different composed request\",\n            ));\n        }\n        Ok(())\n    }\n\n    async fn resolve_admission_source(\n        &self,\n        tenant: &TenantId,\n        input: &Value,\n        stop: &mut watch::Receiver<bool>,\n    ) -> Result<ResolvedSource> {\n        let artifact = ArtifactRef::from_value(input)\n            .map_err(|_| bad(\"source_malformed\", \"source artifact is malformed\"))?;\n        let resolver = self.sources.get(tenant).ok_or_else(|| {\n            bad(\n                \"source_policy_denied\",\n                \"tenant has no provisioned source authority\",\n            )\n        })?;\n        let cancellation = Cancellation::default();\n        let resolution = resolver.resolve(tenant, &artifact, Destination::Research, &cancellation);\n        let result = tokio::select! {\n            biased;\n            _ = stop.wait_for(|stopping| *stopping) => {\n                cancellation.cancel();\n                return Err(bad(\"cancelled\", \"source resolution was cancelled\"));\n            }\n            result = tokio::time::timeout(Duration::from_secs(30), resolution) => result\n                .map_err(|_| bad(\"source_unavailable\", \"source resolution timed out\"))?,\n        };\n        result.map_err(|error| {\n            let mut planning = PlanningError::new(error.code, error.message);\n            planning.context.details = error.details.as_object().cloned().unwrap_or_default();\n            planning\n        })\n"
+      }
+    ]
+  }
+}

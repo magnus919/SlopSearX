@@ -232,11 +232,30 @@ pub(crate) fn dossier_admission_prior(path: &str, current: &[u8], mode: &str) ->
     let row = &data["rows"][index];
     need(row["path"] == path, "exact W09 source path")?;
     let current = if path == "crates/ssx-infra/src/research_planning.rs" {
-        provisioned_dossier_prior(path, current, mode)?
+        let current = composed_research_prior(path, current, mode)?;
+        provisioned_dossier_prior(path, &current, mode)?
     } else {
         current.to_vec()
     };
     inverse(row, &current, mode, *count)
+}
+
+fn composed_research_prior(path: &str, current: &[u8], mode: &str) -> Result<Vec<u8>> {
+    const MANIFEST: &str =
+        include_str!("../../../docs/rust-rewrite/w09/research-composition-successor.json");
+    const MANIFEST_SHA: &str = "3dd44119c117cffd3867b46a262c49ff9bfb33c2ce719291d0b1fb7ccc2d7e5a";
+    need(
+        digest(MANIFEST.as_bytes()) == MANIFEST_SHA,
+        "compiled W09 research composition source successor",
+    )?;
+    let data: Value = serde_json::from_str(MANIFEST).map_err(|error| error.to_string())?;
+    need(
+        data["schema"] == "W09_RESEARCH_COMPOSITION_SOURCE_SUCCESSOR_V1"
+            && data["baseline"] == "ad06abadcc864fcd0ed9375f8de89682b806c2e2"
+            && data["row"]["path"] == path,
+        "exact W09 research composition source path and baseline",
+    )?;
+    inverse(&data["row"], current, mode, 14)
 }
 
 fn provisioned_dossier_prior(path: &str, current: &[u8], mode: &str) -> Result<Vec<u8>> {

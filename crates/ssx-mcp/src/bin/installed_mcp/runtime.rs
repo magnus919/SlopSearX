@@ -543,7 +543,7 @@ fn workflows(
         },
         store.clone(),
     )?;
-    let dossiers = if dossier_granted {
+    let source_services = if dossier_granted || policy.policy.grants.contains("research") {
         dossier_services(
             store.clone(),
             &tenants,
@@ -644,10 +644,10 @@ fn workflows(
     let registry = PlanningRegistry::new(planning, evidence.surface().clone())
         .with_saved_registries(saved)?
         .with_staged(staged);
-    let registry = if dossiers.is_empty() {
+    let registry = if source_services.is_empty() {
         registry
     } else {
-        registry.with_provisioned_dossiers(dossiers)?
+        registry.with_provisioned_sources(source_services, dossier_granted)?
     };
     Ok((registry, evidence_owner))
 }

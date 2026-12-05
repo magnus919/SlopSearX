@@ -104,7 +104,6 @@
         "slopsearx_plan_research",
         "slopsearx_plan_query_variants",
         "slopsearx_plan_research_followup",
-        "slopsearx_start_research",
         "slopsearx_retry_research",
         "slopsearx_extend_research",
         "slopsearx_update_research"
@@ -118,7 +117,8 @@
         "installed"
       ],
       "ids": [
-        "slopsearx_get_job"
+        "slopsearx_get_job",
+        "slopsearx_start_research"
       ]
     },
     {
