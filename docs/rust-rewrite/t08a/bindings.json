@@ -870,8 +870,8 @@
     },
     {
       "path": "docs/rust-rewrite/t06/source-amendments/python-dependency-audit-current-main-v1.rs",
-      "bytes": 45402,
-      "sha256": "b1185e6ca77540af2e0695678d0fdac937ac6771d399882e34130662cf80150f",
+      "bytes": 45948,
+      "sha256": "f7dd4b9ea88ae28344d39592a96f0f35bf67bb6518f8aa95ba50ccd8116cd9a9",
       "mode": 420,
       "unix_modes": [
         420
@@ -2132,7 +2132,7 @@
     {
       "path": "uv.lock",
       "bytes": 471766,
-      "sha256": "fc0f67902a00939182b4251028ab5c9932e5669a1cddf9062b3bb33b586bb437",
+      "sha256": "522d6e279e8e32f39fdfb5bb13125a7c97bc82dd16fd53535a1fb32f63fac5e0",
       "mode": 420,
       "unix_modes": [
         420

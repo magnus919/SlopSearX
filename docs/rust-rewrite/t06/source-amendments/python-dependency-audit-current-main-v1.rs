@@ -38,6 +38,9 @@ const LIMIT: u64 = 1_048_576;
 const VIRTUALENV_SOURCE: &str = include_str!("virtualenv-audit-successor.json");
 const VIRTUALENV_SOURCE_SHA: &str =
     "1636a6d9cc77e1d5601408e027e2d369f307937612ff122de99ca97304bbe860";
+const FILELOCK_SOURCE: &str = include_str!("filelock-audit-successor.json");
+const FILELOCK_SOURCE_SHA: &str =
+    "74d7964c994a909207c103bfad2c13c37357b7f53b6d9f3276955f6d440fa83c";
 const SOURCE_READER_PATH: &str =
     "docs/rust-rewrite/t06/source-amendments/python-dependency-audit-source-reader-v1.rs";
 const SOURCE_READER_OLD_BYTES: usize = 31_817;
@@ -310,6 +313,18 @@ fn physical_source_bytes(path: &str, expected: usize) -> usize {
 }
 fn project_physical(path: &str, expected: usize, physical: Vec<u8>) -> Result<Vec<u8>> {
     if matches!(path, "pyproject.toml" | "uv.lock") {
+        let physical = if path == "uv.lock" {
+            source_afterimage::runtime_prior(
+                FILELOCK_SOURCE,
+                FILELOCK_SOURCE_SHA,
+                path,
+                &physical,
+                0o644,
+            )?
+            .ok_or("Filelock source successor path is missing")?
+        } else {
+            physical
+        };
         source_afterimage::runtime_prior(
             VIRTUALENV_SOURCE,
             VIRTUALENV_SOURCE_SHA,
@@ -380,7 +395,7 @@ pub(crate) fn frozen_operand(
 pub(crate) fn current_git_blob(path: &str) -> Result<String> {
     match path {
         "pyproject.toml" => Ok("4dc94f08b4dc78375b35a1e2f73ae2c8a43799e0".into()),
-        "uv.lock" => Ok("d88f6de407924fe255960712033332c5cf5f1702".into()),
+        "uv.lock" => Ok("5a4e91b0b789f0c0ff1fec3d864b87b8092d2b4d".into()),
         _ => {
             let doc = decode(CAPSULE)?;
             Ok(pin(&doc, path)?.current_blob.to_owned())
