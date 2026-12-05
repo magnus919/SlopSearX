@@ -117,6 +117,10 @@ const CONSTRAINED_CI_WORKFLOW_SHA: &str =
 const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
+const W09_CATALOG_BYTES: usize = 201406;
+const W09_CATALOG_SHA: &str = "7e2baae20776746801ce22a5420f81e442285706167df5864657849d5447306b";
+const W09_CATALOG_EDITS: &[(usize, usize)] = &[(78041, 31), (80498, 4), (135585, 276)];
+
 const CONSTRAINED_CATALOG_BYTES: usize = 201095;
 const CONSTRAINED_CATALOG_SHA: &str =
     "98bf1a76d3ef108eebbff2962f858c522593e1072d76fd469f588bfda7d0fc2e";
@@ -181,7 +185,7 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => CONSTRAINED_CATALOG_BYTES,
+        (PATH, PRIOR_BYTES) => W09_CATALOG_BYTES,
         (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CONSTRAINED_CI_WORKFLOW_BYTES,
         _ => expected,
     }
@@ -206,6 +210,17 @@ fn reverse_integration_edits(
     Ok(raw)
 }
 
+fn w09_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
+    reverse_integration_edits(
+        raw,
+        W09_CATALOG_BYTES,
+        W09_CATALOG_SHA,
+        CONSTRAINED_CATALOG_BYTES,
+        CONSTRAINED_CATALOG_SHA,
+        W09_CATALOG_EDITS,
+    )
+}
+
 pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u8>> {
     if path == CI_WORKFLOW_PATH && expected == AUDITED_CI_WORKFLOW_BYTES {
         let raw = reverse_integration_edits(
@@ -228,6 +243,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
+    let raw = w09_catalog_prior(raw)?;
     let raw = reverse_integration_edits(
         raw,
         CONSTRAINED_CATALOG_BYTES,
@@ -351,8 +367,10 @@ pub(super) fn controls(root: &std::path::Path) {
     let raw = std::fs::read(root.join(PATH)).unwrap();
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
+    let before_w09 = w09_catalog_prior(raw.clone()).unwrap();
+    assert!(project(PATH, PRIOR_BYTES, before_w09.clone()).is_err());
     let before_constraint = reverse_integration_edits(
-        raw.clone(),
+        before_w09,
         CONSTRAINED_CATALOG_BYTES,
         CONSTRAINED_CATALOG_SHA,
         INTEGRATION_CATALOG_BYTES,
@@ -387,7 +405,7 @@ pub(super) fn controls(root: &std::path::Path) {
     ] {
         assert!(project(PATH, PRIOR_BYTES, mutant).is_err());
     }
-    assert_eq!(physical_bytes(PATH, PRIOR_BYTES), CONSTRAINED_CATALOG_BYTES);
+    assert_eq!(physical_bytes(PATH, PRIOR_BYTES), W09_CATALOG_BYTES);
     assert_eq!(physical_bytes("unlisted", 7), 7);
     let mut ci_workflow = std::fs::read(root.join(CI_WORKFLOW_PATH)).unwrap();
     let audit_workflow = project(

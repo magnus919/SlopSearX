@@ -6,4 +6,6 @@ The installed-process case compares all descriptor fields with the frozen Python
 
 The installed-process case also compares direct and gateway outcomes for successful retained reads, cross-tenant reads, malformed arguments, and a mixed sensitive-engine scope. The T06 transport suite separately tests the shared sensitive-engine gate with enabled and disabled engine configurations. W03, W05, and W07 exercise workflow-specific replay, durability, and policy behavior over their named transports.
 
-The ledger uses the test that actually exercises the capability. A test can assert a refused operation, such as retrying a completed job, when that refusal is the contract being qualified. The standalone W09 evidence command remains tracked under [W09](https://github.com/magnus919/SlopSearX/issues/915).
+The ledger uses the test that actually exercises the capability. A test can assert a refused operation, such as retrying a completed job, when that refusal is the contract being qualified.
+
+Run `cargo xtask check W09 --output target/rust-evidence/W09.json` to run the five mapped native MCP test targets and record the required passing cases. In Linux CI, `SLOPSEARX_W09_REUSE_T01=1` lets W09 use the preceding T01 package test output. W09 requires the same clean source, compiler, and passing named cases, and records the SHA-256 of the T01 receipt alongside those cases.
