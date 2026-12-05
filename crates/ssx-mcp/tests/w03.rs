@@ -942,8 +942,11 @@ async fn actual_http_default_strategies_deadline_and_idempotent_admission() -> R
         json!({"question":"composition","source":{"kind":"snapshot","id":"forged"}}),
     )
     .await;
-    assert_eq!(source["error"]["code"], json!("invalid_input"));
-    assert!(source["error"]["message"].as_str().unwrap().contains("W09"));
+    assert_eq!(source["error"]["code"], json!("source_malformed"));
+    assert_eq!(
+        source["error"]["message"],
+        json!("source artifact is malformed")
+    );
     assert_eq!(fixture.calls(), 3);
     client.cancel().await?;
     registry.close().await;

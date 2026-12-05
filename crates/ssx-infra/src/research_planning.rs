@@ -10,7 +10,9 @@ use crate::{
 };
 use sha2::{Digest, Sha256};
 use ssx_application::{
+    composition::{Destination, ResolvedSource, SourceResolver},
     policy::{ScopeProposal, ValidatedScope},
+    receipts::Cancellation,
     snapshot::{SnapshotResultLookup, SnapshotService},
 };
 use ssx_domain::{
@@ -21,6 +23,7 @@ use ssx_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
+    time::Duration,
 };
 use tokio::sync::watch;
 
@@ -618,6 +621,7 @@ pub struct AdaptiveResearch {
     config: RunnerConfig,
     max_query_length: usize,
     default_deadline_seconds: u64,
+    sources: BTreeMap<TenantId, Arc<SourceResolver>>,
 }
 impl AdaptiveResearch {
     pub fn new(
@@ -641,6 +645,7 @@ impl AdaptiveResearch {
             config,
             max_query_length,
             default_deadline_seconds: 600,
+            sources: BTreeMap::new(),
         })
     }
     pub fn with_default_deadline_seconds(mut self, seconds: u64) -> Result<Self> {
@@ -662,10 +667,13 @@ impl AdaptiveResearch {
     /// Install source revalidation and provisioned discovery on the same pool.
     pub fn with_provisioned_source_validator(
         mut self,
-        tenants: &BTreeSet<TenantId>,
+        sources: BTreeMap<TenantId, Arc<SourceResolver>>,
         validator: Arc<dyn SourceValidator>,
     ) -> std::result::Result<Self, RunnerError> {
-        self.jobs = self.jobs.with_discovery_tenants(tenants);
+        self.jobs = self
+            .jobs
+            .with_discovery_tenants(&sources.keys().cloned().collect());
+        self.sources = sources;
         self.runner = ResearchRunner::new(
             self.jobs.clone(),
             self.search.clone(),
@@ -1165,6 +1173,16 @@ impl AdaptiveResearch {
     }
     /// The creation bit is authoritative; idempotent start never schedules a second worker.
     pub async fn admit(&self, tenant: TenantId, args: &Value) -> Result<(ResearchJob, bool)> {
+        let (_sender, stop) = watch::channel(false);
+        self.admit_with_stop(tenant, args, stop).await
+    }
+
+    pub async fn admit_with_stop(
+        &self,
+        tenant: TenantId,
+        args: &Value,
+        mut stop: watch::Receiver<bool>,
+    ) -> Result<(ResearchJob, bool)> {
         self.grant("slopsearx_start_research").await?;
         let raw_question = args["question"]
             .as_str()
@@ -1185,11 +1203,33 @@ impl AdaptiveResearch {
                 json!(["triangulate", "broad", "fresh", "counterevidence"]),
             ));
         }
-        if args.get("source").is_some_and(|v| !v.is_null()) {
-            return Err(invalid(
-                "artifact-composed research admission belongs to W09; source was not consumed",
-            ));
-        }
+        let strategy = args["strategy"].as_str().unwrap_or("triangulate");
+        let source = if args["source"].is_null() {
+            None
+        } else {
+            Some(
+                self.resolve_admission_source(&tenant, &args["source"], &mut stop)
+                    .await?,
+            )
+        };
+        let digest = source.as_ref().map(|source| {
+            sha(
+                &json!({
+                    "source": source.artifact.to_value(),
+                    "question": question,
+                    "strategy": strategy,
+                    "max_queries": args["max_queries"],
+                    "max_engines_per_query": args["max_engines_per_query"],
+                    "deadline": args["deadline"],
+                    "initial_plan": args["initial_plan"],
+                    "subquestions": args["subquestions"],
+                    "max_attempts": args["max_attempts"],
+                    "max_engine_attempts": args["max_engine_attempts"],
+                    "max_results": args["max_results"]
+                }),
+                true,
+            )
+        });
         // Unlike bounded continuation metadata, source start keys are opaque
         // caller strings: preserve whitespace, empty values and long keys.
         let idempotency_key = match args.get("idempotency_key") {
@@ -1208,17 +1248,7 @@ impl AdaptiveResearch {
                 .await
             {
                 JobRead::Found(existing) => {
-                    if existing
-                        .workflow
-                        .get("composition")
-                        .and_then(|v| v.get("request_digest"))
-                        .is_some_and(|v| !v.is_null())
-                    {
-                        return Err(bad(
-                            "idempotency_conflict",
-                            "idempotency key refers to a different composed request",
-                        ));
-                    }
+                    self.check_admission_replay(&existing, digest.as_deref())?;
                     return Ok((*existing, false));
                 }
                 JobRead::Missing => {}
@@ -1305,15 +1335,11 @@ impl AdaptiveResearch {
                     .map_err(|e| policy(e).plain())?;
             }
         }
-        let job = ResearchJob {
+        let mut job = ResearchJob {
             job_id: format!("job-{}", random()),
             tenant: tenant.to_string(),
             question,
-            strategy: args
-                .get("strategy")
-                .and_then(Value::as_str)
-                .unwrap_or("triangulate")
-                .into(),
+            strategy: strategy.into(),
             queries,
             warnings,
             subquestions,
@@ -1328,11 +1354,84 @@ impl AdaptiveResearch {
             idempotency_key,
             ..Default::default()
         };
-        self.jobs
+        if let Some(source) = source {
+            let refreshed = self
+                .resolve_admission_source(&tenant, &source.artifact.to_value(), &mut stop)
+                .await?;
+            let stored = source.stored();
+            if refreshed.stored() != stored {
+                return Err(bad(
+                    "source_malformed",
+                    "retained evidence changed during admission",
+                ));
+            }
+            let from =
+                ArtifactRef::new(ArtifactKind::ResearchJob, job.job_id.as_str()).map_err(domain)?;
+            job.workflow.insert(
+                "composition".into(),
+                json!({"source": stored, "request_digest": digest}),
+            );
+            job.workflow.insert(
+                "lineage".into(),
+                json!([{"from": from.to_value(), "relation": "derived_from", "to": source.artifact.to_value()}]),
+            );
+        }
+        let (accepted, created) = self
+            .jobs
             .for_tenant(tenant)
             .create(&job)
             .await
-            .map_err(store_error)
+            .map_err(store_error)?;
+        if !created {
+            self.check_admission_replay(&accepted, digest.as_deref())?;
+        }
+        Ok((accepted, created))
+    }
+
+    fn check_admission_replay(&self, existing: &ResearchJob, digest: Option<&str>) -> Result<()> {
+        let prior = existing
+            .workflow
+            .get("composition")
+            .and_then(|value| value["request_digest"].as_str());
+        if prior != digest {
+            return Err(bad(
+                "idempotency_conflict",
+                "idempotency key refers to a different composed request",
+            ));
+        }
+        Ok(())
+    }
+
+    async fn resolve_admission_source(
+        &self,
+        tenant: &TenantId,
+        input: &Value,
+        stop: &mut watch::Receiver<bool>,
+    ) -> Result<ResolvedSource> {
+        let artifact = ArtifactRef::from_value(input)
+            .map_err(|_| bad("source_malformed", "source artifact is malformed"))?;
+        let resolver = self.sources.get(tenant).ok_or_else(|| {
+            bad(
+                "source_policy_denied",
+                "tenant has no provisioned source authority",
+            )
+        })?;
+        let cancellation = Cancellation::default();
+        let resolution = resolver.resolve(tenant, &artifact, Destination::Research, &cancellation);
+        let result = tokio::select! {
+            biased;
+            _ = stop.wait_for(|stopping| *stopping) => {
+                cancellation.cancel();
+                return Err(bad("cancelled", "source resolution was cancelled"));
+            }
+            result = tokio::time::timeout(Duration::from_secs(30), resolution) => result
+                .map_err(|_| bad("source_unavailable", "source resolution timed out"))?,
+        };
+        result.map_err(|error| {
+            let mut planning = PlanningError::new(error.code, error.message);
+            planning.context.details = error.details.as_object().cloned().unwrap_or_default();
+            planning
+        })
     }
     /// Run the existing fixed-size durable polling pool. The composition owner
     /// must supervise exactly one pool per registry; the durable ready index,

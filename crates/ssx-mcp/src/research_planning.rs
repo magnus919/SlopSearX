@@ -95,11 +95,12 @@ impl PlanningRegistry {
         self
     }
 
-    /// The same trusted source bindings select authenticated dossier services
-    /// and scope the sole research worker pool's durable tenant discovery.
-    pub fn with_provisioned_dossiers(
+    /// The same trusted source bindings authorize artifact-backed research and
+    /// scope the sole worker pool's discovery. Dossier tools have their own grant.
+    pub fn with_provisioned_sources(
         mut self,
         services: impl IntoIterator<Item = DossierService>,
+        expose_dossiers: bool,
     ) -> crate::Result<Self> {
         let mut by_tenant = BTreeMap::new();
         for service in services {
@@ -116,8 +117,11 @@ impl PlanningRegistry {
         if by_tenant.is_empty() {
             return Err("dossier source authority requires provisioned tenants".into());
         }
-        let tenants = by_tenant.keys().cloned().collect();
         let sources = by_tenant
+            .iter()
+            .map(|(tenant, service)| (tenant.clone(), service.sources.clone()))
+            .collect();
+        let validators = by_tenant
             .iter()
             .map(|(tenant, service)| {
                 (
@@ -130,8 +134,11 @@ impl PlanningRegistry {
             .collect();
         self.planning = self
             .planning
-            .with_provisioned_source_validator(&tenants, Arc::new(ProvisionedSources(sources)))
-            .map_err(|error| format!("invalid dossier worker settings: {error:?}"))?;
+            .with_provisioned_source_validator(sources, Arc::new(ProvisionedSources(validators)))
+            .map_err(|error| format!("invalid research worker settings: {error:?}"))?;
+        if !expose_dossiers {
+            return Ok(self);
+        }
         let jobs = Arc::new(self.planning.store().clone());
         self.dossiers = Some(Arc::new(Bindings::Provisioned(
             by_tenant
@@ -382,7 +389,7 @@ impl PlanningRegistry {
             "slopsearx_plan_research_followup" => {
                 self.planning.preview_followup(tenant, &args).await
             }
-            "slopsearx_start_research" => match self.planning.admit(tenant.clone(), &args).await {
+            "slopsearx_start_research" => match self.planning.admit_with_stop(tenant.clone(), &args, stop.clone()).await {
                 Ok((job,created)) => {
                     let mut output = job_summary(&job);
                     output["note"]=ssx_json::json!(if created{"job queued; cancellation stops owned work and preserves completed evidence"}else{"returned existing job for idempotency_key"});
