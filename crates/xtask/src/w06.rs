@@ -7,6 +7,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::Path,
+    process::Command,
 };
 
 const BASELINE: &str = "9b7d888da1ee3f7e2ed045c2185ea16f419381e9";
@@ -34,6 +35,27 @@ const HUGE_INTEGER_SOURCE_SHA: &str =
     "4bce3df0415a2c49b3df348bf997462864af20efa984d5ca574650ee024c8487";
 const HUGE_INTEGER_PRODUCER_SHA: &str =
     "4b3a5e6fb340d3be8f71fab2b45904092482928c8daf6c81d102948aa68d5624";
+
+// W09 extends staged discovery. Preserve W06's original bytes and bind
+// the three current sources without changing the frozen case inventory.
+const TENANT_DISCOVERY_PARENT: &str = "71dbbea3d84193be5a76eca3944678e4fb6d655e";
+const TENANT_DISCOVERY_SOURCES: &[(&str, &str, &str)] = &[
+    (
+        "crates/ssx-infra/src/staged_runner.rs",
+        "b74c4b14c09205c213ce163fea702d58bbb8826144e87db6819a1b2c7516cb06",
+        "9f717b8a62f92d5a2adca9ce395fc0376a6abfd1fd95e0e0d62ecfd2c52003c2",
+    ),
+    (
+        "crates/ssx-infra/src/valkey/staged.rs",
+        "2af5c91484844d63f4d1b6d917c8f9eb9f7c9ee18b69237f1399c50f5c5e781c",
+        "4adb4f65f14ac6e437aec9c340a95747b5658adbbc327c4a97850996c38e43b6",
+    ),
+    (
+        "crates/ssx-infra/tests/w06.rs",
+        "c0076c432cd1f241e8c70270f8f2c3283f48fc056eb8761aa884b3ea57ceb63e",
+        "1008f7be47afb30367d793086b5a6f5e5f3da8927f567c03445864f73099dc4a",
+    ),
+];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -93,6 +115,35 @@ fn frozen(root: &Path, path: &str, expected: &str) -> Result<Vec<u8>> {
         return Err(format!("W06 frozen identity changed: {path}"));
     }
     Ok(bytes)
+}
+fn verify_tenant_discovery_source(
+    root: &Path,
+    path: &str,
+    expected: &str,
+    prior: &str,
+    current: &str,
+    records: &mut Vec<Value>,
+) -> Result<()> {
+    let original = Command::new("git")
+        .args([
+            "--no-replace-objects",
+            "show",
+            &format!("{TENANT_DISCOVERY_PARENT}:{path}"),
+        ])
+        .current_dir(root)
+        .output()
+        .map_err(|error| format!("W06 tenant discovery source unavailable: {error}"))?;
+    if !original.status.success() || expected != prior || digest(&original.stdout) != prior {
+        return Err(format!(
+            "W06 tenant discovery parent identity changed: {path}"
+        ));
+    }
+    frozen(root, path, current)?;
+    records.push(json!({
+        "plan_id":"W06", "source_path":path, "historical_pin_sha256":prior,
+        "parent_revision":TENANT_DISCOVERY_PARENT, "successor_sha256":current,
+    }));
+    Ok(())
 }
 fn unique<'a>(
     values: impl IntoIterator<Item = &'a str>,
@@ -255,6 +306,11 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
             None,
         ) {
             result?;
+        } else if let Some((_, prior, current)) = TENANT_DISCOVERY_SOURCES
+            .iter()
+            .find(|(source, _, _)| *source == path.as_str())
+        {
+            verify_tenant_discovery_source(root, path, expected, prior, current, records)?;
         } else if path == "crates/ssx-application/src/lib.rs" {
             super::w06_source_amendment::verify(root, expected, records)?;
         } else if path == "Cargo.lock" {
