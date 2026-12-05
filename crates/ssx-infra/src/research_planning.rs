@@ -1,7 +1,7 @@
 //! Caller-directed adaptive admission over the accepted research store and worker.
 //! Previews never write; only the caller supplies questions, variants and stopping decisions.
 use crate::{
-    research_runner::{ResearchRunner, RunnerConfig, RunnerError},
+    research_runner::{ResearchRunner, RunnerConfig, RunnerError, SourceValidator},
     search::{SearchClock, SearchService, SystemSearchClock},
     valkey::{
         TokenSource,
@@ -18,7 +18,10 @@ use ssx_domain::{
     *,
 };
 use ssx_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 use tokio::sync::watch;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -655,6 +658,22 @@ impl AdaptiveResearch {
     ) -> Self {
         self.runner = dossier.runner(self.runner).with_tenant_discovery();
         self
+    }
+    /// Install source revalidation and provisioned discovery on the same pool.
+    pub fn with_provisioned_source_validator(
+        mut self,
+        tenants: &BTreeSet<TenantId>,
+        validator: Arc<dyn SourceValidator>,
+    ) -> std::result::Result<Self, RunnerError> {
+        self.jobs = self.jobs.with_discovery_tenants(tenants);
+        self.runner = ResearchRunner::new(
+            self.jobs.clone(),
+            self.search.clone(),
+            self.snapshots.clone(),
+            self.config.clone(),
+        )?
+        .with_source_validator(validator);
+        Ok(self)
     }
     pub fn default_deadline_seconds(&self) -> u64 {
         self.default_deadline_seconds
