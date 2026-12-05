@@ -285,3 +285,178 @@ pub async fn verify(fixture: &w03_support::fixture::Fixture) -> Result<()> {
     println!("W09_SAVED_TENANT_SELECTION_COMPLETE");
     Ok(())
 }
+
+#[cfg(unix)]
+pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &str) -> Result<()> {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    use tokio::process::Command;
+
+    let issuer = "http://127.0.0.1";
+    let namespace = "w09-installed-mcp";
+    let owner = "installed-saved-owner";
+    let foreign = "installed-unconfigured-client";
+    let ttls = OAuthTtls::default();
+    let settings = OAuthSettings::new(issuer, ttls)?;
+    let tokens = OAuthStore::new(fixture.store.clone(), namespace, ttls).unwrap();
+    let mut issued = Vec::new();
+    for tenant in [owner, foreign] {
+        tokens.register_client(ClientRegistration {
+            client_id: tenant.into(),
+            client_secret: None,
+            metadata: json!({"redirect_uris":["http://127.0.0.1/callback"],"token_endpoint_auth_method":"none"})
+                .as_object().unwrap().clone(),
+        }).await.unwrap();
+        let grant = CodeGrant {
+            client_id: tenant.into(),
+            scopes: vec![],
+            code_challenge: "a".repeat(43),
+            redirect_uri: "http://127.0.0.1/callback".into(),
+            redirect_uri_provided_explicitly: true,
+            resource: Some(settings.resource_server_url.clone()),
+            subject: Some(tenant.into()),
+        };
+        let code = tokens.create_code(grant.clone()).await.unwrap();
+        issued.push(
+            tokens
+                .redeem_code(&code.code, &grant)
+                .await
+                .unwrap()
+                .access_token,
+        );
+    }
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let provider_calls = calls.clone();
+    let provider = axum::Router::new().route("/w/api.php", axum::routing::get(
+        move |axum::extract::RawQuery(query): axum::extract::RawQuery| {
+            let provider_calls = provider_calls.clone();
+            async move {
+                provider_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let query = query.unwrap_or_default();
+                if query.contains("action=opensearch") {
+                    axum::Json(json!(["migration", ["Migration"], [], []]))
+                } else {
+                    assert!(query.contains("action=query"));
+                    axum::Json(json!({"query":{"pages":{"42":{"title":"Migration","extract":"Native provider fixture"}}}}))
+                }
+            }
+        },
+    ));
+    let provider_stop = CancellationToken::new();
+    let provider = ssx_mcp::harness::Host::start(provider, provider_stop).await?;
+    let installed = std::env::var_os("SLOPSEARX_TEST_INSTALLED_MCP")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_ssx-mcp").into());
+    let mut child = Command::new(installed)
+        .env_clear()
+        .env(
+            "SLOPSEARX_CONFIG",
+            format!("{}-no-config.yaml", valkey.trim_start_matches("unix://")),
+        )
+        .env("MCP_HOST", "127.0.0.1")
+        .env("MCP_PORT", "0")
+        .env(
+            "ENGINE_WIKIPEDIA_BASE_URL",
+            format!("http://{}/w/api.php", provider.address),
+        )
+        .env("MCP_OAUTH_ISSUER_URL", issuer)
+        .env("MCP_NATIVE_OAUTH_AUTHORITY", namespace)
+        .env("MCP_NATIVE_TENANTS", owner)
+        .env("MCP_GRANT_SAVED_SEARCHES", "1")
+        .env("VALKEY_URL", valkey)
+        .stdout(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let startup = tokio::time::timeout(Duration::from_secs(15), lines.next_line())
+        .await??
+        .ok_or("native MCP child exited before readiness")?;
+    let ready: serde_json::Value = serde_json::from_str(&startup)?;
+    let address: std::net::SocketAddr = ready["address"]
+        .as_str()
+        .ok_or("missing MCP address")?
+        .parse()?;
+    assert!(address.ip().is_loopback());
+    let url = format!("http://{address}/mcp");
+    let anonymous = reqwest::Client::builder().no_proxy().build()?;
+    let denied = anonymous
+        .get(&url)
+        .bearer_auth(issued[1].expose())
+        .send()
+        .await?;
+    assert_eq!(denied.status(), 401);
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(
+        reqwest::header::AUTHORIZATION,
+        format!("Bearer {}", issued[0].expose()).parse()?,
+    );
+    let client = ()
+        .serve(StreamableHttpClientTransport::with_client(
+            reqwest::Client::builder()
+                .no_proxy()
+                .default_headers(headers)
+                .build()?,
+            StreamableHttpClientTransportConfig::with_uri(url.clone()),
+        ))
+        .await?;
+    let caps = call(&client, "slopsearx_list_capabilities", json!({})).await;
+    let engines = caps["engines"].as_array().expect("native catalog");
+    assert_eq!(engines.len(), 1);
+    assert_eq!(engines[0]["name"], "wikipedia");
+    assert_eq!(engines[0]["enabled"], true);
+    let result = call(
+        &client,
+        "slopsearx_search",
+        json!({"query":"migration","engines":["wikipedia"]}),
+    )
+    .await;
+    assert_eq!(result["results"][0]["title"], "Migration");
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    let created = call(&client, "slopsearx_create_saved_search",
+        json!({"query":"installed MCP", "engines":["wikipedia"], "interval_seconds":60, "start_immediately":false})).await;
+    let id = created["search_id"]
+        .as_str()
+        .expect("installed registry persisted a saved definition");
+    let store = SavedStore::new(fixture.store.clone(), TenantId::new(owner)?);
+    let found = store
+        .load(&ssx_domain::SavedSearchId::new(id)?)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.query, "installed MCP");
+    let gateway = RawGateway::connect(
+        url,
+        Some(issued[0].expose().to_owned()),
+        Duration::from_secs(5),
+    )
+    .await?;
+    let (server_io, client_io) = tokio::io::duplex(65536);
+    let (input, output) = tokio::io::split(server_io);
+    let stop = CancellationToken::new();
+    let _stop_on_drop = stop.clone().drop_guard();
+    let forwarder = tokio::spawn(gateway.stdio_with_io(input, output, stop.clone()));
+    let forwarded = ().serve(client_io).await?;
+    let forwarded_definition = call(
+        &forwarded,
+        "slopsearx_get_saved_search",
+        json!({"search_id": id}),
+    )
+    .await;
+    assert_eq!(created, forwarded_definition);
+    forwarded.cancel().await?;
+    stop.cancel();
+    tokio::time::timeout(Duration::from_secs(5), forwarder).await???;
+    client.cancel().await?;
+    let stopped = Command::new("kill")
+        .args(["-TERM", &child.id().unwrap().to_string()])
+        .status()
+        .await?;
+    assert!(stopped.success());
+    assert!(
+        tokio::time::timeout(Duration::from_secs(6), child.wait())
+            .await??
+            .success()
+    );
+    assert!(tokio::net::TcpStream::connect(address).await.is_err());
+    provider.shutdown().await?;
+    println!("W09_INSTALLED_MCP_COMPLETE");
+    Ok(())
+}
