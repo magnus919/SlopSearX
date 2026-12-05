@@ -12,8 +12,10 @@ use ssx_config::{Config, load_config_with};
 use ssx_domain::{TenantId, rate::QuotaConfig, research::ResearchCeilings};
 use ssx_infra::{
     adapters::{
-        BroadApiConfig, CratesConfig, F10Admission, NpmConfig, PilotConfig, WikipediaConfig,
-        register_broad_api, register_pilots,
+        BroadApiConfig, CommunityConfig, CratesConfig, F10Admission, GitHubConfig, NpmConfig,
+        PackageConfig, PilotConfig, PyPIConfig, VulnerabilitySettings, WikipediaConfig,
+        nvd::NvdAdapter, register_broad_api, register_community, register_packages,
+        register_pilots,
     },
     http::{AdapterHttp, Cancellation},
     research_planning::AdaptiveResearch,
@@ -61,7 +63,7 @@ use std::{
     time::Duration,
 };
 
-const ENGINES: [&str; 3] = ["wikipedia", "npm", "crates"];
+const ENGINES: [&str; 6] = ["wikipedia", "npm", "crates", "pypi", "nvd", "github"];
 
 struct WorkflowInputs {
     connected: Arc<AtomicBool>,
@@ -108,9 +110,45 @@ pub async fn assemble(
     register_pilots(
         &mut registry,
         http.clone(),
-        admission,
+        admission.clone(),
         package_adapters(&config)?,
     )?;
+    if engine_names.contains("pypi") {
+        register_packages(
+            &mut registry,
+            http.clone(),
+            admission.clone(),
+            PackageConfig {
+                pypi: pypi(&config)?,
+                ..Default::default()
+            },
+        )?;
+    }
+    if engine_names.contains("github") {
+        register_community(
+            &mut registry,
+            http.clone(),
+            admission.clone(),
+            CommunityConfig {
+                github: github(&config)?,
+                ..Default::default()
+            },
+        )?;
+    }
+    if engine_names.contains("nvd") {
+        let nvd = VulnerabilitySettings::from_resolved(&config).nvd;
+        let nvd_http = http.clone();
+        registry.register(
+            "nvd",
+            Arc::new(move || {
+                Box::new(NvdAdapter::new(
+                    nvd_http.clone(),
+                    admission.clone(),
+                    nvd.clone(),
+                )) as Box<dyn ssx_registry::Engine>
+            }),
+        )?;
+    }
     let engine_bindings = engine_names
         .iter()
         .map(|name| {
@@ -166,6 +204,7 @@ pub async fn assemble(
     let mut policy = SearchPolicy::default();
     for (variable, grant) in [
         ("MCP_GRANT_RESEARCH", "research"),
+        ("MCP_GRANT_SECURITY", "security"),
         ("MCP_GRANT_SAVED_SEARCHES", "saved_searches"),
         ("MCP_GRANT_SAVED_SEARCH_EVENTS", "saved_search_events"),
         ("MCP_GRANT_RETRIEVAL_RECEIPTS", "retrieval_receipts"),
@@ -289,9 +328,11 @@ fn selected_engines(env: &BTreeMap<String, String>) -> Result<BTreeSet<String>> 
         .map(str::trim)
     {
         if !ENGINES.contains(&name) || !engines.insert(name.to_owned()) {
-            return Err(
-                "MCP_NATIVE_ENGINES must contain unique names from wikipedia, npm, crates".into(),
-            );
+            return Err(format!(
+                "MCP_NATIVE_ENGINES must contain unique names from {}",
+                ENGINES.join(", ")
+            )
+            .into());
         }
     }
     Ok(engines)
@@ -328,6 +369,35 @@ fn package_adapters(config: &Config) -> Result<PilotConfig> {
         crates.max_results = usize::try_from(entry.max_results.effective_i64()?)?;
     }
     Ok(PilotConfig { npm, crates })
+}
+
+fn pypi(config: &Config) -> Result<PyPIConfig> {
+    let mut engine = PyPIConfig::default();
+    if let Some(entry) = config.engines.get("pypi") {
+        if !entry.base_url.is_empty() {
+            engine.base_url.clone_from(&entry.base_url);
+        }
+        engine.timeout_ms = u64::try_from(entry.timeout_ms.effective_i64()?)?;
+        engine.max_results = usize::try_from(entry.max_results.effective_i64()?)?;
+    }
+    Ok(engine)
+}
+
+fn github(config: &Config) -> Result<GitHubConfig> {
+    let GitHubConfig(mut engine) = GitHubConfig::default();
+    if let Some(entry) = config.engines.get("github") {
+        if !entry.base_url.is_empty() {
+            engine.base_url.clone_from(&entry.base_url);
+        }
+        engine.timeout_ms = u64::try_from(entry.timeout_ms.effective_i64()?)? as f64;
+        engine.max_results = usize::try_from(entry.max_results.effective_i64()?)?;
+        engine.api_key = entry
+            .api_key
+            .expose()
+            .map(|key| ssx_domain::oauth::Secret::new(key.to_owned()))
+            .transpose()?;
+    }
+    Ok(GitHubConfig(engine))
 }
 
 #[derive(Clone)]
