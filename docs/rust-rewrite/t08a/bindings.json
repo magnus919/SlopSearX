@@ -505,8 +505,8 @@
       "unix_modes": [
         420
       ],
-      "bytes": 24085,
-      "sha256": "9bae532cae696efe3e5d4e7443231dd20a42e6ae6c480058302420b649a11aee"
+      "bytes": 24197,
+      "sha256": "61ef6ee88d95171fb513b67561fbf7be2e08bdc8b75fe36e17ab3f02257523fe"
     },
     {
       "path": "crates/xtask/src/w06.rs",

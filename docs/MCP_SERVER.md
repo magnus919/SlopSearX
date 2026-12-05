@@ -54,6 +54,14 @@ Verify the server starts and lists its tools:
 slopsearx-mcp --help 2>&1 | head -5   # shows the CLI flags (--remote, --token, --oauth, ...)
 ```
 
+### Native workflow executable
+
+Install from the Rust workspace with `cargo install --locked --path crates/ssx-mcp --bin ssx-mcp`. The executable serves native MCP at `/mcp` on the configured loopback address. Put the listener behind your TLS reverse proxy for remote clients.
+
+Set `VALKEY_URL`, `MCP_OAUTH_ISSUER_URL`, `MCP_NATIVE_OAUTH_AUTHORITY`, and `MCP_NATIVE_TENANTS` in the service environment. Use the same Valkey database and OAuth authority namespace as the component that provisions access tokens. The audience is the issuer origin plus `/mcp`. Give each permitted OAuth client its own client ID and list those IDs in `MCP_NATIVE_TENANTS`, separated by commas. The executable publishes protected-resource metadata. The provisioning authority owns client registration and token issuance.
+
+`MCP_HOST` and `MCP_PORT` default to `127.0.0.1` and `8000`. The executable supports the native Wikipedia, npm and crates.io adapters. `MCP_NATIVE_ENGINES` selects a comma-separated subset and defaults to `wikipedia`. The normal engine configuration and `ENGINE_*` overrides apply. Enable saved search, saved event, or research access with the corresponding `MCP_GRANT_*` setting below. The installed workflow executable supports immediate saved runs. Durable schedule polling and full catalog qualification are tracked in [W09](https://github.com/magnus919/SlopSearX/issues/915).
+
 ## 3. Configuration
 
 Configuration is layered: defaults → `config.yaml` `mcp:` section → `MCP_*`

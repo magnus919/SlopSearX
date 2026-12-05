@@ -12,7 +12,7 @@ use axum::{
 use serde_json::{Value, json};
 use ssx_application::oauth::OAuthState;
 use ssx_domain::oauth::{OAuthError, OAuthSettings, Secret, TokenKind};
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 use subtle::ConstantTimeEq;
 pub const BODY_LIMIT: usize = 65_536;
 /// Established only by verified network OAuth middleware, never tool arguments.
@@ -26,6 +26,7 @@ pub struct OAuthEndpoints {
     pub(crate) settings: OAuthSettings,
     pub(crate) subject: Option<String>,
     pub(crate) documentation: Option<String>,
+    resource_tenants: Option<Arc<BTreeSet<ssx_domain::TenantId>>>,
 }
 impl OAuthEndpoints {
     pub fn new(store: Arc<dyn OAuthState>, settings: OAuthSettings) -> Result<Self, OAuthError> {
@@ -56,6 +57,7 @@ impl OAuthEndpoints {
             settings,
             subject: Some("operator".into()),
             documentation: None,
+            resource_tenants: None,
         })
     }
     pub fn with_documentation(mut self, value: Option<String>) -> Result<Self, OAuthError> {
@@ -78,6 +80,11 @@ impl OAuthEndpoints {
     }
     fn metadata_url(&self) -> String {
         format!("{}/.well-known/oauth-protected-resource/mcp", self.base())
+    }
+    /// Limit the provisioned resource mount to operator-approved clients.
+    pub fn with_resource_tenants(mut self, tenants: BTreeSet<ssx_domain::TenantId>) -> Self {
+        self.resource_tenants = Some(Arc::new(tenants));
+        self
     }
     /// Use an existing, provisioned OAuth token authority without mounting the
     /// compatibility authorization or client registration endpoints.
@@ -224,6 +231,14 @@ async fn protected(State(gate): State<Gate>, mut request: Request, next: Next) -
                     else {
                         return challenge(oauth, Some(INVALID_TOKEN));
                     };
+                    if requires_audience
+                        && oauth
+                            .resource_tenants
+                            .as_ref()
+                            .is_some_and(|tenants| !tenants.contains(&tenant))
+                    {
+                        return challenge(oauth, Some(INVALID_TOKEN));
+                    }
                     request.extensions_mut().insert(AuthenticatedClient(tenant));
                     next.run(request).await
                 }

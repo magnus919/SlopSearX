@@ -368,6 +368,8 @@ async fn actual_authenticated_http_preview_execute_followup_replay_and_completio
     registry.close().await;
     host.shutdown().await?;
     saved_tenants::verify(&fixture).await?;
+    #[cfg(unix)]
+    saved_tenants::verify_installed(&fixture, server.url()).await?;
     fixture.service.shutdown().await;
     Ok(())
 }
