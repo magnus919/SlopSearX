@@ -15,6 +15,7 @@ use tokio_util::sync::CancellationToken;
 pub struct WorkflowHttp {
     host: Host,
     registry: PlanningRegistry,
+    saved_scheduler: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl WorkflowHttp {
@@ -35,14 +36,19 @@ impl WorkflowHttp {
         .map(|router| authority.mount_resource(router));
         registry.start_dossier_worker().await;
         registry.start_staged_worker().await;
-        let host = match Host::start_on(listener, router, shutdown) {
+        let host = match Host::start_on(listener, router, shutdown.clone()) {
             Ok(host) => host,
             Err(error) => {
                 registry.close().await;
                 return Err(error);
             }
         };
-        Ok(Self { host, registry })
+        let saved_scheduler = registry.spawn_saved_scheduler(shutdown);
+        Ok(Self {
+            host,
+            registry,
+            saved_scheduler,
+        })
     }
 
     pub fn address(&self) -> SocketAddr {
@@ -51,6 +57,9 @@ impl WorkflowHttp {
 
     pub async fn shutdown(self) -> Result<()> {
         let (host, ()) = tokio::join!(self.host.shutdown(), self.registry.close());
+        if let Some(scheduler) = self.saved_scheduler {
+            scheduler.await?;
+        }
         host
     }
 }

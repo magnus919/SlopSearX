@@ -270,6 +270,9 @@ fn freeze(root: &Path, inventory: &Value) -> Result<Vec<(String, String)>> {
         [
             "Cargo.lock",
             "crates/ssx-infra/src/research_planning.rs",
+            "crates/ssx-infra/src/saved_events/mod.rs",
+            "crates/ssx-infra/src/saved_runner.rs",
+            "crates/ssx-infra/src/valkey/saved/events.rs",
             "crates/ssx-infra/src/search.rs",
             "crates/ssx-application/src/policy.rs",
             "crates/ssx-domain/src/research.rs",
