@@ -1,4 +1,4 @@
-use super::{Host, NetworkAuth, PlanningRegistry, Result, call, http_router_for, w03_support};
+use super::{PlanningRegistry, Result, call, w03_support};
 use rmcp::{
     ServiceExt,
     model::*,
@@ -22,7 +22,10 @@ use ssx_infra::{
         saved::{SavedStore, events::EventLimits},
     },
 };
-use ssx_mcp::{oauth::OAuthEndpoints, saved_events::SavedEventRegistry};
+use ssx_mcp::{
+    oauth::OAuthEndpoints, opaque::RawGateway, saved_events::SavedEventRegistry,
+    workflow_http::WorkflowHttp,
+};
 use std::{sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
@@ -68,15 +71,42 @@ pub async fn verify(fixture: &w03_support::fixture::Fixture) -> Result<()> {
             .expect("private OAuth fixture store"),
     );
     let settings = OAuthSettings::new("http://127.0.0.1", ttls)?;
-    let authentication = NetworkAuth::OAuth(
-        OAuthEndpoints::new(tokens.clone(), settings).expect("loopback OAuth configuration"),
-    );
+    let audience = settings.resource_server_url.clone();
+    let authority =
+        OAuthEndpoints::new(tokens.clone(), settings).expect("loopback OAuth configuration");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let stop = CancellationToken::new();
-    let router = http_router_for(registry.clone(), registry.runtime_catalogs(), stop.clone())
-        .map(|r| authentication.mount(r));
-    let host = Host::start(router, stop).await?;
-    let url = format!("http://{}/mcp", host.address);
+    let host = WorkflowHttp::start(listener, registry, authority, stop).await?;
+    let address = host.address();
+    let url = format!("http://{address}/mcp");
+    let anonymous = reqwest::Client::builder().no_proxy().build()?;
+    assert_eq!(anonymous.get(&url).send().await?.status(), 401);
+    assert_eq!(
+        anonymous
+            .get(format!(
+                "http://{address}/.well-known/oauth-protected-resource/mcp"
+            ))
+            .send()
+            .await?
+            .status(),
+        200,
+    );
+    for (method, endpoint) in [
+        (reqwest::Method::POST, "register"),
+        (reqwest::Method::GET, "authorize"),
+        (reqwest::Method::POST, "token"),
+    ] {
+        assert_eq!(
+            anonymous
+                .request(method, format!("http://{address}/{endpoint}"))
+                .send()
+                .await?
+                .status(),
+            404,
+        );
+    }
     let mut clients = Vec::new();
+    let mut gateway_credential = None;
     for tenant in ["saved-owner-a", "saved-owner-b", "saved-unconfigured"] {
         tokens
             .register_client(ClientRegistration {
@@ -98,7 +128,7 @@ pub async fn verify(fixture: &w03_support::fixture::Fixture) -> Result<()> {
             code_challenge: "a".repeat(43),
             redirect_uri: "http://127.0.0.1/callback".into(),
             redirect_uri_provided_explicitly: true,
-            resource: None,
+            resource: Some(audience.clone()),
             subject: Some("fixture-subject".into()),
         };
         let code = tokens
@@ -109,6 +139,24 @@ pub async fn verify(fixture: &w03_support::fixture::Fixture) -> Result<()> {
             .redeem_code(&code.code, &grant)
             .await
             .expect("redeem fixture OAuth code");
+        if tenant == "saved-owner-a" {
+            gateway_credential = Some(pair.access_token.expose().to_owned());
+            let unbound = CodeGrant {
+                resource: None,
+                ..grant
+            };
+            let code = tokens.create_code(unbound.clone()).await.unwrap();
+            let pair = tokens.redeem_code(&code.code, &unbound).await.unwrap();
+            assert_eq!(
+                anonymous
+                    .get(&url)
+                    .bearer_auth(pair.access_token.expose())
+                    .send()
+                    .await?
+                    .status(),
+                401,
+            );
+        }
         let mut headers = reqwest::header::HeaderMap::new();
         headers.insert(
             reqwest::header::AUTHORIZATION,
@@ -145,6 +193,29 @@ pub async fn verify(fixture: &w03_support::fixture::Fixture) -> Result<()> {
     let a_id = a["search_id"].as_str().unwrap();
     let b_id = b["search_id"].as_str().unwrap();
     assert_ne!(a_id, b_id);
+    let gateway = RawGateway::connect(url, gateway_credential, Duration::from_secs(5)).await?;
+    let (server_io, client_io) = tokio::io::duplex(65536);
+    let (gateway_input, gateway_output) = tokio::io::split(server_io);
+    let gateway_stop = CancellationToken::new();
+    let _gateway_stop_on_drop = gateway_stop.clone().drop_guard();
+    let forwarder =
+        tokio::spawn(gateway.stdio_with_io(gateway_input, gateway_output, gateway_stop.clone()));
+    let forwarded = ().serve(client_io).await?;
+    assert_eq!(
+        serde_json::to_value(forwarded.list_tools(None).await?.tools)?,
+        serde_json::to_value(list.tools)?,
+    );
+    assert_eq!(
+        call(&forwarded, get, json!({"search_id": a_id})).await["search_id"],
+        a_id
+    );
+    assert_eq!(
+        call(&forwarded, get, json!({"search_id": b_id})).await,
+        call(&forwarded, get, json!({"search_id": "missing"})).await,
+    );
+    forwarded.cancel().await?;
+    gateway_stop.cancel();
+    tokio::time::timeout(Duration::from_secs(5), forwarder).await???;
     for (index, (own, foreign)) in [(a_id, b_id), (b_id, a_id)].into_iter().enumerate() {
         assert_eq!(
             call(&clients[index], get, json!({"search_id": own})).await["search_id"],
@@ -209,8 +280,8 @@ pub async fn verify(fixture: &w03_support::fixture::Fixture) -> Result<()> {
     for client in clients {
         client.cancel().await?;
     }
-    registry.close().await;
     host.shutdown().await?;
+    assert!(tokio::net::TcpStream::connect(address).await.is_err());
     println!("W09_SAVED_TENANT_SELECTION_COMPLETE");
     Ok(())
 }
