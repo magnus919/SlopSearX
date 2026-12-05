@@ -383,7 +383,7 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     for tenant in [owner, second_owner, foreign] {
         let tenant = TenantId::new(tenant)?;
         let store = SavedStore::new(fixture.store.clone(), tenant.clone());
-        let now = store.now().await?;
+        let now = store.now().await.expect("read the saved store clock");
         for (id, created_at, lifetime) in [(&schedule, now - 61.0, 600), (&expired, now, 3)] {
             let input = ssx_json::from_str(
                 &json!({
@@ -394,24 +394,36 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
             )?;
             let definition =
                 prepare_create(&policy, tenant.as_str(), id.as_str(), &input, created_at)?;
-            assert!(store.create(&definition).await?);
+            assert!(
+                store
+                    .create(&definition)
+                    .await
+                    .expect("seed saved definition")
+            );
         }
-        expiry_keys.push(keys::saved(
-            "event-expired",
-            &tenant,
-            Some(expired.as_str()),
-        )?);
+        expiry_keys.push(
+            keys::saved("event-expired", &tenant, Some(expired.as_str()))
+                .expect("saved expiry key kind"),
+        );
         scheduled_stores.push(store);
     }
     tokio::time::timeout(Duration::from_secs(6), async {
-        while scheduled_stores[1].load(&expired).await?.is_some()
-            || scheduled_stores[2].load(&expired).await?.is_some()
+        while scheduled_stores[1]
+            .load(&expired)
+            .await
+            .expect("load second tenant expiry fixture")
+            .is_some()
+            || scheduled_stores[2]
+                .load(&expired)
+                .await
+                .expect("load foreign expiry fixture")
+                .is_some()
         {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        Ok::<(), ssx_infra::valkey::saved::Error>(())
     })
-    .await??;
+    .await
+    .expect("saved definitions expired before native startup");
     let installed = std::env::var_os("SLOPSEARX_TEST_INSTALLED_MCP")
         .unwrap_or_else(|| env!("CARGO_BIN_EXE_ssx-mcp").into());
     let mut child = Command::new(installed)
@@ -532,7 +544,11 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     tokio::time::timeout(Duration::from_secs(15), async {
         for (store, expiry_key) in scheduled_stores[..2].iter().zip(&expiry_keys) {
             loop {
-                let definition = store.load(&schedule).await?.expect("seeded schedule");
+                let definition = store
+                    .load(&schedule)
+                    .await
+                    .expect("read persisted schedule")
+                    .expect("seeded schedule");
                 let expired = fixture.store.get(expiry_key).await;
                 if definition.latest_run_id.is_some() && matches!(expired, Read::Found(_)) {
                     break;
@@ -540,12 +556,13 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
         }
-        Ok::<(), ssx_infra::valkey::saved::Error>(())
     })
-    .await??;
+    .await
+    .expect("native server recovered the scheduled runs and expiry markers");
     let untouched = scheduled_stores[2]
         .load(&schedule)
-        .await?
+        .await
+        .expect("read persisted foreign schedule")
         .expect("foreign schedule");
     assert_eq!(untouched.revision, 1);
     assert!(untouched.latest_run_id.is_none());
