@@ -113,10 +113,31 @@ impl EventPublisher {
         if !self.authority.events_granted() {
             return Ok(cursor);
         }
-        let result = store
+        let progress = store
             .publish_expired_event_page(cursor, count, self.limits)
-            .await;
-        let progress = result?;
+            .await?;
+        self.observe_expiry_progress(progress)
+    }
+
+    pub async fn publish_tenant_expired_page(
+        &self,
+        store: &SavedStore,
+        cursor: u64,
+        count: usize,
+    ) -> Result<u64, Error> {
+        if !self.authority.events_granted() {
+            return Ok(cursor);
+        }
+        let progress = store
+            .publish_tenant_expired_event_page(cursor, count, self.limits)
+            .await?;
+        self.observe_expiry_progress(progress)
+    }
+
+    fn observe_expiry_progress(
+        &self,
+        progress: crate::valkey::saved::events::ExpiryProgress,
+    ) -> Result<u64, Error> {
         for _ in 0..progress.published {
             self.observer
                 .observe(EventObservation::Published(EventType::DefinitionExpired));

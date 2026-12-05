@@ -365,9 +365,33 @@ impl SavedStore {
         count: usize,
         limits: EventLimits,
     ) -> Result<ExpiryProgress, Error> {
-        let (next, keys) = self
-            .scan(cursor, "mcp:saved:v1:definition:*", count)
-            .await?;
+        self.publish_expired_page_matching(cursor, count, limits, false)
+            .await
+    }
+
+    pub async fn publish_tenant_expired_event_page(
+        &self,
+        cursor: u64,
+        count: usize,
+        limits: EventLimits,
+    ) -> Result<ExpiryProgress, Error> {
+        self.publish_expired_page_matching(cursor, count, limits, true)
+            .await
+    }
+
+    async fn publish_expired_page_matching(
+        &self,
+        cursor: u64,
+        count: usize,
+        limits: EventLimits,
+        tenant_only: bool,
+    ) -> Result<ExpiryProgress, Error> {
+        let pattern = if tenant_only {
+            keys::literal_scan_prefix(&self.key("definition", ""))
+        } else {
+            "mcp:saved:v1:definition:*".into()
+        };
+        let (next, keys) = self.scan(cursor, &pattern, count).await?;
         let mut published = 0;
         for key in keys {
             let attempt = async {
@@ -375,6 +399,10 @@ impl SavedStore {
                     .strip_prefix("mcp:saved:v1:definition:")
                     .and_then(|s| s.rsplit_once(':'))
                     .ok_or(Error::Malformed)?;
+                // A longer tenant can share this Redis key prefix.
+                if tenant_only && tenant != self.tenant().as_str() {
+                    return Ok(false);
+                }
                 let target = self.for_tenant(TenantId::new(tenant)?);
                 let id = SavedSearchId::new(id)?;
                 let (raw, d) = match target.raw(&id).await {

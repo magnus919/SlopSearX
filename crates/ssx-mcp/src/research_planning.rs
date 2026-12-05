@@ -107,6 +107,51 @@ impl PlanningRegistry {
             staged.start(self.stop.subscribe()).await;
         }
     }
+    /// A listener polls only its configured, granted saved registries and
+    /// limits scheduled dispatch to one tenant's bounded batch at a time.
+    pub(crate) fn spawn_saved_scheduler(
+        &self,
+        shutdown: tokio_util::sync::CancellationToken,
+    ) -> Option<tokio::task::JoinHandle<()>> {
+        let mut tenants: Vec<_> = self
+            .saved
+            .values()
+            .filter(|saved| saved.schedules_enabled())
+            .cloned()
+            .map(|saved| (saved, 0))
+            .collect();
+        if tenants.is_empty() {
+            return None;
+        }
+        let stop = self.stop.clone();
+        let mut changes = stop.subscribe();
+        Some(tokio::spawn(async move {
+            let polling = async {
+                loop {
+                    for (saved, cursor) in &mut tenants {
+                        if *changes.borrow() {
+                            return;
+                        }
+                        *cursor = saved.poll_schedule(*cursor, changes.clone()).await;
+                    }
+                    tokio::select! {
+                        biased;
+                        _ = changes.changed() => return,
+                        _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => {}
+                    }
+                }
+            };
+            tokio::pin!(polling);
+            tokio::select! {
+                _ = &mut polling => {}
+                _ = shutdown.cancelled() => {
+                    stop.send_replace(true);
+                    polling.await;
+                }
+            }
+        }))
+    }
+
     pub fn bind_connection(
         mut self,
         wire: Arc<std::sync::Mutex<crate::opaque::WireState>>,

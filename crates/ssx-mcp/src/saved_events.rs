@@ -71,6 +71,36 @@ impl SavedEventRegistry {
         let mut tasks = self.tasks.lock().await;
         while tasks.join_next().await.is_some() {}
     }
+    pub(crate) fn schedules_enabled(&self) -> bool {
+        self.authority.saved_granted
+    }
+
+    /// Recover one bounded page for this tenant. The runner retains ownership
+    /// of claims and joins in-flight acquisition when shutdown is signalled.
+    pub(crate) async fn poll_schedule(
+        &self,
+        cursor: u64,
+        mut shutdown: watch::Receiver<bool>,
+    ) -> u64 {
+        let admission = self.admission.read().await;
+        if *admission || *shutdown.borrow() {
+            return cursor;
+        }
+        let expiry =
+            self.events
+                .publisher()
+                .publish_tenant_expired_page(self.events.store(), cursor, 128);
+        let page = tokio::select! {
+            biased;
+            _ = shutdown.changed() => return cursor,
+            result = expiry => result,
+        };
+        // Retry the same page after a transient error. Publication is
+        // idempotent and the next poll still belongs to this tenant.
+        let _ = self.runner.run_due(shutdown).await;
+        page.unwrap_or(cursor)
+    }
+
     pub(crate) fn tenant(&self) -> &ssx_domain::TenantId {
         self.events.store().tenant()
     }

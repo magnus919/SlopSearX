@@ -288,8 +288,12 @@ pub async fn verify(fixture: &w03_support::fixture::Fixture) -> Result<()> {
 
 #[cfg(unix)]
 pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &str) -> Result<()> {
-    use ssx_domain::JobId;
-    use ssx_infra::valkey::research::{JobRead, ResearchStore};
+    use ssx_application::saved::{SavedPolicy, prepare_create};
+    use ssx_domain::{JobId, SavedSearchId};
+    use ssx_infra::valkey::{
+        Read, keys,
+        research::{JobRead, ResearchStore},
+    };
     use tokio::io::{AsyncBufReadExt, BufReader};
     use tokio::process::Command;
 
@@ -297,7 +301,7 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     let namespace = "w09-installed-mcp";
     let owner = "installed-saved-owner";
     let second_owner = "installed-second-owner";
-    let foreign = "installed-unconfigured-client";
+    let foreign = "installed-saved-owner:unconfigured";
     let ttls = OAuthTtls::default();
     let settings = OAuthSettings::new(issuer, ttls)?;
     let tokens = OAuthStore::new(fixture.store.clone(), namespace, ttls).unwrap();
@@ -333,19 +337,68 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         move |axum::extract::RawQuery(query): axum::extract::RawQuery| {
             let provider_calls = provider_calls.clone();
             async move {
-                provider_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 let query = query.unwrap_or_default();
+                let scheduled = query.contains("search=scheduled") || query.contains("titles=Scheduled");
+                let (term, title) = if scheduled {
+                    ("scheduled", "Scheduled")
+                } else {
+                    provider_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    ("migration", "Migration")
+                };
                 if query.contains("action=opensearch") {
-                    axum::Json(json!(["migration", ["Migration"], [], []]))
+                    axum::Json(json!([term, [title], [], []]))
                 } else {
                     assert!(query.contains("action=query"));
-                    axum::Json(json!({"query":{"pages":{"42":{"title":"Migration","extract":"Native provider fixture"}}}}))
+                    axum::Json(json!({"query":{"pages":{"42":{"title":title,"extract":"Native provider fixture"}}}}))
                 }
             }
         },
     ));
     let provider_stop = CancellationToken::new();
     let provider = ssx_mcp::harness::Host::start(provider, provider_stop).await?;
+    let auth_configured = [("wikipedia".into(), false)].into();
+    let policy = SavedPolicy {
+        search: &fixture.policy,
+        saved_granted: true,
+        auth_configured: &auth_configured,
+        limits: Default::default(),
+    };
+    let schedule = SavedSearchId::new("preexisting-schedule")?;
+    let expired = SavedSearchId::new("preexisting-expiry")?;
+    let mut scheduled_stores = Vec::new();
+    let mut expiry_keys = Vec::new();
+    for tenant in [owner, second_owner, foreign] {
+        let tenant = TenantId::new(tenant)?;
+        let store = SavedStore::new(fixture.store.clone(), tenant.clone());
+        let now = store.now().await?;
+        for (id, created_at, lifetime) in [(&schedule, now - 61.0, 600), (&expired, now, 3)] {
+            let input = ssx_json::from_str(
+                &json!({
+                    "query":"scheduled", "engines":["wikipedia"],
+                    "interval_seconds":60, "expires_in_seconds":lifetime,
+                })
+                .to_string(),
+            )?;
+            let definition =
+                prepare_create(&policy, tenant.as_str(), id.as_str(), &input, created_at)?;
+            assert!(store.create(&definition).await?);
+        }
+        expiry_keys.push(keys::saved(
+            "event-expired",
+            &tenant,
+            Some(expired.as_str()),
+        )?);
+        scheduled_stores.push(store);
+    }
+    tokio::time::timeout(Duration::from_secs(6), async {
+        while scheduled_stores[1].load(&expired).await?.is_some()
+            || scheduled_stores[2].load(&expired).await?.is_some()
+        {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        Ok::<(), ssx_infra::valkey::saved::Error>(())
+    })
+    .await??;
     let installed = std::env::var_os("SLOPSEARX_TEST_INSTALLED_MCP")
         .unwrap_or_else(|| env!("CARGO_BIN_EXE_ssx-mcp").into());
     let mut child = Command::new(installed)
@@ -364,6 +417,7 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         .env("MCP_NATIVE_OAUTH_AUTHORITY", namespace)
         .env("MCP_NATIVE_TENANTS", format!("{owner},{second_owner}"))
         .env("MCP_GRANT_SAVED_SEARCHES", "1")
+        .env("MCP_GRANT_SAVED_SEARCH_EVENTS", "1")
         .env("MCP_GRANT_RESEARCH", "1")
         .env("VALKEY_URL", valkey)
         .stdout(std::process::Stdio::piped())
@@ -461,6 +515,31 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     assert!(
         matches!(foreign, JobRead::Found(job) if job.state == "queued" && job.queries.iter().all(|query| query.attempts.is_empty()))
     );
+
+    tokio::time::timeout(Duration::from_secs(15), async {
+        for (store, expiry_key) in scheduled_stores[..2].iter().zip(&expiry_keys) {
+            loop {
+                let definition = store.load(&schedule).await?.expect("seeded schedule");
+                let expired = fixture.store.get(expiry_key).await;
+                if definition.latest_run_id.is_some() && matches!(expired, Read::Found(_)) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        }
+        Ok::<(), ssx_infra::valkey::saved::Error>(())
+    })
+    .await??;
+    let untouched = scheduled_stores[2]
+        .load(&schedule)
+        .await?
+        .expect("foreign schedule");
+    assert_eq!(untouched.revision, 1);
+    assert!(untouched.latest_run_id.is_none());
+    assert!(matches!(
+        fixture.store.get(&expiry_keys[2]).await,
+        Read::Missing
+    ));
 
     let created = call(&client, "slopsearx_create_saved_search",
         json!({"query":"installed MCP", "engines":["wikipedia"], "interval_seconds":60, "start_immediately":false})).await;
