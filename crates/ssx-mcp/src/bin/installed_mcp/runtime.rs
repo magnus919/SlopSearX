@@ -76,6 +76,7 @@ pub async fn assemble(
     connected: Arc<AtomicBool>,
     env: &BTreeMap<String, String>,
 ) -> Result<(PlanningRegistry, SearchService, EvidenceOwner)> {
+    let staged_limits = staged_limits(env)?;
     let config = load_config_with(env.get("SLOPSEARX_CONFIG").map(Path::new), env)?;
     let engine_names = selected_engines(env)?;
     let search_config = SearchSettings::from_environment(env, &config.ranking.strategy)
@@ -183,21 +184,11 @@ pub async fn assemble(
         Arc::new(ValkeyCache::new(store.clone())),
         CacheTtls::default(),
     ));
-    let staged_defaults = StagedLimits::default();
-    let staged_limit = |name, default| {
-        env.get(name)
-            .and_then(|value| value.trim().parse::<NonZeroU64>().ok())
-            .map_or(default, NonZeroU64::get)
-    };
     let ports = WorkflowInputs {
         connected,
         clock: Arc::new(SystemSearchClock),
         metrics: Arc::new(NoopSink),
-        staged_limits: StagedLimits {
-            granted: policy.policy.grants.contains("staged_search"),
-            deadline_ms: staged_limit("MCP_STAGED_MAX_DEADLINE_MS", staged_defaults.deadline_ms),
-            engine_calls: staged_limit("MCP_STAGED_MAX_ENGINE_CALLS", staged_defaults.engine_calls),
-        },
+        staged_limits,
     };
     let search = SearchService::new(
         search_config.execution,
@@ -266,6 +257,25 @@ fn enabled(env: &BTreeMap<String, String>, variable: &str) -> bool {
             value.trim().to_ascii_lowercase().as_str(),
             "true" | "1" | "yes"
         )
+    })
+}
+
+fn staged_limits(env: &BTreeMap<String, String>) -> Result<StagedLimits> {
+    let defaults = StagedLimits::default();
+    let bound = |name, default| -> Result<u64> {
+        match env.get(name) {
+            None => Ok(default),
+            Some(value) => value
+                .trim()
+                .parse::<NonZeroU64>()
+                .map(NonZeroU64::get)
+                .map_err(|_| format!("{name} must be a positive integer").into()),
+        }
+    };
+    Ok(StagedLimits {
+        granted: enabled(env, "MCP_GRANT_STAGED_SEARCH"),
+        deadline_ms: bound("MCP_STAGED_MAX_DEADLINE_MS", defaults.deadline_ms)?,
+        engine_calls: bound("MCP_STAGED_MAX_ENGINE_CALLS", defaults.engine_calls)?,
     })
 }
 

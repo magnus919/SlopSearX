@@ -431,7 +431,8 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         seed_installed_staged(&fixture.store, &search, [owner, second_owner, foreign]).await?;
     let installed = std::env::var_os("SLOPSEARX_TEST_INSTALLED_MCP")
         .unwrap_or_else(|| env!("CARGO_BIN_EXE_ssx-mcp").into());
-    let mut child = Command::new(installed)
+    let mut command = Command::new(installed);
+    command
         .env_clear()
         .env(
             "SLOPSEARX_CONFIG",
@@ -451,11 +452,29 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         .env("MCP_GRANT_RETRIEVAL_RECEIPTS", "1")
         .env("MCP_GRANT_STAGED_SEARCH", "1")
         .env("MCP_STAGED_MAX_DEADLINE_MS", "10000")
-        .env("MCP_STAGED_MAX_ENGINE_CALLS", "2")
         .env("MCP_GRANT_RESEARCH", "1")
         .env("VALKEY_URL", valkey)
+        .kill_on_drop(true);
+    for (key, value) in [
+        ("MCP_STAGED_MAX_ENGINE_CALLS", "2x"),
+        ("MCP_STAGED_MAX_ENGINE_CALLS", "0"),
+        ("MCP_STAGED_MAX_DEADLINE_MS", "0"),
+    ] {
+        let rejected =
+            tokio::time::timeout(Duration::from_secs(6), command.env(key, value).output())
+                .await??;
+        assert!(!rejected.status.success());
+        assert!(
+            String::from_utf8_lossy(&rejected.stderr)
+                .contains(&format!("{key} must be a positive integer"))
+        );
+        command.env_remove(key);
+    }
+    let mut child = command
+        .env("MCP_STAGED_MAX_ENGINE_CALLS", "2")
+        .env("MCP_STAGED_MAX_DEADLINE_MS", "10000")
         .stdout(std::process::Stdio::piped())
-        .kill_on_drop(true)
+        .stderr(std::process::Stdio::inherit())
         .spawn()?;
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
     let startup = tokio::time::timeout(Duration::from_secs(15), lines.next_line())
