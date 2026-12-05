@@ -1,6 +1,6 @@
 //! W03 real planning/admission bindings, composed with the accepted T06 surface.
 use crate::{
-    dossier_read::{self, DossierRead, Operation},
+    dossier_read::{self, Bindings, DossierRead, Operation, ProvisionedSources},
     saved_events::{self, SavedEventRegistry},
     search_surface::SearchSurface,
     staged_tools::{self, StagedTools},
@@ -8,7 +8,7 @@ use crate::{
 use rmcp::{ErrorData, RoleServer, ServerHandler, model::*, service::RequestContext};
 use ssx_domain::TenantId;
 use ssx_infra::{
-    dependency_dossier::DossierService,
+    dependency_dossier::{DossierService, NativeSourceValidator},
     research_planning::{AdaptiveResearch, job_summary},
 };
 use ssx_json::Value;
@@ -32,8 +32,7 @@ pub struct PlanningRegistry {
     search: SearchSurface,
     saved: Arc<BTreeMap<TenantId, SavedEventRegistry>>,
     staged: Option<Arc<StagedTools>>,
-    dossier_read: Option<Arc<DossierRead>>,
-    dossier_admission: Option<Arc<DossierRead>>,
+    dossiers: Option<Arc<Bindings>>,
     stop: watch::Sender<bool>,
     tasks: Arc<Mutex<tokio::task::JoinSet<()>>>,
     closed: Arc<RwLock<bool>>,
@@ -48,8 +47,7 @@ impl PlanningRegistry {
             search,
             saved: Default::default(),
             staged: None,
-            dossier_read: None,
-            dossier_admission: None,
+            dossiers: None,
             stop,
             tasks: Default::default(),
             closed: Default::default(),
@@ -77,7 +75,7 @@ impl PlanningRegistry {
         self
     }
     pub fn with_dossier_read(mut self, dossier: DossierRead) -> Self {
-        self.dossier_read = Some(Arc::new(dossier));
+        self.dossiers = Some(Arc::new(Bindings::ReadOnly(dossier)));
         self
     }
     /// The owner supplies a resolver for the registry's current tenant and
@@ -90,14 +88,70 @@ impl PlanningRegistry {
     ) -> Self {
         service.jobs = Arc::new(self.planning.store().clone());
         self.planning = self.planning.with_tenant_dossier_runner(&service);
-        let dossier = Arc::new(DossierRead::new(service, fallback_tenant));
-        self.dossier_read = Some(dossier.clone());
-        self.dossier_admission = Some(dossier);
+        self.dossiers = Some(Arc::new(Bindings::Single {
+            tenant: self.planning.store().tenant().clone(),
+            dossier: DossierRead::new(service, fallback_tenant),
+        }));
         self
     }
+
+    /// The same trusted source bindings select authenticated dossier services
+    /// and scope the sole research worker pool's durable tenant discovery.
+    pub fn with_provisioned_dossiers(
+        mut self,
+        services: impl IntoIterator<Item = DossierService>,
+    ) -> crate::Result<Self> {
+        let mut by_tenant = BTreeMap::new();
+        for service in services {
+            let tenant = service
+                .sources
+                .authority
+                .current()
+                .tenant
+                .ok_or("dossier source authority requires a provisioned tenant")?;
+            if by_tenant.insert(tenant, service).is_some() {
+                return Err("duplicate dossier source authority".into());
+            }
+        }
+        if by_tenant.is_empty() {
+            return Err("dossier source authority requires provisioned tenants".into());
+        }
+        let tenants = by_tenant.keys().cloned().collect();
+        let sources = by_tenant
+            .iter()
+            .map(|(tenant, service)| {
+                (
+                    tenant.clone(),
+                    NativeSourceValidator {
+                        sources: service.sources.clone(),
+                    },
+                )
+            })
+            .collect();
+        self.planning = self
+            .planning
+            .with_provisioned_source_validator(&tenants, Arc::new(ProvisionedSources(sources)))
+            .map_err(|error| format!("invalid dossier worker settings: {error:?}"))?;
+        let jobs = Arc::new(self.planning.store().clone());
+        self.dossiers = Some(Arc::new(Bindings::Provisioned(
+            by_tenant
+                .into_iter()
+                .map(|(tenant, mut service)| {
+                    service.jobs = jobs.clone();
+                    (tenant, DossierRead::new(service, None))
+                })
+                .collect(),
+        )));
+        Ok(self)
+    }
+
+    fn dossier_admission(&self) -> bool {
+        self.dossiers.as_deref().is_some_and(Bindings::admission)
+    }
+
     /// Recover durable work on the trusted runtime before accepting requests.
     pub async fn start_dossier_worker(&self) {
-        if self.dossier_admission.is_some() {
+        if self.dossier_admission() {
             self.ensure_workers().await;
         }
     }
@@ -208,10 +262,10 @@ impl PlanningRegistry {
         if self.staged.is_some() {
             tools.extend(staged_tools::descriptors());
         }
-        if self.dossier_read.is_some() {
+        if self.dossiers.is_some() {
             tools.push(dossier_read::descriptor(dossier_read::TOOL_NAME));
         }
-        if self.dossier_admission.is_some() {
+        if self.dossier_admission() {
             tools.push(dossier_read::descriptor(dossier_read::START_TOOL_NAME));
         }
         descriptors
@@ -240,10 +294,10 @@ impl PlanningRegistry {
         if self.staged.is_some() {
             extensions.extend(staged_tools::TOOL_NAMES);
         }
-        if self.dossier_read.is_some() {
+        if self.dossiers.is_some() {
             extensions.push(dossier_read::TOOL_NAME);
         }
-        if self.dossier_admission.is_some() {
+        if self.dossier_admission() {
             extensions.push(dossier_read::START_TOOL_NAME);
         }
         Self::with_planning_catalogs(
@@ -310,7 +364,11 @@ impl PlanningRegistry {
         if *admission || *self.stop.borrow() {
             return Err(ErrorData::internal_error("planning registry closed", None));
         }
-        if self.dossier_admission.is_some() && &tenant != self.planning.store().tenant() {
+        if self
+            .dossiers
+            .as_ref()
+            .is_some_and(|dossiers| !dossiers.authorizes_research(&tenant))
+        {
             let error = ssx_application::composition::Error::new(
                 "source_policy_denied",
                 "current registry does not authorize this tenant",
@@ -498,21 +556,16 @@ impl ServerHandler for PlanningRegistry {
             .staged
             .as_ref()
             .filter(|_| staged_tools::TOOL_NAMES.contains(&name));
-        let dossier = match name {
-            dossier_read::TOOL_NAME => self
-                .dossier_read
-                .as_ref()
-                .map(|tool| (tool, Operation::Read)),
-            dossier_read::START_TOOL_NAME => self.dossier_admission.as_ref().map(|tool| {
-                (
-                    tool,
-                    Operation::Admit {
-                        default_deadline_seconds: self.planning.default_deadline_seconds(),
-                    },
-                )
-            }),
-            _ => None,
-        };
+        let dossier = self.dossiers.as_ref().and_then(|bindings| {
+            let operation = match name {
+                dossier_read::TOOL_NAME => Operation::Read,
+                dossier_read::START_TOOL_NAME if bindings.admission() => Operation::Admit {
+                    default_deadline_seconds: self.planning.default_deadline_seconds(),
+                },
+                _ => return None,
+            };
+            Some((bindings, operation))
+        });
         let saved_tool = !self.saved.is_empty() && saved_events::TOOL_NAMES.contains(&name);
         if !saved_tool && staged.is_none() && dossier.is_none() && !TOOL_NAMES.contains(&name) {
             return self.search.call_tool(r, ctx).await;
@@ -571,11 +624,10 @@ impl ServerHandler for PlanningRegistry {
                 if *admission || *self.stop.borrow() {
                     return Err(ErrorData::internal_error("planning registry closed", None));
                 }
-                let tenant = tenant.as_ref().or(dossier.fallback_tenant.as_ref());
                 let admission = matches!(operation, Operation::Admit { .. });
-                let tenant =
-                    tenant.filter(|tenant| !admission || *tenant == self.planning.store().tenant());
-                let value = dossier.execute(operation, &args, tenant, stop).await;
+                let value = dossier
+                    .execute(operation, &args, tenant.as_ref(), stop)
+                    .await;
                 if admission && value.get("error").is_none() {
                     // A successful replay must also recover queued durable work.
                     self.ensure_workers().await;

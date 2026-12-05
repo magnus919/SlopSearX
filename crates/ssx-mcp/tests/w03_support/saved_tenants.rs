@@ -450,6 +450,8 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     .expect("saved definitions expired before native startup");
     let staged_ids =
         seed_installed_staged(&fixture.store, &search, [owner, second_owner, foreign]).await?;
+    let recovered_dossiers =
+        seed_installed_dossiers(&fixture.store, [owner, second_owner, foreign]).await?;
     let installed = std::env::var_os("SLOPSEARX_TEST_INSTALLED_MCP")
         .unwrap_or_else(|| env!("CARGO_BIN_EXE_ssx-mcp").into());
     let socket = valkey
@@ -483,6 +485,7 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         )
         .env("ENGINE_GITHUB_API_KEY", "fixture-github")
         .env("MCP_GRANT_SECURITY", "1")
+        .env("MCP_GRANT_DEPENDENCY_DOSSIER", "1")
         .env("MCP_OAUTH_ISSUER_URL", issuer)
         .env("MCP_NATIVE_OAUTH_AUTHORITY", namespace)
         .env("MCP_NATIVE_TENANTS", format!("{owner},{second_owner}"))
@@ -550,6 +553,10 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     let status = call(&client, "slopsearx_get_service_status", json!({})).await;
     assert_eq!(status["workflow_health"]["research"]["available"], true);
     assert_eq!(
+        status["workflow_health"]["dependency_dossier"]["available"],
+        true
+    );
+    assert_eq!(
         status["workflow_health"]["staged_search"]["available"],
         true
     );
@@ -564,6 +571,7 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
                 .any(|engine| engine["name"] == name && engine["enabled"] == true)
         );
     }
+    let mut package_source = None;
     for (engine, title) in [
         ("pypi", "installed-package"),
         ("nvd", "CVE-2025-12345"),
@@ -579,6 +587,11 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
             .as_array()
             .unwrap_or_else(|| panic!("{engine}: {response}"));
         assert_eq!(results.len(), 1, "{engine}: {response}");
+        if engine == "pypi" {
+            let artifact = &response["meta"]["artifact"];
+            assert_eq!(artifact["kind"], "snapshot");
+            package_source = Some(artifact.clone());
+        }
         assert!(
             results[0]["title"]
                 .as_str()
@@ -611,6 +624,18 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
             StreamableHttpClientTransportConfig::with_uri(url.clone()),
         ))
         .await?;
+    let dossier = verify_installed_dossier(
+        &client,
+        &second_client,
+        package_source.expect("native retained package snapshot"),
+        &recovered_dossiers[..2],
+    )
+    .await?;
+    let foreign_dossier = ResearchStore::new(fixture.store.clone(), TenantId::new(foreign)?)
+        .load(&recovered_dossiers[2])
+        .await;
+    assert!(matches!(foreign_dossier, JobRead::Found(job)
+        if job.state == "queued" && job.queries.iter().all(|query| query.attempts.is_empty())));
     let receipts = verify_installed_evidence(&client, &second_client, result_id).await?;
     let mut staged = verify_installed_staged(&client, &second_client, &staged_ids[..2]).await?;
     let foreign_staged = ssx_infra::valkey::staged::StagedStore::new(&fixture.store)
@@ -736,6 +761,13 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     )
     .await;
     assert_eq!(created, forwarded_definition);
+    let forwarded_dossier = call(
+        &forwarded,
+        "slopsearx_get_dependency_dossier",
+        json!({"job_id": dossier["job_id"]}),
+    )
+    .await;
+    assert_eq!(forwarded_dossier, dossier);
     let forwarded_receipts = call(
         &forwarded,
         ssx_mcp::evidence::tools::TOOL_NAMES[1],
@@ -775,6 +807,168 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     provider.shutdown().await?;
     println!("W09_INSTALLED_MCP_COMPLETE");
     Ok(())
+}
+
+#[cfg(unix)]
+async fn seed_installed_dossiers(
+    store: &Arc<ssx_infra::valkey::Valkey>,
+    tenants: [&str; 3],
+) -> Result<Vec<ssx_domain::JobId>> {
+    use ssx_application::{
+        composition::{ResolvedSource, SourceStatus},
+        dependency_dossier::{Identity, Limits, plan},
+        snapshot::SnapshotRepository,
+    };
+    use ssx_domain::{
+        ArtifactKind, ArtifactRef, QueryId, ScopeDecision, SearchResult, SearchSnapshot,
+        SnapshotId, WallClockExpiry, WallClockTimestamp,
+    };
+    use ssx_infra::{
+        search::{SearchClock, SystemSearchClock},
+        valkey::{research::ResearchStore, snapshot::ValkeySnapshots},
+    };
+
+    let now = SystemSearchClock.capture().0;
+    let deadline = WallClockTimestamp::new(now.seconds() + 120.0)?;
+    let mut ids = Vec::new();
+    for (index, tenant) in tenants.into_iter().enumerate() {
+        let tenant = TenantId::new(tenant)?;
+        let id = ssx_domain::JobId::new(format!("recovered-dossier-{index}"))?;
+        let identity = Identity::new("pypi", "installed-package", Some("1.0"), None, None)
+            .map_err(|error| error.message)?;
+        let snapshot_id = SnapshotId::new(format!("recovered-dossier-source-{index}"))?;
+        let query_id = QueryId::new(format!("recovered-dossier-query-{index}"))?;
+        let query = "retained fixture package";
+        let snapshot = SearchSnapshot::new(
+            snapshot_id.clone(),
+            query.into(),
+            query_id.clone(),
+            vec![SearchResult {
+                url: "https://pypi.org/project/installed-package/".into(),
+                engine: "pypi".into(),
+                ..Default::default()
+            }],
+            ScopeDecision {
+                selected_engines: vec!["pypi".into()],
+                ..Default::default()
+            },
+            tenant.clone(),
+            now,
+            Some(WallClockExpiry::new(deadline.seconds())?),
+        )?;
+        ValkeySnapshots::new(store.clone())
+            .create(&snapshot, std::num::NonZeroU64::new(120).unwrap())
+            .await
+            .map_err(|error| format!("seed recovered dossier source: {error:?}"))?;
+        let source = ResolvedSource {
+            artifact: ArtifactRef::new(ArtifactKind::Snapshot, snapshot_id.as_str())?,
+            status: SourceStatus::Live,
+            result_ids: vec![format!("{snapshot_id}:0")],
+            query: Some(query.into()),
+            details: ssx_json::json!({
+                "query_id": query_id.as_str(),
+                "result_count": 1,
+                "included_result_count": 1
+            }),
+        };
+        let job = plan(
+            identity,
+            &tenant,
+            id.as_str(),
+            now,
+            deadline,
+            None,
+            Some(&source),
+            &Limits {
+                queries: 6,
+                results: 20,
+                max_results: 2,
+            },
+        )
+        .map_err(|error| error.message)?;
+        let (_, created) = ResearchStore::new(store.clone(), tenant)
+            .create(&job)
+            .await
+            .map_err(|error| format!("seed recovered dossier: {error:?}"))?;
+        assert!(created);
+        ids.push(id);
+    }
+    Ok(ids)
+}
+
+#[cfg(unix)]
+async fn verify_installed_dossier<S: rmcp::Service<rmcp::RoleClient>>(
+    owner: &rmcp::service::RunningService<rmcp::RoleClient, S>,
+    second: &rmcp::service::RunningService<rmcp::RoleClient, S>,
+    source: serde_json::Value,
+    recovered: &[ssx_domain::JobId],
+) -> Result<serde_json::Value> {
+    const START: &str = "slopsearx_start_dependency_dossier";
+    const GET: &str = "slopsearx_get_dependency_dossier";
+
+    let tools = owner.list_all_tools().await?;
+    for name in [START, GET] {
+        assert!(
+            tools.iter().any(|tool| tool.name.as_ref() == name),
+            "{name}"
+        );
+    }
+    for (client, job_id) in [owner, second].into_iter().zip(recovered) {
+        let args = json!({"job_id": job_id.as_str()});
+        tokio::time::timeout(Duration::from_secs(12), async {
+            loop {
+                let report = call(client, GET, args.clone()).await;
+                match report["state"].as_str() {
+                    Some("succeeded") => break,
+                    Some("queued" | "running") => {}
+                    _ => panic!("startup dossier failed: {report}"),
+                }
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            }
+        })
+        .await?;
+    }
+    let args = json!({
+        "ecosystem": "pypi",
+        "package": "installed-package",
+        "version": "1.0",
+        "repository": "acme/installed-package",
+        "source": source,
+        "idempotency_key": "installed-dossier-source",
+    });
+    let denied = call(second, START, args.clone()).await;
+    assert_eq!(denied["error"]["code"], "source_not_found", "{denied}");
+    let admitted = call(owner, START, args.clone()).await;
+    assert_eq!(admitted["replay"], false, "{admitted}");
+    let replay = call(owner, START, args).await;
+    assert_eq!(replay["replay"], true, "{replay}");
+    assert_eq!(replay["job_id"], admitted["job_id"]);
+    let read = json!({"job_id": admitted["job_id"]});
+    let foreign = call(second, GET, read.clone()).await;
+    let missing = call(second, GET, json!({"job_id": "unknown-installed-dossier"})).await;
+    assert_eq!(foreign, missing);
+    let report = tokio::time::timeout(Duration::from_secs(12), async {
+        loop {
+            let report = call(owner, GET, read.clone()).await;
+            match report["state"].as_str() {
+                Some("succeeded") => break report,
+                Some("queued" | "running") => {}
+                _ => panic!("composed dossier failed: {report}"),
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await?;
+    assert_eq!(
+        report["resolved_package_identity"]["version_match"],
+        "exact"
+    );
+    assert_eq!(
+        report["sections"]["repository_records"]["state"],
+        "available"
+    );
+    assert_eq!(report["sections"]["advisory_leads"]["state"], "available");
+    Ok(report)
 }
 
 #[cfg(unix)]

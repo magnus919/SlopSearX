@@ -2,6 +2,8 @@ use sha2::{Digest, Sha256};
 use ssx_application::{
     NoopSink,
     cache::{CacheTtls, CanonicalCache, RoutingIdentity},
+    composition::{self, SourceResolver},
+    dependency_dossier::Limits as DossierLimits,
     policy::{PolicyService, SearchPolicy},
     rate::RateLimiter,
     scope::{CatalogSnapshot, EngineCapability, ScopeResolver},
@@ -17,6 +19,7 @@ use ssx_infra::{
         nvd::NvdAdapter, register_broad_api, register_community, register_packages,
         register_pilots,
     },
+    dependency_dossier::{DossierService, RandomJobIds, saved_reports::NativeSavedReports},
     http::{AdapterHttp, Cancellation},
     research_planning::AdaptiveResearch,
     research_runner::RunnerConfig,
@@ -36,6 +39,7 @@ use ssx_infra::{
         cache::ValkeyCache,
         rate::DistributedQuota,
         research::ResearchStore,
+        retrieval::lineage::NativeRecords,
         saved::{SavedStore, events::EventLimits},
         snapshot::{RandomSnapshotIds, SystemSnapshotClock, ValkeySnapshots},
     },
@@ -43,7 +47,10 @@ use ssx_infra::{
 use ssx_mcp::{
     Result,
     evidence::{
-        authority::{EvidenceAuthoritySnapshot, EvidenceOwner},
+        EvidenceClock, EvidenceEntities,
+        authority::{
+            EvidenceAuthority, EvidenceAuthoritySnapshot, EvidenceOwner, RecordAuthorityAdapter,
+        },
         factory::EvidenceFactory,
     },
     research_planning::PlanningRegistry,
@@ -63,6 +70,7 @@ use std::{
     time::Duration,
 };
 
+const MAX_RESULTS: u64 = 100;
 const ENGINES: [&str; 6] = ["wikipedia", "npm", "crates", "pypi", "nvd", "github"];
 
 struct WorkflowInputs {
@@ -205,6 +213,7 @@ pub async fn assemble(
     for (variable, grant) in [
         ("MCP_GRANT_RESEARCH", "research"),
         ("MCP_GRANT_SECURITY", "security"),
+        ("MCP_GRANT_DEPENDENCY_DOSSIER", "dependency_dossier"),
         ("MCP_GRANT_SAVED_SEARCHES", "saved_searches"),
         ("MCP_GRANT_SAVED_SEARCH_EVENTS", "saved_search_events"),
         ("MCP_GRANT_RETRIEVAL_RECEIPTS", "retrieval_receipts"),
@@ -451,6 +460,10 @@ fn workflows(
             results: 500,
         },
     };
+    let dossier_granted = policy.policy.grants.contains("dependency_dossier");
+    let dossier_available = dossier_granted
+        && policy.policy.grants.contains("research")
+        && policy.policy.grants.contains("security");
     let diagnostics = RuntimeDiagnostics {
         version: env!("CARGO_PKG_VERSION").into(),
         valkey_connected: true,
@@ -469,10 +482,11 @@ fn workflows(
         job_max_results: runner.ceilings.results,
         job_default_deadline_seconds: 600,
         snapshot_ttl_seconds: 600,
-        max_results: 100,
+        max_results: MAX_RESULTS,
         router_enabled: false,
         workflow_availability: [
             ("research".into(), policy.policy.grants.contains("research")),
+            ("dependency_dossier".into(), dossier_available),
             ("staged_search".into(), ports.staged_limits.granted),
             (
                 "saved_search".into(),
@@ -529,8 +543,32 @@ fn workflows(
         },
         store.clone(),
     )?;
+    let dossiers = if dossier_granted {
+        dossier_services(
+            store.clone(),
+            &tenants,
+            evidence_owner.authority(),
+            Arc::new(EvidenceClock {
+                clock: ports.clock.clone(),
+            }),
+            &snapshots,
+            planning.store(),
+            DossierLimits {
+                queries: planning.ceilings().queries,
+                results: planning.ceilings().results,
+                max_results: MAX_RESULTS as usize,
+            },
+        )
+    } else {
+        Vec::new()
+    };
     let evidence = EvidenceFactory::new(
-        SearchState::new(search.clone(), snapshots.clone(), Arc::new(discovery), 100)?,
+        SearchState::new(
+            search.clone(),
+            snapshots.clone(),
+            Arc::new(discovery),
+            MAX_RESULTS,
+        )?,
         store.clone(),
         evidence_owner.authority(),
         ports.clock,
@@ -606,5 +644,75 @@ fn workflows(
     let registry = PlanningRegistry::new(planning, evidence.surface().clone())
         .with_saved_registries(saved)?
         .with_staged(staged);
+    let registry = if dossiers.is_empty() {
+        registry
+    } else {
+        registry.with_provisioned_dossiers(dossiers)?
+    };
     Ok((registry, evidence_owner))
+}
+
+struct TenantDossierAuthority {
+    tenant: TenantId,
+    current: Arc<dyn EvidenceAuthority>,
+}
+
+impl composition::Authority for TenantDossierAuthority {
+    fn current(&self) -> composition::AuthoritySnapshot {
+        let snapshot = self.current.snapshot();
+        composition::AuthoritySnapshot {
+            tenant: Some(self.tenant.clone()),
+            policy: snapshot.search,
+            staged_limits: snapshot.staged_limits,
+            saved_max_reports: snapshot.saved_limits.reports as usize,
+        }
+    }
+}
+
+fn dossier_services(
+    store: Arc<Valkey>,
+    tenants: &BTreeSet<TenantId>,
+    authority: Arc<dyn EvidenceAuthority>,
+    clock: Arc<EvidenceClock>,
+    snapshots: &SnapshotService,
+    jobs: &ResearchStore,
+    limits: DossierLimits,
+) -> Vec<DossierService> {
+    let saved_authority = Arc::new(RecordAuthorityAdapter {
+        authority: authority.clone(),
+    });
+    let records = Arc::new(NativeRecords {
+        backend: store.clone(),
+        authority: saved_authority.clone(),
+    });
+    let jobs = Arc::new(jobs.clone());
+    let ids = Arc::new(RandomJobIds);
+    let entities = Arc::new(EvidenceEntities);
+    tenants
+        .iter()
+        .map(|tenant| {
+            let principal = Arc::new(TenantDossierAuthority {
+                tenant: tenant.clone(),
+                current: authority.clone(),
+            });
+            DossierService {
+                jobs: jobs.clone(),
+                sources: Arc::new(SourceResolver {
+                    snapshots: snapshots.clone(),
+                    records: records.clone(),
+                    saved_reports: Arc::new(NativeSavedReports {
+                        backend: store.clone(),
+                        authority: saved_authority.clone(),
+                        principal: principal.clone(),
+                    }),
+                    entities: entities.clone(),
+                    authority: principal,
+                    clock: clock.clone(),
+                }),
+                clock: clock.clone(),
+                ids: ids.clone(),
+                limits: limits.clone(),
+            }
+        })
+        .collect()
 }

@@ -231,7 +231,30 @@ pub(crate) fn dossier_admission_prior(path: &str, current: &[u8], mode: &str) ->
         .ok_or("unowned W09 dossier admission source path")?;
     let row = &data["rows"][index];
     need(row["path"] == path, "exact W09 source path")?;
-    inverse(row, current, mode, *count)
+    let current = if path == "crates/ssx-infra/src/research_planning.rs" {
+        provisioned_dossier_prior(path, current, mode)?
+    } else {
+        current.to_vec()
+    };
+    inverse(row, &current, mode, *count)
+}
+
+fn provisioned_dossier_prior(path: &str, current: &[u8], mode: &str) -> Result<Vec<u8>> {
+    const MANIFEST: &str =
+        include_str!("../../../docs/rust-rewrite/w08/dossier-provisioning-successor.json");
+    const MANIFEST_SHA: &str = "8c015ed0067140c999d7213136cb9c122b0a0a901abc820ac27b3c16c00f3182";
+    need(
+        digest(MANIFEST.as_bytes()) == MANIFEST_SHA,
+        "compiled W09 dossier provisioning successor",
+    )?;
+    let data: Value = serde_json::from_str(MANIFEST).map_err(|error| error.to_string())?;
+    need(
+        data["schema"] == "W09_DOSSIER_PROVISIONING_SOURCE_SUCCESSOR_V1"
+            && data["baseline"] == "9c7a8a68cc2b9f7915cb13e148ab0686518f1350"
+            && data["row"]["path"] == path,
+        "exact W09 provisioning source path and baseline",
+    )?;
+    inverse(&data["row"], current, mode, 3)
 }
 
 pub(crate) fn rmcp_historical_operand(

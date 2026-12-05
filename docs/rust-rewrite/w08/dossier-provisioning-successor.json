@@ -1,0 +1,34 @@
+{
+  "schema": "W09_DOSSIER_PROVISIONING_SOURCE_SUCCESSOR_V1",
+  "baseline": "9c7a8a68cc2b9f7915cb13e148ab0686518f1350",
+  "row": {
+    "path": "crates/ssx-infra/src/research_planning.rs",
+    "prior": {
+      "bytes": 94850,
+      "sha256": "d52b3bce48ae61fa8ef94b526d3dc40224a3a2123ee5cb60d6202887858e97f5",
+      "mode": "0644"
+    },
+    "current": {
+      "bytes": 95484,
+      "sha256": "2ed371f39b0eeb3d168d1be2e1c59d2f2564e89cacc9b256c34892752c5d86a3",
+      "mode": "0644"
+    },
+    "edits": [
+      {
+        "at": 192,
+        "remove_utf8": "    research_runner::{ResearchRunner, RunnerConfig, RunnerError},\n",
+        "insert_utf8": "    research_runner::{ResearchRunner, RunnerConfig, RunnerError, SourceValidator},\n"
+      },
+      {
+        "at": 702,
+        "remove_utf8": "use std::collections::{BTreeMap, BTreeSet};\n",
+        "insert_utf8": "use std::{\n    collections::{BTreeMap, BTreeSet},\n    sync::Arc,\n};\n"
+      },
+      {
+        "at": 23080,
+        "remove_utf8": "",
+        "insert_utf8": "    }\n    /// Install source revalidation and provisioned discovery on the same pool.\n    pub fn with_provisioned_source_validator(\n        mut self,\n        tenants: &BTreeSet<TenantId>,\n        validator: Arc<dyn SourceValidator>,\n    ) -> std::result::Result<Self, RunnerError> {\n        self.jobs = self.jobs.with_discovery_tenants(tenants);\n        self.runner = ResearchRunner::new(\n            self.jobs.clone(),\n            self.search.clone(),\n            self.snapshots.clone(),\n            self.config.clone(),\n        )?\n        .with_source_validator(validator);\n        Ok(self)\n"
+      }
+    ]
+  }
+}
