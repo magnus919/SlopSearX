@@ -546,7 +546,7 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         ))
         .await?;
     let receipts = verify_installed_evidence(&client, &second_client, result_id).await?;
-    let staged = verify_installed_staged(&client, &second_client, &staged_ids[..2]).await?;
+    let mut staged = verify_installed_staged(&client, &second_client, &staged_ids[..2]).await?;
     let foreign_staged = ssx_infra::valkey::staged::StagedStore::new(&fixture.store)
         .read(
             &TenantId::new(foreign)?,
@@ -677,12 +677,19 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     )
     .await;
     assert_eq!(receipts, forwarded_receipts);
-    let forwarded_staged = call(
+    let mut forwarded_staged = call(
         &forwarded,
         "slopsearx_get_staged_search",
         json!({"operation_id":staged["operation_id"],"max_results":1}),
     )
     .await;
+    // Each read measures elapsed wall-clock time since admission.
+    for response in [&mut staged, &mut forwarded_staged] {
+        let elapsed = response["meta"]
+            .as_object_mut()
+            .and_then(|meta| meta.remove("elapsed_ms"));
+        assert!(elapsed.is_some_and(|value| value.is_u64()));
+    }
     assert_eq!(staged, forwarded_staged);
     forwarded.cancel().await?;
     stop.cancel();
