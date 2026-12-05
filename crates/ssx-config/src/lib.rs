@@ -331,7 +331,7 @@ impl std::error::Error for ConfigError {}
 
 pub fn load_config(path: Option<&Path>) -> Result<Config, ConfigError> {
     let env: Vec<(String, String)> = std::env::vars().collect();
-    load_config_entries(path, &env, &[])
+    load_config_entries(path, &env)
 }
 
 /// Injectable environment boundary for deterministic tests and embedded callers.
@@ -339,36 +339,23 @@ pub fn load_config_with(
     path: Option<&Path>,
     env: &BTreeMap<String, String>,
 ) -> Result<Config, ConfigError> {
-    load_config_with_engine_defaults(path, env, &[])
-}
-
-/// A native runtime can opt selected adapters into configuration even if the
-/// legacy defaults table does not seed their entries. File and environment
-/// overlays still apply in the normal order.
-pub fn load_config_with_engine_defaults(
-    path: Option<&Path>,
-    env: &BTreeMap<String, String>,
-    engine_defaults: &[&str],
-) -> Result<Config, ConfigError> {
     let entries: Vec<_> = env
         .iter()
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
-    load_config_entries(path, &entries, engine_defaults)
+    load_config_entries(path, &entries)
 }
 fn load_config_entries(
     path: Option<&Path>,
     env: &[(String, String)],
-    engine_defaults: &[&str],
 ) -> Result<Config, ConfigError> {
     let registry = Registry::builtins().map_err(|error| ConfigError(error.to_string()))?;
     let mut config = Config::default();
     for descriptor in registry.descriptors() {
-        // With no native opt-in, preserve the legacy defaults table. Other
-        // built-ins keep their adapter-local defaults until configured by YAML.
-        if !descriptor.defaults.base_url.is_empty()
-            || engine_defaults.contains(&descriptor.name.as_str())
-        {
+        // Only the explicit 28-entry Python defaults table creates an
+        // EngineEntry. Other built-ins use adapter-local defaults until a
+        // custom YAML entry is supplied.
+        if !descriptor.defaults.base_url.is_empty() {
             config.engines.insert(
                 descriptor.name.clone(),
                 EngineConfig::from_descriptor(descriptor),
@@ -1059,7 +1046,7 @@ mod tests {
                     )
                 })
                 .collect();
-            let result = load_config_entries(Some(&path), &entries, &[]);
+            let result = load_config_entries(Some(&path), &entries);
             fs::remove_file(path).unwrap();
             let observed = match result {
                 Err(_) => json!({"error":"invalid"}),

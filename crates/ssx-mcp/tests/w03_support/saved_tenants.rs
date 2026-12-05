@@ -452,13 +452,15 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         seed_installed_staged(&fixture.store, &search, [owner, second_owner, foreign]).await?;
     let installed = std::env::var_os("SLOPSEARX_TEST_INSTALLED_MCP")
         .unwrap_or_else(|| env!("CARGO_BIN_EXE_ssx-mcp").into());
+    let socket = valkey
+        .strip_prefix("unix://")
+        .ok_or("expected private Valkey socket")?;
+    let config = std::path::Path::new(socket).with_file_name("installed-mcp.yaml");
+    std::fs::write(&config, "engines:\n  pypi: {}\n")?;
     let mut command = Command::new(installed);
     command
         .env_clear()
-        .env(
-            "SLOPSEARX_CONFIG",
-            format!("{}-no-config.yaml", valkey.trim_start_matches("unix://")),
-        )
+        .env("SLOPSEARX_CONFIG", config)
         .env("MCP_HOST", "127.0.0.1")
         .env("MCP_PORT", "0")
         .env(

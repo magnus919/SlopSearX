@@ -8,7 +8,7 @@ use ssx_application::{
     snapshot::{SnapshotService, SnapshotTtl},
     staged::Limits as StagedLimits,
 };
-use ssx_config::{Config, load_config_with_engine_defaults};
+use ssx_config::{Config, load_config_with};
 use ssx_domain::{TenantId, rate::QuotaConfig, research::ResearchCeilings};
 use ssx_infra::{
     adapters::{
@@ -79,16 +79,8 @@ pub async fn assemble(
     env: &BTreeMap<String, String>,
 ) -> Result<(PlanningRegistry, SearchService, EvidenceOwner)> {
     let staged_limits = staged_limits(env)?;
+    let config = load_config_with(env.get("SLOPSEARX_CONFIG").map(Path::new), env)?;
     let engine_names = selected_engines(env)?;
-    let config = load_config_with_engine_defaults(
-        env.get("SLOPSEARX_CONFIG").map(Path::new),
-        env,
-        if engine_names.contains("pypi") {
-            &["pypi"]
-        } else {
-            &[]
-        },
-    )?;
     let search_config = SearchSettings::from_environment(env, &config.ranking.strategy)
         .map_err(|_| "invalid MCP search configuration")?;
     let quota = Arc::new(DistributedQuota::new(
