@@ -395,7 +395,7 @@ pub(crate) fn frozen_operand(
 pub(crate) fn current_git_blob(path: &str) -> Result<String> {
     match path {
         "pyproject.toml" => Ok("4dc94f08b4dc78375b35a1e2f73ae2c8a43799e0".into()),
-        "uv.lock" => Ok("d88f6de407924fe255960712033332c5cf5f1702".into()),
+        "uv.lock" => Ok("5a4e91b0b789f0c0ff1fec3d864b87b8092d2b4d".into()),
         _ => {
             let doc = decode(CAPSULE)?;
             Ok(pin(&doc, path)?.current_blob.to_owned())
