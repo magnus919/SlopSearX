@@ -356,12 +356,25 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     ));
     let provider_stop = CancellationToken::new();
     let provider = ssx_mcp::harness::Host::start(provider, provider_stop).await?;
+    let registry = ssx_registry::Registry::builtins()?;
+    let descriptor = registry
+        .descriptor("wikipedia")
+        .expect("native Wikipedia descriptor");
+    let mut search = fixture.policy.clone();
+    let mut wikipedia = search
+        .catalog
+        .get("wikipedia")
+        .expect("fixture Wikipedia")
+        .clone();
+    wikipedia.categories.clone_from(&descriptor.categories);
+    search.catalog = ssx_application::scope::CatalogSnapshot::new(vec![wikipedia])?;
     let auth_configured = [("wikipedia".into(), false)].into();
+    let limits = Default::default();
     let policy = SavedPolicy {
-        search: &fixture.policy,
+        search: &search,
         saved_granted: true,
         auth_configured: &auth_configured,
-        limits: Default::default(),
+        limits: &limits,
     };
     let schedule = SavedSearchId::new("preexisting-schedule")?;
     let expired = SavedSearchId::new("preexisting-expiry")?;
