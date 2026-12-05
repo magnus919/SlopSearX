@@ -570,7 +570,7 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         let response = call(
             &client,
             "slopsearx_search",
-            json!({"query":"installed-package","engines":[engine],"include":["results"]}),
+            json!({"query":"installed-package","engines":[engine],"include":["results","engine_status"]}),
         )
         .await;
         let results = response["results"]
