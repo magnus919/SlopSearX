@@ -341,6 +341,8 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
                 let scheduled = query.contains("search=scheduled") || query.contains("titles=Scheduled");
                 let (term, title) = if scheduled {
                     ("scheduled", "Scheduled")
+                } else if query.contains("search=staged") || query.contains("titles=Staged") {
+                    ("staged", "Staged")
                 } else {
                     provider_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     ("migration", "Migration")
@@ -368,6 +370,7 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         .clone();
     wikipedia.categories.clone_from(&descriptor.categories);
     search.catalog = ssx_application::scope::CatalogSnapshot::new(vec![wikipedia])?;
+    search.policy.grants.insert("staged_search".into());
     let auth_configured = [("wikipedia".into(), false)].into();
     let limits = Default::default();
     let policy = SavedPolicy {
@@ -424,6 +427,8 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     })
     .await
     .expect("saved definitions expired before native startup");
+    let staged_ids =
+        seed_installed_staged(&fixture.store, &search, [owner, second_owner, foreign]).await?;
     let installed = std::env::var_os("SLOPSEARX_TEST_INSTALLED_MCP")
         .unwrap_or_else(|| env!("CARGO_BIN_EXE_ssx-mcp").into());
     let mut child = Command::new(installed)
@@ -444,6 +449,9 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         .env("MCP_GRANT_SAVED_SEARCHES", "1")
         .env("MCP_GRANT_SAVED_SEARCH_EVENTS", "1")
         .env("MCP_GRANT_RETRIEVAL_RECEIPTS", "1")
+        .env("MCP_GRANT_STAGED_SEARCH", "1")
+        .env("MCP_STAGED_MAX_DEADLINE_MS", "10000")
+        .env("MCP_STAGED_MAX_ENGINE_CALLS", "2")
         .env("MCP_GRANT_RESEARCH", "1")
         .env("VALKEY_URL", valkey)
         .stdout(std::process::Stdio::piped())
@@ -483,6 +491,10 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         .await?;
     let status = call(&client, "slopsearx_get_service_status", json!({})).await;
     assert_eq!(status["workflow_health"]["research"]["available"], true);
+    assert_eq!(
+        status["workflow_health"]["staged_search"]["available"],
+        true
+    );
     assert_eq!(status["workflow_health"]["saved_search"]["available"], true);
     let caps = call(&client, "slopsearx_list_capabilities", json!({})).await;
     let engines = caps["engines"].as_array().expect("native catalog");
@@ -515,6 +527,21 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         ))
         .await?;
     let receipts = verify_installed_evidence(&client, &second_client, result_id).await?;
+    let staged = verify_installed_staged(&client, &second_client, &staged_ids[..2]).await?;
+    let foreign_staged = ssx_infra::valkey::staged::StagedStore::new(&fixture.store)
+        .read(
+            &TenantId::new(foreign)?,
+            &staged_ids[2],
+            ssx_application::snapshot::SnapshotClock::now(
+                &ssx_infra::valkey::snapshot::SystemSnapshotClock,
+            ),
+        )
+        .await
+        .expect("retained foreign operation");
+    assert!(matches!(
+        foreign_staged,
+        ssx_infra::valkey::staged::RecordRead::Found(record) if record.state() == "queued"
+    ));
     second_client.cancel().await?;
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
 
@@ -631,6 +658,13 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     )
     .await;
     assert_eq!(receipts, forwarded_receipts);
+    let forwarded_staged = call(
+        &forwarded,
+        "slopsearx_get_staged_search",
+        json!({"operation_id":staged["operation_id"],"max_results":1}),
+    )
+    .await;
+    assert_eq!(staged, forwarded_staged);
     forwarded.cancel().await?;
     stop.cancel();
     tokio::time::timeout(Duration::from_secs(5), forwarder).await???;
@@ -702,4 +736,139 @@ async fn verify_installed_evidence<S: rmcp::Service<rmcp::RoleClient>>(
     let malformed = call(owner, resolve, json!({"artifact":{"version":1}})).await;
     assert_eq!(malformed["error"]["code"], "invalid_input");
     Ok(receipts)
+}
+
+#[cfg(unix)]
+async fn seed_installed_staged(
+    backend: &ssx_infra::valkey::Valkey,
+    search: &ssx_application::policy::PolicyService,
+    tenants: [&str; 3],
+) -> Result<Vec<ssx_domain::StagedSearchId>> {
+    use ssx_application::{
+        snapshot::SnapshotClock,
+        staged::{Input, Limits, Plan},
+    };
+    use ssx_infra::valkey::{snapshot::SystemSnapshotClock, staged::StagedStore};
+    let limits = Limits {
+        granted: true,
+        deadline_ms: 10_000,
+        engine_calls: 2,
+    };
+    let input = Input {
+        query: "staged".into(),
+        objectives: ssx_json::json!({"deadline_ms":10000,"max_engine_calls":2}),
+        initial_scope: ssx_json::json!({"engines":["wikipedia"]}),
+        fallback_scope: None,
+        allow_scope_expansion: false,
+        filters: None,
+    };
+    let plan = Plan::build(search, &limits, &input).expect("build retained staged plan");
+    let scopes: Vec<_> = plan.scopes.iter().collect();
+    let store = StagedStore::new(backend);
+    let mut ids = Vec::new();
+    for (index, tenant) in tenants.into_iter().enumerate() {
+        let tenant = TenantId::new(tenant)?;
+        let id = ssx_domain::StagedSearchId::new(format!("installed-staged-{index}"))?;
+        let now = SystemSnapshotClock.now();
+        let record = plan
+            .record(&tenant, &id, now.seconds())
+            .expect("build retained staged record");
+        let admitted = store
+            .admit(search, &record, "pre-start", &scopes, now)
+            .await
+            .expect("persist operation before native startup");
+        assert!(admitted.record.is_some());
+        ids.push(id);
+    }
+    Ok(ids)
+}
+
+#[cfg(unix)]
+async fn verify_installed_staged<S: rmcp::Service<rmcp::RoleClient>>(
+    owner: &rmcp::service::RunningService<rmcp::RoleClient, S>,
+    other_tenant: &rmcp::service::RunningService<rmcp::RoleClient, S>,
+    retained: &[ssx_domain::StagedSearchId],
+) -> Result<serde_json::Value> {
+    let [preview, submit, get, retry] = [
+        "slopsearx_preview_staged_search",
+        "slopsearx_search_staged",
+        "slopsearx_get_staged_search",
+        "slopsearx_retry_staged_search",
+    ];
+    for (client, id) in [owner, other_tenant].into_iter().zip(retained) {
+        assert_eq!(
+            completed_staged(client, id.as_str()).await?["state"],
+            "completed"
+        );
+    }
+    let denied = call(
+        other_tenant,
+        get,
+        json!({"operation_id":retained[0].as_str()}),
+    )
+    .await;
+    assert_eq!(denied["error"]["code"], "invalid_operation_id");
+
+    let mut input = json!({"query":"staged","initial_scope":{"engines":["wikipedia"]},"objectives":{"deadline_ms":30000,"max_engine_calls":8}});
+    let proposal = call(owner, preview, input.clone()).await;
+    assert_eq!(proposal["dispatch"], false, "{proposal}");
+    assert_eq!(proposal["objectives"]["effective"]["deadline_ms"], 10000);
+    assert_eq!(proposal["objectives"]["effective"]["max_engine_calls"], 2);
+    let mut from_missing_report = input.clone();
+    let missing_report = ssx_domain::canonical::composite_artifact_id(&["missing", "report"])?;
+    let source =
+        ssx_domain::ArtifactRef::new(ssx_domain::ArtifactKind::SavedReport, missing_report)?;
+    let object = from_missing_report
+        .as_object_mut()
+        .expect("staged submission");
+    object.remove("query");
+    object.insert("source".into(), serde_json::to_value(source.to_value())?);
+    object.insert(
+        "idempotency_key".into(),
+        json!("installed-missing-saved-report"),
+    );
+    let missing = call(owner, submit, from_missing_report).await;
+    assert_eq!(missing["error"]["code"], "source_not_found");
+    input["idempotency_key"] = json!("installed-direct-stage");
+    input["max_results"] = json!(1);
+    let admitted = call(owner, submit, input.clone()).await;
+    let id = admitted["operation_id"]
+        .as_str()
+        .ok_or("installed staged operation ID")?;
+    assert_eq!(admitted["plan_digest"], proposal["plan_digest"]);
+    assert_eq!(call(owner, submit, input).await["operation_id"], id);
+    let completed = completed_staged(owner, id).await?;
+    let retry_result = call(
+        owner,
+        retry,
+        json!({"operation_id":id,"retry_key":"completed"}),
+    )
+    .await;
+    assert_eq!(retry_result["error"]["code"], "no_retryable_work");
+    Ok(completed)
+}
+
+#[cfg(unix)]
+async fn completed_staged<S: rmcp::Service<rmcp::RoleClient>>(
+    client: &rmcp::service::RunningService<rmcp::RoleClient, S>,
+    id: &str,
+) -> Result<serde_json::Value> {
+    let completed = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let current = call(
+                client,
+                "slopsearx_get_staged_search",
+                json!({"operation_id":id,"max_results":1}),
+            )
+            .await;
+            match current["state"].as_str() {
+                Some("queued" | "running") => tokio::time::sleep(Duration::from_millis(25)).await,
+                Some("completed") => break current,
+                _ => panic!("unexpected staged operation: {current}"),
+            }
+        }
+    })
+    .await?;
+    assert_eq!(completed["results"][0]["title"], "Staged");
+    Ok(completed)
 }
