@@ -356,6 +356,27 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
             }
         },
     ));
+    let provider = provider
+        .route(
+            "/pypi/installed-package/json",
+            axum::routing::get(|| async {
+                axum::Json(json!({"info":{"name":"installed-package","summary":"Fixture package","version":"1.0"}}))
+            }),
+        )
+        .route(
+            "/nvd",
+            axum::routing::get(|headers: axum::http::HeaderMap| async move {
+                assert_eq!(headers["apikey"], "fixture-nvd");
+                axum::Json(json!({"vulnerabilities":[{"cve":{"id":"CVE-2025-12345","descriptions":[{"lang":"en","value":"Fixture advisory"}]}}]}))
+            }),
+        )
+        .route(
+            "/search/repositories",
+            axum::routing::get(|headers: axum::http::HeaderMap| async move {
+                assert_eq!(headers["authorization"], "Bearer fixture-github");
+                axum::Json(json!({"items":[{"full_name":"acme/installed-package","html_url":"https://github.com/acme/installed-package"}]}))
+            }),
+        );
     let provider_stop = CancellationToken::new();
     let provider = ssx_mcp::harness::Host::start(provider, provider_stop).await?;
     let registry = ssx_registry::Registry::builtins()?;
@@ -444,6 +465,22 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
             "ENGINE_WIKIPEDIA_BASE_URL",
             format!("http://{}/w/api.php", provider.address),
         )
+        .env("MCP_NATIVE_ENGINES", "wikipedia,pypi,nvd,github")
+        .env(
+            "ENGINE_PYPI_BASE_URL",
+            format!("http://{}", provider.address),
+        )
+        .env(
+            "ENGINE_NVD_BASE_URL",
+            format!("http://{}/nvd", provider.address),
+        )
+        .env("ENGINE_NVD_API_KEY", "fixture-nvd")
+        .env(
+            "ENGINE_GITHUB_BASE_URL",
+            format!("http://{}", provider.address),
+        )
+        .env("ENGINE_GITHUB_API_KEY", "fixture-github")
+        .env("MCP_GRANT_SECURITY", "1")
         .env("MCP_OAUTH_ISSUER_URL", issuer)
         .env("MCP_NATIVE_OAUTH_AUTHORITY", namespace)
         .env("MCP_NATIVE_TENANTS", format!("{owner},{second_owner}"))
@@ -517,9 +554,36 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     assert_eq!(status["workflow_health"]["saved_search"]["available"], true);
     let caps = call(&client, "slopsearx_list_capabilities", json!({})).await;
     let engines = caps["engines"].as_array().expect("native catalog");
-    assert_eq!(engines.len(), 1);
-    assert_eq!(engines[0]["name"], "wikipedia");
-    assert_eq!(engines[0]["enabled"], true);
+    assert_eq!(engines.len(), 4);
+    for name in ["wikipedia", "pypi", "nvd", "github"] {
+        assert!(
+            engines
+                .iter()
+                .any(|engine| engine["name"] == name && engine["enabled"] == true)
+        );
+    }
+    for (engine, title) in [
+        ("pypi", "installed-package"),
+        ("nvd", "CVE-2025-12345"),
+        ("github", "acme/installed-package"),
+    ] {
+        let response = call(
+            &client,
+            "slopsearx_search",
+            json!({"query":"installed-package","engines":[engine],"include":["results"]}),
+        )
+        .await;
+        let results = response["results"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{engine}: {response}"));
+        assert_eq!(results.len(), 1, "{engine}: {response}");
+        assert!(
+            results[0]["title"]
+                .as_str()
+                .is_some_and(|actual| actual.contains(title)),
+            "{engine}: {response}"
+        );
+    }
     let result = call(
         &client,
         "slopsearx_search",
