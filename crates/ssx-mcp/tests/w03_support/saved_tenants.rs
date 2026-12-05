@@ -288,12 +288,15 @@ pub async fn verify(fixture: &w03_support::fixture::Fixture) -> Result<()> {
 
 #[cfg(unix)]
 pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &str) -> Result<()> {
+    use ssx_domain::JobId;
+    use ssx_infra::valkey::research::{JobRead, ResearchStore};
     use tokio::io::{AsyncBufReadExt, BufReader};
     use tokio::process::Command;
 
     let issuer = "http://127.0.0.1";
     let namespace = "w09-installed-mcp";
     let owner = "installed-saved-owner";
+    let second_owner = "installed-second-owner";
     let foreign = "installed-unconfigured-client";
     let ttls = OAuthTtls::default();
     let settings = OAuthSettings::new(issuer, ttls)?;
@@ -359,8 +362,9 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         )
         .env("MCP_OAUTH_ISSUER_URL", issuer)
         .env("MCP_NATIVE_OAUTH_AUTHORITY", namespace)
-        .env("MCP_NATIVE_TENANTS", owner)
+        .env("MCP_NATIVE_TENANTS", format!("{owner},{second_owner}"))
         .env("MCP_GRANT_SAVED_SEARCHES", "1")
+        .env("MCP_GRANT_RESEARCH", "1")
         .env("VALKEY_URL", valkey)
         .stdout(std::process::Stdio::piped())
         .kill_on_drop(true)
@@ -397,6 +401,9 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
             StreamableHttpClientTransportConfig::with_uri(url.clone()),
         ))
         .await?;
+    let status = call(&client, "slopsearx_get_service_status", json!({})).await;
+    assert_eq!(status["workflow_health"]["research"]["available"], true);
+    assert_eq!(status["workflow_health"]["saved_search"]["available"], true);
     let caps = call(&client, "slopsearx_list_capabilities", json!({})).await;
     let engines = caps["engines"].as_array().expect("native catalog");
     assert_eq!(engines.len(), 1);
@@ -410,6 +417,51 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     .await;
     assert_eq!(result["results"][0]["title"], "Migration");
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    let args = json!({
+        "question":"migration",
+        "max_queries":1,
+        "max_results":1,
+        "initial_plan":[{"query":"migration","engines":["wikipedia"]}]
+    });
+    let queued_args = ssx_json::from_str(&args.to_string())?;
+    let mut existing = Vec::new();
+    for tenant in [foreign, second_owner] {
+        let tenant = TenantId::new(tenant)?;
+        let queued = w03_support::planning(fixture)
+            .start(tenant.clone(), &queued_args)
+            .await
+            .expect("seed queued research");
+        assert_eq!(queued.state, "queued");
+        existing.push((
+            ResearchStore::new(fixture.store.clone(), tenant),
+            JobId::new(queued.job_id)?,
+        ));
+    }
+    let owner_job = call(&client, "slopsearx_start_research", args).await;
+    let owner_job_id = JobId::new(
+        owner_job["job_id"]
+            .as_str()
+            .expect("owner research admitted"),
+    )?;
+    let owner_store = ResearchStore::new(fixture.store.clone(), TenantId::new(owner)?);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let owner = owner_store.load(&owner_job_id).await;
+            let allowed = existing[1].0.load(&existing[1].1).await;
+            if [owner, allowed].iter().all(|record| {
+                matches!(record, JobRead::Found(job) if job.state == "succeeded" || job.state == "partial")
+            }) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }).await?;
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let foreign = existing[0].0.load(&existing[0].1).await;
+    assert!(
+        matches!(foreign, JobRead::Found(job) if job.state == "queued" && job.queries.iter().all(|query| query.attempts.is_empty()))
+    );
+
     let created = call(&client, "slopsearx_create_saved_search",
         json!({"query":"installed MCP", "engines":["wikipedia"], "interval_seconds":60, "start_immediately":false})).await;
     let id = created["search_id"]

@@ -356,8 +356,11 @@ fn workflows(
         max_results: 100,
         router_enabled: false,
         workflow_availability: [
-            ("saved_searches".into(), true),
-            ("saved_search_events".into(), true),
+            ("research".into(), policy.policy.grants.contains("research")),
+            (
+                "saved_search".into(),
+                policy.policy.grants.contains("saved_searches"),
+            ),
         ]
         .into(),
     };
@@ -380,7 +383,7 @@ fn workflows(
         100,
     )?);
     let planning = AdaptiveResearch::new(
-        ResearchStore::new(store.clone(), base),
+        ResearchStore::new(store.clone(), base).with_discovery_tenants(&tenants),
         search.clone(),
         snapshots,
         runner,

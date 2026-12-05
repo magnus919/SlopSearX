@@ -3,11 +3,19 @@ use super::{
     Failure, Ownership, Read, TokenSource, Valkey, keys,
     scripts::{Reply, Script},
 };
+use sha2::{Digest, Sha256};
 use ssx_domain::{
     AttemptId, DomainError, FiniteF64, JobId, LeaseToken, TenantId, WallClockTimestamp,
     research::ResearchJob,
 };
-use std::{num::NonZeroU64, sync::Arc};
+use std::{
+    collections::BTreeSet,
+    num::NonZeroU64,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 const RETENTION: NonZeroU64 = NonZeroU64::new(86_400).unwrap();
 /// Unlike a token-only write, CAS prevents two callers sharing one token from
 /// validating against one history and overwriting each other's evidence.
@@ -84,10 +92,17 @@ pub struct Claim {
     pub job: ResearchJob,
     pub token: LeaseToken<JobId>,
 }
+struct DiscoveryScope {
+    tenants: Vec<TenantId>,
+    key_suffix: String,
+    next_tenant: AtomicUsize,
+}
+
 #[derive(Clone)]
 pub struct ResearchStore {
     store: Arc<Valkey>,
     tenant: TenantId,
+    discovery: Option<Arc<DiscoveryScope>>,
     #[cfg(test)]
     completion_probe: Option<Arc<crate::research_runner::completion_tests::Probe>>,
 }
@@ -96,19 +111,37 @@ impl ResearchStore {
         Self {
             store,
             tenant,
+            discovery: None,
             #[cfg(test)]
             completion_probe: None,
         }
     }
     pub fn for_tenant(&self, tenant: TenantId) -> Self {
-        #[cfg(test)]
-        {
-            let mut scoped = Self::new(self.store.clone(), tenant);
-            scoped.completion_probe = self.completion_probe.clone();
-            scoped
+        Self {
+            tenant,
+            ..self.clone()
         }
-        #[cfg(not(test))]
-        Self::new(self.store.clone(), tenant)
+    }
+
+    /// Bind worker discovery to the operator's known tenant partitions. The
+    /// explicit tenant APIs retain their existing request-level authority.
+    pub fn with_discovery_tenants(mut self, tenants: &BTreeSet<TenantId>) -> Self {
+        let mut digest = Sha256::new();
+        for tenant in tenants {
+            let bytes = tenant.as_str().as_bytes();
+            digest.update((bytes.len() as u64).to_be_bytes());
+            digest.update(bytes);
+        }
+        self.discovery = Some(Arc::new(DiscoveryScope {
+            tenants: tenants.iter().cloned().collect(),
+            key_suffix: digest
+                .finalize()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect(),
+            next_tenant: AtomicUsize::new(0),
+        }));
+        self
     }
     #[cfg(test)]
     pub(crate) fn with_completion_probe(
@@ -694,16 +727,26 @@ impl ResearchStore {
     /// Repair a bounded scan page. Persist cursor after indexing so crashes repeat
     /// rather than skip records. Ready/recent indexes remain derived discovery aids.
     pub async fn reconcile(&self) -> Result<(), Error> {
+        let (lock_key, cursor_key) = self.discovery.as_ref().map_or_else(
+            || {
+                (
+                    "mcp:ready:v1:reconcile-lock".to_owned(),
+                    "mcp:ready:v1:cursor".to_owned(),
+                )
+            },
+            |scope| {
+                (
+                    format!("mcp:ready:v1:scoped-reconcile-lock:{}", scope.key_suffix),
+                    format!("mcp:ready:v1:scoped-cursor:{}", scope.key_suffix),
+                )
+            },
+        );
         let mut lock = redis::cmd("SET");
-        lock.arg("mcp:ready:v1:reconcile-lock")
-            .arg("1")
-            .arg("NX")
-            .arg("EX")
-            .arg(10);
+        lock.arg(lock_key).arg("1").arg("NX").arg("EX").arg(10);
         if self.store.execute(lock, true).await? == redis::Value::Nil {
             return Ok(());
         }
-        let cursor = match self.store.get("mcp:ready:v1:cursor").await {
+        let cursor = match self.store.get(&cursor_key).await {
             Read::Found(v) => String::from_utf8(v).map_err(|_| Failure::Malformed)?,
             Read::Missing => "0".into(),
             _ => return Err(Failure::Unavailable.into()),
@@ -727,6 +770,13 @@ impl ResearchStore {
             let (Ok(tenant), Ok(id)) = (TenantId::new(tenant), JobId::new(id)) else {
                 continue;
             };
+            if self
+                .discovery
+                .as_ref()
+                .is_some_and(|scope| scope.tenants.binary_search(&tenant).is_err())
+            {
+                continue;
+            }
             let scoped = self.for_tenant(tenant);
             match scoped.raw(&id).await {
                 Ok((_, job)) => scoped.refresh_indexes(&job).await,
@@ -735,7 +785,7 @@ impl ResearchStore {
             }
         }
         let mut set = redis::cmd("SET");
-        set.arg("mcp:ready:v1:cursor").arg(next);
+        set.arg(cursor_key).arg(next);
         self.store.execute(set, true).await?;
         Ok(())
     }
@@ -745,9 +795,19 @@ impl ResearchStore {
         ttl: NonZeroU64,
         tokens: &mut impl TokenSource<JobId>,
         now: WallClockTimestamp,
-        mut attempt_id: impl FnMut() -> AttemptId,
+        attempt_id: impl FnMut() -> AttemptId,
     ) -> Result<Option<Claim>, Error> {
         self.reconcile().await?;
+        self.claim_ready(owner, ttl, tokens, now, attempt_id).await
+    }
+    async fn claim_ready(
+        &self,
+        owner: &str,
+        ttl: NonZeroU64,
+        tokens: &mut impl TokenSource<JobId>,
+        now: WallClockTimestamp,
+        mut attempt_id: impl FnMut() -> AttemptId,
+    ) -> Result<Option<Claim>, Error> {
         let mut cmd = redis::cmd("EVAL");
         cmd.arg(READY_SCOPED)
             .arg(1)
@@ -774,9 +834,26 @@ impl ResearchStore {
         ttl: NonZeroU64,
         tokens: &mut impl TokenSource<JobId>,
         now: WallClockTimestamp,
-        attempt_id: impl FnMut() -> AttemptId,
+        mut attempt_id: impl FnMut() -> AttemptId,
     ) -> Result<Option<Claim>, Error> {
         self.reconcile().await?;
+        if let Some(scope) = &self.discovery {
+            let count = scope.tenants.len();
+            if count == 0 {
+                return Ok(None);
+            }
+            let start = scope.next_tenant.fetch_add(1, Ordering::Relaxed) % count;
+            for offset in 0..count {
+                let store = self.for_tenant(scope.tenants[(start + offset) % count].clone());
+                if let Some(claim) = store
+                    .claim_ready(owner, ttl, tokens, now, &mut attempt_id)
+                    .await?
+                {
+                    return Ok(Some(claim));
+                }
+            }
+            return Ok(None);
+        }
         let Some((tenant, id)) = (match self
             .store
             .run(
