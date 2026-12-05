@@ -107,10 +107,14 @@ fn reuse_t01(root: &Path, names: &BTreeSet<&str>, records: &mut Vec<Value>) -> R
     let receipt = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
     let stdout = t01_mcp_output(&receipt, head.trim(), &sources, &toolchain)?;
     completed(stdout, names)?;
+    let sha256: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
     records.push(json!({
         "reused_qualification": "T01",
         "path": T01,
-        "sha256": format!("{:x}", Sha256::digest(&bytes)),
+        "sha256": sha256,
         "source_head": head.trim(),
         "test_command": MCP_PACKAGE_TEST,
         "completed_cases": names
