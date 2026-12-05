@@ -465,8 +465,8 @@
     },
     {
       "path": "crates/xtask/src/t08a_custody.rs",
-      "bytes": 40554,
-      "sha256": "8cb9fd49cf54baa34449705e3883a0a5e2ce3c5f163a82e040de3a89214987c6",
+      "bytes": 41481,
+      "sha256": "bc640951506f81df69b9097904691150fd89e84e690c913c172850489ae2987a",
       "mode": 420,
       "unix_modes": [
         420

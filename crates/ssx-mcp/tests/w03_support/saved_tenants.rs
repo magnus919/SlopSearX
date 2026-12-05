@@ -298,7 +298,6 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         Read, keys,
         research::{JobRead, ResearchStore},
     };
-    use tokio::io::{AsyncBufReadExt, BufReader};
     use tokio::process::Command;
 
     let issuer = "http://127.0.0.1";
@@ -516,22 +515,10 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         );
         command.env_remove(key);
     }
-    let mut child = command
+    command
         .env("MCP_STAGED_MAX_ENGINE_CALLS", "2")
-        .env("MCP_STAGED_MAX_DEADLINE_MS", "10000")
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::inherit())
-        .spawn()?;
-    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-    let startup = tokio::time::timeout(Duration::from_secs(15), lines.next_line())
-        .await??
-        .ok_or("native MCP child exited before readiness")?;
-    let ready: serde_json::Value = serde_json::from_str(&startup)?;
-    let address: std::net::SocketAddr = ready["address"]
-        .as_str()
-        .ok_or("missing MCP address")?
-        .parse()?;
-    assert!(address.ip().is_loopback());
+        .env("MCP_STAGED_MAX_DEADLINE_MS", "10000");
+    let (child, address) = start_installed(&mut command).await?;
     let url = format!("http://{address}/mcp");
     let anonymous = reqwest::Client::builder().no_proxy().build()?;
     let denied = anonymous
@@ -628,10 +615,11 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
             StreamableHttpClientTransportConfig::with_uri(url.clone()),
         ))
         .await?;
+    let package_source = package_source.expect("native retained package snapshot");
     let dossier = verify_installed_dossier(
         &client,
         &second_client,
-        package_source.expect("native retained package snapshot"),
+        package_source.clone(),
         &recovered_dossiers[..2],
     )
     .await?;
@@ -656,7 +644,6 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         foreign_staged,
         ssx_infra::valkey::staged::RecordRead::Found(record) if record.state() == "queued"
     ));
-    second_client.cancel().await?;
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
 
     let args = json!({
@@ -679,7 +666,26 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
             JobId::new(queued.job_id)?,
         ));
     }
-    let owner_job = call(&client, "slopsearx_start_research", args).await;
+    let mut composed = args;
+    composed["source"] = package_source.clone();
+    composed["idempotency_key"] = json!("installed-composed-research");
+    let denied = call(&second_client, "slopsearx_start_research", composed.clone()).await;
+    assert_eq!(denied["error"]["code"], "source_not_found", "{denied}");
+    assert!(matches!(
+        existing[1]
+            .0
+            .find_by_idempotency("installed-composed-research")
+            .await,
+        JobRead::Missing
+    ));
+    second_client.cancel().await?;
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    let (owner_job, concurrent) = tokio::join!(
+        call(&client, "slopsearx_start_research", composed.clone()),
+        call(&client, "slopsearx_start_research", composed.clone()),
+    );
+    assert_eq!(owner_job["job_id"], concurrent["job_id"], "{concurrent}");
+    assert_ne!(owner_job["note"], concurrent["note"]);
     let owner_job_id = JobId::new(
         owner_job["job_id"]
             .as_str()
@@ -698,6 +704,17 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
     }).await?;
+    let JobRead::Found(retained) = owner_store.load(&owner_job_id).await else {
+        panic!("composed job was not retained");
+    };
+    let expected_source = ssx_json::from_str::<ssx_json::Value>(&package_source.to_string())?;
+    assert_eq!(
+        retained.workflow["composition"]["source"]["artifact"],
+        expected_source
+    );
+    assert_eq!(retained.workflow["lineage"][0]["relation"], "derived_from");
+    assert_eq!(retained.workflow["lineage"][0]["to"], expected_source);
+    assert_eq!(retained.queries[0].engines, ["wikipedia"]);
     tokio::time::sleep(Duration::from_millis(1200)).await;
     let foreign = existing[0].0.load(&existing[0].1).await;
     assert!(
@@ -775,6 +792,19 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         direct_job
     );
     let calls_at_boundary = calls.load(std::sync::atomic::Ordering::SeqCst);
+    let replay = call(&forwarded, "slopsearx_start_research", composed.clone()).await;
+    assert_eq!(replay["job_id"], owner_job_id.as_str(), "{replay}");
+    assert_eq!(replay["note"], "returned existing job for idempotency_key");
+    let mut malformed = composed.clone();
+    malformed["source"] = json!({"version":1});
+    let rejected = call(&forwarded, "slopsearx_start_research", malformed).await;
+    assert_eq!(rejected["error"]["code"], "source_malformed", "{rejected}");
+    composed["question"] = json!("conflicting request");
+    let rejected = call(&forwarded, "slopsearx_start_research", composed).await;
+    assert_eq!(
+        rejected["error"]["code"], "idempotency_conflict",
+        "{rejected}"
+    );
     verify_gateway_workflow_boundaries(
         &client,
         &forwarded,
@@ -827,7 +857,97 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     stop.cancel();
     tokio::time::timeout(Duration::from_secs(5), forwarder).await???;
     client.cancel().await?;
-    let stopped = Command::new("kill")
+    stop_installed(child, address).await?;
+    for grant in [
+        "MCP_GRANT_SECURITY",
+        "MCP_GRANT_DEPENDENCY_DOSSIER",
+        "MCP_GRANT_SAVED_SEARCHES",
+        "MCP_GRANT_SAVED_SEARCH_EVENTS",
+        "MCP_GRANT_RETRIEVAL_RECEIPTS",
+        "MCP_GRANT_STAGED_SEARCH",
+    ] {
+        command.env_remove(grant);
+    }
+    let (child, address) = start_installed(&mut command).await?;
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(
+        reqwest::header::AUTHORIZATION,
+        format!("Bearer {}", issued[0].expose()).parse()?,
+    );
+    let research_only = ()
+        .serve(StreamableHttpClientTransport::with_client(
+            reqwest::Client::builder()
+                .no_proxy()
+                .default_headers(headers)
+                .build()?,
+            StreamableHttpClientTransportConfig::with_uri(format!("http://{address}/mcp")),
+        ))
+        .await?;
+    let tools = research_only.list_all_tools().await?;
+    assert!(
+        !tools
+            .iter()
+            .any(|tool| tool.name.as_ref() == "slopsearx_start_dependency_dossier")
+    );
+    let job = call(
+        &research_only,
+        "slopsearx_start_research",
+        json!({
+            "question":"research-only artifact composition",
+            "source":package_source,
+            "initial_plan":[{"query":"migration","engines":["wikipedia"]}],
+        }),
+    )
+    .await;
+    let job_id = JobId::new(job["job_id"].as_str().expect("research-only job admitted"))?;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match owner_store.load(&job_id).await {
+                JobRead::Found(job) if matches!(job.state.as_str(), "succeeded" | "partial") => {
+                    break;
+                }
+                JobRead::Found(job) if matches!(job.state.as_str(), "queued" | "running") => {}
+                other => panic!("research-only job did not run: {other:?}"),
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await?;
+    research_only.cancel().await?;
+    stop_installed(child, address).await?;
+    provider.shutdown().await?;
+    println!("W09_INSTALLED_MCP_COMPLETE");
+    Ok(())
+}
+
+#[cfg(unix)]
+async fn start_installed(
+    command: &mut tokio::process::Command,
+) -> Result<(tokio::process::Child, std::net::SocketAddr)> {
+    let mut child = command
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::inherit())
+        .spawn()?;
+    use tokio::io::AsyncBufReadExt;
+    let mut lines = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    let startup = tokio::time::timeout(Duration::from_secs(15), lines.next_line())
+        .await??
+        .ok_or("native MCP child exited before readiness")?;
+    let ready: serde_json::Value = serde_json::from_str(&startup)?;
+    let address: std::net::SocketAddr = ready["address"]
+        .as_str()
+        .ok_or("missing MCP address")?
+        .parse()?;
+    assert!(address.ip().is_loopback());
+    Ok((child, address))
+}
+
+#[cfg(unix)]
+async fn stop_installed(
+    mut child: tokio::process::Child,
+    address: std::net::SocketAddr,
+) -> Result<()> {
+    let stopped = tokio::process::Command::new("kill")
         .args(["-TERM", &child.id().unwrap().to_string()])
         .status()
         .await?;
@@ -838,8 +958,6 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
             .success()
     );
     assert!(tokio::net::TcpStream::connect(address).await.is_err());
-    provider.shutdown().await?;
-    println!("W09_INSTALLED_MCP_COMPLETE");
     Ok(())
 }
 
