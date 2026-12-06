@@ -169,9 +169,10 @@ impl PlanningRegistry {
     /// research worker. This requires both the research grant and the trusted
     /// provisioned source/discovery authorities installed by the runtime.
     pub async fn start_research_worker(&self) -> crate::Result<()> {
-        self.planning
-            .require_research_grant()
-            .await
+        self.search
+            .state()
+            .service
+            .research_template_scope("web")
             .map_err(|_| "research worker requires MCP_GRANT_RESEARCH=1".to_owned())?;
         if !self.provisioned_sources {
             return Err(
