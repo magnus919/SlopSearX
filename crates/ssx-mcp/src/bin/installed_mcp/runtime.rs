@@ -1,5 +1,6 @@
 use ssx_application::{
     NoopSink,
+    cache::CacheTtls,
     composition::{self, SourceResolver},
     dependency_dossier::Limits as DossierLimits,
     policy::{PolicyService, SearchPolicy},
@@ -26,7 +27,7 @@ use ssx_infra::{
         research::ResearchStore,
         retrieval::lineage::NativeRecords,
         saved::{SavedStore, events::EventLimits},
-        search_runtime::{SearchRuntime, assemble_search},
+        search_runtime::{CONFIGURED_SEARCH_ENGINES, SearchRuntime, assemble_search},
         snapshot::{RandomSnapshotIds, SystemSnapshotClock, ValkeySnapshots},
     },
 };
@@ -57,7 +58,6 @@ use std::{
 };
 
 const MAX_RESULTS: u64 = 100;
-const ENGINES: [&str; 6] = ["wikipedia", "npm", "crates", "pypi", "nvd", "github"];
 
 struct WorkflowInputs {
     connected: Arc<AtomicBool>,
@@ -105,6 +105,7 @@ pub async fn assemble(
         search_config,
         policy,
         ScopeResolver::default(),
+        CacheTtls::default(),
     )
     .await?;
     let ports = WorkflowInputs {
@@ -173,10 +174,10 @@ fn selected_engines(env: &BTreeMap<String, String>) -> Result<BTreeSet<String>> 
         .split(',')
         .map(str::trim)
     {
-        if !ENGINES.contains(&name) || !engines.insert(name.to_owned()) {
+        if !CONFIGURED_SEARCH_ENGINES.contains(&name) || !engines.insert(name.to_owned()) {
             return Err(format!(
                 "MCP_NATIVE_ENGINES must contain unique names from {}",
-                ENGINES.join(", ")
+                CONFIGURED_SEARCH_ENGINES.join(", ")
             )
             .into());
         }
