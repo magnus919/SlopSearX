@@ -752,6 +752,42 @@ jobs:
           SLOPSEARX_W09_REUSE_T01: '1'
         run: cargo xtask check W09 --output target/rust-evidence/W09.json
 
+      - name: O04 packaged native HTTP process
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="target/rust-evidence/partitions/runtime"
+          test_name=packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm
+          cargo test --locked -p ssx-server --test o04_process --no-run --message-format=json-render-diagnostics > "$evidence/O04-process-build.jsonl"
+          executable() {
+            jq -ser --arg name "$1" --arg kind "$2" '
+              [.[] | select(.reason == "compiler-artifact" and .target.name == $name
+                and (.target.kind | index($kind) != null) and .executable != null) | .executable]
+              | if length == 1 then .[0] else error("expected one exact O04 executable") end
+            ' "$evidence/O04-process-build.jsonl"
+          }
+          test_bin=$(executable o04_process test)
+          server_bin=$(executable ssx-server bin)
+          printf '%s  %s\n' "$SLOPSEARX_TEST_VALKEY_SERVER_SHA256" "$SLOPSEARX_TEST_VALKEY_SERVER" | sha256sum --check
+          test_root=$(mktemp -d "$RUNNER_TEMP/o04.XXXXXX")
+          trap 'rmdir "$test_root" 2>/dev/null || true' EXIT
+          /usr/bin/bwrap --unshare-user --unshare-net --unshare-pid --disable-userns \
+            --cap-drop ALL --new-session --die-with-parent --ro-bind / / \
+            --proc /proc --dev /dev --bind "$test_root" "$test_root" --chdir "$PWD" \
+            --unsetenv SSL_CERT_FILE --unsetenv SSL_CERT_DIR \
+            --setenv SLOPSEARX_TEST_TEMP_ROOT "$test_root" -- \
+            "$test_bin" --exact "$test_name" --test-threads=1 | tee "$evidence/O04-process.log"
+          test "$(grep -Fxc "test $test_name ... ok" "$evidence/O04-process.log")" = 1
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          jq -n --arg source "$GITHUB_SHA" --arg arch "$RUNNER_ARCH" \
+            --arg server_sha256 "$(sha256sum "$server_bin" | cut -d ' ' -f 1)" \
+            --arg test_sha256 "$(sha256sum "$test_bin" | cut -d ' ' -f 1)" \
+            --arg valkey_sha256 "$SLOPSEARX_TEST_VALKEY_SERVER_SHA256" \
+            --arg test_name "$test_name" \
+            '{source:$source,arch:$arch,server_sha256:$server_sha256,test_sha256:$test_sha256,
+              valkey_sha256:$valkey_sha256,test:$test_name,status:"passed"}' > "$evidence/O04-process.json"
+
       - name: Typed records and stable serialization evidence
         env:
           SLOPSEARX_TEST_TEMP_ROOT: ${{ runner.temp }}/t02-sockets-f05

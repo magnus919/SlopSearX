@@ -1,0 +1,256 @@
+//! Packaged HTTP process with only owned Valkey and MediaWiki fixtures.
+#![cfg(unix)]
+
+use serde_json::Value;
+use std::{
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    net::{SocketAddr, TcpListener, TcpStream},
+    os::unix::net::UnixStream,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+
+const SERVER: &str = env!("CARGO_BIN_EXE_ssx-server");
+const IO_TIMEOUT: Duration = Duration::from_secs(5);
+const PROCESS_TIMEOUT: Duration = Duration::from_secs(15);
+
+struct Scratch(PathBuf);
+impl Scratch {
+    fn create() -> Self {
+        let root = std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT")
+            .map(PathBuf::from)
+            .expect("owned private fixture root required");
+        assert!(root.is_absolute() && root.is_dir());
+        let path = root.join(format!("o04-{}", std::process::id()));
+        fs::create_dir(&path).expect("create new private O04 fixture directory");
+        Self(path)
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+struct Process(Child);
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn private_valkey(dir: &Path) -> (Process, PathBuf) {
+    let executable = std::env::var_os("SLOPSEARX_TEST_VALKEY_SERVER")
+        .expect("pinned private Valkey executable required");
+    let socket = dir.join("v");
+    assert!(socket.as_os_str().as_encoded_bytes().len() < 104);
+    let mut process = Process(
+        Command::new(executable)
+            .args([
+                "--port",
+                "0",
+                "--save",
+                "",
+                "--appendonly",
+                "no",
+                "--daemonize",
+                "no",
+                "--unixsocketperm",
+                "700",
+                "--dir",
+            ])
+            .arg(dir)
+            .arg("--unixsocket")
+            .arg(&socket)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+            .expect("start disposable Valkey"),
+    );
+    let deadline = Instant::now() + PROCESS_TIMEOUT;
+    while UnixStream::connect(&socket).is_err() {
+        assert!(
+            process.0.try_wait().unwrap().is_none(),
+            "Valkey exited early"
+        );
+        assert!(
+            Instant::now() < deadline,
+            "Valkey startup deadline exceeded"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    (process, socket)
+}
+
+fn mediawiki_fixture() -> (SocketAddr, thread::JoinHandle<Vec<String>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let address = listener.local_addr().unwrap();
+    let worker = thread::spawn(move || {
+        let responses = [
+            r#"["fixture article",["Fixture article"],[],[]]"#,
+            r#"{"query":{"pages":{"1":{"title":"Fixture article","extract":"O04 private upstream content"}}}}"#,
+        ];
+        let mut requests = Vec::new();
+        let deadline = Instant::now() + PROCESS_TIMEOUT;
+        for body in responses {
+            let mut stream = loop {
+                assert!(
+                    Instant::now() < deadline,
+                    "MediaWiki request deadline exceeded"
+                );
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("MediaWiki fixture accept: {error}"),
+                }
+            };
+            stream.set_read_timeout(Some(IO_TIMEOUT)).unwrap();
+            stream.set_write_timeout(Some(IO_TIMEOUT)).unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut request = String::new();
+            reader.read_line(&mut request).unwrap();
+            requests.push(request);
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+        requests
+    });
+    (address, worker)
+}
+
+fn http_get(address: SocketAddr, path: &str) -> (u16, String) {
+    let mut stream = TcpStream::connect_timeout(&address, IO_TIMEOUT).unwrap();
+    stream.set_read_timeout(Some(IO_TIMEOUT)).unwrap();
+    stream.set_write_timeout(Some(IO_TIMEOUT)).unwrap();
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).unwrap();
+    let (headers, body) = reply.split_once("\r\n\r\n").expect("HTTP response");
+    let status = headers.split_whitespace().nth(1).unwrap().parse().unwrap();
+    (status, body.to_owned())
+}
+
+#[test]
+fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
+    let scratch = Scratch::create();
+    let (_store, socket) = private_valkey(&scratch.0);
+    let (upstream, fixture) = mediawiki_fixture();
+    let config = scratch.0.join("config.yml");
+    fs::write(
+        &config,
+        format!(
+            "engines:\n  wikipedia:\n    enabled: true\n    base_url: http://{upstream}/w/api.php\n"
+        ),
+    )
+    .unwrap();
+    let mut server = Process(
+        Command::new(SERVER)
+            .args([
+                "--native-search",
+                "--engine",
+                "wikipedia",
+                "--listen",
+                "127.0.0.1:0",
+            ])
+            .env_clear()
+            .env("VALKEY_URL", format!("unix://{}", socket.display()))
+            .env("SLOPSEARX_CONFIG", &config)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("start actual packaged server"),
+    );
+    let stdout = server.0.stdout.take().unwrap();
+    let (tx, startup) = mpsc::channel();
+    let reader = thread::spawn(move || {
+        let mut line = String::new();
+        let result = BufReader::new(stdout).read_line(&mut line).map(|_| line);
+        let _ = tx.send(result);
+    });
+    let line = startup
+        .recv_timeout(PROCESS_TIMEOUT)
+        .expect("native server startup")
+        .unwrap();
+    reader.join().unwrap();
+    let startup: Value = serde_json::from_str(&line).expect("native server startup record");
+    assert_eq!(startup["mode"], "native-search");
+    let address: SocketAddr = startup["address"].as_str().unwrap().parse().unwrap();
+    assert!(address.ip().is_loopback() && address.port() != 0);
+
+    assert_eq!(http_get(address, "/healthz"), (200, "OK".into()));
+    let (status, body) = http_get(address, "/health");
+    assert_eq!(status, 200);
+    let health: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(health["valkey_connected"], true);
+    assert!(health["engines"]["wikipedia"].is_object());
+    assert_eq!(http_get(address, "/search?format=json").0, 400);
+    let (status, _) = http_get(
+        address,
+        "/search?q=fixture%20article&engines=wikipedia,hibp&format=json",
+    );
+    assert_eq!(
+        status, 403,
+        "mixed sensitive scope should fail before dispatch"
+    );
+
+    let path = "/search?q=fixture%20article&engines=wikipedia&format=json";
+    for _ in 0..2 {
+        let (status, body) = http_get(address, path);
+        assert_eq!(status, 200, "{body}");
+        let response: Value = serde_json::from_str(&body).unwrap();
+        let results = response["results"].as_array().unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0]["title"], "Fixture article");
+        assert_eq!(results[0]["content"], "O04 private upstream content");
+    }
+    let requests = fixture.join().unwrap();
+    assert_eq!(
+        requests.len(),
+        2,
+        "second search should consume the cached result"
+    );
+    assert!(
+        requests[0].starts_with("GET /w/api.php?") && requests[0].contains("action=opensearch")
+    );
+    assert!(requests[1].starts_with("GET /w/api.php?") && requests[1].contains("action=query"));
+
+    assert!(
+        Command::new("/bin/kill")
+            .args(["-TERM", &server.0.id().to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let deadline = Instant::now() + PROCESS_TIMEOUT;
+    loop {
+        if let Some(exit) = server.0.try_wait().unwrap() {
+            assert!(exit.success(), "native shutdown: {exit}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "native listener failed to drain");
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(TcpStream::connect_timeout(&address, IO_TIMEOUT).is_err());
+}

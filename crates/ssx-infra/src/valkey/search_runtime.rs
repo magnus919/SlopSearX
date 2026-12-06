@@ -16,7 +16,7 @@ use crate::{
 use sha2::{Digest, Sha256};
 use ssx_application::{
     NoopSink,
-    cache::{CacheTtls, CanonicalCache, RoutingIdentity},
+    cache::{CacheTtls, CanonicalCache, RoutingBudgetIdentity, RoutingIdentity},
     policy::{PolicyService, SearchPolicy},
     rate::RateLimiter,
     scope::{CatalogSnapshot, EngineCapability, ScopeResolver},
@@ -31,6 +31,10 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+/// Adapters whose typed settings are projected by this runtime constructor.
+pub const CONFIGURED_SEARCH_ENGINES: [&str; 6] =
+    ["wikipedia", "npm", "crates", "pypi", "nvd", "github"];
 
 /// Shared search service and the exact catalog/configuration it was assembled with.
 pub struct SearchRuntime {
@@ -52,7 +56,14 @@ pub async fn assemble_search(
     search_config: SearchSettings,
     policy: SearchPolicy,
     resolver: ScopeResolver,
+    cache_ttls: CacheTtls,
 ) -> Result<SearchRuntime> {
+    if engine_names
+        .iter()
+        .any(|name| !CONFIGURED_SEARCH_ENGINES.contains(&name.as_str()))
+    {
+        return Err("selected adapter has no native search configuration binding".into());
+    }
     let quota = Arc::new(DistributedQuota::new(
         store.clone(),
         QuotaConfig::new(60., 60.)?,
@@ -178,7 +189,7 @@ pub async fn assemble_search(
     };
     let cache = Arc::new(CanonicalCache::new(
         Arc::new(ValkeyCache::new(store.clone())),
-        CacheTtls::default(),
+        cache_ttls,
     ));
     let clock = Arc::new(SystemSearchClock);
     let metrics = Arc::new(NoopSink);
@@ -191,7 +202,15 @@ pub async fn assemble_search(
                 catalog: None,
                 sensitive: policy.policy.sensitive_engines.clone(),
                 tier1: policy.resolver.tier1.clone(),
-                budget: None,
+                budget: policy
+                    .resolver
+                    .budget
+                    .as_ref()
+                    .map(|budget| RoutingBudgetIdentity {
+                        max_engines: budget.max_engines,
+                        max_cost_class: budget.max_cost_class.clone(),
+                        coverage_target: budget.coverage_target,
+                    }),
                 ranking_strategy: config.ranking.strategy.clone(),
                 work_group_version: "scholarly-work-v3".into(),
                 rerank_identity: None,
