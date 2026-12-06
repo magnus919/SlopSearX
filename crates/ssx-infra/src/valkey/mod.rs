@@ -300,6 +300,7 @@ pub mod browser_identity;
 pub mod oauth;
 
 pub mod cache;
+pub mod search_runtime;
 pub mod snapshot;
 
 pub mod saved;
