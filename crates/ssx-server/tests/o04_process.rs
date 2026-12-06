@@ -161,19 +161,18 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
     fs::write(
         &config,
         format!(
-            "engines:\n  wikipedia:\n    enabled: true\n    base_url: http://{upstream}/w/api.php\n"
+            concat!(
+                "engines:\n  wikipedia:\n    enabled: true\n    base_url: http://{fixture}/w/api.php\n",
+                "  npm:\n    enabled: false\n  crates:\n    enabled: false\n",
+                "  pypi:\n    enabled: false\n  nvd:\n    enabled: false\n  github:\n    enabled: false\n"
+            ),
+            fixture = upstream
         ),
     )
     .unwrap();
     let mut server = Process(
         Command::new(SERVER)
-            .args([
-                "--native-search",
-                "--engine",
-                "wikipedia",
-                "--listen",
-                "127.0.0.1:0",
-            ])
+            .args(["--listen", "127.0.0.1:0"])
             .env_clear()
             .env("VALKEY_URL", format!("unix://{}", socket.display()))
             .env("SLOPSEARX_CONFIG", &config)
@@ -205,6 +204,12 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
     let health: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(health["valkey_connected"], true);
     assert!(health["engines"]["wikipedia"].is_object());
+    let (status, body) = http_get(address, "/config");
+    assert_eq!(status, 200);
+    let discovery: Value = serde_json::from_str(&body).unwrap();
+    let active = discovery["engines"].as_array().unwrap();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0]["name"], "wikipedia");
     assert_eq!(http_get(address, "/search?format=json").0, 400);
     let (status, _) = http_get(
         address,

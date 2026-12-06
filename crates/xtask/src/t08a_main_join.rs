@@ -440,11 +440,49 @@ fn pre_984_w07(path: &str, physical: &[u8]) -> Result<Vec<u8>> {
     inverse(&inverse_row, physical, "0644", 3)
 }
 
+const O04_MAIN_PATH: &str = "crates/xtask/src/main.rs";
+const O04_MAIN_PHYSICAL_BYTES: usize = 48542;
+const O04_MAIN_PHYSICAL_SHA: &str =
+    "d6e6bf437e89b9c42bc716435b7b9e76fd3fd977077be992d8a6e41172297270";
+const O04_MAIN_PREDECESSOR_BYTES: usize = 48282;
+const O04_MAIN_PREDECESSOR_SHA: &str =
+    "a10badc17af803c073c22ff14d45ee5419f525e7cbc24857e18201cef9be5c20";
+/// Strict pure inverse for the single O04 readiness() target change.
+/// Call only after a caller has admitted this physical source at its own boundary.
+fn readiness_main_predecessor(path: &str, physical: &[u8]) -> Result<Vec<u8>> {
+    if path != O04_MAIN_PATH {
+        return Ok(physical.to_vec());
+    }
+    need(
+        physical.len() == O04_MAIN_PHYSICAL_BYTES && digest(physical) == O04_MAIN_PHYSICAL_SHA,
+        "O04 readiness main physical identity",
+    )?;
+    const AFTER: &str = "    command(\n        root,\n        \"cargo\",\n        &[\n            \"build\",\n            \"--locked\",\n            \"-p\",\n            \"ssx-server\",\n            \"--example\",\n            \"foundation_readiness\",\n        ],\n        records,\n    )?;\n    let binary = root.join(\"target/debug/examples/foundation_readiness\");\n";
+    const BEFORE: &str = "    let binary = root.join(\"target/debug/ssx-server\");\n";
+    let current = std::str::from_utf8(physical).map_err(|e| e.to_string())?;
+    need(
+        current.matches(AFTER).count() == 1,
+        "O04 readiness edit is unique",
+    )?;
+    let predecessor = current.replacen(AFTER, BEFORE, 1);
+    need(
+        predecessor.len() == O04_MAIN_PREDECESSOR_BYTES
+            && digest(predecessor.as_bytes()) == O04_MAIN_PREDECESSOR_SHA,
+        "O04 readiness exact predecessor identity",
+    )?;
+    need(
+        predecessor.replacen(BEFORE, AFTER, 1).as_bytes() == physical,
+        "O04 readiness full forward reconstruction",
+    )?;
+    Ok(predecessor.into_bytes())
+}
+
 fn accepted_current(root: &Path, path: &str, physical: &[u8], opened_mode: u32) -> Result<Vec<u8>> {
+    let readiness = readiness_main_predecessor(path, physical)?;
     let issue903 = if path == "docs/rust-rewrite/a06/source-amendments/shared-successor.rs" {
-        super::issue903_config_successor::prior(root, path, physical, opened_mode)?
+        super::issue903_config_successor::prior(root, path, &readiness, opened_mode)?
     } else {
-        physical.to_vec()
+        readiness
     };
     let upstream = if path == "crates/xtask/src/main.rs" {
         super::upstream_contracts_successor::frame(path, &issue903, 0o644)?
@@ -597,7 +635,18 @@ pub(crate) fn controls(root: &Path) -> Result<()> {
         )?;
         let logical = accepted_current(root, path, &physical, opened_mode)?;
         if *path == "crates/xtask/src/main.rs" {
-            let upstream = super::upstream_contracts_successor::frame(path, &physical, 0o644)?;
+            let readiness = readiness_main_predecessor(path, &physical)?;
+            need(
+                readiness_main_predecessor(path, &readiness).is_err(),
+                "O04 readiness predecessor cannot masquerade as physical current",
+            )?;
+            let mut changed_readiness = physical.clone();
+            changed_readiness[0] ^= 1;
+            need(
+                readiness_main_predecessor(path, &changed_readiness).is_err(),
+                "O04 readiness inverse rejects changed physical main",
+            )?;
+            let upstream = super::upstream_contracts_successor::frame(path, &readiness, 0o644)?;
             let registered = pre_t03_registration(path, &upstream)?;
             let health = pre_health_f01(path, &registered)?;
             need(

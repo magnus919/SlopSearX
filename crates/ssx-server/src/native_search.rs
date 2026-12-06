@@ -9,7 +9,7 @@ use ssx_infra::{
     search::SearchSettings,
     valkey::{
         Valkey,
-        search_runtime::{SearchRuntime, assemble_search},
+        search_runtime::{CONFIGURED_SEARCH_ENGINES, SearchRuntime, assemble_search},
     },
 };
 use std::{
@@ -36,9 +36,21 @@ pub async fn serve(listen: SocketAddr, engines: Vec<String>) -> Result<()> {
     }
     let env: BTreeMap<_, _> = std::env::vars().collect();
     let config = load_config_with(env.get("SLOPSEARX_CONFIG").map(Path::new), &env)?;
+    let engines = if engines.is_empty() {
+        CONFIGURED_SEARCH_ENGINES
+            .into_iter()
+            .filter(|name| config.engines.get(*name).is_some_and(|entry| entry.enabled))
+            .map(str::to_owned)
+            .collect()
+    } else {
+        engines
+    };
     let names: BTreeSet<String> = engines.iter().cloned().collect();
-    if names.is_empty() || names.len() != engines.len() {
-        return Err("select one or more distinct native adapters with --engine".into());
+    if names.is_empty() {
+        return Err("native search requires an enabled adapter".into());
+    }
+    if names.len() != engines.len() {
+        return Err("select distinct native adapters with --engine".into());
     }
     if names
         .iter()

@@ -69,8 +69,8 @@
     },
     {
       "path": ".github/workflows/rust.yml",
-      "bytes": 71347,
-      "sha256": "e55b32ca53e469b4fdb1c1443b6dbadfe68af252b342bbdea74d3b08d1f184e1",
+      "bytes": 71435,
+      "sha256": "facacca9041773f6b4263db4e2bd177a8343bcd0db10acfcd5dbb212ba29c14f",
       "mode": 420,
       "unix_modes": [
         420
@@ -357,8 +357,8 @@
     },
     {
       "path": "crates/xtask/src/main.rs",
-      "bytes": 48282,
-      "sha256": "a10badc17af803c073c22ff14d45ee5419f525e7cbc24857e18201cef9be5c20",
+      "bytes": 48542,
+      "sha256": "d6e6bf437e89b9c42bc716435b7b9e76fd3fd977077be992d8a6e41172297270",
       "mode": 420,
       "unix_modes": [
         420
@@ -402,8 +402,8 @@
     },
     {
       "path": "crates/xtask/src/o02_image_gate_successor.rs",
-      "bytes": 33279,
-      "sha256": "5ad64784e280bcb45c39ae707c4e226ec3fb6554e116b8aa26fe44951834c97b",
+      "bytes": 34045,
+      "sha256": "acdf5a4f1f60ac8cc7aa55442e1ba75bb2285f4cf98e8720e7e80f2a276b2170",
       "mode": 420,
       "unix_modes": [
         420
@@ -474,8 +474,8 @@
     },
     {
       "path": "crates/xtask/src/t08a_main_join.rs",
-      "bytes": 32604,
-      "sha256": "f431e2db5a22db286c38588afedf249ba01aca39f9c3503cfcc0c382a0b6bfad",
+      "bytes": 35125,
+      "sha256": "8b57ab8eac10be881bd75fb41704cef1763926d646ef87ccb8c1e5efb0b7c8a2",
       "mode": 420,
       "unix_modes": [
         420
@@ -672,8 +672,8 @@
     },
     {
       "path": "docs/rust-rewrite/ci/gates.json",
-      "bytes": 203626,
-      "sha256": "6c0e2fcdf11f7be26602195eb98237d6983a3f723b3ec78cd48fe15a2b9289eb",
+      "bytes": 203695,
+      "sha256": "466226b62e5419a0abbb445e2fec1475bc4b03e1c9e5abf07e872f8b0c67fadb",
       "mode": 420,
       "unix_modes": [
         420

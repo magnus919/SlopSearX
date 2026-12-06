@@ -118,6 +118,11 @@ const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
 // Remove only the exact packaged native HTTP process step from the audit-era catalog.
+const O04_DEFAULT_CATALOG_BYTES: usize = 203695;
+const O04_DEFAULT_CATALOG_SHA: &str =
+    "466226b62e5419a0abbb445e2fec1475bc4b03e1c9e5abf07e872f8b0c67fadb";
+const O04_DEFAULT_CATALOG_EDITS: &[(usize, usize)] = &[(151914, 67), (152016, 2)];
+
 const O04_CATALOG_BYTES: usize = 203626;
 const O04_CATALOG_SHA: &str = "6c0e2fcdf11f7be26602195eb98237d6983a3f723b3ec78cd48fe15a2b9289eb";
 const O04_CATALOG_EDITS: &[(usize, usize)] = &[(135898, 2220)];
@@ -190,7 +195,7 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => O04_CATALOG_BYTES,
+        (PATH, PRIOR_BYTES) => O04_DEFAULT_CATALOG_BYTES,
         (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CONSTRAINED_CI_WORKFLOW_BYTES,
         _ => expected,
     }
@@ -213,6 +218,17 @@ fn reverse_integration_edits(
         return Err("O02 CI successor: exact reconstructed predecessor required".into());
     }
     Ok(raw)
+}
+
+fn o04_default_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
+    reverse_integration_edits(
+        raw,
+        O04_DEFAULT_CATALOG_BYTES,
+        O04_DEFAULT_CATALOG_SHA,
+        O04_CATALOG_BYTES,
+        O04_CATALOG_SHA,
+        O04_DEFAULT_CATALOG_EDITS,
+    )
 }
 
 fn o04_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
@@ -259,7 +275,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
-    let raw = w09_catalog_prior(o04_catalog_prior(raw)?)?;
+    let raw = w09_catalog_prior(o04_catalog_prior(o04_default_catalog_prior(raw)?)?)?;
     let raw = reverse_integration_edits(
         raw,
         CONSTRAINED_CATALOG_BYTES,
@@ -383,7 +399,10 @@ pub(super) fn controls(root: &std::path::Path) {
     let raw = std::fs::read(root.join(PATH)).unwrap();
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
-    let before_o04 = o04_catalog_prior(raw.clone()).unwrap();
+    let before_default = o04_default_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_default), O04_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_default.clone()).is_err());
+    let before_o04 = o04_catalog_prior(before_default).unwrap();
     assert_eq!(hash(&before_o04), W09_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_o04.clone()).is_err());
     let before_w09 = w09_catalog_prior(before_o04).unwrap();
@@ -424,7 +443,7 @@ pub(super) fn controls(root: &std::path::Path) {
     ] {
         assert!(project(PATH, PRIOR_BYTES, mutant).is_err());
     }
-    assert_eq!(physical_bytes(PATH, PRIOR_BYTES), O04_CATALOG_BYTES);
+    assert_eq!(physical_bytes(PATH, PRIOR_BYTES), O04_DEFAULT_CATALOG_BYTES);
     assert_eq!(physical_bytes("unlisted", 7), 7);
     let mut ci_workflow = std::fs::read(root.join(CI_WORKFLOW_PATH)).unwrap();
     let audit_workflow = project(
