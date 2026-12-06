@@ -402,8 +402,8 @@
     },
     {
       "path": "crates/xtask/src/o02_image_gate_successor.rs",
-      "bytes": 34045,
-      "sha256": "acdf5a4f1f60ac8cc7aa55442e1ba75bb2285f4cf98e8720e7e80f2a276b2170",
+      "bytes": 34905,
+      "sha256": "29f59242a7c95a51b7d1b8c9b823fd101c5fa0f9677aeeda745496dbd24b0f17",
       "mode": 420,
       "unix_modes": [
         420
