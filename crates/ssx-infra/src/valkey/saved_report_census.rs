@@ -255,7 +255,7 @@ impl<'a> SavedReportCensus<'a> {
         let mut card_command = redis::cmd("ZCARD");
         card_command.arg(index_key);
         let total = match self.store.execute(card_command, false).await {
-            Ok(value) => match redis::from_redis_value::<u64>(&value) {
+            Ok(value) => match redis::from_redis_value::<u64>(value) {
                 Ok(total) => total,
                 Err(_) => return Ok(malformed_index_window()),
             },
@@ -284,29 +284,25 @@ impl<'a> SavedReportCensus<'a> {
             .arg(offset)
             .arg(stop)
             .arg("WITHSCORES");
-        let flat: Vec<redis::Value> = match self.store.execute(range_command, false).await {
-            Ok(value) => match redis::from_redis_value(&value) {
-                Ok(flat) => flat,
+        let entries: Vec<(String, f64)> = match self.store.execute(range_command, false).await {
+            Ok(value) => match redis::from_redis_value(value) {
+                Ok(entries) => entries,
                 Err(_) => return Ok(malformed_index_window()),
             },
             Err(Failure::Malformed) => return Ok(malformed_index_window()),
             Err(Failure::Unavailable) => return Ok(unavailable_index_window()),
             Err(error) => return Err(error),
         };
-        if flat.len() % 2 != 0 {
+        let page_members = entries.len();
+        if page_members > count {
             return Ok(malformed_index_window());
         }
         let mut scores = BTreeMap::new();
         let mut malformed_members = 0;
-        for pair in flat.chunks_exact(2) {
-            let member: String = match redis::from_redis_value(&pair[0]) {
-                Ok(member) => member,
-                Err(_) => return Ok(malformed_index_window()),
-            };
-            let score: f64 = match redis::from_redis_value(&pair[1]) {
-                Ok(score) if score.is_finite() => score,
-                _ => return Ok(malformed_index_window()),
-            };
+        for (member, score) in entries {
+            if !score.is_finite() {
+                return Ok(malformed_index_window());
+            }
             if ssx_domain::saved::validate_saved_id(&member).is_err() {
                 malformed_members += 1;
             } else {
@@ -318,7 +314,7 @@ impl<'a> SavedReportCensus<'a> {
             total: Some(total),
             scores,
             malformed_members,
-            page_members: flat.len() / 2,
+            page_members,
         })
     }
 
@@ -391,7 +387,7 @@ impl<'a> SavedReportCensus<'a> {
                 index_member,
             ));
         }
-        let report: ssx_json::Value = match ssx_json::from_slice(&raw) {
+        let report = match ssx_json::from_slice::<ssx_json::Value>(&raw) {
             Ok(report) if report.is_object() => report,
             _ => {
                 return Ok(malformed_report(
