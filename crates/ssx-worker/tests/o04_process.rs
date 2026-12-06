@@ -17,6 +17,7 @@ use std::{
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
+    sync::atomic::{AtomicUsize, Ordering},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -32,7 +33,9 @@ impl Scratch {
             .map(PathBuf::from)
             .expect("private fixture root required");
         assert!(root.is_absolute() && root.is_dir());
-        let path = root.join(format!("o04-worker-{}", std::process::id()));
+        static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
+        let scope = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
+        let path = root.join(format!("o04-worker-{}-{scope}", std::process::id()));
         fs::create_dir(&path).expect("create private fixture directory");
         Self(path)
     }
@@ -317,4 +320,210 @@ async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm
     assert!(exit.success(), "worker exited unsuccessfully: {exit}");
     reader.join().unwrap();
     backend.close().await;
+}
+
+#[tokio::test]
+async fn packaged_inspect_state_saved_definitions_is_scoped_redacted_and_read_only() {
+    use ssx_domain::{FiniteF64, TenantId, saved::SavedDefinition};
+    use ssx_infra::valkey::{Read, Valkey, keys};
+    use std::{
+        num::NonZeroU64,
+        path::Path,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+    fn record(tenant: &TenantId, id: &str, now: f64) -> SavedDefinition {
+        SavedDefinition {
+            search_id: id.into(),
+            tenant: tenant.as_str().into(),
+            query: format!("private query payload {id}"),
+            engines: vec!["wikipedia".into()],
+            interval_seconds: 60,
+            retention_seconds: 3600,
+            max_results: 10,
+            max_reports: 20,
+            created_at: FiniteF64::new(now - 120.0).unwrap(),
+            expires_at: FiniteF64::new(now + 3600.0).unwrap(),
+            next_due: FiniteF64::new(now + 1800.0).unwrap(),
+            revision: 7,
+            paused: false,
+            policy_fingerprint: "private-policy-fingerprint".into(),
+            last_slot: 2,
+            latest_run_id: None,
+            baseline: None,
+            lease_token: Some("private-lease-secret".into()),
+            lease_expires_at: FiniteF64::new(now + 60.0).unwrap(),
+            deleted: false,
+        }
+    }
+    async fn slot_bytes(store: &Valkey, slots: &[String]) -> Vec<Vec<u8>> {
+        let mut values = Vec::with_capacity(slots.len());
+        for key in slots {
+            match store.get(key).await {
+                Read::Found(raw) => values.push(raw),
+                other => panic!("fixture source read: {other:?}"),
+            }
+        }
+        values
+    }
+    fn invoke(
+        socket: &Path,
+        tenant: &str,
+        cursor: Option<u64>,
+        invalid_cursor: bool,
+    ) -> std::process::Output {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ssx-worker"));
+        command
+            .args(["inspect-state", "saved-definitions", "--tenant", tenant])
+            .env_clear()
+            .env("VALKEY_URL", format!("unix://{}", socket.display()));
+        if let Some(cursor) = cursor {
+            command.args(["--cursor", &cursor.to_string()]);
+        }
+        if invalid_cursor {
+            command.args(["--cursor", "not-a-cursor"]);
+        }
+        command
+            .stdin(Stdio::null())
+            .output()
+            .expect("run packaged inspect-state command")
+    }
+
+    fn definition_ids(
+        socket: &Path,
+        tenant: &TenantId,
+        mut page: serde_json::Value,
+    ) -> std::collections::BTreeSet<String> {
+        let tenant_id = page["tenant_id"].clone();
+        let mut ids = std::collections::BTreeSet::new();
+        for _ in 0..128 {
+            assert_eq!(page["tenant_id"], tenant_id);
+            for row in page["definitions"].as_array().unwrap() {
+                ids.insert(row["definition_id"].as_str().unwrap().to_owned());
+            }
+            let cursor = page["next_cursor"].as_u64().unwrap();
+            if cursor == 0 {
+                return ids;
+            }
+            let next = invoke(socket, tenant.as_str(), Some(cursor), false);
+            assert!(
+                next.status.success(),
+                "{}",
+                String::from_utf8_lossy(&next.stderr)
+            );
+            page = serde_json::from_slice(&next.stdout).unwrap();
+        }
+        panic!("saved definition scan did not finish");
+    }
+
+    let scratch = Scratch::create();
+    let (_valkey_process, socket) = private_valkey(&scratch.0);
+    let store = Valkey::new(
+        &format!("unix://{}", socket.display()),
+        Duration::from_secs(2),
+    )
+    .unwrap();
+    store.ping().await.unwrap();
+    let parent = TenantId::new("operator-team").unwrap();
+    let child = TenantId::new("operator-team:child").unwrap();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    let ttl = NonZeroU64::new(7200).unwrap();
+    let mut slots = Vec::new();
+    for index in 0..520 {
+        let id = format!("saved-{index:03}");
+        let definition = record(&parent, &id, now);
+        let key = keys::saved("definition", &parent, Some(&id)).unwrap();
+        let bytes = serde_json::to_vec(&definition).unwrap();
+        store.put(&key, &bytes, ttl).await.unwrap();
+        slots.push(key);
+    }
+    for tenant in [&parent, &child] {
+        let definition = record(tenant, "same-id", now);
+        let key = keys::saved("definition", tenant, Some("same-id")).unwrap();
+        let bytes = serde_json::to_vec(&definition).unwrap();
+        store.put(&key, &bytes, ttl).await.unwrap();
+        slots.push(key);
+    }
+
+    let before = slot_bytes(&store, &slots).await;
+    let first = invoke(&socket, parent.as_str(), Some(0), false);
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let first: serde_json::Value = serde_json::from_slice(&first.stdout).unwrap();
+    assert_eq!(
+        first["consistency"],
+        "sequential_read_only_not_transactional"
+    );
+    assert_eq!(first["tenant_id"].as_str().unwrap().len(), 64);
+    assert!(first["next_cursor"].as_u64().unwrap() > 0);
+    assert!(first["definitions"].as_array().unwrap().len() <= 128);
+    assert_eq!(
+        first["returned_definitions"].as_u64(),
+        first["definitions"]
+            .as_array()
+            .map(|rows| rows.len() as u64)
+    );
+    assert!(
+        first["definitions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["state"] == "active" && row["revision"] == 7)
+    );
+
+    let output = serde_json::to_string(&first).unwrap();
+    let child_output = invoke(&socket, child.as_str(), Some(0), false);
+    assert!(
+        child_output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&child_output.stderr)
+    );
+    let child_page: serde_json::Value = serde_json::from_slice(&child_output.stdout).unwrap();
+    assert_ne!(child_page["tenant_id"], first["tenant_id"]);
+    let parent_ids = definition_ids(&socket, &parent, first);
+    let child_ids = definition_ids(&socket, &child, child_page);
+    assert_eq!(parent_ids.len(), 521);
+    assert_eq!(child_ids.len(), 1);
+    assert!(parent_ids.is_disjoint(&child_ids));
+
+    for private in [
+        "operator-team",
+        "same-id",
+        "saved-000",
+        "private query payload",
+        "private-policy-fingerprint",
+        "private-lease-secret",
+        "mcp:saved:v1",
+        socket.to_str().unwrap(),
+    ] {
+        assert!(!output.contains(private), "census output leaked {private}");
+    }
+
+    let invalid = invoke(&socket, parent.as_str(), None, true);
+    assert!(!invalid.status.success());
+    assert!(invalid.stdout.is_empty());
+    let diagnostics = String::from_utf8_lossy(&invalid.stderr);
+    for private in [
+        "operator-team",
+        "private query payload",
+        "private-policy-fingerprint",
+        "private-lease-secret",
+        socket.to_str().unwrap(),
+    ] {
+        assert!(
+            !diagnostics.contains(private),
+            "invalid invocation diagnostics leaked {private}"
+        );
+    }
+    let after = slot_bytes(&store, &slots).await;
+    assert_eq!(
+        before, after,
+        "operator inspection mutated saved definitions"
+    );
+    store.close().await;
 }

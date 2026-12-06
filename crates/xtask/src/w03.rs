@@ -294,6 +294,8 @@ fn freeze(root: &Path, inventory: &Value) -> Result<Vec<(String, String)>> {
             "crates/ssx-infra/src/staged_runner.rs",
             "crates/ssx-infra/src/staged_service.rs",
             "crates/ssx-infra/src/valkey/keys.rs",
+            "crates/ssx-infra/src/valkey/census_support.rs",
+            "crates/ssx-infra/src/valkey/saved_census.rs",
             "crates/ssx-infra/src/valkey/staged.rs",
             "crates/ssx-mcp/src/staged_tools.rs",
             "crates/ssx-mcp/src/evidence/authority.rs",
@@ -512,8 +514,10 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
         }
     }
     #[cfg(unix)]
-    {
-        let case = "packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm";
+    for case in [
+        "packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm",
+        "packaged_inspect_state_saved_definitions_is_scoped_redacted_and_read_only",
+    ] {
         let output = command(
             root,
             "cargo",
@@ -533,7 +537,9 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
         )?;
         let witness = format!("test {case} ... ok");
         if output.lines().filter(|line| *line == witness).count() != 1 {
-            return Err("O04 packaged research worker did not execute the required case".into());
+            return Err(format!(
+                "packaged worker qualification did not execute {case}"
+            ));
         }
     }
     if before != freeze(root, &inventory)? {
