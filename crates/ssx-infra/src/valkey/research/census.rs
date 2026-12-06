@@ -402,11 +402,15 @@ async fn mapping(
             }
         }
     };
-    let authorized = match (raw.as_deref(), expected_record, &binding) {
-        (None, Some(_), _) => true,
-        (Some(_), _, MappingBinding::MatchesRecord | MappingBinding::TargetsValidRecord) => true,
-        _ => false,
-    };
+    let authorized = matches!(
+        (raw.as_deref(), expected_record, &binding),
+        (None, Some(_), _)
+            | (
+                Some(_),
+                _,
+                MappingBinding::MatchesRecord | MappingBinding::TargetsValidRecord
+            )
+    );
     if require_tenant_binding && !authorized {
         return Ok(redacted_mapping());
     }
