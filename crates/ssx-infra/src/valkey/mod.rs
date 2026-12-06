@@ -11,6 +11,7 @@ use std::{
 use tokio::sync::Mutex;
 pub mod keys;
 pub mod scripts;
+pub mod staged_census;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
@@ -300,6 +301,7 @@ pub mod browser_identity;
 pub mod oauth;
 
 pub mod cache;
+mod census_support;
 pub mod search_runtime;
 pub mod snapshot;
 

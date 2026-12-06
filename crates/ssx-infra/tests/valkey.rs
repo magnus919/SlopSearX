@@ -4,6 +4,9 @@
 #[cfg(unix)]
 #[path = "support/g04_research_census.rs"]
 mod g04_research_census;
+#[cfg(unix)]
+#[path = "support/g04_staged_census.rs"]
+mod g04_staged_census;
 
 use serde_json::{Value as Json, json};
 use ssx_domain::{JobId, LeaseToken, TenantId, WallClockExpiry, WallClockTimestamp};

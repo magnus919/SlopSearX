@@ -8,22 +8,17 @@
 //! or omit keys, so callers deduplicate by `record_id` and repeat a full pass
 //! before treating it as a stable reconciliation. Nothing is repaired here.
 use super::{Error, Failure, Read, ResearchStore};
-use crate::valkey::keys;
+pub use crate::valkey::census_support::TtlObservation;
+use crate::valkey::{
+    census_support::{digest, opaque_record_id, score, ttl},
+    keys,
+};
 use serde::Serialize;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
-use ssx_domain::{JobId, TenantId};
+use ssx_domain::JobId;
 
 const SCAN_COUNT: usize = 32;
 const MAX_PAGE_KEYS: usize = 128;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(tag = "state", content = "milliseconds", rename_all = "snake_case")]
-pub enum TtlObservation {
-    Missing,
-    Persistent,
-    ExpiresInMs(u64),
-}
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ResearchCensusPage {
@@ -169,12 +164,13 @@ impl ResearchStore {
         let ready_key = keys::research_ready(tenant);
         let recent_key = keys::research_recent(tenant);
         let ready_index_members = cardinality(self, &ready_key).await?;
-        let ready_index_ttl = ttl(self, &ready_key).await?;
+        let ready_index_ttl = ttl(self.store.as_ref(), &ready_key).await?;
         let recent_index_members = cardinality(self, &recent_key).await?;
-        let recent_index_ttl = ttl(self, &recent_key).await?;
+        let recent_index_ttl = ttl(self.store.as_ref(), &recent_key).await?;
         let rotation_key = keys::RESEARCH_READY_TENANTS;
-        let tenant_rotation_index_ttl = ttl(self, rotation_key).await?;
-        let tenant_rotation_score = score(self, rotation_key.into(), tenant.as_str()).await?;
+        let tenant_rotation_index_ttl = ttl(self.store.as_ref(), rotation_key).await?;
+        let tenant_rotation_score =
+            score(self.store.as_ref(), rotation_key, tenant.as_str()).await?;
 
         Ok(ResearchCensusPage {
             tenant_id: digest(tenant.as_str().as_bytes()),
@@ -271,11 +267,21 @@ impl ResearchStore {
         let lease_key = self.key("lease", id);
         let cancellation_key = self.key("cancel", id);
         let record_id = opaque_record_id(self.tenant(), id);
-        let record_ttl = ttl(self, &record_key).await?;
-        let lease = ttl(self, &lease_key).await?;
-        let cancellation_flag = ttl(self, &cancellation_key).await?;
-        let ready_score = score(self, keys::research_ready(self.tenant()), id).await?;
-        let recent_score = score(self, keys::research_recent(self.tenant()), id).await?;
+        let record_ttl = ttl(self.store.as_ref(), &record_key).await?;
+        let lease = ttl(self.store.as_ref(), &lease_key).await?;
+        let cancellation_flag = ttl(self.store.as_ref(), &cancellation_key).await?;
+        let ready_score = score(
+            self.store.as_ref(),
+            &keys::research_ready(self.tenant()),
+            id,
+        )
+        .await?;
+        let recent_score = score(
+            self.store.as_ref(),
+            &keys::research_recent(self.tenant()),
+            id,
+        )
+        .await?;
         let lease_key_id = digest(lease_key.as_bytes());
         let cancellation_key_id = digest(cancellation_key.as_bytes());
 
@@ -415,7 +421,7 @@ async fn mapping(
         return Ok(redacted_mapping());
     }
     let ttl = match raw {
-        Some(_) => Some(ttl(store, key).await?),
+        Some(_) => Some(ttl(store.store.as_ref(), key).await?),
         None => Some(TtlObservation::Missing),
     };
     Ok(MappingObservation {
@@ -439,19 +445,6 @@ fn redacted_mapping() -> MappingObservation {
     }
 }
 
-async fn ttl(store: &ResearchStore, key: &str) -> Result<TtlObservation, Error> {
-    let mut command = redis::cmd("PTTL");
-    command.arg(key);
-    match store.store.execute(command, false).await? {
-        redis::Value::Int(-2) => Ok(TtlObservation::Missing),
-        redis::Value::Int(-1) => Ok(TtlObservation::Persistent),
-        redis::Value::Int(milliseconds) if milliseconds >= 0 => {
-            Ok(TtlObservation::ExpiresInMs(milliseconds as u64))
-        }
-        _ => Err(Error::Store(Failure::Malformed)),
-    }
-}
-
 async fn cardinality(store: &ResearchStore, key: &str) -> Result<u64, Error> {
     let mut command = redis::cmd("ZCARD");
     command.arg(key);
@@ -461,31 +454,4 @@ async fn cardinality(store: &ResearchStore, key: &str) -> Result<u64, Error> {
         }
         _ => Err(Error::Store(Failure::Malformed)),
     }
-}
-
-async fn score(store: &ResearchStore, key: String, member: &str) -> Result<Option<f64>, Error> {
-    let mut command = redis::cmd("ZSCORE");
-    command.arg(key).arg(member);
-    let value = store.store.execute(command, false).await?;
-    let value: Option<f64> =
-        redis::from_redis_value(value).map_err(|_| Error::Store(Failure::Malformed))?;
-    if value.is_some_and(|score| !score.is_finite()) {
-        return Err(Error::Store(Failure::Malformed));
-    }
-    Ok(value)
-}
-
-fn opaque_record_id(tenant: &TenantId, job_id: &str) -> String {
-    let mut value = Vec::with_capacity(tenant.as_str().len() + job_id.len() + 1);
-    value.extend_from_slice(tenant.as_str().as_bytes());
-    value.push(0);
-    value.extend_from_slice(job_id.as_bytes());
-    digest(&value)
-}
-
-fn digest(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
