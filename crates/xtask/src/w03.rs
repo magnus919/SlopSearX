@@ -287,6 +287,9 @@ fn freeze(root: &Path, inventory: &Value) -> Result<Vec<(String, String)>> {
             "crates/ssx-mcp/src/workflow_http.rs",
             "crates/ssx-mcp/src/bin/ssx-mcp.rs",
             "crates/ssx-mcp/src/workflow_runtime.rs",
+            "crates/ssx-worker/Cargo.toml",
+            "crates/ssx-worker/src/main.rs",
+            "crates/ssx-worker/tests/o04_process.rs",
             "crates/ssx-application/src/staged.rs",
             "crates/ssx-infra/src/staged_runner.rs",
             "crates/ssx-infra/src/staged_service.rs",
@@ -506,6 +509,31 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
             })
         {
             return Err(format!("W03 incomplete execution: {package}/{target}"));
+        }
+    }
+    #[cfg(unix)]
+    {
+        let case = "packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm";
+        let output = command(
+            root,
+            "cargo",
+            &[
+                "test",
+                "--locked",
+                "-p",
+                "ssx-worker",
+                "--test",
+                "o04_process",
+                "--",
+                case,
+                "--exact",
+                "--test-threads=1",
+            ],
+            records,
+        )?;
+        let witness = format!("test {case} ... ok");
+        if output.lines().filter(|line| *line == witness).count() != 1 {
+            return Err("O04 packaged research worker did not execute the required case".into());
         }
     }
     if before != freeze(root, &inventory)? {

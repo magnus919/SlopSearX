@@ -33,6 +33,7 @@ pub struct PlanningRegistry {
     saved: Arc<BTreeMap<TenantId, SavedEventRegistry>>,
     staged: Option<Arc<StagedTools>>,
     dossiers: Option<Arc<Bindings>>,
+    provisioned_sources: bool,
     stop: watch::Sender<bool>,
     tasks: Arc<Mutex<tokio::task::JoinSet<()>>>,
     closed: Arc<RwLock<bool>>,
@@ -48,6 +49,7 @@ impl PlanningRegistry {
             saved: Default::default(),
             staged: None,
             dossiers: None,
+            provisioned_sources: false,
             stop,
             tasks: Default::default(),
             closed: Default::default(),
@@ -136,6 +138,7 @@ impl PlanningRegistry {
             .planning
             .with_provisioned_source_validator(sources, Arc::new(ProvisionedSources(validators)))
             .map_err(|error| format!("invalid research worker settings: {error:?}"))?;
+        self.provisioned_sources = true;
         if !expose_dossiers {
             return Ok(self);
         }
@@ -161,6 +164,23 @@ impl PlanningRegistry {
         if self.dossier_admission() {
             self.ensure_workers().await;
         }
+    }
+    /// Start the shared durable pool for an explicitly authorized standalone
+    /// research worker. This requires both the research grant and the trusted
+    /// provisioned source/discovery authorities installed by the runtime.
+    pub async fn start_research_worker(&self) -> crate::Result<()> {
+        self.search
+            .state()
+            .service
+            .research_template_scope("web")
+            .map_err(|_| "research worker requires MCP_GRANT_RESEARCH=1".to_owned())?;
+        if !self.provisioned_sources {
+            return Err(
+                "research worker requires provisioned source and discovery authorities".into(),
+            );
+        }
+        self.ensure_workers().await;
+        Ok(())
     }
     /// Start durable discovery on the trusted owner before accepting requests.
     pub async fn start_staged_worker(&self) {
