@@ -315,6 +315,36 @@ const SNAPSHOT_BATCH_SPANS: [(&str, &str); 2] = [
 const W09_MAIN_BYTES: usize = 48282;
 const W09_MAIN_SHA: &str = "a10badc17af803c073c22ff14d45ee5419f525e7cbc24857e18201cef9be5c20";
 
+const O04_MAIN_PHYSICAL_BYTES: usize = 48542;
+const O04_MAIN_PHYSICAL_SHA: &str =
+    "d6e6bf437e89b9c42bc716435b7b9e76fd3fd977077be992d8a6e41172297270";
+// Preserve W09's exact current source after moving the F03 readiness probe.
+fn readiness_main_prior(physical: &[u8], mode: u32) -> Result<Vec<u8>> {
+    need(
+        mode == 0o644
+            && physical.len() == O04_MAIN_PHYSICAL_BYTES
+            && digest(physical) == O04_MAIN_PHYSICAL_SHA,
+        "O04 readiness main physical identity",
+    )?;
+    const AFTER: &str = "    command(\n        root,\n        \"cargo\",\n        &[\n            \"build\",\n            \"--locked\",\n            \"-p\",\n            \"ssx-server\",\n            \"--example\",\n            \"foundation_readiness\",\n        ],\n        records,\n    )?;\n    let binary = root.join(\"target/debug/examples/foundation_readiness\");\n";
+    const BEFORE: &str = "    let binary = root.join(\"target/debug/ssx-server\");\n";
+    let current = std::str::from_utf8(physical).map_err(|e| e.to_string())?;
+    need(
+        current.matches(AFTER).count() == 1,
+        "O04 readiness edit is unique",
+    )?;
+    let predecessor = current.replacen(AFTER, BEFORE, 1);
+    need(
+        predecessor.len() == W09_MAIN_BYTES && digest(predecessor.as_bytes()) == W09_MAIN_SHA,
+        "O04 readiness exact predecessor identity",
+    )?;
+    need(
+        predecessor.replacen(BEFORE, AFTER, 1).as_bytes() == physical,
+        "O04 readiness full forward reconstruction",
+    )?;
+    Ok(predecessor.into_bytes())
+}
+
 fn w09_main_prior(current: &[u8], mode: u32) -> Result<Vec<u8>> {
     need(
         mode == 0o644 && current.len() == W09_MAIN_BYTES && digest(current) == W09_MAIN_SHA,
@@ -437,7 +467,7 @@ fn qualification_prior(current: &[u8], mode: u32) -> Result<Vec<u8>> {
 
 pub(crate) fn frame(path: &str, current: &[u8], mode: u32) -> Result<Vec<u8>> {
     if path == "crates/xtask/src/main.rs" {
-        let t07 = w09_main_prior(current, mode)?;
+        let t07 = w09_main_prior(&readiness_main_prior(current, mode)?, mode)?;
         let predecessor = snapshot_batch_prior(&t07_main_prior(&t07, mode)?, mode)?;
         return historical_frame(path, &qualification_prior(&predecessor, mode)?, mode);
     }
@@ -611,7 +641,17 @@ pub(crate) fn controls(root: &Path, admitted_lock: &[u8]) -> Result<()> {
         let actual = if pin.path == "Cargo.lock" {
             admitted_lock.to_vec()
         } else {
-            let opened = physical(root, pin.path, W09_MAIN_BYTES)?;
+            let opened = physical(root, pin.path, O04_MAIN_PHYSICAL_BYTES)?;
+            let w09 = readiness_main_prior(&opened, 0o644)?;
+            let mut changed_readiness = opened.clone();
+            changed_readiness[0] ^= 1;
+            need(
+                readiness_main_prior(&changed_readiness, 0o644).is_err()
+                    && readiness_main_prior(&w09, 0o644).is_err()
+                    && readiness_main_prior(&opened, 0o755).is_err(),
+                "O04 readiness rejects altered, historical and executable main material",
+            )?;
+            let opened = w09;
             let physical = w09_main_prior(&opened, 0o644)?;
             let mut changed_w09 = opened.clone();
             changed_w09[0] ^= 1;
