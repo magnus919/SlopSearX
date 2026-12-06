@@ -8,6 +8,9 @@ mod g04_research_census;
 #[path = "support/g04_saved_census.rs"]
 mod g04_saved_census;
 #[cfg(unix)]
+#[path = "support/g04_saved_report_census.rs"]
+mod g04_saved_report_census;
+#[cfg(unix)]
 #[path = "support/g04_staged_census.rs"]
 mod g04_staged_census;
 
