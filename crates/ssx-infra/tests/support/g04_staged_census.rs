@@ -1,12 +1,12 @@
 //! Read-only staged-authority census against the existing private F07 Valkey.
 use super::Server;
-use serde_json::json;
 use sha2::{Digest, Sha256};
 use ssx_domain::{StagedSearchId, TenantId, WallClockTimestamp, canonical::plan_digest, staged};
 use ssx_infra::valkey::{
     Read, keys,
     staged_census::{StagedCensus, StagedRecordRead},
 };
+use ssx_json::json;
 use std::{
     collections::BTreeMap,
     num::NonZeroU64,
