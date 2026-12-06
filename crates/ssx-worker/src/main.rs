@@ -68,7 +68,9 @@ struct SavedReportOptions {
     /// Mark sorted-index paging exhausted; omit --index-offset.
     #[arg(long)]
     index_exhausted: bool,
-    /// Maximum records in each returned page, from 1 through 64.
+    /// Requested size of each scan and index window, from 1 through 64.
+    ///
+    /// Valkey SCAN treats this as a hint. The response combines both windows.
     #[arg(long, default_value_t = 16)]
     count: usize,
 }
