@@ -2,9 +2,9 @@
 use crate::{
     adapters::{
         BroadApiConfig, CommunityConfig, CratesConfig, DockerHubConfig, F10Admission, GitHubConfig,
-        NpmConfig, PackageConfig, PilotConfig, PyPIConfig, RubyGemsConfig, VulnerabilitySettings,
-        WikipediaConfig, nvd::NvdAdapter, register_broad_api, register_community,
-        register_packages, register_pilots,
+        HtmlConfig, NpmConfig, PackageConfig, PilotConfig, PyPIConfig, RubyGemsConfig,
+        VulnerabilitySettings, WikipediaConfig, nvd::NvdAdapter, register_broad_api,
+        register_community, register_packages, register_pilots,
     },
     http::{AdapterHttp, Cancellation},
     search::{
@@ -33,7 +33,19 @@ use std::{
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 /// Adapters whose typed settings are projected by this runtime constructor.
-pub const CONFIGURED_SEARCH_ENGINES: [&str; 8] = [
+pub const CONFIGURED_SEARCH_ENGINES: [&str; 9] = [
+    "wikipedia",
+    "npm",
+    "crates",
+    "pypi",
+    "rubygems",
+    "dockerhub",
+    "nvd",
+    "github",
+    "duckduckgo",
+];
+/// Native HTTP default set, held constant as newly bound adapters are admitted.
+pub const DEFAULT_SEARCH_ENGINES: [&str; 8] = [
     "wikipedia",
     "npm",
     "crates",
@@ -47,11 +59,23 @@ pub const CONFIGURED_SEARCH_ENGINES: [&str; 8] = [
 /// Shared search service and the exact catalog/configuration it was assembled with.
 pub struct SearchRuntime {
     pub search: SearchService,
+    html_parser: Option<Arc<crate::html::ParserPool>>,
     pub registry: Arc<Registry>,
     pub config: Arc<Config>,
     pub policy: PolicyService,
     pub clock: Arc<SystemSearchClock>,
     pub metrics: Arc<NoopSink>,
+}
+
+impl SearchRuntime {
+    /// Join search work and any selected HTML parser before the runtime exits.
+    pub async fn shutdown(&self) -> Result<(), String> {
+        self.search.shutdown().await;
+        if let Some(parser) = &self.html_parser {
+            parser.shutdown().await?;
+        }
+        Ok(())
+    }
 }
 
 /// Assemble the selected native adapters with owned HTTP, a canonical Valkey
@@ -72,6 +96,48 @@ pub async fn assemble_search(
     {
         return Err("selected adapter has no native search configuration binding".into());
     }
+    let html_config = engine_names
+        .contains("duckduckgo")
+        .then(|| duckduckgo(&config))
+        .transpose()?;
+    let html_parser = if html_config.is_some() {
+        let executable = std::env::current_exe()?;
+        let mut directory = executable
+            .parent()
+            .ok_or("native executable has no containing directory")?;
+        if directory.file_name().is_some_and(|name| name == "deps") {
+            directory = directory
+                .parent()
+                .ok_or("native test executable has no target directory")?;
+        }
+        let helper = directory.join("ssx-html-parser");
+        if !helper.is_file() {
+            return Err(format!(
+                "DuckDuckGo requires the packaged HTML parser helper at {}",
+                helper.display()
+            )
+            .into());
+        }
+        #[cfg(unix)]
+        if std::os::unix::fs::PermissionsExt::mode(&helper.metadata()?.permissions()) & 0o111 == 0 {
+            return Err(format!(
+                "DuckDuckGo HTML parser helper is not executable: {}",
+                helper.display()
+            )
+            .into());
+        }
+        Some(Arc::new(
+            crate::html::ParserPool::new(
+                helper,
+                std::num::NonZeroUsize::new(4).expect("nonzero fixed parser capacity"),
+            )
+            .map_err(|error| {
+                std::io::Error::other(format!("cannot start DuckDuckGo HTML parser: {error}"))
+            })?,
+        ))
+    } else {
+        None
+    };
     let quota = Arc::new(DistributedQuota::new(
         store.clone(),
         QuotaConfig::new(60., 60.)?,
@@ -87,6 +153,18 @@ pub async fn assemble_search(
     .await
     .map_err(|_| "could not prepare outbound adapter HTTP")?;
     let mut registry = Registry::builtins()?;
+    if let (Some(parser), Some(duckduckgo)) = (&html_parser, html_config) {
+        crate::adapters::register_html_with_parser(
+            &mut registry,
+            http.clone(),
+            admission.clone(),
+            HtmlConfig {
+                duckduckgo,
+                ..Default::default()
+            },
+            parser.clone(),
+        )?;
+    }
     register_broad_api(
         &mut registry,
         http.clone(),
@@ -162,7 +240,7 @@ pub async fn assemble_search(
                     engine: Arc::from(binding),
                     generation: format!("{}:{config_sha}", env!("CARGO_PKG_VERSION")),
                     timeout: Duration::from_millis(timeout),
-                    scrape: false,
+                    scrape: name == "duckduckgo",
                 },
             ))
         })
@@ -251,9 +329,16 @@ pub async fn assemble_search(
         },
     )
     .map_err(|_| "invalid native search settings")?;
+    let search = match html_parser {
+        Some(parser) => search
+            .with_html_parser_pool(parser)
+            .map_err(|_| "could not retain DuckDuckGo HTML parser lifecycle")?,
+        None => search,
+    };
 
     Ok(SearchRuntime {
         search,
+        html_parser,
         registry: Arc::new(registry),
         config: Arc::new(config),
         policy,
@@ -327,6 +412,41 @@ fn dockerhub(config: &Config) -> Result<DockerHubConfig> {
         }
         engine.timeout_ms = u64::try_from(entry.timeout_ms.effective_i64()?)?;
         engine.max_results = usize::try_from(entry.max_results.effective_i64()?)?;
+    }
+    Ok(engine)
+}
+
+fn duckduckgo(config: &Config) -> Result<crate::adapters::DuckDuckGoConfig> {
+    let mut engine = crate::adapters::DuckDuckGoConfig::default();
+    if let Some(entry) = config.engines.get("duckduckgo") {
+        if !entry.base_url.is_empty() {
+            engine.base_url.clone_from(&entry.base_url);
+        }
+        engine.timeout_ms = entry.timeout_ms.clone();
+        engine.max_results = ssx_json::json!(entry.max_results.effective_i64()?);
+        if let Some(value) = entry.extra_env_settings.get("fallback_base_url") {
+            engine.fallback_base_url.clone_from(value);
+        }
+        if let Some(value) = entry.extra_env_settings.get("bootstrap_url") {
+            engine.bootstrap_url.clone_from(value);
+        }
+        if let Some(value) = entry.extra_env_settings.get("bootstrap_timeout_ms") {
+            engine.bootstrap_timeout_ms = value
+                .parse()
+                .map_err(|_| "invalid DuckDuckGo bootstrap timeout")?;
+        }
+        if let Some(value) = &entry.proxy_pool {
+            engine.scrape.proxy_pool = value
+                .split(',')
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+                .collect();
+        }
+        engine
+            .scrape
+            .scrape_proxy_url
+            .clone_from(&entry.scrape_proxy_url);
     }
     Ok(engine)
 }

@@ -9,7 +9,7 @@ use ssx_infra::{
     search::SearchSettings,
     valkey::{
         Valkey,
-        search_runtime::{CONFIGURED_SEARCH_ENGINES, SearchRuntime, assemble_search},
+        search_runtime::{DEFAULT_SEARCH_ENGINES, SearchRuntime, assemble_search},
     },
 };
 use std::{
@@ -37,7 +37,7 @@ pub async fn serve(listen: SocketAddr, engines: Vec<String>) -> Result<()> {
     let env: BTreeMap<_, _> = std::env::vars().collect();
     let config = load_config_with(env.get("SLOPSEARX_CONFIG").map(Path::new), &env)?;
     let engines = if engines.is_empty() {
-        CONFIGURED_SEARCH_ENGINES
+        DEFAULT_SEARCH_ENGINES
             .into_iter()
             .filter(|name| config.engines.get(*name).is_some_and(|entry| entry.enabled))
             .map(str::to_owned)
@@ -88,7 +88,7 @@ pub async fn serve(listen: SocketAddr, engines: Vec<String>) -> Result<()> {
     let state = match transport_state(&runtime, &env, &engines, valkey_url, connected.clone()) {
         Ok(state) => state,
         Err(error) => {
-            runtime.search.shutdown().await;
+            let _ = runtime.shutdown().await;
             return Err(error);
         }
     };
@@ -96,13 +96,20 @@ pub async fn serve(listen: SocketAddr, engines: Vec<String>) -> Result<()> {
         "{}",
         serde_json::json!({"address": address.to_string(), "mode": "native-search"})
     );
-    ssx_http::native::serve_with_shutdown(listener, state, async move {
+    let serving = ssx_http::native::serve_with_shutdown(listener, state, async move {
         tokio::select! {
             _ = signal => {}
             _ = observe_valkey(&store, &connected) => {}
         }
     })
-    .await?;
+    .await;
+    match serving {
+        Ok(()) => runtime.shutdown().await.map_err(std::io::Error::other)?,
+        Err(error) => {
+            let _ = runtime.shutdown().await;
+            return Err(error.into());
+        }
+    }
     Ok(())
 }
 

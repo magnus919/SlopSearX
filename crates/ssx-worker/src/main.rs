@@ -170,14 +170,14 @@ async fn research_worker() -> Result<(), Box<dyn std::error::Error + Send + Sync
     store.ping().await.map_err(|_| "Valkey is unavailable")?;
     let stop_signal = shutdown_signal()?;
     let connected = Arc::new(AtomicBool::new(true));
-    let (registry, search, evidence_owner) =
+    let (registry, runtime, evidence_owner) =
         workflow_runtime::assemble(store.clone(), tenants, connected.clone(), &env).await?;
 
     // Start the sole lease-fenced pool only after runtime readiness and grant
     // checks succeed. No work is accepted by this process before this point.
     if let Err(error) = registry.start_research_worker().await {
         evidence_owner.stop_admission();
-        search.shutdown().await;
+        let _ = runtime.shutdown().await;
         store.close().await;
         return Err(error);
     }
@@ -189,7 +189,7 @@ async fn research_worker() -> Result<(), Box<dyn std::error::Error + Send + Sync
     connected.store(false, Ordering::Relaxed);
     evidence_owner.stop_admission();
     registry.close().await;
-    search.shutdown().await;
+    runtime.shutdown().await.map_err(io::Error::other)?;
     store.close().await;
     Ok(())
 }
