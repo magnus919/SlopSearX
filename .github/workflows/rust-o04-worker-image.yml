@@ -1,0 +1,183 @@
+name: O04 packaged native worker image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/rust-o04-worker-image.yml'
+      - 'crates/*/Cargo.toml'
+      - 'crates/ssx-application/**'
+      - 'crates/ssx-config/**'
+      - 'crates/ssx-domain/**'
+      - 'crates/ssx-infra/**'
+      - 'crates/ssx-json/**'
+      - 'crates/ssx-mcp/**'
+      - 'crates/ssx-owned-budget/**'
+      - 'crates/ssx-publication/**'
+      - 'crates/ssx-registry/**'
+      - 'crates/ssx-source-codecs/**'
+      - 'crates/ssx-wire/**'
+      - 'crates/ssx-worker/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.cargo/**'
+      - 'contracts/**'
+      - 'vendor/**'
+      - 'docs/rust-rewrite/**'
+      - 'scripts/rust-valkey-build.sh'
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/rust-o04-worker-image.yml'
+      - 'crates/*/Cargo.toml'
+      - 'crates/ssx-application/**'
+      - 'crates/ssx-config/**'
+      - 'crates/ssx-domain/**'
+      - 'crates/ssx-infra/**'
+      - 'crates/ssx-json/**'
+      - 'crates/ssx-mcp/**'
+      - 'crates/ssx-owned-budget/**'
+      - 'crates/ssx-publication/**'
+      - 'crates/ssx-registry/**'
+      - 'crates/ssx-source-codecs/**'
+      - 'crates/ssx-wire/**'
+      - 'crates/ssx-worker/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.cargo/**'
+      - 'contracts/**'
+      - 'vendor/**'
+      - 'docs/rust-rewrite/**'
+      - 'scripts/rust-valkey-build.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  worker-image:
+    name: Native worker image (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Build exact worker source image
+        timeout-minutes: 45
+        run: docker build --pull --file crates/ssx-worker/Dockerfile --tag ssx-worker:${{ github.sha }} .
+
+      - name: Verify packaged runtime and record image identity
+        run: |
+          set -euo pipefail
+          mkdir -p target/o04-worker-image
+          image="ssx-worker:${GITHUB_SHA}"
+          docker image inspect "$image" > target/o04-worker-image/image-inspect.json
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" = "linux/${{ matrix.arch }}"
+          test "$(docker image inspect --format '{{.Config.User}}' "$image")" = "65532:65532"
+          test "$(docker image inspect --format '{{json .Config.Entrypoint}}' "$image")" = '["/usr/local/bin/ssx-worker"]'
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --entrypoint /bin/sh "$image" -ec '
+              test "$(id -u)" = 65532
+              test -x /usr/local/bin/ssx-worker
+              test -s /etc/ssl/certs/ca-certificates.crt
+            '
+          container=$(docker create "$image")
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+          docker export "$container" > target/o04-worker-image/rootfs.tar
+          if tar -tf target/o04-worker-image/rootfs.tar | grep -E '(^|/)(python([0-9.]*)?([0-9.]*)?|libpython[^/]*)($|/)' ; then
+            echo 'worker runtime unexpectedly contains a Python interpreter or libpython' >&2
+            exit 1
+          fi
+          tar -tf target/o04-worker-image/rootfs.tar | grep -Fx 'usr/local/bin/ssx-worker'
+          tar -tf target/o04-worker-image/rootfs.tar | grep -Fx 'etc/ssl/certs/ca-certificates.crt'
+          worker_sha=$(tar -xOf target/o04-worker-image/rootfs.tar usr/local/bin/ssx-worker | sha256sum | cut -d' ' -f1)
+          rm target/o04-worker-image/rootfs.tar
+          printf '{"source_sha":"%s","architecture":"%s","image_id":"%s","worker_binary_sha256":"%s","dockerfile_sha256":"%s","cargo_lock_sha256":"%s"}\n' \
+            "$GITHUB_SHA" "${{ matrix.arch }}" "$(docker image inspect --format '{{.Id}}' "$image")" \
+            "$worker_sha" \
+            "$(sha256sum crates/ssx-worker/Dockerfile | cut -d' ' -f1)" "$(sha256sum Cargo.lock | cut -d' ' -f1)" \
+            > target/o04-worker-image/source.json
+
+      - name: Verify fail-closed configuration
+        run: |
+          set -euo pipefail
+          set +e
+          output=$(docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            -e MCP_NATIVE_TENANTS=worker-owner --entrypoint /usr/local/bin/ssx-worker \
+            "ssx-worker:${GITHUB_SHA}" research 2>&1)
+          status=$?
+          set -e
+          test "$status" -eq 1
+          case "$output" in
+            'Error: VALKEY_URL is required'|'Error: "VALKEY_URL is required"') ;;
+            *) echo 'worker did not fail closed with the expected redacted diagnostic' >&2; exit 1 ;;
+          esac
+          printf '%s\n' '{"invalid_configuration":"rejected","diagnostic":"VALKEY_URL is required"}' \
+            > target/o04-worker-image/invalid-config.json
+
+      - name: Verify research startup and joined SIGTERM against isolated Valkey
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          evidence=target/o04-worker-image
+          network="ssx-worker-${GITHUB_RUN_ID}-${{ matrix.arch }}"
+          container="ssx-worker-${GITHUB_RUN_ID}-${{ matrix.arch }}"
+          valkey_dir="$RUNNER_TEMP/ssx-o04-valkey"
+          valkey_pid=
+          cleanup() {
+            docker rm -f "$container" >/dev/null 2>&1 || true
+            if [ -n "$valkey_pid" ]; then kill "$valkey_pid" >/dev/null 2>&1 || true; wait "$valkey_pid" >/dev/null 2>&1 || true; fi
+            docker network rm "$network" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          bash scripts/rust-valkey-build.sh "$valkey_dir"
+          valkey_sha=$(sha256sum "$valkey_dir/valkey-server" | cut -d' ' -f1)
+          docker network create --internal "$network" > /dev/null
+          gateway=$(docker network inspect --format '{{(index .IPAM.Config 0).Gateway}}' "$network")
+          "$valkey_dir/valkey-server" --bind "$gateway" --protected-mode no --port 6379 \
+            --save '' --appendonly no --daemonize no --dir "$RUNNER_TEMP" > "$evidence/valkey.log" 2>&1 &
+          valkey_pid=$!
+          for attempt in $(seq 1 50); do
+            if bash -c 'exec 3<>/dev/tcp/'"$gateway"'/6379' 2>/dev/null; then break; fi
+            sleep 0.2
+          done
+          bash -c 'exec 3<>/dev/tcp/'"$gateway"'/6379'
+          docker run -d --name "$container" --network "$network" --cap-drop ALL \
+            --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+            -e VALKEY_URL="redis://$gateway:6379/" -e MCP_NATIVE_TENANTS=worker-owner \
+            -e MCP_GRANT_RESEARCH=true "ssx-worker:${GITHUB_SHA}" research
+          ready=false
+          for attempt in $(seq 1 50); do
+            if docker logs "$container" 2>&1 | grep -Fq '{"mode":"durable-research-worker","ready":true}'; then ready=true; break; fi
+            running=$(docker inspect --format '{{.State.Running}}' "$container")
+            test "$running" = true
+            sleep 0.2
+          done
+          test "$ready" = true
+          docker logs "$container" > "$evidence/worker-startup.log" 2>&1
+          docker kill --signal=TERM "$container" > /dev/null
+          status=$(timeout 30s docker wait "$container")
+          test "$status" = 0
+          docker logs "$container" > "$evidence/worker-shutdown.log" 2>&1
+          printf '{"valkey_version":"8.1.10","valkey_binary_sha256":"%s","startup":"ready","sigterm_exit":%s,"network":"internal-only"}\n' \
+            "$valkey_sha" "$status" > "$evidence/startup-shutdown.json"
+
+      - name: Retain exact source and runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: o04-worker-image-${{ matrix.arch }}-${{ github.sha }}
+          path: target/o04-worker-image
+          if-no-files-found: error
