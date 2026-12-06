@@ -527,3 +527,320 @@ async fn packaged_inspect_state_saved_definitions_is_scoped_redacted_and_read_on
     );
     store.close().await;
 }
+
+#[tokio::test]
+async fn packaged_inspect_state_saved_reports_is_scoped_redacted_and_read_only() {
+    use ssx_domain::{FiniteF64, SavedSearchId, TenantId, saved::SavedDefinition};
+    use ssx_infra::valkey::{Read, Valkey, keys};
+    use std::{
+        num::NonZeroU64,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    fn invoke(
+        socket: &Path,
+        tenant: &str,
+        definition_id: &str,
+        extra: &[&str],
+    ) -> std::process::Output {
+        let mut command = Command::new(WORKER);
+        command
+            .args([
+                "inspect-state",
+                "saved-reports",
+                "--tenant",
+                tenant,
+                "--definition-id",
+                definition_id,
+            ])
+            .args(extra)
+            .env_clear()
+            .env("VALKEY_URL", format!("unix://{}", socket.display()))
+            .stdin(Stdio::null());
+        command
+            .output()
+            .expect("run packaged saved-report inspection")
+    }
+
+    fn record(tenant: &TenantId, id: &str, now: f64) -> SavedDefinition {
+        SavedDefinition {
+            search_id: id.into(),
+            tenant: tenant.as_str().into(),
+            query: format!("private report-definition query {id}"),
+            engines: vec!["wikipedia".into()],
+            interval_seconds: 60,
+            retention_seconds: 3600,
+            max_results: 10,
+            max_reports: 20,
+            created_at: FiniteF64::new(now - 120.0).unwrap(),
+            expires_at: FiniteF64::new(now + 3600.0).unwrap(),
+            next_due: FiniteF64::new(now + 1800.0).unwrap(),
+            revision: 7,
+            paused: false,
+            policy_fingerprint: "private-report-policy".into(),
+            last_slot: 2,
+            latest_run_id: None,
+            baseline: None,
+            lease_token: Some("private-report-lease".into()),
+            lease_expires_at: FiniteF64::new(now + 60.0).unwrap(),
+            deleted: false,
+        }
+    }
+
+    async fn slot_bytes(store: &Valkey, slots: &[String]) -> Vec<Vec<u8>> {
+        let mut values = Vec::with_capacity(slots.len());
+        for key in slots {
+            match store.get(key).await {
+                Read::Found(raw) => values.push(raw),
+                other => panic!("fixture source read: {other:?}"),
+            }
+        }
+        values
+    }
+
+    let scratch = Scratch::create();
+    let (_valkey_process, socket) = private_valkey(&scratch.0);
+    let store = Valkey::new(
+        &format!("unix://{}", socket.display()),
+        Duration::from_secs(2),
+    )
+    .unwrap();
+    store.ping().await.unwrap();
+    let parent = TenantId::new("report-operator-team").unwrap();
+    let child = TenantId::new("report-operator-team:child").unwrap();
+    let parent_id = SavedSearchId::new("child").unwrap();
+    let child_id = SavedSearchId::new("nested").unwrap();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    let ttl = NonZeroU64::new(3600).unwrap();
+    let parent_definition = record(&parent, parent_id.as_str(), now);
+    let child_definition = record(&child, child_id.as_str(), now);
+    let parent_definition_key =
+        keys::saved("definition", &parent, Some(parent_id.as_str())).unwrap();
+    let child_definition_key = keys::saved("definition", &child, Some(child_id.as_str())).unwrap();
+    let parent_definition_raw = serde_json::to_vec(&parent_definition).unwrap();
+    let child_definition_raw = serde_json::to_vec(&child_definition).unwrap();
+    store
+        .put(&parent_definition_key, &parent_definition_raw, ttl)
+        .await
+        .unwrap();
+    store
+        .put(&child_definition_key, &child_definition_raw, ttl)
+        .await
+        .unwrap();
+
+    let parent_report_key = keys::saved(
+        "report",
+        &parent,
+        Some(&format!("{}:parent-run", parent_id.as_str())),
+    )
+    .unwrap();
+    let child_report_key = keys::saved(
+        "report",
+        &child,
+        Some(&format!("{}:child-run", child_id.as_str())),
+    )
+    .unwrap();
+    let parent_report_raw = serde_json::to_vec(&serde_json::json!({
+        "run_id": "parent-run",
+        "search_id": parent_id.as_str(),
+        "revision": 3,
+        "scheduled_at": now - 30.0,
+        "started_at": now - 20.0,
+        "finished_at": now - 10.0,
+        "missed_slots": 0,
+        "slot": 4,
+        "status": "baseline_initialized",
+        "observation": {"query": "private report query", "url": "https://private.invalid/report"},
+        "events": [{"private_payload": "private report event payload"}],
+        "expires_at": now + 1200.0
+    }))
+    .unwrap();
+    let child_report_raw = serde_json::to_vec(&serde_json::json!({
+        "run_id": "child-run",
+        "search_id": child_id.as_str(),
+        "revision": 3,
+        "scheduled_at": now - 30.0,
+        "started_at": now - 20.0,
+        "finished_at": now - 10.0,
+        "missed_slots": 0,
+        "slot": 4,
+        "status": "baseline_initialized",
+        "observation": {"query": "private child report query"},
+        "events": [{"private_payload": "private child report event payload"}],
+        "expires_at": now + 1200.0
+    }))
+    .unwrap();
+    store
+        .put(&parent_report_key, &parent_report_raw, ttl)
+        .await
+        .unwrap();
+    store
+        .put(&child_report_key, &child_report_raw, ttl)
+        .await
+        .unwrap();
+    let slots = vec![
+        parent_definition_key.clone(),
+        child_definition_key.clone(),
+        parent_report_key.clone(),
+        child_report_key.clone(),
+    ];
+    let before = slot_bytes(&store, &slots).await;
+
+    // Both cursors start at zero unless independently exhausted. A missing
+    // index makes the found report distinguishable as a known orphan.
+    let mut report_cursor: Option<u64> = None;
+    let mut report_scan_exhausted = false;
+    let mut index_offset: Option<u64> = None;
+    let mut index_exhausted = false;
+    let mut first = None;
+    for _ in 0..128 {
+        let mut owned_args = vec!["--count".to_owned(), "1".to_owned()];
+        let cursor_text = report_cursor.map(|cursor| cursor.to_string());
+        if report_scan_exhausted {
+            owned_args.push("--report-scan-exhausted".into());
+        } else if let Some(cursor) = cursor_text {
+            owned_args.extend(["--report-cursor".into(), cursor]);
+        }
+        let offset_text = index_offset.map(|offset| offset.to_string());
+        if index_exhausted {
+            owned_args.push("--index-exhausted".into());
+        } else if let Some(offset) = offset_text {
+            owned_args.extend(["--index-offset".into(), offset]);
+        }
+        let args = owned_args.iter().map(String::as_str).collect::<Vec<_>>();
+        let output = invoke(&socket, parent.as_str(), parent_id.as_str(), &args);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let page: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        report_cursor = page["next_report_cursor"].as_u64();
+        index_offset = page["next_index_offset"].as_u64();
+        report_scan_exhausted = report_cursor.is_none();
+        index_exhausted = index_offset.is_none();
+        if first.is_none() && !page["reports"].as_array().unwrap().is_empty() {
+            first = Some(page.clone());
+        }
+        if report_scan_exhausted && index_exhausted {
+            break;
+        }
+    }
+    assert!(
+        report_scan_exhausted && index_exhausted,
+        "independent report/index cursor scan did not finish"
+    );
+    let first = first.expect("bounded report scan finds the parent report");
+    assert_eq!(first["index_state"], "missing");
+    assert_eq!(first["reports"].as_array().unwrap().len(), 1);
+    assert_eq!(first["reports"][0]["status"], "found");
+    assert_eq!(first["reports"][0]["index_member"], false);
+    assert_eq!(
+        first["reports"][0]["content_sha256"]
+            .as_str()
+            .unwrap()
+            .len(),
+        64
+    );
+
+    // Exhaust report scan while index pagination remains active, then do the
+    // inverse. These invocations verify the cursor flags reach the shared API.
+    let report_exhausted = invoke(
+        &socket,
+        parent.as_str(),
+        parent_id.as_str(),
+        &[
+            "--report-scan-exhausted",
+            "--index-offset",
+            "0",
+            "--count",
+            "1",
+        ],
+    );
+    assert!(report_exhausted.status.success());
+    let report_exhausted: serde_json::Value =
+        serde_json::from_slice(&report_exhausted.stdout).unwrap();
+    assert!(report_exhausted["next_report_cursor"].is_null());
+    assert!(report_exhausted["reports"].as_array().unwrap().is_empty());
+    let mut scan_cursor: Option<u64> = None;
+    let mut index_exhausted = None;
+    for _ in 0..128 {
+        let mut owned_args = vec!["--index-exhausted".to_owned(), "--count".into(), "1".into()];
+        if let Some(cursor) = scan_cursor {
+            owned_args.extend(["--report-cursor".into(), cursor.to_string()]);
+        }
+        let args = owned_args.iter().map(String::as_str).collect::<Vec<_>>();
+        let output = invoke(&socket, parent.as_str(), parent_id.as_str(), &args);
+        assert!(output.status.success());
+        let page: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(page["next_index_offset"].is_null());
+        scan_cursor = page["next_report_cursor"].as_u64();
+        if index_exhausted.is_none() && !page["reports"].as_array().unwrap().is_empty() {
+            index_exhausted = Some(page.clone());
+        }
+        if scan_cursor.is_none() {
+            break;
+        }
+    }
+    let index_exhausted = index_exhausted.expect("report scan works with index exhausted");
+    assert!(index_exhausted["next_index_offset"].is_null());
+    assert_eq!(index_exhausted["reports"].as_array().unwrap().len(), 1);
+    let exhausted_output = serde_json::to_string(&index_exhausted).unwrap();
+
+    let both_exhausted = invoke(
+        &socket,
+        parent.as_str(),
+        parent_id.as_str(),
+        &["--report-scan-exhausted", "--index-exhausted"],
+    );
+    assert!(!both_exhausted.status.success());
+    assert!(both_exhausted.stdout.is_empty());
+    let foreign_definition = invoke(&socket, child.as_str(), parent_id.as_str(), &[]);
+    assert!(!foreign_definition.status.success());
+    assert!(foreign_definition.stdout.is_empty());
+
+    let output = serde_json::to_string(&first).unwrap();
+    for private in [
+        "report-operator-team",
+        "child",
+        "nested",
+        "parent-run",
+        "child-run",
+        "private report query",
+        "private child report query",
+        "private report-definition query child",
+        "private report-definition query nested",
+        "private-report-policy",
+        "private-report-lease",
+        "private report event payload",
+        "private child report event payload",
+        "private.invalid",
+        parent_report_key.as_str(),
+        child_report_key.as_str(),
+        socket.to_str().unwrap(),
+    ] {
+        assert!(
+            !output.contains(private),
+            "saved-report output leaked {private}"
+        );
+        assert!(
+            !exhausted_output.contains(private),
+            "exhausted-cursor output leaked {private}"
+        );
+    }
+    for result in [&foreign_definition, &both_exhausted] {
+        let diagnostic = String::from_utf8_lossy(&result.stderr);
+        for private in ["report-operator-team", "child", socket.to_str().unwrap()] {
+            assert!(!diagnostic.contains(private), "diagnostic leaked {private}");
+        }
+    }
+    assert_eq!(
+        before,
+        slot_bytes(&store, &slots).await,
+        "operator report census mutated saved records"
+    );
+    store.close().await;
+}

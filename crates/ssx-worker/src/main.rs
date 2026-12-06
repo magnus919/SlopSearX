@@ -1,7 +1,9 @@
 //! Packaged durable native research worker.
 use clap::{Parser, Subcommand};
-use ssx_domain::TenantId;
-use ssx_infra::valkey::{Valkey, saved_census::SavedCensus};
+use ssx_domain::{SavedSearchId, TenantId};
+use ssx_infra::valkey::{
+    Valkey, saved_census::SavedCensus, saved_report_census::SavedReportCensus,
+};
 use ssx_mcp::workflow_runtime;
 use std::{
     collections::BTreeMap,
@@ -25,7 +27,7 @@ struct Args {
 enum Command {
     /// Claim and execute provisioned durable research jobs.
     Research,
-    /// Read one bounded page of opaque saved-search definition metadata.
+    /// Read one bounded page of opaque saved-search state metadata.
     InspectState {
         #[command(subcommand)]
         command: InspectStateCommand,
@@ -41,6 +43,34 @@ enum InspectStateCommand {
         #[arg(long, default_value_t = 0)]
         cursor: u64,
     },
+    /// Read one bounded report/index page for an exact saved definition.
+    SavedReports {
+        #[arg(long)]
+        tenant: String,
+        #[arg(long)]
+        definition_id: String,
+        #[command(flatten)]
+        options: SavedReportOptions,
+    },
+}
+
+#[derive(clap::Args)]
+struct SavedReportOptions {
+    /// Report-key SCAN cursor (starts at zero); if JSON next_report_cursor is null, pass --report-scan-exhausted next call.
+    #[arg(long)]
+    report_cursor: Option<u64>,
+    /// Mark report-key SCAN exhausted; omit --report-cursor.
+    #[arg(long)]
+    report_scan_exhausted: bool,
+    /// Sorted-index offset (starts at zero); if JSON next_index_offset is null, pass --index-exhausted next call.
+    #[arg(long)]
+    index_offset: Option<u64>,
+    /// Mark sorted-index paging exhausted; omit --index-offset.
+    #[arg(long)]
+    index_exhausted: bool,
+    /// Maximum records in each returned page, from 1 through 64.
+    #[arg(long, default_value_t = 16)]
+    count: usize,
 }
 
 #[tokio::main]
@@ -51,6 +81,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Command::InspectState {
             command: InspectStateCommand::SavedDefinitions { tenant, cursor },
         } => inspect_saved_definitions(&tenant, cursor).await,
+        Command::InspectState {
+            command:
+                InspectStateCommand::SavedReports {
+                    tenant,
+                    definition_id,
+                    options,
+                },
+        } => inspect_saved_reports(&tenant, &definition_id, options).await,
     }
 }
 
@@ -59,18 +97,60 @@ async fn inspect_saved_definitions(
     cursor: u64,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let tenant = TenantId::new(tenant).map_err(|_| "invalid --tenant")?;
-    let valkey_url = std::env::var("VALKEY_URL")
-        .ok()
-        .filter(|value| !value.is_empty())
-        .ok_or("VALKEY_URL is required")?;
-    let store =
-        Valkey::new(&valkey_url, Duration::from_secs(2)).map_err(|_| "invalid VALKEY_URL")?;
+    let store = operator_store()?;
     let page = SavedCensus::new(&store, tenant).page(cursor).await;
     // Close the owned handle on both successful and failed census reads.
     store.close().await;
     let page = page.map_err(|_| "saved definition census unavailable or malformed")?;
     let output =
         serde_json::to_string(&page).map_err(|_| "saved definition census serialization failed")?;
+    println!("{output}");
+    Ok(())
+}
+
+fn operator_store() -> Result<Valkey, Box<dyn std::error::Error + Send + Sync>> {
+    let valkey_url = std::env::var("VALKEY_URL")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .ok_or("VALKEY_URL is required")?;
+    Valkey::new(&valkey_url, Duration::from_secs(2)).map_err(|_| "invalid VALKEY_URL".into())
+}
+
+async fn inspect_saved_reports(
+    tenant: &str,
+    definition_id: &str,
+    options: SavedReportOptions,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    if !(1..=64).contains(&options.count)
+        || (options.report_scan_exhausted && options.report_cursor.is_some())
+        || (options.index_exhausted && options.index_offset.is_some())
+    {
+        return Err("invalid saved report census options".into());
+    }
+    let tenant = TenantId::new(tenant).map_err(|_| "invalid saved report census request")?;
+    let definition_id =
+        SavedSearchId::new(definition_id).map_err(|_| "invalid saved report census request")?;
+    let report_cursor = if options.report_scan_exhausted {
+        None
+    } else {
+        Some(options.report_cursor.unwrap_or(0))
+    };
+    let index_offset = if options.index_exhausted {
+        None
+    } else {
+        Some(options.index_offset.unwrap_or(0))
+    };
+    if report_cursor.is_none() && index_offset.is_none() {
+        return Err("at least one saved report cursor must remain active".into());
+    }
+    let store = operator_store()?;
+    let page = SavedReportCensus::new(&store, tenant)
+        .page(&definition_id, report_cursor, index_offset, options.count)
+        .await;
+    store.close().await;
+    let page = page.map_err(|_| "saved report census unavailable or malformed")?;
+    let output =
+        serde_json::to_string(&page).map_err(|_| "saved report census serialization failed")?;
     println!("{output}");
     Ok(())
 }
