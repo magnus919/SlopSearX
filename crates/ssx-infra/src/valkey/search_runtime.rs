@@ -329,12 +329,6 @@ pub async fn assemble_search(
         },
     )
     .map_err(|_| "invalid native search settings")?;
-    let search = match html_parser {
-        Some(parser) => search
-            .with_html_parser_pool(parser)
-            .map_err(|_| "could not retain DuckDuckGo HTML parser lifecycle")?,
-        None => search,
-    };
 
     Ok(SearchRuntime {
         search,
