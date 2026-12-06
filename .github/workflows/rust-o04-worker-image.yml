@@ -116,6 +116,53 @@ jobs:
             "$(sha256sum crates/ssx-worker/Dockerfile | cut -d' ' -f1)" "$(sha256sum Cargo.lock | cut -d' ' -f1)" \
             > target/o04-worker-image/source.json
 
+      - name: Qualify installed native HTML parser helper
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          image="ssx-worker:${GITHUB_SHA}"
+          image_id=$(docker image inspect --format '{{.Id}}' "$image")
+          mkdir -p target/o04-worker-image
+          helper_sha=$(docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --entrypoint /bin/sh "$image" -ec '
+              test "$(id -u)" = 65532
+              test -x /usr/local/bin/ssx-html-parser
+              sha256sum /usr/local/bin/ssx-html-parser | cut -d" " -f1
+            ')
+          python3 - <<'PY'
+          import struct
+          points = [ord(char) for char in '<html><body><a href="https://fixture.invalid/">Fixture parser witness</a></body></html>']
+          frame = b'A05H' + bytes((1, 0, 0)) + struct.pack('>Q', len(points))
+          frame += b''.join(struct.pack('>I', point) for point in points)
+          with open('target/o04-worker-image/html-helper-request.bin', 'wb') as output:
+              output.write(frame)
+          PY
+          docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --entrypoint /usr/local/bin/ssx-html-parser "$image" \
+            < target/o04-worker-image/html-helper-request.bin \
+            > target/o04-worker-image/html-helper-response.bin
+          request_sha=$(sha256sum target/o04-worker-image/html-helper-request.bin | cut -d' ' -f1)
+          response_bytes=$(wc -c < target/o04-worker-image/html-helper-response.bin | tr -d ' ')
+          python3 - <<'PY'
+          import json
+          import struct
+          with open('target/o04-worker-image/html-helper-response.bin', 'rb') as source:
+              frame = source.read()
+          assert len(frame) >= 8
+          size = struct.unpack('>Q', frame[:8])[0]
+          assert len(frame) == size + 8
+          response = json.loads(frame[8:])
+          tree = response['Ok']['Tree']
+          assert any(
+              node['name'] == 'a' and node['attrs'].get('href') == 'https://fixture.invalid/'
+              for node in tree['nodes']
+          )
+          PY
+          printf '{"source_sha":"%s","architecture":"%s","image_id":"%s","helper_binary_sha256":"%s","protocol":"A05H-v1-parse","command":"docker run --rm -i --network none --entrypoint /usr/local/bin/ssx-html-parser","request_sha256":"%s","response_bytes":%s,"result":"ok","anchor":"https://fixture.invalid/"}\n' \
+            "$GITHUB_SHA" "${{ matrix.arch }}" "$image_id" "$helper_sha" "$request_sha" "$response_bytes" \
+            > target/o04-worker-image/html-helper.json
+          rm target/o04-worker-image/html-helper-request.bin target/o04-worker-image/html-helper-response.bin
+
       - name: Verify fail-closed configuration
         run: |
           set -euo pipefail
