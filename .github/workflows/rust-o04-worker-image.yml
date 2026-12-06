@@ -93,17 +93,23 @@ jobs:
               test -x /usr/local/bin/ssx-worker
               test -s /etc/ssl/certs/ca-certificates.crt
             '
+          archive=$(mktemp "$RUNNER_TEMP/ssx-worker-rootfs.XXXXXX")
+          container=
+          cleanup() {
+            if [ -n "$container" ]; then docker rm -f "$container" >/dev/null 2>&1 || true; fi
+            rm -f "$archive"
+          }
+          trap cleanup EXIT
           container=$(docker create "$image")
-          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
-          docker export "$container" > target/o04-worker-image/rootfs.tar
-          if tar -tf target/o04-worker-image/rootfs.tar | grep -E '(^|/)(python([0-9.]*)?([0-9.]*)?|libpython[^/]*)($|/)' ; then
+          docker export "$container" > "$archive"
+          entries=$(tar -tf "$archive")
+          if grep -E '(^|/)((python|pypy)([0-9]+(\.[0-9]+)*)?d?|libpython[^/]*)$' <<< "$entries"; then
             echo 'worker runtime unexpectedly contains a Python interpreter or libpython' >&2
             exit 1
           fi
-          tar -tf target/o04-worker-image/rootfs.tar | grep -Fx 'usr/local/bin/ssx-worker'
-          tar -tf target/o04-worker-image/rootfs.tar | grep -Fx 'etc/ssl/certs/ca-certificates.crt'
-          worker_sha=$(tar -xOf target/o04-worker-image/rootfs.tar usr/local/bin/ssx-worker | sha256sum | cut -d' ' -f1)
-          rm target/o04-worker-image/rootfs.tar
+          grep -Fx 'usr/local/bin/ssx-worker' <<< "$entries"
+          grep -Fx 'etc/ssl/certs/ca-certificates.crt' <<< "$entries"
+          worker_sha=$(tar -xOf "$archive" usr/local/bin/ssx-worker | sha256sum | cut -d' ' -f1)
           printf '{"source_sha":"%s","architecture":"%s","image_id":"%s","worker_binary_sha256":"%s","dockerfile_sha256":"%s","cargo_lock_sha256":"%s"}\n' \
             "$GITHUB_SHA" "${{ matrix.arch }}" "$(docker image inspect --format '{{.Id}}' "$image")" \
             "$worker_sha" \

@@ -672,8 +672,8 @@
     },
     {
       "path": "docs/rust-rewrite/ci/gates.json",
-      "bytes": 203695,
-      "sha256": "466226b62e5419a0abbb445e2fec1475bc4b03e1c9e5abf07e872f8b0c67fadb",
+      "bytes": 213058,
+      "sha256": "af675e031cf5d42de92f79a8cbeb9e64fc786556cb401771a160786464a68f84",
       "mode": 420,
       "unix_modes": [
         420
