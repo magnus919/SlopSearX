@@ -1,4 +1,5 @@
 //! Tenant-scoped research authority built on F07. No worker loop or provider calls.
+pub mod census;
 use super::{
     Failure, Ownership, Read, TokenSource, Valkey, keys,
     scripts::{Reply, Script},

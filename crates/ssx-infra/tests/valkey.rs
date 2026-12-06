@@ -1,5 +1,10 @@
 //! No environment store URL is accepted. Each test owns a newly spawned, private
 //! Unix-socket Valkey process and UUID namespace; no global flush is needed.
+
+#[cfg(unix)]
+#[path = "support/g04_research_census.rs"]
+mod g04_research_census;
+
 use serde_json::{Value as Json, json};
 use ssx_domain::{JobId, LeaseToken, TenantId, WallClockExpiry, WallClockTimestamp};
 use ssx_infra::valkey::{
