@@ -1,3 +1,19 @@
+//! Shared native workflow assembly from trusted process configuration.
+
+use crate::{
+    Result,
+    evidence::{
+        EvidenceClock, EvidenceEntities,
+        authority::{
+            EvidenceAuthority, EvidenceAuthoritySnapshot, EvidenceOwner, RecordAuthorityAdapter,
+        },
+        factory::EvidenceFactory,
+    },
+    research_planning::PlanningRegistry,
+    saved_events::SavedEventRegistry,
+    search_surface::{RuntimeDiagnostics, RuntimeDiagnosticsState, RuntimeDiscovery, SearchState},
+    staged_tools::StagedTools,
+};
 use ssx_application::{
     NoopSink,
     cache::CacheTtls,
@@ -30,20 +46,6 @@ use ssx_infra::{
         search_runtime::{CONFIGURED_SEARCH_ENGINES, SearchRuntime, assemble_search},
         snapshot::{RandomSnapshotIds, SystemSnapshotClock, ValkeySnapshots},
     },
-};
-use ssx_mcp::{
-    Result,
-    evidence::{
-        EvidenceClock, EvidenceEntities,
-        authority::{
-            EvidenceAuthority, EvidenceAuthoritySnapshot, EvidenceOwner, RecordAuthorityAdapter,
-        },
-        factory::EvidenceFactory,
-    },
-    research_planning::PlanningRegistry,
-    saved_events::SavedEventRegistry,
-    search_surface::{RuntimeDiagnostics, RuntimeDiagnosticsState, RuntimeDiscovery, SearchState},
-    staged_tools::StagedTools,
 };
 use ssx_registry::Registry;
 use std::{
@@ -135,6 +137,25 @@ pub async fn assemble(
         return Err("Valkey is unavailable".into());
     }
     Ok((registry, search, evidence_owner))
+}
+
+/// Parse the provisioned tenant set used by native workflow runtime roots.
+pub fn parse_tenants(env: &BTreeMap<String, String>) -> Result<BTreeSet<TenantId>> {
+    let value = env
+        .get("MCP_NATIVE_TENANTS")
+        .map(String::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or("MCP_NATIVE_TENANTS is required")?;
+    let mut tenants = BTreeSet::new();
+    for name in value.split(',').map(str::trim) {
+        if !tenants.insert(TenantId::new(name)?) {
+            return Err("duplicate MCP_NATIVE_TENANTS entry".into());
+        }
+    }
+    if tenants.len() > 128 {
+        return Err("MCP_NATIVE_TENANTS exceeds 128 entries".into());
+    }
+    Ok(tenants)
 }
 
 fn enabled(env: &BTreeMap<String, String>, variable: &str) -> bool {

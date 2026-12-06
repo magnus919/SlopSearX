@@ -1,12 +1,9 @@
 //! Native direct MCP entry point for a provisioned OAuth resource server.
-use ssx_domain::{
-    TenantId,
-    oauth::{OAuthSettings, OAuthTtls},
-};
+use ssx_domain::oauth::{OAuthSettings, OAuthTtls};
 use ssx_infra::valkey::{Valkey, oauth::OAuthStore};
-use ssx_mcp::{Result, oauth::OAuthEndpoints, workflow_http::WorkflowHttp};
+use ssx_mcp::{Result, oauth::OAuthEndpoints, workflow_http::WorkflowHttp, workflow_runtime};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     net::SocketAddr,
     sync::{
         Arc,
@@ -16,9 +13,6 @@ use std::{
 };
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
-
-#[path = "installed_mcp/runtime.rs"]
-mod runtime;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -32,7 +26,7 @@ async fn main() -> Result<()> {
     )
     .parse()
     .map_err(|_| "invalid MCP_HOST or MCP_PORT")?;
-    let tenants = tenant_list(&env)?;
+    let tenants = workflow_runtime::parse_tenants(&env)?;
     let ttls = OAuthTtls::default();
     let settings = OAuthSettings::new(required(&env, "MCP_OAUTH_ISSUER_URL")?, ttls)?;
     let issuer = url::Url::parse(&settings.issuer_url)?;
@@ -57,7 +51,7 @@ async fn main() -> Result<()> {
     let listener = TcpListener::bind(address).await?;
     let connected = Arc::new(AtomicBool::new(true));
     let (registry, search, evidence_owner) =
-        runtime::assemble(store.clone(), tenants, connected.clone(), &env).await?;
+        workflow_runtime::assemble(store.clone(), tenants, connected.clone(), &env).await?;
     let stop = CancellationToken::new();
     let host = match WorkflowHttp::start(listener, registry, authority, stop).await {
         Ok(host) => host,
@@ -84,22 +78,6 @@ fn required<'a>(env: &'a BTreeMap<String, String>, key: &str) -> Result<&'a str>
         .map(String::as_str)
         .filter(|value| !value.is_empty())
         .ok_or_else(|| format!("{key} is required").into())
-}
-
-fn tenant_list(env: &BTreeMap<String, String>) -> Result<BTreeSet<TenantId>> {
-    let mut tenants = BTreeSet::new();
-    for name in required(env, "MCP_NATIVE_TENANTS")?
-        .split(',')
-        .map(str::trim)
-    {
-        if !tenants.insert(TenantId::new(name)?) {
-            return Err("duplicate MCP_NATIVE_TENANTS entry".into());
-        }
-    }
-    if tenants.len() > 128 {
-        return Err("MCP_NATIVE_TENANTS exceeds 128 entries".into());
-    }
-    Ok(tenants)
 }
 
 async fn observe_until_shutdown(store: &Valkey, connected: &AtomicBool) -> std::io::Result<()> {
