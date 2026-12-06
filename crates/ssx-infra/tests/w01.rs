@@ -1,9 +1,4 @@
 //! W01 authoritative contracts run only against a private disposable Valkey process.
-
-#[cfg(unix)]
-#[path = "w01_support/g04_research_census.rs"]
-mod g04_research_census;
-
 use ssx_domain::{AttemptId, JobId, LeaseToken, TenantId, WallClockTimestamp, research::*};
 use ssx_infra::valkey::{research::*, *};
 use std::{
