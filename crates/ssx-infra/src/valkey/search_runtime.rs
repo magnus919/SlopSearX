@@ -71,6 +71,11 @@ impl SearchRuntime {
     /// Join search work and any selected HTML parser before the runtime exits.
     pub async fn shutdown(&self) -> Result<(), String> {
         self.search.shutdown().await;
+        self.shutdown_html_parser().await
+    }
+
+    /// Join the parser after an outer transport has already drained search.
+    pub async fn shutdown_html_parser(&self) -> Result<(), String> {
         if let Some(parser) = &self.html_parser {
             parser.shutdown().await?;
         }
@@ -110,7 +115,7 @@ pub async fn assemble_search(
                 .parent()
                 .ok_or("native test executable has no target directory")?;
         }
-        let helper = directory.join("ssx-html-parser");
+        let helper = directory.join(format!("ssx-html-parser{}", std::env::consts::EXE_SUFFIX));
         if !helper.is_file() {
             return Err(format!(
                 "DuckDuckGo requires the packaged HTML parser helper at {}",

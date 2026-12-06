@@ -103,13 +103,9 @@ pub async fn serve(listen: SocketAddr, engines: Vec<String>) -> Result<()> {
         }
     })
     .await;
-    match serving {
-        Ok(()) => runtime.shutdown().await.map_err(std::io::Error::other)?,
-        Err(error) => {
-            let _ = runtime.shutdown().await;
-            return Err(error.into());
-        }
-    }
+    let parser = runtime.shutdown_html_parser().await;
+    serving?;
+    parser.map_err(io::Error::other)?;
     Ok(())
 }
 

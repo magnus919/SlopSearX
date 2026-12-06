@@ -189,8 +189,9 @@ async fn research_worker() -> Result<(), Box<dyn std::error::Error + Send + Sync
     connected.store(false, Ordering::Relaxed);
     evidence_owner.stop_admission();
     registry.close().await;
-    runtime.shutdown().await.map_err(io::Error::other)?;
+    let runtime_shutdown = runtime.shutdown().await;
     store.close().await;
+    runtime_shutdown.map_err(io::Error::other)?;
     Ok(())
 }
 

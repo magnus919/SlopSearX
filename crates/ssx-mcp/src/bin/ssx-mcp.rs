@@ -68,9 +68,11 @@ async fn main() -> Result<()> {
     let signal = observe_until_shutdown(&store, &connected).await;
     evidence_owner.stop_admission();
     let drained = host.shutdown().await;
-    runtime.shutdown().await.map_err(std::io::Error::other)?;
+    let runtime_shutdown = runtime.shutdown().await;
     signal?;
-    drained
+    drained?;
+    runtime_shutdown.map_err(std::io::Error::other)?;
+    Ok(())
 }
 
 fn required<'a>(env: &'a BTreeMap<String, String>, key: &str) -> Result<&'a str> {
