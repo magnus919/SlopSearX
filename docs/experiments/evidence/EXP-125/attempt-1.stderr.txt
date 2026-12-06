@@ -1,0 +1,18 @@
+MCP startup problem: intent 'images' has media types matching no enabled engines: ['image']
+MCP startup problem: intent 'videos' has media types matching no enabled engines: ['video']
+Traceback (most recent call last):
+  File "<stdin>", line 118, in <module>
+  File "<stdin>", line 86, in run
+  File "<stdin>", line 42, in post
+  File "/Volumes/tank01/magnus/codex-scratch/slopsearx-exp125-mcp-http-20261129/.exp125-runtime/venv/lib/python3.12/site-packages/httpx2/_models.py", line 830, in json
+    return jsonlib.loads(self.content, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/magnus/.local/share/uv/python/cpython-3.12-macos-aarch64-none/lib/python3.12/json/__init__.py", line 346, in loads
+    return _default_decoder.decode(s)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/magnus/.local/share/uv/python/cpython-3.12-macos-aarch64-none/lib/python3.12/json/decoder.py", line 338, in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/magnus/.local/share/uv/python/cpython-3.12-macos-aarch64-none/lib/python3.12/json/decoder.py", line 356, in raw_decode
+    raise JSONDecodeError("Expecting value", s, err.value) from None
+json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)

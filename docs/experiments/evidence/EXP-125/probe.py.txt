@@ -1,0 +1,120 @@
+"""EXP-125 frozen HTTP protocol probe. Run from the registered source root."""
+import json
+from importlib.metadata import version
+
+from starlette.testclient import TestClient
+
+from slopsearx.mcp.harness import make_fixture_http_app
+
+MODERN = "2026-07-28"
+LEGACY = "2025-11-25"
+UNKNOWN = "1900-01-01"
+TOKEN = "exp125-fixture-only"
+CLIENT = {"name": "exp125-fixture", "version": "1"}
+
+
+def emit(value):
+    print(json.dumps(value, sort_keys=True), flush=True)
+
+
+def run():
+    packages = {name: version(name) for name in ("fastmcp", "mcp", "httpx", "starlette")}
+    emit({"packages": packages})
+    assert packages["fastmcp"] == "4.1.2" and packages["mcp"] == "2.3.0"
+    app = make_fixture_http_app(token=TOKEN)
+    with TestClient(app, base_url="http://127.0.0.1", follow_redirects=False) as http:
+        def post(case, method, rpc_id=None, params=None, revision=None, token=True, session=None):
+            request = {"jsonrpc": "2.0", "method": method}
+            if rpc_id is not None:
+                request["id"] = rpc_id
+            if params is not None:
+                request["params"] = params
+            headers = {"Accept": "application/json, text/event-stream", "Mcp-Method": method}
+            if revision is not None:
+                headers["MCP-Protocol-Version"] = revision
+            if token:
+                headers["Authorization"] = f"Bearer {TOKEN}"
+            if session is not None:
+                headers["Mcp-Session-Id"] = session
+            response = http.post("/mcp", headers=headers, json=request)
+            content_type = response.headers.get("content-type", "").split(";", 1)[0]
+            if not response.content:
+                body = {}
+            elif content_type == "application/json":
+                body = response.json()
+            elif content_type == "text/event-stream":
+                messages = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+                body = next((item for item in messages if item.get("id") == rpc_id), {})
+            else:
+                body = {}
+            logged = body.copy()
+            result = body.get("result", {})
+            if isinstance(result, dict) and isinstance(result.get("tools"), list):
+                logged["result"] = {
+                    **result,
+                    "tools": [tool["name"] for tool in result["tools"]],
+                }
+            emit({
+                "case": case,
+                "request": request,
+                "protocol_version_header": revision,
+                "has_auth": token,
+                "http_status": response.status_code,
+                "content_type": content_type,
+                "session_present": "mcp-session-id" in response.headers,
+                "response": logged or response.text[:512],
+            })
+            return response, body
+
+        def meta(revision):
+            return {"_meta": {
+                "io.modelcontextprotocol/protocolVersion": revision,
+                "io.modelcontextprotocol/clientInfo": CLIENT,
+                "io.modelcontextprotocol/clientCapabilities": {},
+            }}
+
+        discover, d = post("discover", "server/discover", 1, meta(MODERN), MODERN)
+        tools, t = post("modern-catalog", "tools/list", 2, meta(MODERN), MODERN)
+        unknown, u = post("unsupported-version", "server/discover", 3, meta(UNKNOWN), UNKNOWN)
+        mismatch, m = post("header-mismatch", "server/discover", 4, meta(MODERN), LEGACY)
+        denied, _ = post("anonymous-control", "server/discover", 5, meta(MODERN), MODERN, token=False)
+        init, i = post("legacy-initialize", "initialize", 6, {
+            "protocolVersion": LEGACY, "capabilities": {}, "clientInfo": CLIENT,
+        }, LEGACY)
+        negotiated = i.get("result", {}).get("protocolVersion")
+        legacy_ok = False
+        if init.status_code == 200 and isinstance(negotiated, str):
+            session = init.headers.get("mcp-session-id")
+            acknowledged, _ = post("legacy-initialized", "notifications/initialized", revision=negotiated, session=session)
+            listed, listing = post("legacy-catalog", "tools/list", 8, {}, negotiated, session=session)
+            legacy_ok = (
+                negotiated == LEGACY and acknowledged.status_code == 202
+                and listed.status_code == 200 and listing.get("id") == 8
+                and bool(listing.get("result", {}).get("tools"))
+            )
+        dr = d.get("result", {})
+        tr = t.get("result", {})
+        ue = u.get("error", {})
+        mm = m.get("error", {})
+        rows = {
+            "discover": discover.status_code == 200 and d.get("id") == 1
+                and dr.get("resultType") == "complete"
+                and MODERN in dr.get("supportedVersions", [])
+                and isinstance(dr.get("capabilities", {}).get("tools"), dict),
+            "modern-catalog": tools.status_code == 200 and t.get("id") == 2
+                and tr.get("resultType") == "complete" and bool(tr.get("tools"))
+                and "mcp-session-id" not in tools.headers,
+            "unsupported-version": unknown.status_code == 400 and u.get("id") == 3
+                and ue.get("code") == -32022
+                and ue.get("data", {}).get("requested") == UNKNOWN
+                and MODERN in ue.get("data", {}).get("supported", []),
+            "header-mismatch": mismatch.status_code == 400 and mm.get("code") == -32020,
+        }
+        emit({
+            "modern": rows, "modern_passes": sum(rows.values()), "modern_total": len(rows),
+            "legacy_control": legacy_ok, "anonymous_control": denied.status_code == 401,
+        })
+
+
+if __name__ == "__main__":
+    run()
