@@ -296,6 +296,7 @@ fn freeze(root: &Path, inventory: &Value) -> Result<Vec<(String, String)>> {
             "crates/ssx-infra/src/valkey/keys.rs",
             "crates/ssx-infra/src/valkey/census_support.rs",
             "crates/ssx-infra/src/valkey/saved_census.rs",
+            "crates/ssx-infra/src/valkey/saved_report_census.rs",
             "crates/ssx-infra/src/valkey/staged.rs",
             "crates/ssx-mcp/src/staged_tools.rs",
             "crates/ssx-mcp/src/evidence/authority.rs",
@@ -517,6 +518,7 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     for case in [
         "packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm",
         "packaged_inspect_state_saved_definitions_is_scoped_redacted_and_read_only",
+        "packaged_inspect_state_saved_reports_is_scoped_redacted_and_read_only",
     ] {
         let output = command(
             root,
