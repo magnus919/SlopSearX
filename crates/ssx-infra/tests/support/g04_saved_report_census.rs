@@ -115,10 +115,8 @@ async fn inventory(
     let mut scan_cursor = Some(0);
     let mut index_offset = Some(0);
     let mut rows = BTreeMap::new();
-    let mut index_state = ReportIndexState::Missing;
-    let mut index_total = None;
     let mut malformed_index_members = 0;
-    loop {
+    for _ in 0..128 {
         let page = census.page(id, scan_cursor, index_offset, 2).await.unwrap();
         assert!(page.reports.len() <= 130);
         let serialized = ssx_json::to_string(&page).unwrap();
@@ -160,8 +158,6 @@ async fn inventory(
                 "saved report census leaked source data"
             );
         }
-        index_state = page.index_state;
-        index_total = page.index_members_total;
         malformed_index_members += page.malformed_index_members;
         for row in page.reports {
             rows.insert(row.report_id.clone(), row);
@@ -171,12 +167,13 @@ async fn inventory(
         if scan_cursor.is_none() && page.next_index_offset.is_none() {
             return (
                 rows.into_values().collect(),
-                index_state,
-                index_total,
+                page.index_state,
+                page.index_members_total,
                 malformed_index_members,
             );
         }
     }
+    panic!("saved report fixture pagination did not finish");
 }
 
 #[tokio::test]
