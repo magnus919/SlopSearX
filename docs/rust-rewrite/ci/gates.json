@@ -2842,7 +2842,7 @@
               "env": {
                 "SSX_SERVER_BIN": "target/debug/ssx-server"
               },
-              "run": "sh scripts/rust-foundation-smoke.sh"
+              "run": "cargo build --locked -p ssx-server --example foundation_readiness\nsh scripts/rust-foundation-smoke.sh\n"
             },
             {
               "name": "Verify outbound TLS feature graph",

@@ -1,10 +1,11 @@
 #!/bin/sh
-# Exercise the compiled foundation server without Python and inspect its native
-# artifact/dependency boundary. This is foundation readiness evidence only.
+# Inspect the packaged native executable for Python dependencies, then exercise
+# the separate foundation readiness fixture without a Python interpreter.
 set -eu
 
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 server_bin=${SSX_SERVER_BIN:-"$repo_root/target/debug/ssx-server"}
+fixture_bin=${SSX_FOUNDATION_BIN:-"$repo_root/target/debug/examples/foundation_readiness"}
 lockfile=${CARGO_LOCKFILE:-"$repo_root/Cargo.lock"}
 
 fail() {
@@ -13,6 +14,7 @@ fail() {
 }
 
 [ -x "$server_bin" ] || fail "compiled server is missing or not executable: $server_bin"
+[ -x "$fixture_bin" ] || fail "compiled foundation fixture is missing or not executable: $fixture_bin"
 [ -f "$lockfile" ] || fail "Cargo.lock is missing: $lockfile"
 command -v ps >/dev/null 2>&1 || fail "ps is required for bounded server shutdown"
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/ssx-foundation.XXXXXX")
@@ -97,7 +99,7 @@ SENTINEL
 done
 
 /bin/sh -c 'trap - INT; exec /usr/bin/env PATH="$1" SSX_PYTHON_SENTINEL="$2" "$3" --listen 127.0.0.1:0' \
-    smoke-server "$scratch/path" "$scratch/python-called" "$server_bin" \
+    smoke-server "$scratch/path" "$scratch/python-called" "$fixture_bin" \
     >"$scratch/server.log" 2>&1 &
 server_pid=$!
 
@@ -149,4 +151,4 @@ server_exit=$?
 set -e
 [ "$server_exit" -eq 0 ] || fail "server exited with status $server_exit after SIGINT"
 server_pid=
-printf 'rust foundation smoke passed: compiled ssx-server returned native readiness with Python bridge audit clear\n'
+printf 'rust foundation smoke passed: fixture returned foundation readiness and packaged server passed Python bridge audit\n'

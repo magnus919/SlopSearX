@@ -455,7 +455,20 @@ fn source_check(root: &Path, id: &str, records: &mut Vec<Value>) -> Result<()> {
     Ok(())
 }
 fn readiness(root: &Path, records: &mut Vec<Value>) -> Result<()> {
-    let binary = root.join("target/debug/ssx-server");
+    command(
+        root,
+        "cargo",
+        &[
+            "build",
+            "--locked",
+            "-p",
+            "ssx-server",
+            "--example",
+            "foundation_readiness",
+        ],
+        records,
+    )?;
+    let binary = root.join("target/debug/examples/foundation_readiness");
     let binary_path = binary.to_str().ok_or("non-UTF8 binary path")?;
     let binary_hash = command(root, "git", &["hash-object", "--", binary_path], records)?;
     let mut child = Command::new(&binary)

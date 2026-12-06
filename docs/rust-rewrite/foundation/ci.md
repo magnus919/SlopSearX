@@ -32,28 +32,26 @@ cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo build --locked --workspace
+cargo build --locked -p ssx-server --example foundation_readiness
 cargo xtask check F03 --output target/rust-evidence/F03.json
 sh scripts/rust-foundation-smoke.sh
 ```
 
 The lane command writes machine-readable, source-bound evidence and exits
 nonzero when the F03 case set is incomplete or a required case fails. Workspace
-tests are run separately so `xtask`'s own tests are included. The smoke defaults
-to `target/debug/ssx-server`; set `SSX_SERVER_BIN` when testing a target-specific
-build. It starts that compiled server on loopback with an ephemeral port,
-requires its startup line to identify `mode: foundation`, and requires
-`GET /healthz` to return HTTP 200 with the exact foundation readiness body.
-Unknown HTTP paths remain explicitly unimplemented in this scope.
+tests are run separately so `xtask`'s own tests are included. The smoke audits
+`target/debug/ssx-server` for Python bridge dependencies. It starts the separate
+`target/debug/examples/foundation_readiness` fixture on loopback with an
+ephemeral port, requires its startup line to identify `mode: foundation`, and
+checks the exact HTTP 200 readiness body from `GET /healthz`.
 
-The server receives a PATH containing only Python-command tripwires. Calling
-`python` or `python3` records a marker and fails the smoke. The same check scans
-the locked dependency list for common CPython bridge crates and requires
-platform inspection tools to check the executable's dynamic libraries and
-imported symbols (`readelf` and `nm` on Linux; `otool` and `nm` on macOS). This
-evidence covers the F03 server artifact and its normal dependency graph; it
-does not claim that the full repository or future feature set has no Python
-dependency. The script itself uses ordinary POSIX shell and standard
-command-line utilities; it does not invoke Python.
+The fixture gets a PATH containing only Python-command tripwires. Calling
+`python` or `python3` records a marker and fails the smoke. The executable audit
+scans the lockfile for common CPython bridge crates and inspects the packaged
+server's dynamic libraries and imported symbols with platform-native tools.
+Set `SSX_SERVER_BIN` and `SSX_FOUNDATION_BIN` to use target-specific builds.
+The packaged server's native search and shutdown behavior have their own
+real-process coverage in the O04 suite.
 
 ## CI ownership
 

@@ -18,7 +18,11 @@ cargo xtask check F03
 
 The focused tests exercise state injection through the real Axum router, 200/503 readiness mapping, a 501 search route, unavailable and missing store outcomes, classified engine failure, deterministic clocks and typed sink events. The runner additionally exercises the actual compiled process with no Python executable on PATH. F04 owns fixture replay and nonzero differential evidence; no placeholder reports feature acceptance.
 
-Run `target/debug/ssx-server --listen 127.0.0.1:0`. The process emits a JSON line containing `address` and `mode: foundation`, then serves `GET /healthz` with `{"status":"ok","mode":"foundation"}`. This only reports the injected foundation probes. The listener rejects non-loopback addresses. Every other application route returns 501. SIGINT requests graceful listener shutdown. The binaries `ssx`, `ssx-worker` and `ssx-gateway` expose `--help`; every operational command currently exits nonzero with an explicit unimplemented error.
+Build the readiness fixture with `cargo build --locked -p ssx-server --example foundation_readiness`.
+Run `target/debug/examples/foundation_readiness --listen 127.0.0.1:0` to exercise the loopback-only foundation contract.
+It reports `mode: foundation`, serves `GET /healthz`, returns HTTP 501 for unimplemented application routes, and handles SIGINT.
+The packaged `ssx-server` starts native search using `VALKEY_URL` and the enabled adapters with native configuration bindings.
+Optional repeated `--engine` flags narrow that set.
 
 The foundation introduces no Python production changes and does not replace an existing endpoint, image or deployed listener. Portal impact is therefore limited to a separate native foundation route. Native search and portal contracts remain pending their implementation gates; existing Python portal CI remains required.
 

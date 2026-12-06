@@ -1038,7 +1038,9 @@ jobs:
       - name: Native readiness and Python bridge smoke
         env:
           SSX_SERVER_BIN: target/debug/ssx-server
-        run: sh scripts/rust-foundation-smoke.sh
+        run: |
+          cargo build --locked -p ssx-server --example foundation_readiness
+          sh scripts/rust-foundation-smoke.sh
 
       - name: Verify outbound TLS feature graph
         run: |
