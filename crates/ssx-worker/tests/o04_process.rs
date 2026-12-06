@@ -17,6 +17,7 @@ use std::{
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
+    sync::atomic::{AtomicUsize, Ordering},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -32,7 +33,9 @@ impl Scratch {
             .map(PathBuf::from)
             .expect("private fixture root required");
         assert!(root.is_absolute() && root.is_dir());
-        let path = root.join(format!("o04-worker-{}", std::process::id()));
+        static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
+        let scope = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
+        let path = root.join(format!("o04-worker-{}-{scope}", std::process::id()));
         fs::create_dir(&path).expect("create private fixture directory");
         Self(path)
     }
@@ -385,6 +388,33 @@ async fn packaged_inspect_state_saved_definitions_is_scoped_redacted_and_read_on
             .expect("run packaged inspect-state command")
     }
 
+    fn definition_ids(
+        socket: &Path,
+        tenant: &TenantId,
+        mut page: serde_json::Value,
+    ) -> std::collections::BTreeSet<String> {
+        let tenant_id = page["tenant_id"].clone();
+        let mut ids = std::collections::BTreeSet::new();
+        for _ in 0..128 {
+            assert_eq!(page["tenant_id"], tenant_id);
+            for row in page["definitions"].as_array().unwrap() {
+                ids.insert(row["definition_id"].as_str().unwrap().to_owned());
+            }
+            let cursor = page["next_cursor"].as_u64().unwrap();
+            if cursor == 0 {
+                return ids;
+            }
+            let next = invoke(socket, tenant.as_str(), Some(cursor), false);
+            assert!(
+                next.status.success(),
+                "{}",
+                String::from_utf8_lossy(&next.stderr)
+            );
+            page = serde_json::from_slice(&next.stdout).unwrap();
+        }
+        panic!("saved definition scan did not finish");
+    }
+
     let scratch = Scratch::create();
     let (_valkey_process, socket) = private_valkey(&scratch.0);
     let store = Valkey::new(
@@ -446,30 +476,7 @@ async fn packaged_inspect_state_saved_definitions_is_scoped_redacted_and_read_on
             .all(|row| row["state"] == "active" && row["revision"] == 7)
     );
 
-    let first_cursor = first["next_cursor"].as_u64().unwrap();
-    let mut parent_rows = first["definitions"].as_array().unwrap().clone();
-    let mut cursor = first_cursor;
-    for _ in 0..128 {
-        if cursor == 0 {
-            break;
-        }
-        let next = invoke(&socket, parent.as_str(), Some(cursor), false);
-        assert!(
-            next.status.success(),
-            "{}",
-            String::from_utf8_lossy(&next.stderr)
-        );
-        let page: serde_json::Value = serde_json::from_slice(&next.stdout).unwrap();
-        assert_eq!(page["tenant_id"], first["tenant_id"]);
-        parent_rows.extend(page["definitions"].as_array().unwrap().iter().cloned());
-        cursor = page["next_cursor"].as_u64().unwrap();
-    }
-    assert_eq!(cursor, 0, "saved definition scan did not finish");
-    let parent_ids = parent_rows
-        .iter()
-        .map(|row| row["definition_id"].as_str().unwrap())
-        .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(parent_ids.len(), 521);
+    let output = serde_json::to_string(&first).unwrap();
     let child_output = invoke(&socket, child.as_str(), Some(0), false);
     assert!(
         child_output.status.success(),
@@ -477,14 +484,13 @@ async fn packaged_inspect_state_saved_definitions_is_scoped_redacted_and_read_on
         String::from_utf8_lossy(&child_output.stderr)
     );
     let child_page: serde_json::Value = serde_json::from_slice(&child_output.stdout).unwrap();
-    assert_eq!(child_page["returned_definitions"], 1);
     assert_ne!(child_page["tenant_id"], first["tenant_id"]);
-    let child_id = child_page["definitions"][0]["definition_id"]
-        .as_str()
-        .unwrap();
-    assert!(!parent_ids.contains(child_id));
+    let parent_ids = definition_ids(&socket, &parent, first);
+    let child_ids = definition_ids(&socket, &child, child_page);
+    assert_eq!(parent_ids.len(), 521);
+    assert_eq!(child_ids.len(), 1);
+    assert!(parent_ids.is_disjoint(&child_ids));
 
-    let output = serde_json::to_string(&first).unwrap();
     for private in [
         "operator-team",
         "same-id",
