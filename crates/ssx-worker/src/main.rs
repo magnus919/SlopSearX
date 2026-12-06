@@ -1,6 +1,7 @@
 //! Packaged durable native research worker.
 use clap::{Parser, Subcommand};
-use ssx_infra::valkey::Valkey;
+use ssx_domain::TenantId;
+use ssx_infra::valkey::{Valkey, saved_census::SavedCensus};
 use ssx_mcp::workflow_runtime;
 use std::{
     collections::BTreeMap,
@@ -24,6 +25,22 @@ struct Args {
 enum Command {
     /// Claim and execute provisioned durable research jobs.
     Research,
+    /// Read one bounded page of opaque saved-search definition metadata.
+    InspectState {
+        #[command(subcommand)]
+        command: InspectStateCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum InspectStateCommand {
+    /// Read one page for exactly the supplied tenant.
+    SavedDefinitions {
+        #[arg(long)]
+        tenant: String,
+        #[arg(long, default_value_t = 0)]
+        cursor: u64,
+    },
 }
 
 #[tokio::main]
@@ -31,7 +48,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let Args { command } = Args::parse();
     match command {
         Command::Research => research_worker().await,
+        Command::InspectState {
+            command: InspectStateCommand::SavedDefinitions { tenant, cursor },
+        } => inspect_saved_definitions(&tenant, cursor).await,
     }
+}
+
+async fn inspect_saved_definitions(
+    tenant: &str,
+    cursor: u64,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let tenant = TenantId::new(tenant).map_err(|_| "invalid --tenant")?;
+    let valkey_url = std::env::var("VALKEY_URL")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .ok_or("VALKEY_URL is required")?;
+    let store =
+        Valkey::new(&valkey_url, Duration::from_secs(2)).map_err(|_| "invalid VALKEY_URL")?;
+    let page = SavedCensus::new(&store, tenant).page(cursor).await;
+    // Close the owned handle on both successful and failed census reads.
+    store.close().await;
+    let page = page.map_err(|_| "saved definition census unavailable or malformed")?;
+    let output =
+        serde_json::to_string(&page).map_err(|_| "saved definition census serialization failed")?;
+    println!("{output}");
+    Ok(())
 }
 
 async fn research_worker() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
