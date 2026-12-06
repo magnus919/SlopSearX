@@ -1,4 +1,4 @@
-//! Packaged HTTP process with only owned Valkey and MediaWiki fixtures.
+//! Packaged HTTP process with owned Valkey and loopback upstream fixtures.
 #![cfg(unix)]
 
 use serde_json::Value;
@@ -136,6 +136,47 @@ fn mediawiki_fixture() -> (SocketAddr, thread::JoinHandle<Vec<String>>) {
     (address, worker)
 }
 
+fn json_fixture(body: &'static str) -> (SocketAddr, thread::JoinHandle<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let address = listener.local_addr().unwrap();
+    let worker = thread::spawn(move || {
+        let deadline = Instant::now() + PROCESS_TIMEOUT + 4 * IO_TIMEOUT;
+        let mut stream = loop {
+            assert!(
+                Instant::now() < deadline,
+                "package fixture request deadline exceeded"
+            );
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) => panic!("package fixture accept: {error}"),
+            }
+        };
+        stream.set_read_timeout(Some(IO_TIMEOUT)).unwrap();
+        stream.set_write_timeout(Some(IO_TIMEOUT)).unwrap();
+        let mut reader = BufReader::new(&stream);
+        let mut request = String::new();
+        reader.read_line(&mut request).unwrap();
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                break;
+            }
+        }
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        request
+    });
+    (address, worker)
+}
+
 fn http_get(address: SocketAddr, path: &str) -> (u16, String) {
     let mut stream = TcpStream::connect_timeout(&address, IO_TIMEOUT).unwrap();
     stream.set_read_timeout(Some(IO_TIMEOUT)).unwrap();
@@ -157,16 +198,26 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
     let scratch = Scratch::create();
     let (_store, socket) = private_valkey(&scratch.0);
     let (upstream, fixture) = mediawiki_fixture();
+    let (rubygems_upstream, rubygems_fixture) = json_fixture(
+        r#"[{"name":"fixture-gem","version":"1.2.3","info":"Ruby fixture","downloads":42},{"name":"extra-gem","version":"9.9.9","info":"Should be truncated"}]"#,
+    );
+    let (dockerhub_upstream, dockerhub_fixture) = json_fixture(
+        r#"{"results":[{"name":"nginx","namespace":"library","description":"Docker fixture","pull_count":123,"star_count":7},{"name":"extra","namespace":"library","description":"Should be truncated"}]}"#,
+    );
     let config = scratch.0.join("config.yml");
     fs::write(
         &config,
         format!(
             concat!(
                 "engines:\n  wikipedia:\n    enabled: true\n    base_url: http://{fixture}/w/api.php\n",
+                "  rubygems:\n    enabled: true\n    base_url: http://{rubygems}/api/v1/search.json\n    timeout_ms: 2500\n    max_results: 1\n",
+                "  dockerhub:\n    enabled: true\n    base_url: http://{dockerhub}/v2/search/repositories\n    timeout_ms: 2500\n    max_results: 1\n",
                 "  npm:\n    enabled: false\n  crates:\n    enabled: false\n",
                 "  pypi:\n    enabled: false\n  nvd:\n    enabled: false\n  github:\n    enabled: false\n"
             ),
-            fixture = upstream
+            fixture = upstream,
+            rubygems = rubygems_upstream,
+            dockerhub = dockerhub_upstream
         ),
     )
     .unwrap();
@@ -208,8 +259,14 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
     assert_eq!(status, 200);
     let discovery: Value = serde_json::from_str(&body).unwrap();
     let active = discovery["engines"].as_array().unwrap();
-    assert_eq!(active.len(), 1);
-    assert_eq!(active[0]["name"], "wikipedia");
+    let active: std::collections::BTreeSet<_> = active
+        .iter()
+        .map(|engine| engine["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        active,
+        std::collections::BTreeSet::from(["dockerhub", "rubygems", "wikipedia"])
+    );
     assert_eq!(http_get(address, "/search?format=json").0, 400);
     let (status, _) = http_get(
         address,
@@ -240,6 +297,30 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
         requests[0].starts_with("GET /w/api.php?") && requests[0].contains("action=opensearch")
     );
     assert!(requests[1].starts_with("GET /w/api.php?") && requests[1].contains("action=query"));
+
+    let (status, body) = http_get(address, "/search?q=fixture&engines=rubygems&format=json");
+    assert_eq!(status, 200, "{body}");
+    let response: Value = serde_json::from_str(&body).unwrap();
+    let results = response["results"].as_array().unwrap();
+    assert_eq!(results.len(), 1, "configured max_results must be projected");
+    assert_eq!(results[0]["title"], "fixture-gem 1.2.3");
+    let request = rubygems_fixture.join().unwrap();
+    assert!(request.starts_with("GET /api/v1/search.json?"));
+    assert!(request.contains("query=fixture"));
+
+    let (status, body) = http_get(
+        address,
+        "/search?q=library%2Fnginx&engines=dockerhub&format=json",
+    );
+    assert_eq!(status, 200, "{body}");
+    let response: Value = serde_json::from_str(&body).unwrap();
+    let results = response["results"].as_array().unwrap();
+    assert_eq!(results.len(), 1, "configured max_results must be projected");
+    assert_eq!(results[0]["title"], "nginx");
+    let request = dockerhub_fixture.join().unwrap();
+    assert!(request.starts_with("GET /v2/search/repositories?"));
+    assert!(request.contains("name=nginx"));
+    assert!(request.contains("page_size=3"));
 
     assert!(
         Command::new("/bin/kill")

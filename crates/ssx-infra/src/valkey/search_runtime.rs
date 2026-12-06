@@ -1,10 +1,10 @@
 //! Valkey-backed search composition for native executable roots.
 use crate::{
     adapters::{
-        BroadApiConfig, CommunityConfig, CratesConfig, F10Admission, GitHubConfig, NpmConfig,
-        PackageConfig, PilotConfig, PyPIConfig, VulnerabilitySettings, WikipediaConfig,
-        nvd::NvdAdapter, register_broad_api, register_community, register_packages,
-        register_pilots,
+        BroadApiConfig, CommunityConfig, CratesConfig, DockerHubConfig, F10Admission, GitHubConfig,
+        NpmConfig, PackageConfig, PilotConfig, PyPIConfig, RubyGemsConfig, VulnerabilitySettings,
+        WikipediaConfig, nvd::NvdAdapter, register_broad_api, register_community,
+        register_packages, register_pilots,
     },
     http::{AdapterHttp, Cancellation},
     search::{
@@ -33,8 +33,16 @@ use std::{
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 /// Adapters whose typed settings are projected by this runtime constructor.
-pub const CONFIGURED_SEARCH_ENGINES: [&str; 6] =
-    ["wikipedia", "npm", "crates", "pypi", "nvd", "github"];
+pub const CONFIGURED_SEARCH_ENGINES: [&str; 8] = [
+    "wikipedia",
+    "npm",
+    "crates",
+    "pypi",
+    "rubygems",
+    "dockerhub",
+    "nvd",
+    "github",
+];
 
 /// Shared search service and the exact catalog/configuration it was assembled with.
 pub struct SearchRuntime {
@@ -94,16 +102,21 @@ pub async fn assemble_search(
         admission.clone(),
         package_adapters(&config)?,
     )?;
-    if engine_names.contains("pypi") {
-        register_packages(
-            &mut registry,
-            http.clone(),
-            admission.clone(),
-            PackageConfig {
-                pypi: pypi(&config)?,
-                ..Default::default()
-            },
-        )?;
+    if ["pypi", "rubygems", "dockerhub"]
+        .iter()
+        .any(|name| engine_names.contains(*name))
+    {
+        let mut packages = PackageConfig::default();
+        if engine_names.contains("pypi") {
+            packages.pypi = pypi(&config)?;
+        }
+        if engine_names.contains("rubygems") {
+            packages.rubygems = rubygems(&config)?;
+        }
+        if engine_names.contains("dockerhub") {
+            packages.dockerhub = dockerhub(&config)?;
+        }
+        register_packages(&mut registry, http.clone(), admission.clone(), packages)?;
     }
     if engine_names.contains("github") {
         register_community(
@@ -285,6 +298,30 @@ fn package_adapters(config: &Config) -> Result<PilotConfig> {
 fn pypi(config: &Config) -> Result<PyPIConfig> {
     let mut engine = PyPIConfig::default();
     if let Some(entry) = config.engines.get("pypi") {
+        if !entry.base_url.is_empty() {
+            engine.base_url.clone_from(&entry.base_url);
+        }
+        engine.timeout_ms = u64::try_from(entry.timeout_ms.effective_i64()?)?;
+        engine.max_results = usize::try_from(entry.max_results.effective_i64()?)?;
+    }
+    Ok(engine)
+}
+
+fn rubygems(config: &Config) -> Result<RubyGemsConfig> {
+    let mut engine = RubyGemsConfig::default();
+    if let Some(entry) = config.engines.get("rubygems") {
+        if !entry.base_url.is_empty() {
+            engine.base_url.clone_from(&entry.base_url);
+        }
+        engine.timeout_ms = u64::try_from(entry.timeout_ms.effective_i64()?)?;
+        engine.max_results = usize::try_from(entry.max_results.effective_i64()?)?;
+    }
+    Ok(engine)
+}
+
+fn dockerhub(config: &Config) -> Result<DockerHubConfig> {
+    let mut engine = DockerHubConfig::default();
+    if let Some(entry) = config.engines.get("dockerhub") {
         if !entry.base_url.is_empty() {
             engine.base_url.clone_from(&entry.base_url);
         }
