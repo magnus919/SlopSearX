@@ -306,6 +306,7 @@ pub mod search_runtime;
 pub mod snapshot;
 
 pub mod saved;
+pub mod saved_census;
 
 pub mod staged;
 
