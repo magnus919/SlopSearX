@@ -307,6 +307,7 @@ pub mod snapshot;
 
 pub mod saved;
 pub mod saved_census;
+pub mod saved_report_census;
 
 pub mod staged;
 
