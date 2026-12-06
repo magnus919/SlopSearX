@@ -87,8 +87,8 @@
     },
     {
       "path": "Cargo.lock",
-      "bytes": 101588,
-      "sha256": "3ab49b0cd99b183e05d37fb25897dd96b844981ec1fdbb05f7639f7dd21362ef",
+      "bytes": 101640,
+      "sha256": "839eefe11154ec56a5c189fdfe428a7d7dd9905c4687067b6a65587bb772c09f",
       "mode": 420,
       "unix_modes": [
         420
@@ -505,8 +505,8 @@
       "unix_modes": [
         420
       ],
-      "bytes": 24936,
-      "sha256": "0abfb41e59790d40913be95ec21f571786ddeefefe8be9397efa2abb9e24c2e7"
+      "bytes": 25835,
+      "sha256": "425fc61e5c4c957c43c031a5c382626fabb3ad81abb70c270704d1c38952e7c2"
     },
     {
       "path": "crates/xtask/src/w06.rs",
@@ -1297,8 +1297,8 @@
       "unix_modes": [
         420
       ],
-      "bytes": 19500,
-      "sha256": "a72099eddced0174fffb6d2637299a45827da7d275486b3c022cb2a12dd82547"
+      "bytes": 20322,
+      "sha256": "2ca8837c64975cbe886a7f4ef768c55f92b9cf7f7199c436450dec1648a7a48e"
     },
     {
       "path": "docs/rust-rewrite/t08a/legacy-input-successor-v2.json",
@@ -3721,6 +3721,15 @@
       ],
       "bytes": 741,
       "sha256": "40e5896532229607fd45611c17400aba8ec4917222d287a5eb7e0eeb0daacf1c"
+    },
+    {
+      "path": "docs/rust-rewrite/t08a/o04-research-worker-lock-afterimage.json",
+      "bytes": 669,
+      "sha256": "4470e64d378afb0dc246ae6a7510c844b11d8713653ef6812b674c749fad1b5c",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ]
     }
   ]
 }

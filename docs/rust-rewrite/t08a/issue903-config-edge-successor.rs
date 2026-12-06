@@ -47,6 +47,11 @@ const PIN_PROJECT_LITE_LOCK_SOURCE_SHA: &str =
     "40e5896532229607fd45611c17400aba8ec4917222d287a5eb7e0eeb0daacf1c";
 const PIN_PROJECT_LITE_LOCK_SHA: &str =
     "3ab49b0cd99b183e05d37fb25897dd96b844981ec1fdbb05f7639f7dd21362ef";
+const WORKER_LOCK_SOURCE: &str = include_str!("o04-research-worker-lock-afterimage.json");
+const WORKER_LOCK_SOURCE_SHA: &str =
+    "4470e64d378afb0dc246ae6a7510c844b11d8713653ef6812b674c749fad1b5c";
+const WORKER_LOCK_BYTES: usize = 101640;
+const WORKER_LOCK_SHA: &str = "839eefe11154ec56a5c189fdfe428a7d7dd9905c4687067b6a65587bb772c09f";
 const OAUTH_LOCK_BYTES: usize = 101588;
 const OAUTH_LOCK_SHA: &str = "5aec5f07b1143105a5100447e16d1696f15515e1524b9d9feb55683dcc8c035b";
 const OAUTH_MCP_SOURCE: &str = include_str!("t07-gateway-oauth-mcp-afterimage.json");
@@ -161,7 +166,11 @@ pub(crate) fn current_lock_identity() -> Result<(usize, String)> {
         sha(PIN_PROJECT_LITE_LOCK_SOURCE.as_bytes()) == PIN_PROJECT_LITE_LOCK_SOURCE_SHA,
         "pin-project-lite lock receipt identity",
     )?;
-    Ok((OAUTH_LOCK_BYTES, PIN_PROJECT_LITE_LOCK_SHA.to_owned()))
+    need(
+        sha(WORKER_LOCK_SOURCE.as_bytes()) == WORKER_LOCK_SOURCE_SHA,
+        "O04 research worker lock receipt identity",
+    )?;
+    Ok((WORKER_LOCK_BYTES, WORKER_LOCK_SHA.to_owned()))
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
@@ -188,11 +197,22 @@ pub(crate) fn owns(path: &str) -> bool {
     )
 }
 fn t07_codec_lock_prior(current: &[u8]) -> Result<Vec<u8>> {
+    let worker_prior = source_afterimage::prior(
+        WORKER_LOCK_SOURCE,
+        WORKER_LOCK_SOURCE_SHA,
+        "Cargo.lock",
+        current,
+        0o644,
+    )?;
+    need(
+        worker_prior.len() == OAUTH_LOCK_BYTES && sha(&worker_prior) == PIN_PROJECT_LITE_LOCK_SHA,
+        "O04 research worker lock predecessor identity",
+    )?;
     let oauth_lock = source_afterimage::prior(
         PIN_PROJECT_LITE_LOCK_SOURCE,
         PIN_PROJECT_LITE_LOCK_SOURCE_SHA,
         "Cargo.lock",
-        current,
+        &worker_prior,
         0o644,
     )?;
     need(

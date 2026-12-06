@@ -710,6 +710,10 @@ impl AdaptiveResearch {
                 error
             })
     }
+    /// Fail closed before a standalone worker begins polling durable jobs.
+    pub async fn require_research_grant(&self) -> Result<()> {
+        self.grant("research worker").await
+    }
     async fn read_job(
         &self,
         tenant: TenantId,

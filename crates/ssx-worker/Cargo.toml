@@ -12,4 +12,10 @@ workspace = true
 [dependencies]
 ssx-application.workspace = true
 ssx-infra.workspace = true
+ssx-mcp.workspace = true
+tokio.workspace = true
+serde_json.workspace = true
 clap.workspace = true
+
+[dev-dependencies]
+ssx-domain.workspace = true

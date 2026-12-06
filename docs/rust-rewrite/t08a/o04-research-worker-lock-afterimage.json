@@ -1,0 +1,14 @@
+{
+  "path": "Cargo.lock",
+  "current_bytes": 101640,
+  "current_sha256": "839eefe11154ec56a5c189fdfe428a7d7dd9905c4687067b6a65587bb772c09f",
+  "prior_bytes": 101588,
+  "prior_sha256": "3ab49b0cd99b183e05d37fb25897dd96b844981ec1fdbb05f7639f7dd21362ef",
+  "spans": [
+    {
+      "at": 74962,
+      "current": "[[package]]\nname = \"ssx-worker\"\nversion = \"0.1.0\"\ndependencies = [\n \"clap\",\n \"serde_json\",\n \"ssx-application\",\n \"ssx-domain\",\n \"ssx-infra\",\n \"ssx-mcp\",\n \"tokio\",\n]\n\n",
+      "prior": "[[package]]\nname = \"ssx-worker\"\nversion = \"0.1.0\"\ndependencies = [\n \"clap\",\n \"ssx-application\",\n \"ssx-infra\",\n]\n\n"
+    }
+  ]
+}
