@@ -47,6 +47,13 @@ const PIN_PROJECT_LITE_LOCK_SOURCE_SHA: &str =
     "40e5896532229607fd45611c17400aba8ec4917222d287a5eb7e0eeb0daacf1c";
 const PIN_PROJECT_LITE_LOCK_SHA: &str =
     "3ab49b0cd99b183e05d37fb25897dd96b844981ec1fdbb05f7639f7dd21362ef";
+// RUSTSEC-2026-0649 and RUSTSEC-2026-0650 update the physical workspace and lock.
+const SERDE_JSON_SOURCE: &str = include_str!("serde-json-security-afterimage.json");
+const SERDE_JSON_SOURCE_SHA: &str =
+    "fdc6d43e5fdac464169dddac5b9eb77c1c461ea30665f952bea06a67e246fc58";
+const SERDE_JSON_LOCK_BYTES: usize = 101640;
+const SERDE_JSON_LOCK_SHA: &str =
+    "f9c2b54c1dc6bb9a6a4c21d5ce9244396cba302f9752b2575832cc605b43d864";
 const WORKER_LOCK_SOURCE: &str = include_str!("o04-research-worker-lock-afterimage.json");
 const WORKER_LOCK_SOURCE_SHA: &str =
     "4470e64d378afb0dc246ae6a7510c844b11d8713653ef6812b674c749fad1b5c";
@@ -170,7 +177,11 @@ pub(crate) fn current_lock_identity() -> Result<(usize, String)> {
         sha(WORKER_LOCK_SOURCE.as_bytes()) == WORKER_LOCK_SOURCE_SHA,
         "O04 research worker lock receipt identity",
     )?;
-    Ok((WORKER_LOCK_BYTES, WORKER_LOCK_SHA.to_owned()))
+    need(
+        sha(SERDE_JSON_SOURCE.as_bytes()) == SERDE_JSON_SOURCE_SHA,
+        "serde_json security source receipt identity",
+    )?;
+    Ok((SERDE_JSON_LOCK_BYTES, SERDE_JSON_LOCK_SHA.to_owned()))
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
@@ -196,12 +207,28 @@ pub(crate) fn owns(path: &str) -> bool {
             | "crates/xtask/src/w07.rs"
     )
 }
+fn serde_json_security_prior(path: &str, current: &[u8]) -> Result<Vec<u8>> {
+    source_afterimage::runtime_prior(
+        SERDE_JSON_SOURCE,
+        SERDE_JSON_SOURCE_SHA,
+        path,
+        current,
+        0o644,
+    )?
+    .ok_or_else(|| "unowned serde_json security source".into())
+}
+
 fn t07_codec_lock_prior(current: &[u8]) -> Result<Vec<u8>> {
+    let preceding = serde_json_security_prior("Cargo.lock", current)?;
+    need(
+        preceding.len() == WORKER_LOCK_BYTES && sha(&preceding) == WORKER_LOCK_SHA,
+        "serde_json security lock predecessor identity",
+    )?;
     let worker_prior = source_afterimage::prior(
         WORKER_LOCK_SOURCE,
         WORKER_LOCK_SOURCE_SHA,
         "Cargo.lock",
-        current,
+        &preceding,
         0o644,
     )?;
     need(
@@ -277,11 +304,12 @@ fn t07_codec_lock_prior(current: &[u8]) -> Result<Vec<u8>> {
     reason = "The standalone shared custody reader owns workspace manifest replay"
 )]
 pub(crate) fn gateway_workspace_prior(current: &[u8]) -> Result<Vec<u8>> {
+    let preceding = serde_json_security_prior("Cargo.toml", current)?;
     source_afterimage::prior(
         GATEWAY_WORKSPACE_SOURCE,
         GATEWAY_WORKSPACE_SHA,
         "Cargo.toml",
-        current,
+        &preceding,
         0o644,
     )
 }
