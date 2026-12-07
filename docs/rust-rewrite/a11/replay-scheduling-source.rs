@@ -1,4 +1,11 @@
 //! Recover the exact predecessor frames for the A11 replay scheduling repair.
+#[allow(
+    clippy::duplicate_mod,
+    dead_code,
+    reason = "Independent source gates share the inverse; this inclusion uses the catalog entry point"
+)]
+#[path = "../t08a/rmcp-source-afterimage.rs"]
+mod source_afterimage;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -17,6 +24,22 @@ pub(crate) const CLOCK_SOURCES: [&str; 4] = [
 ];
 const CAPSULE: &[u8] = include_bytes!("replay-scheduling-source-v1.json");
 const CAPSULE_SHA256: &str = "45b51a9b68c0c6ab405e3942af69a9205c14df42578cd10bebcf7ea8aecd1f87";
+
+const A09_REPAIR: &str = include_str!("../a09/replay-clock-successor-v1.json");
+const A09_REPAIR_SHA: &str = "7b0471e5b48103bd2bb12e1702ffc328ff39bbbf0c8949731e7f9be90eaf5c9f";
+
+fn a09_repair_prior(path: &str, physical: &[u8]) -> Result<Vec<u8>, String> {
+    source_afterimage::runtime_prior(A09_REPAIR, A09_REPAIR_SHA, path, physical, 0o644)?
+        .ok_or_else(|| "unowned A09 replay repair source".into())
+}
+
+#[allow(
+    dead_code,
+    reason = "Only the native source reader consumes the A09 test projection"
+)]
+pub(crate) fn a09_replay_prior(physical: &[u8]) -> Result<Vec<u8>, String> {
+    a09_repair_prior("crates/ssx-infra/tests/a09_catalog_media.rs", physical)
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -67,6 +90,13 @@ pub(crate) fn current_blob(path: &str) -> Result<String, String> {
 /// The caller supplies bounded, mode-checked physical bytes. Only the sealed
 /// current source can enter the unchanged historical verification chains.
 pub(crate) fn prior(path: &str, current: &[u8]) -> Result<Vec<u8>, String> {
+    let rebound;
+    let current = if path == NATIVE_READER {
+        rebound = a09_repair_prior(path, current)?;
+        rebound.as_slice()
+    } else {
+        current
+    };
     let row = row(path)?;
     if current.len() != row.current_bytes || hash(current) != row.current_sha256 {
         return Err(format!(

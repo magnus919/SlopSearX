@@ -769,6 +769,19 @@ fn a12_readiness_controls(root: &Path) -> Result<()> {
     }
     Ok(())
 }
+pub(crate) const A09_REPLAY: &str = "crates/ssx-infra/tests/a09_catalog_media.rs";
+
+pub(crate) fn a09_replay_page_current(physical: &[u8]) -> Result<Vec<u8>> {
+    a11_replay_source::a09_replay_prior(physical)
+}
+
+fn a09_replay_prior(physical: Material) -> Result<Material> {
+    Ok(Material {
+        bytes: a09_replay_page_current(&physical.bytes)?,
+        mode: physical.mode,
+    })
+}
+
 pub(crate) fn a11_replay_page_current(physical: &[u8]) -> Result<Vec<u8>> {
     a11_replay_source::prior(a11_replay_source::REPLAY, physical)
 }
@@ -821,6 +834,8 @@ pub(crate) fn page_prior(
             bytes: super::w07_t02_joint::page_current(root, path, &physical.bytes)?,
             mode: physical.mode,
         }
+    } else if path == A09_REPLAY {
+        a09_replay_prior(physical)?
     } else if path == a11_replay_source::REPLAY {
         a11_replay_prior(physical)?
     } else if path == A10_CLOCK_PATH {
@@ -907,6 +922,8 @@ pub(crate) fn page_controls(root: &Path) -> Result<()> {
                 bytes: super::w07_t02_joint::page_current(root, path, &physical.bytes)?,
                 mode: physical.mode,
             }
+        } else if path == A09_REPLAY {
+            a09_replay_prior(physical)?
         } else if path == a11_replay_source::REPLAY {
             a11_replay_prior(physical)?
         } else if path == A10_CLOCK_PATH {

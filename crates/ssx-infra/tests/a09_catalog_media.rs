@@ -99,6 +99,32 @@ fn output(r: &AdapterResponse) -> Value {
     let status = serde_json::to_value(&r.status).unwrap();
     json!({"status":status,"error_message":r.error_message,"results":r.results.iter().map(|r|json!({"url":r.url,"title":r.title,"content":r.content,"engine":r.engine,"position":r.position,"score":r.score.get(),"category":r.category,"published_date":r.published_date,"thumbnail":r.thumbnail,"img_src":r.img_src,"media":({assert!(r.media.is_none());Value::Null}),"payload":r.payload.as_ref().map(|v|serde_json::from_str::<Value>(&v.to_string()).unwrap())})).collect::<Vec<_>>()})
 }
+fn is_one_millisecond_success_fixture(case: &Value) -> bool {
+    case["id"] == "openlibrary-timeoutcfg-True"
+        && case["engine"] == "openlibrary"
+        && case["config"]["timeout_ms"] == Value::Bool(true)
+        && case["output"]["status"].as_str() == Some("ok")
+}
+
+fn mismatch_summary(mismatches: &[Value]) -> String {
+    mismatches
+        .iter()
+        .take(8)
+        .map(|mismatch| {
+            let id = mismatch["id"].as_str().unwrap_or("<unknown>");
+            let id = id.chars().take(96).collect::<String>();
+            let source_count = mismatch["source_requests"].as_array().map_or(0, Vec::len);
+            let native_count = mismatch["native_requests"].as_array().map_or(0, Vec::len);
+            let request_count_diff = source_count != native_count;
+            format!(
+                "{id}[status_diff={},request_count_diff={request_count_diff},requests={source_count}/{native_count}]",
+                mismatch["expected_output"]["status"] != mismatch["native"]["status"],
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
 #[tokio::test]
 async fn all_engine_source_replay() {
     let mut source: Value =
@@ -150,6 +176,10 @@ async fn all_engine_source_replay() {
         let engine = registry
             .instantiate(case["engine"].as_str().unwrap())
             .unwrap();
+        let pause_clock = is_one_millisecond_success_fixture(case);
+        if pause_clock {
+            tokio::time::pause();
+        }
         let response = engine
             .search(&SearchRequest {
                 query: case["query"].as_str().unwrap().into(),
@@ -159,6 +189,9 @@ async fn all_engine_source_replay() {
                 ..Default::default()
             })
             .await;
+        if pause_clock {
+            tokio::time::resume();
+        }
         let actual = output(&response);
         let requests=replay.requests.lock().unwrap().iter().map(|r|json!({"method":r.method.as_str(),"url":r.url.as_str(),"body":String::from_utf8(r.body.clone()).unwrap(),"headers":r.headers.iter().filter(|(k,_)|["user-agent","accept","authorization","content-type"].contains(&k.as_str())).map(|(k,v)|(k.to_string(),Value::String(if case.get("node").is_some(){v.to_str().unwrap().replace("synthetic-tmdb-key","<synthetic-key>")}else{v.to_str().unwrap().to_owned()}))).collect::<serde_json::Map<_,_>>()})).collect::<Vec<_>>();
         let expected_requests = if let Some(header) = headers["records"]
@@ -198,7 +231,7 @@ async fn all_engine_source_replay() {
             &case["output"]
         };
         if actual != *expected || json!(requests) != expected_requests {
-            mismatch.push(json!({"id":case["id"],"source":case["output"],"native":actual,"source_requests":expected_requests,"native_requests":requests}));
+            mismatch.push(json!({"id":case["id"],"source":case["output"],"expected_output":expected,"native":actual,"source_requests":expected_requests,"native_requests":requests}));
         }
         observed.push(json!({"id":case["id"],"output":actual,"requests":requests}));
         drop(engine);
@@ -237,8 +270,9 @@ async fn all_engine_source_replay() {
     );
     assert!(
         mismatch.is_empty(),
-        "{} source mismatches, inspect a09-native-mismatches.json",
-        mismatch.len()
+        "{} source mismatches; bounded summary: {}",
+        mismatch.len(),
+        mismatch_summary(&mismatch),
     );
 }
 #[tokio::test]

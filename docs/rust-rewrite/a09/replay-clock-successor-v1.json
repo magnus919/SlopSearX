@@ -1,0 +1,60 @@
+[
+  {
+    "path": "crates/ssx-infra/tests/a09_catalog_media.rs",
+    "current_bytes": 14337,
+    "current_sha256": "2fabb53c7fd79d041531c457ae538b8448a63579fd04d669d19720dc3be6f528",
+    "prior_bytes": 12992,
+    "prior_sha256": "21599f5631090dfaa0e465a29b3b1e0e94379d6efbef2ce8ba6bdbc6ad356737",
+    "spans": [
+      {
+        "at": 4221,
+        "current": "fn is_one_millisecond_success_fixture(case: &Value) -> bool {\n    case[\"id\"] == \"openlibrary-timeoutcfg-True\"\n        && case[\"engine\"] == \"openlibrary\"\n        && case[\"config\"][\"timeout_ms\"] == Value::Bool(true)\n        && case[\"output\"][\"status\"].as_str() == Some(\"ok\")\n}\n\nfn mismatch_summary(mismatches: &[Value]) -> String {\n    mismatches\n        .iter()\n        .take(8)\n        .map(|mismatch| {\n            let id = mismatch[\"id\"].as_str().unwrap_or(\"<unknown>\");\n            let id = id.chars().take(96).collect::<String>();\n            let source_count = mismatch[\"source_requests\"].as_array().map_or(0, Vec::len);\n            let native_count = mismatch[\"native_requests\"].as_array().map_or(0, Vec::len);\n            let request_count_diff = source_count != native_count;\n            format!(\n                \"{id}[status_diff={},request_count_diff={request_count_diff},requests={source_count}/{native_count}]\",\n                mismatch[\"expected_output\"][\"status\"] != mismatch[\"native\"][\"status\"],\n            )\n        })\n        .collect::<Vec<_>>()\n        .join(\"; \")\n}\n\n",
+        "prior": ""
+      },
+      {
+        "at": 7289,
+        "current": "        let pause_clock = is_one_millisecond_success_fixture(case);\n        if pause_clock {\n            tokio::time::pause();\n        }\n",
+        "prior": ""
+      },
+      {
+        "at": 7796,
+        "current": "        if pause_clock {\n            tokio::time::resume();\n        }\n",
+        "prior": ""
+      },
+      {
+        "at": 9946,
+        "current": "            mismatch.push(json!({\"id\":case[\"id\"],\"source\":case[\"output\"],\"expected_output\":expected,\"native\":actual,\"source_requests\":expected_requests,\"native_requests\":requests}));\n",
+        "prior": "            mismatch.push(json!({\"id\":case[\"id\"],\"source\":case[\"output\"],\"native\":actual,\"source_requests\":expected_requests,\"native_requests\":requests}));\n"
+      },
+      {
+        "at": 11478,
+        "current": "        \"{} source mismatches; bounded summary: {}\",\n        mismatch.len(),\n        mismatch_summary(&mismatch),\n",
+        "prior": "        \"{} source mismatches, inspect a09-native-mismatches.json\",\n        mismatch.len()\n"
+      }
+    ]
+  },
+  {
+    "path": "docs/rust-rewrite/a06/source-amendments/native-search-reader.rs",
+    "current_bytes": 41146,
+    "current_sha256": "ad2f46e9cd1bd17111e2c08fe37f9fa2d107bf312b4d33b721c38c6f9b34e6c5",
+    "prior_bytes": 40606,
+    "prior_sha256": "b4171602d832bb1d5da2469fee0ce7547405d9dafd4d9e79f1ef974670927b71",
+    "spans": [
+      {
+        "at": 28821,
+        "current": "pub(crate) const A09_REPLAY: &str = \"crates/ssx-infra/tests/a09_catalog_media.rs\";\n\npub(crate) fn a09_replay_page_current(physical: &[u8]) -> Result<Vec<u8>> {\n    a11_replay_source::a09_replay_prior(physical)\n}\n\nfn a09_replay_prior(physical: Material) -> Result<Material> {\n    Ok(Material {\n        bytes: a09_replay_page_current(&physical.bytes)?,\n        mode: physical.mode,\n    })\n}\n\n",
+        "prior": ""
+      },
+      {
+        "at": 31026,
+        "current": "    } else if path == A09_REPLAY {\n        a09_replay_prior(physical)?\n",
+        "prior": ""
+      },
+      {
+        "at": 34072,
+        "current": "        } else if path == A09_REPLAY {\n            a09_replay_prior(physical)?\n",
+        "prior": ""
+      }
+    ]
+  }
+]
