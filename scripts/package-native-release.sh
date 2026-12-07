@@ -4,9 +4,10 @@ set -euo pipefail
 usage() {
   cat <<'USAGE'
 Usage: package-native-release.sh --source-root DIR --binary-dir DIR --output-dir DIR \
-  --version VERSION --revision GIT_SHA --target x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu
+  --version VERSION --revision GIT_SHA --target TARGET
 
-Assemble already-built Linux release binaries into one deterministic tar.gz archive.
+Assemble one deterministic tar.gz archive for a supported native target:
+  x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, aarch64-apple-darwin.
 This script does not build, sign, publish, or install binaries.
 USAGE
 }
@@ -47,11 +48,22 @@ done
   usage >&2
   fail "all options are required"
 }
-[[ "$target" == x86_64-unknown-linux-gnu || "$target" == aarch64-unknown-linux-gnu ]] || fail "unsupported target: $target"
+case "$target" in
+  x86_64-unknown-linux-gnu) expected_machine=3e00 ;;
+  aarch64-unknown-linux-gnu) expected_machine=b700 ;;
+  aarch64-apple-darwin) expected_machine=0c000001 ;;
+  *) fail "unsupported target: $target" ;;
+esac
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]] || fail "invalid version: $version"
 [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || fail "revision must be a full lowercase 40-character Git commit id"
 
-for command_name in git awk od tr cp chmod mktemp rm ln sha256sum tar gzip head mkdir cat; do
+archive_tar=tar
+checksum=(sha256sum)
+if [[ "$(uname -s)" == Darwin ]]; then
+  archive_tar=gtar
+  checksum=(shasum -a 256)
+fi
+for command_name in git awk od tr cp chmod mktemp rm link "${checksum[0]}" gzip head mkdir cat; do
   command -v "$command_name" >/dev/null 2>&1 || fail "required command not found: $command_name"
 done
 [[ -d "$source_root" && ! -L "$source_root" ]] || fail "source root is missing or not a real directory"
@@ -75,24 +87,28 @@ binaries='ssx ssx-atom-parser ssx-gateway ssx-healthcheck ssx-html-parser ssx-mc
 for binary in $binaries; do
   input="$binary_dir/$binary"
   [[ -f "$input" && ! -L "$input" ]] || fail "required binary is missing or not a regular file: $input"
-  elf_id=$(od -An -N6 -tx1 "$input" | tr -d ' \n')
-  elf_type=$(od -An -j16 -N2 -tx1 "$input" | tr -d ' \n')
-  machine=$(od -An -j18 -N2 -tx1 "$input" | tr -d ' \n')
-  [[ "$elf_id" == 7f454c460201 ]] || fail "binary is not a little-endian ELF64 executable: $input"
-  [[ "$elf_type" == 0200 || "$elf_type" == 0300 ]] || fail "binary is not ELF ET_EXEC or ET_DYN: $input"
-  if [[ "$target" == x86_64-unknown-linux-gnu ]]; then
-    [[ "$machine" == 3e00 ]] || fail "binary architecture does not match target $target: $input"
+  if [[ "$target" == aarch64-apple-darwin ]]; then
+    magic=$(od -An -N4 -tx1 "$input" | tr -d ' \n')
+    [[ "$magic" == cffaedfe ]] || fail "binary is not a thin little-endian Mach-O 64 executable: $input"
+    machine=$(od -An -j4 -N4 -tx1 "$input" | tr -d ' \n')
+    file_type=$(od -An -j12 -N4 -tx1 "$input" | tr -d ' \n')
+    [[ "$file_type" == 02000000 ]] || fail "binary is not Mach-O MH_EXECUTE: $input"
   else
-    [[ "$machine" == b700 ]] || fail "binary architecture does not match target $target: $input"
+    elf_id=$(od -An -N6 -tx1 "$input" | tr -d ' \n')
+    [[ "$elf_id" == 7f454c460201 ]] || fail "binary is not a little-endian ELF64 executable: $input"
+    elf_type=$(od -An -j16 -N2 -tx1 "$input" | tr -d ' \n')
+    [[ "$elf_type" == 0200 || "$elf_type" == 0300 ]] || fail "binary is not ELF ET_EXEC or ET_DYN: $input"
+    machine=$(od -An -j18 -N2 -tx1 "$input" | tr -d ' \n')
   fi
+  [[ "$machine" == "$expected_machine" ]] || fail "binary architecture does not match target $target: $input"
 done
 license="$source_root/LICENSE"
 [[ -f "$license" && ! -L "$license" ]] || fail "project LICENSE is missing or not a regular file"
 
-# This packer is intended for Linux release runners; GNU tar supplies explicit
-# lexical ordering and normalized owner/time fields unavailable in BSD tar.
-tar_version=$(tar --version 2>&1 | head -n 1)
-[[ "$tar_version" == *"GNU tar"* ]] || fail "GNU tar is required for normalized Linux archive creation"
+# Use one archive implementation on both hosts to normalize ordering and headers.
+command -v "$archive_tar" >/dev/null 2>&1 || fail "GNU tar is required ($archive_tar)"
+tar_version=$("$archive_tar" --version 2>&1 | head -n 1)
+[[ "$tar_version" == *"GNU tar"* ]] || fail "GNU tar is required for normalized archive creation"
 
 umask 022
 export TZ=UTC LC_ALL=C
@@ -130,17 +146,17 @@ INFO
 chmod 0644 "$release_dir/RELEASE-INFO"
 (
   cd "$release_dir"
-  sha256sum LICENSE RELEASE-INFO \
+  "${checksum[@]}" LICENSE RELEASE-INFO \
     bin/ssx bin/ssx-atom-parser bin/ssx-gateway bin/ssx-healthcheck \
     bin/ssx-html-parser bin/ssx-mcp bin/ssx-server bin/ssx-worker > SHA256SUMS
 )
 chmod 0644 "$release_dir/SHA256SUMS"
 
 tmp_archive=$(mktemp "$stage/.archive.tar.gz.tmp.XXXXXXXX")
-tar --sort=name --format=ustar --owner=0 --group=0 --numeric-owner \
+"$archive_tar" --sort=name --format=ustar --owner=0 --group=0 --numeric-owner \
   --mode='u+rwX,go+rX,go-w' --mtime='@0' -C "$stage" -cf - "$archive_base" \
   | gzip -n -9 > "$tmp_archive"
 chmod 0644 "$tmp_archive"
-# Hard-link creation with -T is atomic and will not replace an existing destination.
-ln -T -- "$tmp_archive" "$archive" || fail "archive already exists or cannot be created: $archive"
+# link uses the exact destination path and fails atomically if it already exists.
+link "$tmp_archive" "$archive" || fail "archive already exists or cannot be created: $archive"
 printf 'Created %s\n' "$archive"
