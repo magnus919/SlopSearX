@@ -2584,7 +2584,10 @@
                 "contracts/**",
                 "vendor/**",
                 "docs/rust-rewrite/**",
-                "scripts/rust-valkey-build.sh"
+                "scripts/rust-valkey-build.sh",
+                "compose.native-staging.yml",
+                "compose.native-worker.yml",
+                "scripts/check-native-staging-worker.sh"
               ]
             },
             "pull_request": {
@@ -2613,7 +2616,10 @@
                 "contracts/**",
                 "vendor/**",
                 "docs/rust-rewrite/**",
-                "scripts/rust-valkey-build.sh"
+                "scripts/rust-valkey-build.sh",
+                "compose.native-staging.yml",
+                "compose.native-worker.yml",
+                "scripts/check-native-staging-worker.sh"
               ]
             },
             "workflow_dispatch": null
@@ -2672,6 +2678,18 @@
               "run": "set -euo pipefail\nevidence=target/o04-worker-image\nnetwork=\"ssx-worker-${GITHUB_RUN_ID}-${{ matrix.arch }}\"\ncontainer=\"ssx-worker-${GITHUB_RUN_ID}-${{ matrix.arch }}\"\nvalkey_dir=\"$RUNNER_TEMP/ssx-o04-valkey\"\nvalkey_pid=\ncleanup() {\n  docker rm -f \"$container\" >/dev/null 2>&1 || true\n  if [ -n \"$valkey_pid\" ]; then kill \"$valkey_pid\" >/dev/null 2>&1 || true; wait \"$valkey_pid\" >/dev/null 2>&1 || true; fi\n  docker network rm \"$network\" >/dev/null 2>&1 || true\n}\ntrap cleanup EXIT\nbash scripts/rust-valkey-build.sh \"$valkey_dir\"\nvalkey_sha=$(sha256sum \"$valkey_dir/valkey-server\" | cut -d' ' -f1)\ndocker network create --internal \"$network\" > /dev/null\ngateway=$(docker network inspect --format '{{(index .IPAM.Config 0).Gateway}}' \"$network\")\n\"$valkey_dir/valkey-server\" --bind \"$gateway\" --protected-mode no --port 6379 \\\n  --save '' --appendonly no --daemonize no --dir \"$RUNNER_TEMP\" > \"$evidence/valkey.log\" 2>&1 &\nvalkey_pid=$!\nfor attempt in $(seq 1 50); do\n  if bash -c 'exec 3<>/dev/tcp/'\"$gateway\"'/6379' 2>/dev/null; then break; fi\n  sleep 0.2\ndone\nbash -c 'exec 3<>/dev/tcp/'\"$gateway\"'/6379'\ndocker run -d --name \"$container\" --network \"$network\" --cap-drop ALL \\\n  --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m \\\n  -e VALKEY_URL=\"redis://$gateway:6379/\" -e MCP_NATIVE_TENANTS=worker-owner \\\n  -e MCP_GRANT_RESEARCH=true \"ssx-worker:${GITHUB_SHA}\" research\nready=false\nfor attempt in $(seq 1 50); do\n  if docker logs \"$container\" 2>&1 | grep -Fq '{\"mode\":\"durable-research-worker\",\"ready\":true}'; then ready=true; break; fi\n  running=$(docker inspect --format '{{.State.Running}}' \"$container\")\n  test \"$running\" = true\n  sleep 0.2\ndone\ntest \"$ready\" = true\ndocker logs \"$container\" > \"$evidence/worker-startup.log\" 2>&1\ndocker kill --signal=TERM \"$container\" > /dev/null\nstatus=$(timeout 30s docker wait \"$container\")\ntest \"$status\" = 0\ndocker logs \"$container\" > \"$evidence/worker-shutdown.log\" 2>&1\nprintf '{\"valkey_version\":\"8.1.10\",\"valkey_binary_sha256\":\"%s\",\"startup\":\"ready\",\"sigterm_exit\":%s,\"network\":\"internal-only\"}\\n' \\\n  \"$valkey_sha\" \"$status\" > \"$evidence/startup-shutdown.json\"\n"
             },
             {
+              "name": "Qualify the native research worker with Compose",
+              "timeout-minutes": 5,
+              "shell": "bash",
+              "env": {
+                "SSX_STAGING_SERVER_IMAGE": "ssx-server:${{ github.sha }}",
+                "SSX_STAGING_WORKER_IMAGE": "ssx-worker:${{ github.sha }}",
+                "SSX_STAGING_VALKEY_IMAGE": "valkey/valkey:8-alpine",
+                "SSX_STAGING_RESEARCH_TENANTS": "worker-owner"
+              },
+              "run": "set -euo pipefail\nevidence=target/o04-worker-image/compose\nmkdir -p \"$evidence\"\ndocker compose version > \"$evidence/compose-version.txt\"\ndocker pull \"$SSX_STAGING_VALKEY_IMAGE\"\ndocker image inspect --format '{{json .RepoDigests}}' \"$SSX_STAGING_VALKEY_IMAGE\" > \"$evidence/valkey-image-digests.json\"\njq -e 'any(.[]; test(\"@sha256:[0-9a-f]{64}$\"))' \"$evidence/valkey-image-digests.json\" >/dev/null\nbash scripts/check-native-staging-worker.sh \"$evidence\"\n"
+            },
+            {
               "name": "Retain exact source and runtime evidence",
               "if": "always()",
               "uses": "actions/upload-artifact@v7",
@@ -2686,7 +2704,7 @@
       },
       "owner": "O04",
       "state": "additive",
-      "successor": "Qualify the exact packaged, non-root, Python-free research worker on hosted Linux amd64 and arm64. Retain artifact identity, fail-closed configuration, and startup and joined SIGTERM evidence against isolated Valkey."
+      "successor": "O04 non-root native research worker image with private Valkey, HTML parser, graceful shutdown and isolated Compose lifecycle qualification on hosted Linux AMD64 and ARM64."
     },
     "rust-t02-image.yml:t02-image": {
       "source": {

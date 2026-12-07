@@ -26,6 +26,9 @@ on:
       - 'vendor/**'
       - 'docs/rust-rewrite/**'
       - 'scripts/rust-valkey-build.sh'
+      - 'compose.native-staging.yml'
+      - 'compose.native-worker.yml'
+      - 'scripts/check-native-staging-worker.sh'
   pull_request:
     branches: [main]
     paths:
@@ -51,6 +54,9 @@ on:
       - 'vendor/**'
       - 'docs/rust-rewrite/**'
       - 'scripts/rust-valkey-build.sh'
+      - 'compose.native-staging.yml'
+      - 'compose.native-worker.yml'
+      - 'scripts/check-native-staging-worker.sh'
   workflow_dispatch:
 
 permissions:
@@ -226,6 +232,25 @@ jobs:
           docker logs "$container" > "$evidence/worker-shutdown.log" 2>&1
           printf '{"valkey_version":"8.1.10","valkey_binary_sha256":"%s","startup":"ready","sigterm_exit":%s,"network":"internal-only"}\n' \
             "$valkey_sha" "$status" > "$evidence/startup-shutdown.json"
+
+      - name: Qualify the native research worker with Compose
+        timeout-minutes: 5
+        shell: bash
+        env:
+          # Compose resolves the full project before selecting worker and Valkey.
+          SSX_STAGING_SERVER_IMAGE: ssx-server:${{ github.sha }}
+          SSX_STAGING_WORKER_IMAGE: ssx-worker:${{ github.sha }}
+          SSX_STAGING_VALKEY_IMAGE: valkey/valkey:8-alpine
+          SSX_STAGING_RESEARCH_TENANTS: worker-owner
+        run: |
+          set -euo pipefail
+          evidence=target/o04-worker-image/compose
+          mkdir -p "$evidence"
+          docker compose version > "$evidence/compose-version.txt"
+          docker pull "$SSX_STAGING_VALKEY_IMAGE"
+          docker image inspect --format '{{json .RepoDigests}}' "$SSX_STAGING_VALKEY_IMAGE" > "$evidence/valkey-image-digests.json"
+          jq -e 'any(.[]; test("@sha256:[0-9a-f]{64}$"))' "$evidence/valkey-image-digests.json" >/dev/null
+          bash scripts/check-native-staging-worker.sh "$evidence"
 
       - name: Retain exact source and runtime evidence
         if: always()

@@ -24,3 +24,23 @@ The ordinary `down` command preserves the project volume. The hosted CI
 qualification uses a fresh project, checks that a synthetic Valkey value
 survives service recreation, and removes its disposable project resources,
 including its volume, when it exits.
+
+## Durable research worker
+
+Preload the qualified native worker image and set `SSX_STAGING_WORKER_IMAGE`
+to its local reference. Set `SSX_STAGING_RESEARCH_TENANTS` to a comma-separated
+allowlist of disposable research tenants. The worker uses the same Valkey
+service and internal network as HTTP.
+
+```bash
+staging_worker=( "${staging[@]}" -f compose.native-worker.yml )
+"${staging_worker[@]}" config --quiet
+"${staging_worker[@]}" up --detach --no-build --wait --wait-timeout 90
+"${staging_worker[@]}" logs --no-color worker
+"${staging_worker[@]}" down
+```
+
+The process emits `{"mode":"durable-research-worker","ready":true}` when it
+has connected to Valkey and started its research pool. Hosted worker-image CI
+starts only the worker and Valkey to qualify the worker's readiness and exit
+status, then removes the disposable project and its volume.

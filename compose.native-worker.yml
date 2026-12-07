@@ -1,0 +1,19 @@
+services:
+  worker:
+    image: ${SSX_STAGING_WORKER_IMAGE:?Load the native worker image and set SSX_STAGING_WORKER_IMAGE}
+    pull_policy: never
+    command: ["research"]
+    environment:
+      VALKEY_URL: redis://valkey:6379/0
+      MCP_NATIVE_TENANTS: "${SSX_STAGING_RESEARCH_TENANTS:?Set the disposable research tenant allowlist}"
+      MCP_GRANT_RESEARCH: "true"
+    depends_on:
+      valkey:
+        condition: service_healthy
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    stop_grace_period: 30s
+    networks: [staging]
