@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: slopsearx-native-http
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: slopsearx-native-http
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
