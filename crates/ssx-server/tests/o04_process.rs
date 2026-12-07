@@ -136,7 +136,10 @@ fn mediawiki_fixture() -> (SocketAddr, thread::JoinHandle<Vec<String>>) {
     (address, worker)
 }
 
-fn json_fixture(body: &'static str) -> (SocketAddr, thread::JoinHandle<String>) {
+fn single_upstream_fixture(
+    content_type: &'static str,
+    body: &'static str,
+) -> (SocketAddr, thread::JoinHandle<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let address = listener.local_addr().unwrap();
@@ -145,14 +148,14 @@ fn json_fixture(body: &'static str) -> (SocketAddr, thread::JoinHandle<String>) 
         let mut stream = loop {
             assert!(
                 Instant::now() < deadline,
-                "package fixture request deadline exceeded"
+                "single upstream fixture request deadline exceeded"
             );
             match listener.accept() {
                 Ok((stream, _)) => break stream,
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                     thread::sleep(Duration::from_millis(5));
                 }
-                Err(error) => panic!("package fixture accept: {error}"),
+                Err(error) => panic!("single upstream fixture accept: {error}"),
             }
         };
         stream.set_read_timeout(Some(IO_TIMEOUT)).unwrap();
@@ -168,7 +171,7 @@ fn json_fixture(body: &'static str) -> (SocketAddr, thread::JoinHandle<String>) 
         }
         write!(
             stream,
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         )
         .unwrap();
@@ -243,6 +246,20 @@ fn duckduckgo_fixture() -> (SocketAddr, thread::JoinHandle<Vec<(String, String)>
     (address, worker)
 }
 
+fn google_fixture() -> (SocketAddr, thread::JoinHandle<String>) {
+    single_upstream_fixture(
+        "text/html; charset=utf-8",
+        concat!(
+            "<html><body>",
+            "<div class='g'><a href='https://fixture.invalid/google'><h3>Google fixture result</h3></a>",
+            "<span class='st'>Private Google snippet</span></div>",
+            "<div class='g'><a href='https://fixture.invalid/extra'><h3>Extra Google result</h3></a>",
+            "<span class='st'>This result must be clipped</span></div>",
+            "</body></html>"
+        ),
+    )
+}
+
 fn http_get(address: SocketAddr, path: &str) -> (u16, String) {
     let mut stream = TcpStream::connect_timeout(&address, IO_TIMEOUT).unwrap();
     stream.set_read_timeout(Some(IO_TIMEOUT)).unwrap();
@@ -264,13 +281,16 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
     let scratch = Scratch::create();
     let (_store, socket) = private_valkey(&scratch.0);
     let (upstream, fixture) = mediawiki_fixture();
-    let (rubygems_upstream, rubygems_fixture) = json_fixture(
+    let (rubygems_upstream, rubygems_fixture) = single_upstream_fixture(
+        "application/json",
         r#"[{"name":"fixture-gem","version":"1.2.3","info":"Ruby fixture","downloads":42},{"name":"extra-gem","version":"9.9.9","info":"Should be truncated"}]"#,
     );
-    let (dockerhub_upstream, dockerhub_fixture) = json_fixture(
+    let (dockerhub_upstream, dockerhub_fixture) = single_upstream_fixture(
+        "application/json",
         r#"{"results":[{"name":"nginx","namespace":"library","description":"Docker fixture","pull_count":123,"star_count":7},{"name":"extra","namespace":"library","description":"Should be truncated"}]}"#,
     );
     let (duckduckgo_upstream, duckduckgo_fixture) = duckduckgo_fixture();
+    let (google_upstream, google_fixture) = google_fixture();
     let config = scratch.0.join("config.yml");
     fs::write(
         &config,
@@ -281,12 +301,14 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
                 "  dockerhub:\n    enabled: true\n    base_url: http://{dockerhub}/v2/search/repositories\n    timeout_ms: 2500\n    max_results: 1\n",
                 "  npm:\n    enabled: false\n  crates:\n    enabled: false\n",
                 "  pypi:\n    enabled: false\n  nvd:\n    enabled: false\n  github:\n    enabled: false\n",
-                "  duckduckgo:\n    enabled: true\n    base_url: http://{duckduckgo}/search\n    timeout_ms: 2500\n    max_results: 1\n"
+                "  duckduckgo:\n    enabled: true\n    base_url: http://{duckduckgo}/search\n    timeout_ms: 2500\n    max_results: 1\n",
+                "  google:\n    enabled: true\n    base_url: http://{google}/search\n    timeout_ms: 2500\n    max_results: 1\n"
             ),
             fixture = upstream,
             rubygems = rubygems_upstream,
             dockerhub = dockerhub_upstream,
-            duckduckgo = duckduckgo_upstream
+            duckduckgo = duckduckgo_upstream,
+            google = google_upstream
         ),
     )
     .unwrap();
@@ -303,6 +325,8 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
                 "dockerhub",
                 "--engine",
                 "duckduckgo",
+                "--engine",
+                "google",
             ])
             .env_clear()
             .env("VALKEY_URL", format!("unix://{}", socket.display()))
@@ -353,7 +377,13 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
         .collect();
     assert_eq!(
         active,
-        std::collections::BTreeSet::from(["dockerhub", "duckduckgo", "rubygems", "wikipedia"])
+        std::collections::BTreeSet::from([
+            "dockerhub",
+            "duckduckgo",
+            "google",
+            "rubygems",
+            "wikipedia",
+        ])
     );
     assert_eq!(http_get(address, "/search?format=json").0, 400);
     let (status, _) = http_get(
@@ -428,6 +458,22 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
             .iter()
             .all(|request| request.0.contains(" /bootstrap ") || request.0.contains(" /search "))
     );
+
+    let (status, body) = http_get(
+        address,
+        "/search?q=private%20google%20query&engines=google&format=json",
+    );
+    assert_eq!(status, 200, "{body}");
+    let response: Value = serde_json::from_str(&body).unwrap();
+    let results = response["results"].as_array().unwrap();
+    assert_eq!(results.len(), 1, "Google max_results must be projected");
+    assert_eq!(results[0]["title"], "Google fixture result");
+    assert_eq!(results[0]["content"], "Private Google snippet");
+    let request = google_fixture.join().unwrap();
+    assert!(request.starts_with("GET /search?"));
+    assert!(request.contains("q=private+google+query"));
+    assert!(request.contains("hl=en"));
+    assert!(request.contains("num=1"));
 
     assert!(
         Command::new("/bin/kill")
