@@ -28,11 +28,13 @@ use tokio::net::TcpListener;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-pub async fn serve(listen: SocketAddr, engines: Vec<String>) -> Result<()> {
-    if !listen.ip().is_loopback() {
-        return Err(
-            "native search requires a loopback listener during packaging qualification".into(),
-        );
+pub async fn serve(
+    listen: SocketAddr,
+    engines: Vec<String>,
+    allow_non_loopback: bool,
+) -> Result<()> {
+    if !listen.ip().is_loopback() && !allow_non_loopback {
+        return Err("a non-loopback HTTP listener requires --allow-non-loopback".into());
     }
     let env: BTreeMap<_, _> = std::env::vars().collect();
     let config = load_config_with(env.get("SLOPSEARX_CONFIG").map(Path::new), &env)?;
