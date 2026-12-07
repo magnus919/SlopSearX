@@ -117,6 +117,11 @@ const CONSTRAINED_CI_WORKFLOW_SHA: &str =
 const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
+// Restore the accepted HTTP Compose ledger before applying its historical projection.
+const O04_WORKER_COMPOSE_CATALOG_BYTES: usize = 242958;
+const O04_WORKER_COMPOSE_CATALOG_SHA: &str =
+    "b9079be717a53ab0c7333e22666541bece8f8c9a2fd804f1fda0f1e57495c4ea";
+
 // Restore the accepted listener ledger before applying its historical projection.
 const O04_COMPOSE_CATALOG_BYTES: usize = 241711;
 const O04_COMPOSE_CATALOG_SHA: &str =
@@ -246,7 +251,7 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => O04_COMPOSE_CATALOG_BYTES,
+        (PATH, PRIOR_BYTES) => O04_WORKER_COMPOSE_CATALOG_BYTES,
         (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CONSTRAINED_CI_WORKFLOW_BYTES,
         _ => expected,
     }
@@ -267,6 +272,34 @@ fn reverse_integration_edits(
     }
     if raw.len() != prior_bytes || hash(&raw) != prior_sha {
         return Err("O02 CI successor: exact reconstructed predecessor required".into());
+    }
+    Ok(raw)
+}
+
+fn o04_worker_compose_catalog_prior(mut raw: Vec<u8>) -> Result<Vec<u8>> {
+    if raw.len() != O04_WORKER_COMPOSE_CATALOG_BYTES || hash(&raw) != O04_WORKER_COMPOSE_CATALOG_SHA
+    {
+        return Err("O02 Compose catalog successor: exact current source required".into());
+    }
+    raw.splice(136238..136431, r###"      "successor": "Qualify the exact packaged, non-root, Python-free research worker on hosted Linux amd64 and arm64. Retain artifact identity, fail-closed configuration, and startup and joined SIGTERM evidence against isolated Valkey."
+"###.bytes());
+    raw.drain(134783..135777);
+    raw.splice(
+        125599..125795,
+        r###"                "scripts/rust-valkey-build.sh"
+"###
+        .bytes(),
+    );
+    raw.splice(
+        124421..124617,
+        r###"                "scripts/rust-valkey-build.sh"
+"###
+        .bytes(),
+    );
+    if raw.len() != O04_COMPOSE_CATALOG_BYTES || hash(&raw) != O04_COMPOSE_CATALOG_SHA {
+        return Err(
+            "O02 Compose catalog successor: exact reconstructed predecessor required".into(),
+        );
     }
     Ok(raw)
 }
@@ -428,7 +461,9 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
-    let raw = o04_listener_catalog_prior(o04_compose_catalog_prior(raw)?)?;
+    let raw = o04_listener_catalog_prior(o04_compose_catalog_prior(
+        o04_worker_compose_catalog_prior(raw)?,
+    )?)?;
     let raw = o04_mcp_image_catalog_prior(o04_release_archive_catalog_prior(raw)?)?;
     let raw = o04_ddg_helper_catalog_prior(o04_server_image_catalog_prior(raw)?)?;
     let raw = o04_worker_catalog_prior(o04_worker_helper_catalog_prior(raw)?)?;
@@ -556,7 +591,10 @@ pub(super) fn controls(root: &std::path::Path) {
     let raw = std::fs::read(root.join(PATH)).unwrap();
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
-    let before_compose = o04_compose_catalog_prior(raw.clone()).unwrap();
+    let before_worker_compose = o04_worker_compose_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_worker_compose), O04_COMPOSE_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_worker_compose.clone()).is_err());
+    let before_compose = o04_compose_catalog_prior(before_worker_compose).unwrap();
     assert_eq!(hash(&before_compose), O04_LISTENER_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_compose.clone()).is_err());
     let before_listener = o04_listener_catalog_prior(before_compose).unwrap();
@@ -624,7 +662,10 @@ pub(super) fn controls(root: &std::path::Path) {
     ] {
         assert!(project(PATH, PRIOR_BYTES, mutant).is_err());
     }
-    assert_eq!(physical_bytes(PATH, PRIOR_BYTES), O04_COMPOSE_CATALOG_BYTES);
+    assert_eq!(
+        physical_bytes(PATH, PRIOR_BYTES),
+        O04_WORKER_COMPOSE_CATALOG_BYTES
+    );
     assert_eq!(physical_bytes("unlisted", 7), 7);
     let mut ci_workflow = std::fs::read(root.join(CI_WORKFLOW_PATH)).unwrap();
     let audit_workflow = project(
