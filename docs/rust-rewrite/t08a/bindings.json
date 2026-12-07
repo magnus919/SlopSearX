@@ -600,8 +600,8 @@
     },
     {
       "path": "docs/rust-rewrite/a06/source-amendments/native-search-reader.rs",
-      "bytes": 40606,
-      "sha256": "b4171602d832bb1d5da2469fee0ce7547405d9dafd4d9e79f1ef974670927b71",
+      "bytes": 41146,
+      "sha256": "ad2f46e9cd1bd17111e2c08fe37f9fa2d107bf312b4d33b721c38c6f9b34e6c5",
       "mode": 420,
       "unix_modes": [
         420
@@ -645,8 +645,8 @@
     },
     {
       "path": "docs/rust-rewrite/a11/replay-scheduling-source.rs",
-      "bytes": 3585,
-      "sha256": "86778db15b1ef5c5133bec616631eae21a35827d6f60e30e79c3e0d4ad749e23",
+      "bytes": 4611,
+      "sha256": "25b565c4b84e955d0c18a93ebd5b723a82cf381fa7952e83e5708995d3da759b",
       "mode": 420,
       "unix_modes": [
         420
@@ -780,8 +780,8 @@
     },
     {
       "path": "docs/rust-rewrite/t02/source-amendments/f09-inventory-composition-v1.rs",
-      "bytes": 41512,
-      "sha256": "d1bb2d558a33943a907f19af37a51ae74bc0972a5a61ef03ec7378147aa0c5b5",
+      "bytes": 42211,
+      "sha256": "e88610bab54ea8bafbb01c4697adfa91f544abc2bfa8d4269ab94fdb62ac9556",
       "mode": 420,
       "unix_modes": [
         420
