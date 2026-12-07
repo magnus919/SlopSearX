@@ -69,13 +69,13 @@ pub struct SearchRuntime {
 
 impl SearchRuntime {
     /// Join search work and any selected HTML parser before the runtime exits.
-    pub async fn shutdown(&self) -> Result<(), String> {
+    pub async fn shutdown(&self) -> std::result::Result<(), String> {
         self.search.shutdown().await;
         self.shutdown_html_parser().await
     }
 
     /// Join the parser after an outer transport has already drained search.
-    pub async fn shutdown_html_parser(&self) -> Result<(), String> {
+    pub async fn shutdown_html_parser(&self) -> std::result::Result<(), String> {
         if let Some(parser) = &self.html_parser {
             parser.shutdown().await?;
         }
