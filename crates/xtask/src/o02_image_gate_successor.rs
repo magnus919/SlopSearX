@@ -117,6 +117,11 @@ const CONSTRAINED_CI_WORKFLOW_SHA: &str =
 const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
+// Restore the accepted MCP Compose ledger before applying its historical projection.
+const O04_NATIVE_TOPOLOGY_CATALOG_BYTES: usize = 254740;
+const O04_NATIVE_TOPOLOGY_CATALOG_SHA: &str =
+    "107731934580011c0e50206ebb3cce18b4be065072085f0efe2abb9573df8c0e";
+
 // Restore the accepted worker Compose ledger before applying its historical projection.
 const O04_MCP_COMPOSE_CATALOG_BYTES: usize = 244442;
 const O04_MCP_COMPOSE_CATALOG_SHA: &str =
@@ -256,7 +261,7 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => O04_MCP_COMPOSE_CATALOG_BYTES,
+        (PATH, PRIOR_BYTES) => O04_NATIVE_TOPOLOGY_CATALOG_BYTES,
         (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CONSTRAINED_CI_WORKFLOW_BYTES,
         _ => expected,
     }
@@ -277,6 +282,64 @@ fn reverse_integration_edits(
     }
     if raw.len() != prior_bytes || hash(&raw) != prior_sha {
         return Err("O02 CI successor: exact reconstructed predecessor required".into());
+    }
+    Ok(raw)
+}
+
+fn o04_native_topology_catalog_prior(mut raw: Vec<u8>) -> Result<Vec<u8>> {
+    if raw.len() != O04_NATIVE_TOPOLOGY_CATALOG_BYTES
+        || hash(&raw) != O04_NATIVE_TOPOLOGY_CATALOG_SHA
+    {
+        return Err("O02 native topology catalog successor: exact current source required".into());
+    }
+    for (start, end, prior) in [
+        (
+            147946,
+            148213,
+            r###"      "successor": "O04 non-root native research worker image with private Valkey, HTML parser, graceful shutdown and isolated Compose lifecycle qualification on hosted Linux AMD64 and ARM64."
+"###,
+        ),
+        (146868, 147852, ""),
+        (
+            136262,
+            136588,
+            r###"            "workflow_dispatch": null
+"###,
+        ),
+        (
+            133468,
+            133747,
+            r###"      "successor": "O04 native server image build, loopback and explicit staging listener qualification, and isolated Compose HTTP, Valkey persistence, and cleanup checks on hosted Linux amd64 and arm64."
+"###,
+        ),
+        (132377, 133361, ""),
+        (
+            124082,
+            124408,
+            r###"            "workflow_dispatch": null
+"###,
+        ),
+        (
+            108684,
+            115246,
+            r###"      "successor": "O04 non-root native MCP resource-server image, loopback OAuth enforcement, authenticated installed workflow and isolated Compose lifecycle qualification on hosted Linux AMD64 and ARM64."
+"###,
+        ),
+        (107614, 108577, ""),
+        (
+            98481,
+            98807,
+            r###"            "workflow_dispatch": null
+"###,
+        ),
+    ] {
+        raw.splice(start..end, prior.bytes());
+    }
+    if raw.len() != O04_MCP_COMPOSE_CATALOG_BYTES || hash(&raw) != O04_MCP_COMPOSE_CATALOG_SHA {
+        return Err(
+            "O02 native topology catalog successor: exact reconstructed predecessor required"
+                .into(),
+        );
     }
     Ok(raw)
 }
@@ -484,6 +547,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
+    let raw = o04_native_topology_catalog_prior(raw)?;
     let raw = o04_listener_catalog_prior(o04_compose_catalog_prior(
         o04_worker_compose_catalog_prior(o04_mcp_compose_catalog_prior(raw)?)?,
     )?)?;
@@ -614,7 +678,10 @@ pub(super) fn controls(root: &std::path::Path) {
     let raw = std::fs::read(root.join(PATH)).unwrap();
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
-    let before_mcp_compose = o04_mcp_compose_catalog_prior(raw.clone()).unwrap();
+    let before_topology = o04_native_topology_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_topology), O04_MCP_COMPOSE_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_topology.clone()).is_err());
+    let before_mcp_compose = o04_mcp_compose_catalog_prior(before_topology).unwrap();
     assert_eq!(hash(&before_mcp_compose), O04_WORKER_COMPOSE_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_mcp_compose.clone()).is_err());
     let before_worker_compose = o04_worker_compose_catalog_prior(before_mcp_compose).unwrap();
@@ -690,7 +757,7 @@ pub(super) fn controls(root: &std::path::Path) {
     }
     assert_eq!(
         physical_bytes(PATH, PRIOR_BYTES),
-        O04_MCP_COMPOSE_CATALOG_BYTES
+        O04_NATIVE_TOPOLOGY_CATALOG_BYTES
     );
     assert_eq!(physical_bytes("unlisted", 7), 7);
     let mut ci_workflow = std::fs::read(root.join(CI_WORKFLOW_PATH)).unwrap();

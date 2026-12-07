@@ -2261,7 +2261,15 @@
                 "rust-toolchain.toml"
               ]
             },
-            "workflow_dispatch": null
+            "workflow_dispatch": {
+              "inputs": {
+                "export_staging_image": {
+                  "description": "Retain the qualified image for the isolated combined staging smoke",
+                  "type": "boolean",
+                  "default": false
+                }
+              }
+            }
           },
           "permissions": {
             "contents": "read"
@@ -2332,13 +2340,125 @@
                 "path": "target/o04-mcp-image",
                 "if-no-files-found": "error"
               }
+            },
+            {
+              "name": "Export the qualified mcp image for combined staging",
+              "if": "${{ github.event_name == 'workflow_dispatch' && inputs.export_staging_image }}",
+              "shell": "bash",
+              "run": "bash scripts/rust-o04-bundle-image.sh \"ssx-mcp:$GITHUB_SHA\" \\\n  target/o04-mcp-image/source.json \"$RUNNER_TEMP/o04-mcp-image-bundle\"\n"
+            },
+            {
+              "name": "Retain the qualified mcp image bundle",
+              "if": "${{ github.event_name == 'workflow_dispatch' && inputs.export_staging_image }}",
+              "uses": "actions/upload-artifact@v7",
+              "with": {
+                "name": "o04-mcp-image-bundle-${{ matrix.arch }}-${{ github.sha }}",
+                "path": "${{ runner.temp }}/o04-mcp-image-bundle",
+                "if-no-files-found": "error",
+                "compression-level": 0,
+                "retention-days": 2
+              }
             }
           ]
         }
       },
       "owner": "operations owner",
       "state": "additive",
-      "successor": "O04 non-root native MCP resource-server image, loopback OAuth enforcement, authenticated installed workflow and isolated Compose lifecycle qualification on hosted Linux AMD64 and ARM64."
+      "successor": "O04 non-root native MCP resource-server image, loopback OAuth enforcement, authenticated installed workflow and isolated Compose lifecycle qualification on hosted Linux AMD64 and ARM64. Optional dispatch exports the exact qualified image for combined staging."
+    },
+    "rust-o04-native-topology.yml:topology": {
+      "source": {
+        "workflow": {
+          "name": "O04 combined native Compose staging",
+          "on": {
+            "workflow_dispatch": {
+              "inputs": {
+                "server_run": {
+                  "description": "Successful server image qualification run ID",
+                  "type": "string",
+                  "required": true
+                },
+                "worker_run": {
+                  "description": "Successful worker image qualification run ID",
+                  "type": "string",
+                  "required": true
+                },
+                "mcp_run": {
+                  "description": "Successful MCP image qualification run ID",
+                  "type": "string",
+                  "required": true
+                }
+              }
+            }
+          },
+          "permissions": {
+            "contents": "read",
+            "actions": "read"
+          }
+        },
+        "job": {
+          "name": "Native Compose topology (${{ matrix.arch }})",
+          "strategy": {
+            "fail-fast": false,
+            "matrix": {
+              "include": [
+                {
+                  "arch": "amd64",
+                  "runner": "ubuntu-24.04"
+                },
+                {
+                  "arch": "arm64",
+                  "runner": "ubuntu-24.04-arm"
+                }
+              ]
+            }
+          },
+          "runs-on": "${{ matrix.runner }}",
+          "timeout-minutes": 15,
+          "env": {
+            "ARCH": "${{ matrix.arch }}",
+            "SSX_STAGING_SERVER_IMAGE": "ssx-server:${{ github.sha }}",
+            "SSX_STAGING_WORKER_IMAGE": "ssx-worker:${{ github.sha }}",
+            "SSX_STAGING_MCP_IMAGE": "ssx-mcp:${{ github.sha }}",
+            "SSX_STAGING_RESEARCH_TENANTS": "qualification",
+            "SSX_STAGING_MCP_AUTHORITY": "qualification",
+            "SSX_STAGING_MCP_TENANTS": "qualification",
+            "SSX_STAGING_MCP_ISSUER_URL": "http://127.0.0.1:8000/"
+          },
+          "steps": [
+            {
+              "uses": "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+              "with": {
+                "persist-credentials": false
+              }
+            },
+            {
+              "name": "Load qualified native images and run the combined smoke",
+              "shell": "bash",
+              "env": {
+                "GH_TOKEN": "${{ github.token }}",
+                "SERVER_RUN": "${{ inputs.server_run }}",
+                "WORKER_RUN": "${{ inputs.worker_run }}",
+                "MCP_RUN": "${{ inputs.mcp_run }}"
+              },
+              "run": "set -euo pipefail\nscratch=$(mktemp -d \"$RUNNER_TEMP/ssx-native-bundles.XXXXXXXX\")\ntrap 'rm -rf -- \"$scratch\"' EXIT\n\nload_image() {\n  local service=$1 run=$2 workflow=$3\n  local dir=\"$scratch/$service\" expected=\"ssx-$service:$GITHUB_SHA\"\n  local artifact=\"o04-$service-image-bundle-$ARCH-$GITHUB_SHA\"\n  local digest image\n  [[ \"$run\" =~ ^[0-9]+$ ]]\n  gh run view \"$run\" --repo \"$GITHUB_REPOSITORY\" \\\n    --json status,conclusion,event,headSha,workflowName |\n    jq -e --arg sha \"$GITHUB_SHA\" --arg workflow \"$workflow\" '\n      .status==\"completed\" and .conclusion==\"success\" and\n      .event==\"workflow_dispatch\" and .headSha==$sha and .workflowName==$workflow\n    ' >/dev/null\n  gh run download \"$run\" --repo \"$GITHUB_REPOSITORY\" --name \"$artifact\" --dir \"$dir\"\n  image=$(jq -er --arg sha \"$GITHUB_SHA\" --arg ref \"$expected\" --arg arch \"$ARCH\" '\n    select(.source_sha==$sha and .reference==$ref and .platform==(\"linux/\"+$arch)) |\n    .image_id | select(test(\"^sha256:[a-f0-9]{64}$\"))\n  ' \"$dir/bundle.json\")\n  jq -e --arg sha \"$GITHUB_SHA\" --arg arch \"$ARCH\" --arg image \"$image\" '\n    .source_sha==$sha and .architecture==$arch and .image_id==$image\n  ' \"$dir/source.json\" >/dev/null\n  digest=$(jq -er '.archive_sha256 | select(test(\"^[a-f0-9]{64}$\"))' \"$dir/bundle.json\")\n  printf '%s  %s\\n' \"$digest\" \"$dir/image.tar.gz\" | sha256sum -c -\n  docker load --input \"$dir/image.tar.gz\"\n  test \"$(docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' \"$expected\")\" = \"$image linux/$ARCH\"\n  rm \"$dir/image.tar.gz\"\n}\n\nload_image server \"$SERVER_RUN\" \"O04 packaged native server image\"\nload_image worker \"$WORKER_RUN\" \"O04 packaged native worker image\"\nload_image mcp \"$MCP_RUN\" \"O04 packaged native MCP service image\"\n\ngh run download \"$MCP_RUN\" --repo \"$GITHUB_REPOSITORY\" \\\n  --name \"o04-mcp-image-$ARCH-$GITHUB_SHA\" --dir \"$scratch/mcp-evidence\"\njq -e --arg sha \"$GITHUB_SHA\" --arg arch \"$ARCH\" '\n  .source_sha==$sha and .architecture==$arch\n' \"$scratch/mcp-evidence/source.json\" >/dev/null\nSSX_STAGING_VALKEY_IMAGE=$(jq -er '\n  [.[] | select(test(\"^(docker.io/)?valkey/valkey@sha256:[0-9a-f]{64}$\"))]\n  | unique | if length==1 then .[0] else error(\"expected one qualified Valkey digest\") end\n' \"$scratch/mcp-evidence/compose/valkey-image-digests.json\")\nexport SSX_STAGING_VALKEY_IMAGE\ndocker pull \"$SSX_STAGING_VALKEY_IMAGE\"\n\nevidence=\"$RUNNER_TEMP/native-topology-evidence\"\nbash scripts/check-native-staging-topology.sh \"$evidence\"\njq -n --arg arch \"$ARCH\" --arg server \"$SERVER_RUN\" --arg worker \"$WORKER_RUN\" \\\n  --arg mcp \"$MCP_RUN\" --arg valkey \"$SSX_STAGING_VALKEY_IMAGE\" \\\n  '{architecture:$arch,component_runs:{server:$server,worker:$worker,mcp:$mcp},\n    valkey_reference:$valkey}' > \"$evidence/qualified-inputs.json\"\n"
+            },
+            {
+              "name": "Retain combined staging evidence",
+              "if": "always()",
+              "uses": "actions/upload-artifact@v7",
+              "with": {
+                "name": "o04-native-topology-${{ matrix.arch }}-${{ github.sha }}",
+                "path": "${{ runner.temp }}/native-topology-evidence",
+                "if-no-files-found": "ignore"
+              }
+            }
+          ]
+        }
+      },
+      "owner": "operations owner",
+      "state": "additive",
+      "successor": "O04 combined isolated native Compose staging using revision and architecture bound component image bundles on hosted Linux AMD64 and ARM64."
     },
     "rust-o04-release-archive.yml:archive": {
       "source": {
@@ -2500,7 +2620,15 @@
                 "rust-toolchain.toml"
               ]
             },
-            "workflow_dispatch": null
+            "workflow_dispatch": {
+              "inputs": {
+                "export_staging_image": {
+                  "description": "Retain the qualified image for the isolated combined staging smoke",
+                  "type": "boolean",
+                  "default": false
+                }
+              }
+            }
           },
           "permissions": {
             "contents": "read"
@@ -2565,13 +2693,31 @@
                 "path": "target/o04-server-image",
                 "if-no-files-found": "error"
               }
+            },
+            {
+              "name": "Export the qualified server image for combined staging",
+              "if": "${{ github.event_name == 'workflow_dispatch' && inputs.export_staging_image }}",
+              "shell": "bash",
+              "run": "bash scripts/rust-o04-bundle-image.sh \"ssx-server:$GITHUB_SHA\" \\\n  target/o04-server-image/source.json \"$RUNNER_TEMP/o04-server-image-bundle\"\n"
+            },
+            {
+              "name": "Retain the qualified server image bundle",
+              "if": "${{ github.event_name == 'workflow_dispatch' && inputs.export_staging_image }}",
+              "uses": "actions/upload-artifact@v7",
+              "with": {
+                "name": "o04-server-image-bundle-${{ matrix.arch }}-${{ github.sha }}",
+                "path": "${{ runner.temp }}/o04-server-image-bundle",
+                "if-no-files-found": "error",
+                "compression-level": 0,
+                "retention-days": 2
+              }
             }
           ]
         }
       },
       "owner": "operations owner",
       "state": "additive",
-      "successor": "O04 native server image build, loopback and explicit staging listener qualification, and isolated Compose HTTP, Valkey persistence, and cleanup checks on hosted Linux amd64 and arm64."
+      "successor": "O04 native server image build, loopback and explicit staging listener qualification, and isolated Compose HTTP, Valkey persistence, and cleanup checks on hosted Linux amd64 and arm64. Optional dispatch exports the exact qualified image for combined staging."
     },
     "rust-o04-worker-image.yml:worker-image": {
       "source": {
@@ -2642,7 +2788,15 @@
                 "scripts/check-native-staging-worker.sh"
               ]
             },
-            "workflow_dispatch": null
+            "workflow_dispatch": {
+              "inputs": {
+                "export_staging_image": {
+                  "description": "Retain the qualified image for the isolated combined staging smoke",
+                  "type": "boolean",
+                  "default": false
+                }
+              }
+            }
           },
           "permissions": {
             "contents": "read"
@@ -2718,13 +2872,31 @@
                 "path": "target/o04-worker-image",
                 "if-no-files-found": "error"
               }
+            },
+            {
+              "name": "Export the qualified worker image for combined staging",
+              "if": "${{ github.event_name == 'workflow_dispatch' && inputs.export_staging_image }}",
+              "shell": "bash",
+              "run": "bash scripts/rust-o04-bundle-image.sh \"ssx-worker:$GITHUB_SHA\" \\\n  target/o04-worker-image/source.json \"$RUNNER_TEMP/o04-worker-image-bundle\"\n"
+            },
+            {
+              "name": "Retain the qualified worker image bundle",
+              "if": "${{ github.event_name == 'workflow_dispatch' && inputs.export_staging_image }}",
+              "uses": "actions/upload-artifact@v7",
+              "with": {
+                "name": "o04-worker-image-bundle-${{ matrix.arch }}-${{ github.sha }}",
+                "path": "${{ runner.temp }}/o04-worker-image-bundle",
+                "if-no-files-found": "error",
+                "compression-level": 0,
+                "retention-days": 2
+              }
             }
           ]
         }
       },
       "owner": "O04",
       "state": "additive",
-      "successor": "O04 non-root native research worker image with private Valkey, HTML parser, graceful shutdown and isolated Compose lifecycle qualification on hosted Linux AMD64 and ARM64."
+      "successor": "O04 non-root native research worker image with private Valkey, HTML parser, graceful shutdown and isolated Compose lifecycle qualification on hosted Linux AMD64 and ARM64. Optional dispatch exports the exact qualified image for combined staging."
     },
     "rust-t02-image.yml:t02-image": {
       "source": {
