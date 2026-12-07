@@ -20,3 +20,15 @@ EndpointSlice membership, a Service-level HTTP probe, and graceful Pod
 termination. This slice covers the native HTTP workload and Service. The
 combined HTTP, worker, and MCP deployment, ingress, and transport affinity
 have separate qualification requirements.
+
+On a disposable Linux CI runner with Docker, kind, and kubectl, preload the
+server image and set `SSX_NATIVE_KUBE_VALKEY_IMAGE` to the qualified local
+Valkey fixture reference. Run the smoke with a fresh evidence directory:
+
+```bash
+bash scripts/check-native-kubernetes-http.sh "$RUNNER_TEMP/native-kube-http-evidence"
+```
+
+The smoke creates a new kind cluster and kubeconfig, checks server-side dry
+run and rollout, verifies a ready EndpointSlice, and probes the HTTP API from
+a Pod on the cluster network. It removes the cluster when it exits.
