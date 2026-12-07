@@ -1,0 +1,37 @@
+services:
+  server:
+    image: ${SSX_STAGING_SERVER_IMAGE:?Load the native server image and set SSX_STAGING_SERVER_IMAGE}
+    pull_policy: never
+    command: ["--listen", "0.0.0.0:8080", "--allow-non-loopback"]
+    environment:
+      VALKEY_URL: redis://valkey:6379/0
+    depends_on:
+      valkey:
+        condition: service_healthy
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    stop_grace_period: 30s
+    networks: [staging]
+
+  valkey:
+    image: ${SSX_STAGING_VALKEY_IMAGE:?Load the Valkey image and set SSX_STAGING_VALKEY_IMAGE}
+    pull_policy: never
+    command: ["valkey-server", "--appendonly", "yes", "--save", ""]
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli ping | grep -qx PONG"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+    volumes:
+      - valkey-state:/data
+    networks: [staging]
+
+networks:
+  staging:
+    internal: true
+
+volumes:
+  valkey-state:
