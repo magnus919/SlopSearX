@@ -1,0 +1,116 @@
+name: O04 combined native Compose staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      server_run:
+        description: Successful server image qualification run ID
+        type: string
+        required: true
+      worker_run:
+        description: Successful worker image qualification run ID
+        type: string
+        required: true
+      mcp_run:
+        description: Successful MCP image qualification run ID
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  topology:
+    name: Native Compose topology (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      ARCH: ${{ matrix.arch }}
+      SSX_STAGING_SERVER_IMAGE: ssx-server:${{ github.sha }}
+      SSX_STAGING_WORKER_IMAGE: ssx-worker:${{ github.sha }}
+      SSX_STAGING_MCP_IMAGE: ssx-mcp:${{ github.sha }}
+      SSX_STAGING_RESEARCH_TENANTS: qualification
+      SSX_STAGING_MCP_AUTHORITY: qualification
+      SSX_STAGING_MCP_TENANTS: qualification
+      SSX_STAGING_MCP_ISSUER_URL: http://127.0.0.1:8000/
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Load qualified native images and run the combined smoke
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SERVER_RUN: ${{ inputs.server_run }}
+          WORKER_RUN: ${{ inputs.worker_run }}
+          MCP_RUN: ${{ inputs.mcp_run }}
+        run: |
+          set -euo pipefail
+          scratch=$(mktemp -d "$RUNNER_TEMP/ssx-native-bundles.XXXXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+
+          load_image() {
+            local service=$1 run=$2 workflow=$3
+            local dir="$scratch/$service" expected="ssx-$service:$GITHUB_SHA"
+            local artifact="o04-$service-image-bundle-$ARCH-$GITHUB_SHA"
+            local digest image
+            [[ "$run" =~ ^[0-9]+$ ]]
+            gh run view "$run" --repo "$GITHUB_REPOSITORY" \
+              --json status,conclusion,event,headSha,workflowName |
+              jq -e --arg sha "$GITHUB_SHA" --arg workflow "$workflow" '
+                .status=="completed" and .conclusion=="success" and
+                .event=="workflow_dispatch" and .headSha==$sha and .workflowName==$workflow
+              ' >/dev/null
+            gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "$artifact" --dir "$dir"
+            image=$(jq -er --arg sha "$GITHUB_SHA" --arg ref "$expected" --arg arch "$ARCH" '
+              select(.source_sha==$sha and .reference==$ref and .platform==("linux/"+$arch)) |
+              .image_id | select(test("^sha256:[a-f0-9]{64}$"))
+            ' "$dir/bundle.json")
+            jq -e --arg sha "$GITHUB_SHA" --arg arch "$ARCH" --arg image "$image" '
+              .source_sha==$sha and .architecture==$arch and .image_id==$image
+            ' "$dir/source.json" >/dev/null
+            digest=$(jq -er '.archive_sha256 | select(test("^[a-f0-9]{64}$"))' "$dir/bundle.json")
+            printf '%s  %s\n' "$digest" "$dir/image.tar.gz" | sha256sum -c -
+            docker load --input "$dir/image.tar.gz"
+            test "$(docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$expected")" = "$image linux/$ARCH"
+            rm "$dir/image.tar.gz"
+          }
+
+          load_image server "$SERVER_RUN" "O04 packaged native server image"
+          load_image worker "$WORKER_RUN" "O04 packaged native worker image"
+          load_image mcp "$MCP_RUN" "O04 packaged native MCP service image"
+
+          gh run download "$MCP_RUN" --repo "$GITHUB_REPOSITORY" \
+            --name "o04-mcp-image-$ARCH-$GITHUB_SHA" --dir "$scratch/mcp-evidence"
+          jq -e --arg sha "$GITHUB_SHA" --arg arch "$ARCH" '
+            .source_sha==$sha and .architecture==$arch
+          ' "$scratch/mcp-evidence/source.json" >/dev/null
+          SSX_STAGING_VALKEY_IMAGE=$(jq -er '
+            [.[] | select(test("^(docker.io/)?valkey/valkey@sha256:[0-9a-f]{64}$"))]
+            | unique | if length==1 then .[0] else error("expected one qualified Valkey digest") end
+          ' "$scratch/mcp-evidence/compose/valkey-image-digests.json")
+          export SSX_STAGING_VALKEY_IMAGE
+          docker pull "$SSX_STAGING_VALKEY_IMAGE"
+
+          evidence="$RUNNER_TEMP/native-topology-evidence"
+          bash scripts/check-native-staging-topology.sh "$evidence"
+          jq -n --arg arch "$ARCH" --arg server "$SERVER_RUN" --arg worker "$WORKER_RUN" \
+            --arg mcp "$MCP_RUN" --arg valkey "$SSX_STAGING_VALKEY_IMAGE" \
+            '{architecture:$arch,component_runs:{server:$server,worker:$worker,mcp:$mcp},
+              valkey_reference:$valkey}' > "$evidence/qualified-inputs.json"
+      - name: Retain combined staging evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: o04-native-topology-${{ matrix.arch }}-${{ github.sha }}
+          path: ${{ runner.temp }}/native-topology-evidence
+          if-no-files-found: ignore

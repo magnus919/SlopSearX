@@ -58,6 +58,11 @@ on:
       - 'compose.native-worker.yml'
       - 'scripts/check-native-staging-worker.sh'
   workflow_dispatch:
+    inputs:
+      export_staging_image:
+        description: Retain the qualified image for the isolated combined staging smoke
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -259,3 +264,20 @@ jobs:
           name: o04-worker-image-${{ matrix.arch }}-${{ github.sha }}
           path: target/o04-worker-image
           if-no-files-found: error
+
+      - name: Export the qualified worker image for combined staging
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.export_staging_image }}
+        shell: bash
+        run: |
+          bash scripts/rust-o04-bundle-image.sh "ssx-worker:$GITHUB_SHA" \
+            target/o04-worker-image/source.json "$RUNNER_TEMP/o04-worker-image-bundle"
+
+      - name: Retain the qualified worker image bundle
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.export_staging_image }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: o04-worker-image-bundle-${{ matrix.arch }}-${{ github.sha }}
+          path: ${{ runner.temp }}/o04-worker-image-bundle
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2

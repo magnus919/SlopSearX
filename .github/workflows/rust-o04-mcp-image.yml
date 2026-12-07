@@ -26,6 +26,11 @@ on:
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
   workflow_dispatch:
+    inputs:
+      export_staging_image:
+        description: Retain the qualified image for the isolated combined staging smoke
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -195,3 +200,20 @@ jobs:
           name: o04-mcp-image-${{ matrix.arch }}-${{ github.sha }}
           path: target/o04-mcp-image
           if-no-files-found: error
+
+      - name: Export the qualified mcp image for combined staging
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.export_staging_image }}
+        shell: bash
+        run: |
+          bash scripts/rust-o04-bundle-image.sh "ssx-mcp:$GITHUB_SHA" \
+            target/o04-mcp-image/source.json "$RUNNER_TEMP/o04-mcp-image-bundle"
+
+      - name: Retain the qualified mcp image bundle
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.export_staging_image }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: o04-mcp-image-bundle-${{ matrix.arch }}-${{ github.sha }}
+          path: ${{ runner.temp }}/o04-mcp-image-bundle
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
