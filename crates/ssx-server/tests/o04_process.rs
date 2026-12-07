@@ -124,7 +124,7 @@ fn mediawiki_fixture() -> (SocketAddr, thread::JoinHandle<Vec<String>>) {
                     break;
                 }
             }
-            let response = write!(
+            write!(
                 stream,
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
@@ -226,7 +226,7 @@ fn duckduckgo_fixture() -> (SocketAddr, thread::JoinHandle<Vec<(String, String)>
             } else {
                 "<html><body>fixture bootstrap</body></html>"
             };
-            write!(
+            let response = write!(
                 stream,
                 "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
