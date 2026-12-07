@@ -9,12 +9,21 @@ use std::{
     collections::BTreeMap,
     future::Future,
     io,
+    net::SocketAddr,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
+
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    time::timeout,
+};
+
+const READINESS_RESPONSE: &[u8; 6] = b"ready\n";
 
 #[derive(Parser)]
 #[command(about = "SlopSearX durable native workflow worker")]
@@ -26,7 +35,16 @@ struct Args {
 #[derive(Subcommand)]
 enum Command {
     /// Claim and execute provisioned durable research jobs.
-    Research,
+    Research {
+        /// Enable a startup and shutdown probe on a loopback address.
+        #[arg(long, value_parser = readiness_address)]
+        readiness_listen: Option<SocketAddr>,
+    },
+    /// Probe an initialized worker inside the same network namespace.
+    CheckReadiness {
+        #[arg(long, value_parser = readiness_address)]
+        address: SocketAddr,
+    },
     /// Read one bounded page of opaque saved-search state metadata.
     InspectState {
         #[command(subcommand)]
@@ -79,7 +97,8 @@ struct SavedReportOptions {
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let Args { command } = Args::parse();
     match command {
-        Command::Research => research_worker().await,
+        Command::Research { readiness_listen } => research_worker(readiness_listen).await,
+        Command::CheckReadiness { address } => check_readiness(address).await.map_err(Into::into),
         Command::InspectState {
             command: InspectStateCommand::SavedDefinitions { tenant, cursor },
         } => inspect_saved_definitions(&tenant, cursor).await,
@@ -157,7 +176,38 @@ async fn inspect_saved_reports(
     Ok(())
 }
 
-async fn research_worker() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+fn readiness_address(value: &str) -> Result<SocketAddr, &'static str> {
+    let address: SocketAddr = value.parse().map_err(|_| "invalid readiness address")?;
+    if !address.ip().is_loopback() || address.port() == 0 {
+        return Err("readiness requires a loopback address with a nonzero port");
+    }
+    Ok(address)
+}
+
+async fn check_readiness(address: SocketAddr) -> io::Result<()> {
+    timeout(Duration::from_secs(1), async {
+        let mut stream = TcpStream::connect(address).await?;
+        let mut response = [0; READINESS_RESPONSE.len()];
+        stream.read_exact(&mut response).await?;
+        if &response != READINESS_RESPONSE {
+            return Err(io::Error::other("worker readiness response did not match"));
+        }
+        Ok(())
+    })
+    .await?
+}
+
+async fn serve_readiness(listener: TcpListener) -> io::Result<()> {
+    loop {
+        let (mut stream, _) = listener.accept().await?;
+        // A stalled or disconnected probe cannot stop the worker.
+        let _ = timeout(Duration::from_secs(1), stream.write_all(READINESS_RESPONSE)).await;
+    }
+}
+
+async fn research_worker(
+    readiness_listen: Option<SocketAddr>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let env: BTreeMap<_, _> = std::env::vars().collect();
     let tenants = workflow_runtime::parse_tenants(&env)?;
     let valkey_url = env
@@ -181,16 +231,33 @@ async fn research_worker() -> Result<(), Box<dyn std::error::Error + Send + Sync
         store.close().await;
         return Err(error);
     }
-    println!(
-        "{}",
-        serde_json::json!({"mode":"durable-research-worker","ready":true})
-    );
-    stop_signal.await;
+    let readiness = async {
+        let listener = match readiness_listen {
+            Some(address) => Some(TcpListener::bind(address).await?),
+            None => None,
+        };
+        println!(
+            "{}",
+            serde_json::json!({"mode":"durable-research-worker","ready":true})
+        );
+        match listener {
+            Some(listener) => tokio::select! {
+                () = stop_signal => Ok(()),
+                result = serve_readiness(listener) => result,
+            },
+            None => {
+                stop_signal.await;
+                Ok(())
+            }
+        }
+    }
+    .await;
     connected.store(false, Ordering::Relaxed);
     evidence_owner.stop_admission();
     registry.close().await;
     let runtime_shutdown = runtime.shutdown().await;
     store.close().await;
+    readiness?;
     runtime_shutdown.map_err(io::Error::other)?;
     Ok(())
 }
@@ -214,4 +281,37 @@ fn shutdown_signal() -> io::Result<impl Future<Output = ()> + Send + 'static> {
     Ok(async move {
         interrupt.recv().await;
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn readiness_address_rejects_non_loopback_and_ephemeral_ports() {
+        assert!(readiness_address("127.0.0.1:8081").is_ok());
+        assert!(readiness_address("[::1]:8081").is_ok());
+        assert!(readiness_address("0.0.0.0:8081").is_err());
+        assert!(readiness_address("[::]:8081").is_err());
+        assert!(readiness_address("127.0.0.1:0").is_err());
+    }
+
+    #[tokio::test]
+    async fn readiness_probe_requires_the_worker_response() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let unrelated = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            stream.write_all(b"other\n").await.unwrap();
+        });
+        assert!(check_readiness(address).await.is_err());
+        unrelated.await.unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let worker = tokio::spawn(serve_readiness(listener));
+        check_readiness(address).await.unwrap();
+        worker.abort();
+        assert!(worker.await.unwrap_err().is_cancelled());
+    }
 }
