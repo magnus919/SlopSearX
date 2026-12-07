@@ -1,4 +1,4 @@
-name: O04 Linux native release archive
+name: O04 native release archives
 
 on:
   push:
@@ -32,7 +32,7 @@ permissions:
 
 jobs:
   archive:
-    name: Native Linux release archive (${{ matrix.target }})
+    name: Native ${{ matrix.platform }} release archive (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 55
     strategy:
@@ -40,9 +40,17 @@ jobs:
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
+            platform: Linux
+            artifact_platform: linux
             runner: ubuntu-24.04
           - target: aarch64-unknown-linux-gnu
+            platform: Linux
+            artifact_platform: linux
             runner: ubuntu-24.04-arm
+          - target: aarch64-apple-darwin
+            platform: Apple Silicon
+            artifact_platform: macos
+            runner: macos-15
     env:
       NATIVE_TARGET: ${{ matrix.target }}
       CARGO_BUILD_JOBS: 2
@@ -57,70 +65,92 @@ jobs:
         shell: bash
         run: SLOPSEARX_TEST_TEMP_ROOT="$RUNNER_TEMP" bash scripts/tests/package-native-release.test.sh
 
-      - name: Build the exact Linux release binaries
+      - name: Build the exact native release binaries
         timeout-minutes: 40
         shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           rustc --version --verbose | grep -Fx "host: $NATIVE_TARGET"
-          export CARGO_TARGET_DIR="$RUNNER_TEMP/o04-linux-archive-target"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/o04-native-archive-target"
           cargo build --locked --release --target "$NATIVE_TARGET" \
             -p ssx-cli -p ssx-server -p ssx-worker -p ssx-mcp -p ssx-gateway -p ssx-healthcheck -p ssx-infra \
             --bin ssx --bin ssx-server --bin ssx-worker --bin ssx-mcp --bin ssx-gateway --bin ssx-healthcheck \
             --bin ssx-html-parser --bin ssx-atom-parser
 
-      - name: Assemble and smoke-test a fresh Linux install
+      - name: Assemble and smoke-test a fresh native install
         timeout-minutes: 10
         shell: bash
         run: |
           set -euo pipefail
-          evidence="$RUNNER_TEMP/o04-linux-archive-evidence"
-          extract="$RUNNER_TEMP/o04-linux-archive-install"
+          evidence="$RUNNER_TEMP/o04-native-archive-evidence"
+          extract="$RUNNER_TEMP/o04-native-archive-install"
           mkdir -p "$evidence" "$extract"
+          checksum=(sha256sum)
+          check_flags=(--strict --check)
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            checksum=(shasum -a 256)
+            check_flags=(--check)
+          fi
           version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name=="ssx-cli") | .version')
           basename="slopsearx-$version-$NATIVE_TARGET"
           archive="$basename.tar.gz"
           scripts/package-native-release.sh --source-root "$GITHUB_WORKSPACE" \
-            --binary-dir "$RUNNER_TEMP/o04-linux-archive-target/$NATIVE_TARGET/release" \
+            --binary-dir "$RUNNER_TEMP/o04-native-archive-target/$NATIVE_TARGET/release" \
             --output-dir "$evidence" --version "$version" --revision "$GITHUB_SHA" --target "$NATIVE_TARGET"
           tar -xzf "$evidence/$archive" -C "$extract"
           installed="$extract/$basename"
           (
             cd "$installed"
-            sha256sum --strict --check SHA256SUMS
+            "${checksum[@]}" "${check_flags[@]}" SHA256SUMS
             grep -Fx "source_revision=$GITHUB_SHA" RELEASE-INFO
             grep -Fx "target=$NATIVE_TARGET" RELEASE-INFO
           )
           for bin in ssx ssx-server ssx-worker ssx-mcp ssx-gateway ssx-healthcheck ssx-html-parser ssx-atom-parser; do
             executable="$installed/bin/$bin"
             test -x "$executable"
-            readelf -l "$executable" > "$extract/$bin.elf"
-            if grep -Fq 'Requesting program interpreter:' "$extract/$bin.elf"; then
-              env -i PATH=/usr/bin:/bin LC_ALL=C ldd "$executable" > "$extract/$bin.ldd"
-              if grep -Ei 'not found|libpython' "$extract/$bin.ldd"; then
-                printf 'Unusable runtime dependency for %s\n' "$bin" >&2
-                exit 1
+            if [[ "$RUNNER_OS" == macOS ]]; then
+              test "$(lipo -archs "$executable")" = arm64
+              otool -L "$executable" > "$evidence/$bin.dylibs.txt"
+              awk 'NR > 1 && (tolower($1) ~ /libpython|python\.framework/ ||
+                  $1 !~ /^\/(usr\/lib|System\/Library)\//) { print; bad=1 }
+                  END { exit bad }' "$evidence/$bin.dylibs.txt"
+            else
+              readelf -l "$executable" > "$extract/$bin.elf"
+              if grep -Fq 'Requesting program interpreter:' "$extract/$bin.elf"; then
+                env -i PATH=/usr/bin:/bin LC_ALL=C ldd "$executable" > "$extract/$bin.ldd"
+                if grep -Ei 'not found|libpython' "$extract/$bin.ldd"; then
+                  printf 'Unusable runtime dependency for %s\n' "$bin" >&2
+                  exit 1
+                fi
               fi
             fi
           done
           for bin in ssx ssx-server ssx-worker ssx-gateway; do
-            timeout 10s env -i PATH="$installed/bin" LC_ALL=C "$installed/bin/$bin" --help > "$evidence/$bin-help.txt"
+            if [[ "$RUNNER_OS" == macOS ]]; then
+              env -i PATH="$installed/bin" LC_ALL=C "$installed/bin/$bin" --help > "$evidence/$bin-help.txt"
+            else
+              timeout 10s env -i PATH="$installed/bin" LC_ALL=C "$installed/bin/$bin" --help > "$evidence/$bin-help.txt"
+            fi
             test -s "$evidence/$bin-help.txt"
           done
           (
             cd "$evidence"
-            sha256sum "$archive" > "$archive.sha256"
+            "${checksum[@]}" "$archive" > "$archive.sha256"
           )
           cp "$installed/RELEASE-INFO" "$installed/SHA256SUMS" "$evidence/"
           rustc --version --verbose > "$evidence/toolchain.txt"
-          ldd --version > "$evidence/libc.txt"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            sw_vers > "$evidence/platform.txt"
+          else
+            ldd --version > "$evidence/libc.txt"
+          fi
 
-      - name: Retain exact Linux archive and qualification evidence
+      - name: Retain exact native archive and qualification evidence
         uses: actions/upload-artifact@v7
         with:
-          name: o04-linux-archive-${{ matrix.target }}-${{ github.sha }}
-          path: ${{ runner.temp }}/o04-linux-archive-evidence
+          name: o04-${{ matrix.artifact_platform }}-archive-${{ matrix.target }}-${{ github.sha }}
+          path: ${{ runner.temp }}/o04-native-archive-evidence
           if-no-files-found: error
           compression-level: 0
 
@@ -128,5 +158,5 @@ jobs:
         if: always()
         shell: bash
         run: |
-          rm -rf -- "${RUNNER_TEMP:?}/o04-linux-archive-target" \
-            "$RUNNER_TEMP/o04-linux-archive-evidence" "$RUNNER_TEMP/o04-linux-archive-install"
+          rm -rf -- "${RUNNER_TEMP:?}/o04-native-archive-target" \
+            "$RUNNER_TEMP/o04-native-archive-evidence" "$RUNNER_TEMP/o04-native-archive-install"

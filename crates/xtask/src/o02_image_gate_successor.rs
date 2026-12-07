@@ -117,11 +117,11 @@ const CONSTRAINED_CI_WORKFLOW_SHA: &str =
 const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
-// Remove the exact Linux release archive gate before the existing catalog projections.
-const O04_RELEASE_ARCHIVE_CATALOG_BYTES: usize = 238074;
+// Remove the exact native release archive gate before the existing catalog projections.
+const O04_RELEASE_ARCHIVE_CATALOG_BYTES: usize = 239363;
 const O04_RELEASE_ARCHIVE_CATALOG_SHA: &str =
-    "b27ed6f2fdac8b6f6a8435815f46762f4c739cf4577c33f5033ca5dcbff3fca5";
-const O04_RELEASE_ARCHIVE_CATALOG_EDITS: &[(usize, usize)] = &[(106163, 6342)];
+    "4565b6988e2769ce02557889346a1e2d76caaf360ded2028f5a6bc0aabf826b6";
+const O04_RELEASE_ARCHIVE_CATALOG_EDITS: &[(usize, usize)] = &[(106163, 7631)];
 
 // Remove the exact native MCP image gate before the existing catalog projections.
 const O04_MCP_IMAGE_CATALOG_BYTES: usize = 231732;
