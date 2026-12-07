@@ -117,6 +117,16 @@ const CONSTRAINED_CI_WORKFLOW_SHA: &str =
 const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
+// Restore the existing server-image qualification before projecting historical gates.
+const O04_LISTENER_CATALOG_BYTES: usize = 240571;
+const O04_LISTENER_CATALOG_SHA: &str =
+    "9d6c9e4e32e7b6541f83daa01912c482d663a018cfdcb9bbe00bb59f499d5e44";
+const O04_LISTENER_RUN_SPAN: std::ops::Range<usize> = 116242..121476;
+const O04_LISTENER_SUCCESSOR_SPAN: std::ops::Range<usize> = 121999..122170;
+const PRIOR_SERVER_IMAGE_RUN: &str = r###""set -euo pipefail\nevidence=target/o04-server-image\nimage=\"ssx-server:$GITHUB_SHA\"\nmkdir -p \"$evidence\"\ndocker image inspect \"$image\" > \"$evidence/image-inspect.json\"\ntest \"$(docker image inspect --format '{{.Os}}/{{.Architecture}}' \"$image\")\" = \"linux/$ARCH\"\ntest \"$(docker image inspect --format '{{.Config.User}}' \"$image\")\" = '65532:65532'\ntest \"$(docker image inspect --format '{{json .Config.Entrypoint}}' \"$image\")\" = '[\"/usr/local/bin/ssx-server\"]'\nscratch=$(mktemp -d \"$RUNNER_TEMP/ssx-server.XXXXXX\")\nsocket_root=\"$scratch/socket\"\nvalkey_pid=\ncontainer=\ncleanup() {\n  if [ -n \"$container\" ]; then docker rm -f \"$container\" >/dev/null 2>&1 || true; fi\n  if [ -n \"$valkey_pid\" ]; then kill \"$valkey_pid\" >/dev/null 2>&1 || true; wait \"$valkey_pid\" >/dev/null 2>&1 || true; fi\n  rm -rf \"$scratch\"\n}\ntrap cleanup EXIT\ncontainer=$(docker create \"$image\")\ndocker export \"$container\" | tar -tf - > \"$scratch/rootfs-entries\"\nif grep -E '(^|/)((python|pypy)([0-9]+(\\.[0-9]+)*)?d?|libpython[^/]*)$' \"$scratch/rootfs-entries\"; then\n  echo 'server image contains a Python interpreter or libpython' >&2\n  exit 1\nfi\ndocker rm \"$container\" >/dev/null\ncontainer=\ndocker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \\\n  --entrypoint /bin/sh \"$image\" -ec '\n    test \"$(id -u)\" = 65532\n    test -s /etc/ssl/certs/ca-certificates.crt\n    test -x /usr/local/bin/ssx-server\n    test -x /usr/local/bin/ssx-html-parser\n    test -x /usr/local/bin/ssx-healthcheck\n    sha256sum /usr/local/bin/ssx-server /usr/local/bin/ssx-html-parser /usr/local/bin/ssx-healthcheck\n  ' > \"$evidence/binaries.sha256\"\nset +e\ninvalid=$(docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \"$image\" 2>&1)\ninvalid_exit=$?\nset -e\ntest \"$invalid_exit\" = 1\ncase \"$invalid\" in\n  'Error: VALKEY_URL is required for native search'|'Error: \"VALKEY_URL is required for native search\"') ;;\n  *) echo 'server did not reject missing Valkey configuration with the expected diagnostic' >&2; exit 1 ;;\nesac\nmkdir -m 0755 \"$socket_root\"\nbash scripts/rust-valkey-build.sh \"$scratch/valkey\"\nvalkey_sha=$(sha256sum \"$scratch/valkey/valkey-server\" | cut -d ' ' -f 1)\n\"$scratch/valkey/valkey-server\" --port 0 --unixsocket \"$socket_root/v.sock\" --unixsocketperm 666 \\\n  --save '' --appendonly no --daemonize no --dir \"$scratch\" > \"$evidence/valkey.log\" 2>&1 &\nvalkey_pid=$!\nfor attempt in $(seq 1 50); do\n  if [ -S \"$socket_root/v.sock\" ]; then break; fi\n  kill -0 \"$valkey_pid\"\n  sleep 0.2\ndone\ntest -S \"$socket_root/v.sock\"\ncontainer=$(docker run -d --network none --read-only --cap-drop ALL --security-opt no-new-privileges \\\n  --tmpfs /tmp:rw,noexec,nosuid,size=16m \\\n  --mount \"type=bind,source=$socket_root,target=/run/ssx-valkey\" \\\n  -e VALKEY_URL=unix:///run/ssx-valkey/v.sock \"$image\")\nhealth=\nfor attempt in $(seq 1 60); do\n  health=$(docker inspect --format '{{.State.Health.Status}}' \"$container\")\n  if [ \"$health\" = healthy ]; then break; fi\n  test \"$(docker inspect --format '{{.State.Running}}' \"$container\")\" = true\n  sleep 1\ndone\ndocker logs \"$container\" > \"$evidence/server-startup.log\" 2>&1\ntest \"$health\" = healthy\ndocker exec \"$container\" /usr/local/bin/ssx-healthcheck\ntest \"$(docker inspect --format '{{.HostConfig.NetworkMode}}' \"$container\")\" = none\ndocker kill --signal=TERM \"$container\" >/dev/null\nstatus=$(timeout 30s docker wait \"$container\")\ntest \"$status\" = 0\ndocker logs \"$container\" > \"$evidence/server-shutdown.log\" 2>&1\njq -n --arg source \"$GITHUB_SHA\" --arg arch \"$ARCH\" \\\n  --arg image_id \"$(docker image inspect --format '{{.Id}}' \"$image\")\" --arg valkey \"$valkey_sha\" \\\n  '{source_sha:$source,architecture:$arch,image_id:$image_id,valkey_binary_sha256:$valkey,\n    listener:\"127.0.0.1:8080\",health:\"200\",valkey_transport:\"unix-socket\",network:\"none\",\n    invalid_configuration:\"rejected\",sigterm_exit:0}' > \"$evidence/source.json\"\n""###;
+const PRIOR_SERVER_IMAGE_SUCCESSOR: &str =
+    r###""O04 packaged native HTTP server image qualification on Linux x86_64 and ARM64""###;
+
 // Remove the exact native release archive gate before the existing catalog projections.
 const O04_RELEASE_ARCHIVE_CATALOG_BYTES: usize = 239363;
 const O04_RELEASE_ARCHIVE_CATALOG_SHA: &str =
@@ -231,7 +241,7 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => O04_RELEASE_ARCHIVE_CATALOG_BYTES,
+        (PATH, PRIOR_BYTES) => O04_LISTENER_CATALOG_BYTES,
         (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CONSTRAINED_CI_WORKFLOW_BYTES,
         _ => expected,
     }
@@ -252,6 +262,25 @@ fn reverse_integration_edits(
     }
     if raw.len() != prior_bytes || hash(&raw) != prior_sha {
         return Err("O02 CI successor: exact reconstructed predecessor required".into());
+    }
+    Ok(raw)
+}
+
+fn o04_listener_catalog_prior(mut raw: Vec<u8>) -> Result<Vec<u8>> {
+    if raw.len() != O04_LISTENER_CATALOG_BYTES || hash(&raw) != O04_LISTENER_CATALOG_SHA {
+        return Err("O02 listener catalog successor: exact current source required".into());
+    }
+    raw.splice(
+        O04_LISTENER_SUCCESSOR_SPAN,
+        PRIOR_SERVER_IMAGE_SUCCESSOR.bytes(),
+    );
+    raw.splice(O04_LISTENER_RUN_SPAN, PRIOR_SERVER_IMAGE_RUN.bytes());
+    if raw.len() != O04_RELEASE_ARCHIVE_CATALOG_BYTES
+        || hash(&raw) != O04_RELEASE_ARCHIVE_CATALOG_SHA
+    {
+        return Err(
+            "O02 listener catalog successor: exact reconstructed predecessor required".into(),
+        );
     }
     Ok(raw)
 }
@@ -377,6 +406,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
+    let raw = o04_listener_catalog_prior(raw)?;
     let raw = o04_mcp_image_catalog_prior(o04_release_archive_catalog_prior(raw)?)?;
     let raw = o04_ddg_helper_catalog_prior(o04_server_image_catalog_prior(raw)?)?;
     let raw = o04_worker_catalog_prior(o04_worker_helper_catalog_prior(raw)?)?;
@@ -504,7 +534,10 @@ pub(super) fn controls(root: &std::path::Path) {
     let raw = std::fs::read(root.join(PATH)).unwrap();
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
-    let before_archive = o04_release_archive_catalog_prior(raw.clone()).unwrap();
+    let before_listener = o04_listener_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_listener), O04_RELEASE_ARCHIVE_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_listener.clone()).is_err());
+    let before_archive = o04_release_archive_catalog_prior(before_listener).unwrap();
     assert_eq!(hash(&before_archive), O04_MCP_IMAGE_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_archive.clone()).is_err());
     let before_mcp = o04_mcp_image_catalog_prior(before_archive).unwrap();
@@ -568,7 +601,7 @@ pub(super) fn controls(root: &std::path::Path) {
     }
     assert_eq!(
         physical_bytes(PATH, PRIOR_BYTES),
-        O04_RELEASE_ARCHIVE_CATALOG_BYTES
+        O04_LISTENER_CATALOG_BYTES
     );
     assert_eq!(physical_bytes("unlisted", 7), 7);
     let mut ci_workflow = std::fs::read(root.join(CI_WORKFLOW_PATH)).unwrap();

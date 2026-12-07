@@ -7,6 +7,9 @@ mod native_search;
 struct Args {
     #[arg(long, default_value = "127.0.0.1:0")]
     listen: std::net::SocketAddr,
+    /// Allow a non-loopback address supplied with --listen.
+    #[arg(long)]
+    allow_non_loopback: bool,
     // Preserve invocations from the initial opt-in server.
     #[arg(long = "native-search", hide = true)]
     _native_search: bool,
@@ -18,5 +21,5 @@ struct Args {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let args = Args::parse();
-    native_search::serve(args.listen, args.engine).await
+    native_search::serve(args.listen, args.engine, args.allow_non_loopback).await
 }

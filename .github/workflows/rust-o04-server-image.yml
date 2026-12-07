@@ -111,30 +111,51 @@ jobs:
             sleep 0.2
           done
           test -S "$socket_root/v.sock"
-          container=$(docker run -d --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-            --tmpfs /tmp:rw,noexec,nosuid,size=16m \
-            --mount "type=bind,source=$socket_root,target=/run/ssx-valkey" \
-            -e VALKEY_URL=unix:///run/ssx-valkey/v.sock "$image")
-          health=
-          for attempt in $(seq 1 60); do
-            health=$(docker inspect --format '{{.State.Health.Status}}' "$container")
-            if [ "$health" = healthy ]; then break; fi
-            test "$(docker inspect --format '{{.State.Running}}' "$container")" = true
-            sleep 1
-          done
-          docker logs "$container" > "$evidence/server-startup.log" 2>&1
-          test "$health" = healthy
-          docker exec "$container" /usr/local/bin/ssx-healthcheck
-          test "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$container")" = none
-          docker kill --signal=TERM "$container" >/dev/null
-          status=$(timeout 30s docker wait "$container")
-          test "$status" = 0
-          docker logs "$container" > "$evidence/server-shutdown.log" 2>&1
+          set +e
+          denied=$(docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            "$image" --listen 0.0.0.0:8080 2>&1)
+          denied_exit=$?
+          set -e
+          test "$denied_exit" = 1
+          case "$denied" in
+            'Error: a non-loopback HTTP listener requires --allow-non-loopback'|'Error: "a non-loopback HTTP listener requires --allow-non-loopback"') ;;
+            *) echo 'server did not reject a non-loopback listener with the expected diagnostic' >&2; exit 1 ;;
+          esac
+          printf '%s\n' "$denied" > "$evidence/non-loopback-denied.log"
+
+          qualify_listener() {
+            local expected_address=$1 log_prefix=$2 health attempt
+            shift 2
+            container=$(docker run -d --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+              --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+              --mount "type=bind,source=$socket_root,target=/run/ssx-valkey" \
+              -e VALKEY_URL=unix:///run/ssx-valkey/v.sock "$image" "$@")
+            for attempt in $(seq 1 60); do
+              health=$(docker inspect --format '{{.State.Health.Status}}' "$container")
+              if [ "$health" = healthy ]; then break; fi
+              test "$(docker inspect --format '{{.State.Running}}' "$container")" = true
+              sleep 1
+            done
+            docker logs "$container" > "$evidence/$log_prefix-startup.log" 2>&1
+            test "$health" = healthy
+            test "$(jq -Rr 'fromjson? | select(.mode=="native-search") | .address' "$evidence/$log_prefix-startup.log")" = "$expected_address"
+            docker exec "$container" /usr/local/bin/ssx-healthcheck
+            test "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$container")" = none
+            docker kill --signal=TERM "$container" >/dev/null
+            test "$(timeout 30s docker wait "$container")" = 0
+            docker logs "$container" > "$evidence/$log_prefix-shutdown.log" 2>&1
+            docker rm "$container" >/dev/null
+            container=
+          }
+
+          qualify_listener 127.0.0.1:8080 server
+          qualify_listener 0.0.0.0:8080 staging-server --listen 0.0.0.0:8080 --allow-non-loopback
           jq -n --arg source "$GITHUB_SHA" --arg arch "$ARCH" \
             --arg image_id "$(docker image inspect --format '{{.Id}}' "$image")" --arg valkey "$valkey_sha" \
             '{source_sha:$source,architecture:$arch,image_id:$image_id,valkey_binary_sha256:$valkey,
               listener:"127.0.0.1:8080",health:"200",valkey_transport:"unix-socket",network:"none",
-              invalid_configuration:"rejected",sigterm_exit:0}' > "$evidence/source.json"
+              invalid_configuration:"rejected",sigterm_exit:0,
+              staging_listener:{address:"0.0.0.0:8080",requires_opt_in:true,health:"200",network:"none",sigterm_exit:0}}' > "$evidence/source.json"
 
       - name: Retain exact source and runtime evidence
         if: always()
