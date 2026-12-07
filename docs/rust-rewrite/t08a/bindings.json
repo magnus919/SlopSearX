@@ -645,8 +645,8 @@
     },
     {
       "path": "docs/rust-rewrite/a11/replay-scheduling-source.rs",
-      "bytes": 4611,
-      "sha256": "25b565c4b84e955d0c18a93ebd5b723a82cf381fa7952e83e5708995d3da759b",
+      "bytes": 4665,
+      "sha256": "57d31ed6ecc06a655b1d49e2e8df712868bdaf361db96519ec068cb17ee87b53",
       "mode": 420,
       "unix_modes": [
         420

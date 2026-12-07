@@ -1,7 +1,8 @@
 //! Recover the exact predecessor frames for the A11 replay scheduling repair.
 #[allow(
     clippy::duplicate_mod,
-    reason = "Independent source gates share the exact inverse"
+    dead_code,
+    reason = "Independent source gates share the inverse; this inclusion uses the catalog entry point"
 )]
 #[path = "../t08a/rmcp-source-afterimage.rs"]
 mod source_afterimage;
