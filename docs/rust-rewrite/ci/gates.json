@@ -2460,6 +2460,74 @@
       "state": "additive",
       "successor": "O04 combined isolated native Compose staging using revision and architecture bound component image bundles on hosted Linux AMD64 and ARM64."
     },
+    "rust-o04-native-kubernetes.yml:native-http": {
+      "source": {
+        "workflow": {
+          "name": "O04 native HTTP Kubernetes staging",
+          "on": {
+            "workflow_dispatch": {
+              "inputs": {
+                "server_run": {
+                  "description": "Successful opted-in native server image qualification run ID",
+                  "type": "string",
+                  "required": true
+                }
+              }
+            }
+          },
+          "permissions": {
+            "contents": "read",
+            "actions": "read"
+          }
+        },
+        "job": {
+          "name": "Native HTTP on disposable Kubernetes (amd64)",
+          "runs-on": "ubuntu-24.04",
+          "timeout-minutes": 15,
+          "env": {
+            "SSX_NATIVE_KUBE_NODE_IMAGE": "kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed"
+          },
+          "steps": [
+            {
+              "uses": "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+              "with": {
+                "persist-credentials": false
+              }
+            },
+            {
+              "name": "Install pinned kind and kubectl",
+              "shell": "bash",
+              "run": "set -euo pipefail\ntools=\"$RUNNER_TEMP/native-kubernetes-tools\"\nmkdir \"$tools\"\ngh release download v0.33.0 --repo kubernetes-sigs/kind --pattern kind-linux-amd64 --dir \"$tools\"\nprintf '%s  %s\\n' aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d \\\n  \"$tools/kind-linux-amd64\" | sha256sum -c -\ninstall -m 0755 \"$tools/kind-linux-amd64\" \"$tools/kind\"\nrm \"$tools/kind-linux-amd64\"\n\narchive=\"$tools/kubernetes-client-linux-amd64.tar.gz\"\ncurl --fail --silent --show-error --location \\\n  https://dl.k8s.io/v1.36.3/kubernetes-client-linux-amd64.tar.gz --output \"$archive\"\nprintf '%s  %s\\n' f68e81568b0356e81d27073876356f5516b84f3bc55ddfd7ebab199045b82a720e2adbac7124e800b8b705d1647721b1a529ba524b982d4ff433f62f26f5cdc9 \\\n  \"$archive\" | sha512sum -c -\ntar -xOf \"$archive\" kubernetes/client/bin/kubectl > \"$tools/kubectl\"\nchmod +x \"$tools/kubectl\"\nrm \"$archive\"\nprintf '%s\\n' \"$tools\" >> \"$GITHUB_PATH\"\n",
+              "env": {
+                "GH_TOKEN": "${{ github.token }}"
+              }
+            },
+            {
+              "name": "Load the qualified native server and exercise its Service",
+              "shell": "bash",
+              "env": {
+                "GH_TOKEN": "${{ github.token }}",
+                "SERVER_RUN": "${{ inputs.server_run }}"
+              },
+              "run": "set -euo pipefail\n[[ \"$SERVER_RUN\" =~ ^[0-9]+$ ]]\ngh run view \"$SERVER_RUN\" --repo \"$GITHUB_REPOSITORY\" \\\n  --json status,conclusion,event,headSha,workflowName |\n  jq -e --arg sha \"$GITHUB_SHA\" '\n    .status==\"completed\" and .conclusion==\"success\" and .event==\"workflow_dispatch\" and\n    .headSha==$sha and .workflowName==\"O04 packaged native server image\"\n  ' >/dev/null\nscratch=$(mktemp -d \"$RUNNER_TEMP/ssx-native-kube-images.XXXXXXXX\")\ntrap 'rm -rf -- \"$scratch\"' EXIT\nbundle=\"$scratch/bundle\"\ngh run download \"$SERVER_RUN\" --repo \"$GITHUB_REPOSITORY\" \\\n  --name \"o04-server-image-bundle-amd64-$GITHUB_SHA\" --dir \"$bundle\"\nreference=\"ssx-server:$GITHUB_SHA\"\nimage=$(jq -er --arg source \"$GITHUB_SHA\" --arg ref \"$reference\" '\n  select(.source_sha==$source and .reference==$ref and .platform==\"linux/amd64\") |\n  .image_id | select(test(\"^sha256:[a-f0-9]{64}$\"))\n' \"$bundle/bundle.json\")\njq -e --arg source \"$GITHUB_SHA\" --arg image \"$image\" '\n  .source_sha==$source and .architecture==\"amd64\" and .image_id==$image\n' \"$bundle/source.json\" >/dev/null\ndigest=$(jq -er '.archive_sha256 | select(test(\"^[a-f0-9]{64}$\"))' \"$bundle/bundle.json\")\nprintf '%s  %s\\n' \"$digest\" \"$bundle/image.tar.gz\" | sha256sum -c -\ndocker load --input \"$bundle/image.tar.gz\"\ntest \"$(docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' \"$reference\")\" = \"$image linux/amd64\"\ndocker tag \"$reference\" ssx-server:qualification\nrm \"$bundle/image.tar.gz\"\n\ngh run download \"$SERVER_RUN\" --repo \"$GITHUB_REPOSITORY\" \\\n  --name \"o04-server-image-amd64-$GITHUB_SHA\" --dir \"$scratch/server-evidence\"\njq -e --arg source \"$GITHUB_SHA\" --arg image \"$image\" '\n  .source_sha==$source and .architecture==\"amd64\" and .image_id==$image\n' \"$scratch/server-evidence/source.json\" >/dev/null\nSSX_NATIVE_KUBE_VALKEY_IMAGE=$(jq -er '\n  [.[] | select(test(\"^(docker.io/)?valkey/valkey@sha256:[0-9a-f]{64}$\"))]\n  | unique | if length==1 then .[0] else error(\"expected one qualified Valkey digest\") end\n' \"$scratch/server-evidence/compose/valkey-image-digests.json\")\nexport SSX_NATIVE_KUBE_VALKEY_IMAGE\ndocker pull \"$SSX_NATIVE_KUBE_VALKEY_IMAGE\"\n\nevidence=\"$RUNNER_TEMP/native-kube-http-evidence\"\nbash scripts/check-native-kubernetes-http.sh \"$evidence\"\njq -n --arg run \"$SERVER_RUN\" --arg valkey \"$SSX_NATIVE_KUBE_VALKEY_IMAGE\" \\\n  --arg node \"$SSX_NATIVE_KUBE_NODE_IMAGE\" \\\n  '{component_run:$run,valkey_reference:$valkey,kind_node_reference:$node}' > \"$evidence/qualified-inputs.json\"\n"
+            },
+            {
+              "name": "Retain Kubernetes staging evidence",
+              "if": "always()",
+              "uses": "actions/upload-artifact@v7",
+              "with": {
+                "name": "o04-native-kubernetes-http-amd64-${{ github.sha }}",
+                "path": "${{ runner.temp }}/native-kube-http-evidence",
+                "if-no-files-found": "ignore"
+              }
+            }
+          ]
+        }
+      },
+      "owner": "operations owner",
+      "state": "additive",
+      "successor": "O04 isolated native HTTP Kubernetes staging with the exact qualified image and verified Service endpoint evidence."
+    },
     "rust-o04-release-archive.yml:archive": {
       "source": {
         "workflow": {

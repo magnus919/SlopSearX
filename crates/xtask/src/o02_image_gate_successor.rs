@@ -117,6 +117,13 @@ const CONSTRAINED_CI_WORKFLOW_SHA: &str =
 const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
+// Restore the accepted combined staging ledger before applying its historical projection.
+const O04_NATIVE_KUBE_CATALOG_BYTES: usize = 260642;
+const O04_NATIVE_KUBE_CATALOG_SHA: &str =
+    "29d53383cf333c1ef3dbcd65fad21c7381b9fb6c992aa5a31a7236537695e606";
+const O04_NATIVE_KUBE_ROW_OFFSET: usize = 115253;
+const O04_NATIVE_KUBE_ROW_BYTES: usize = 5902;
+
 // Restore the accepted MCP Compose ledger before applying its historical projection.
 const O04_NATIVE_TOPOLOGY_CATALOG_BYTES: usize = 254740;
 const O04_NATIVE_TOPOLOGY_CATALOG_SHA: &str =
@@ -261,7 +268,7 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => O04_NATIVE_TOPOLOGY_CATALOG_BYTES,
+        (PATH, PRIOR_BYTES) => O04_NATIVE_KUBE_CATALOG_BYTES,
         (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CONSTRAINED_CI_WORKFLOW_BYTES,
         _ => expected,
     }
@@ -282,6 +289,24 @@ fn reverse_integration_edits(
     }
     if raw.len() != prior_bytes || hash(&raw) != prior_sha {
         return Err("O02 CI successor: exact reconstructed predecessor required".into());
+    }
+    Ok(raw)
+}
+
+fn o04_native_kube_catalog_prior(mut raw: Vec<u8>) -> Result<Vec<u8>> {
+    if raw.len() != O04_NATIVE_KUBE_CATALOG_BYTES || hash(&raw) != O04_NATIVE_KUBE_CATALOG_SHA {
+        return Err(
+            "O02 native Kubernetes catalog successor: exact current source required".into(),
+        );
+    }
+    raw.drain(O04_NATIVE_KUBE_ROW_OFFSET..O04_NATIVE_KUBE_ROW_OFFSET + O04_NATIVE_KUBE_ROW_BYTES);
+    if raw.len() != O04_NATIVE_TOPOLOGY_CATALOG_BYTES
+        || hash(&raw) != O04_NATIVE_TOPOLOGY_CATALOG_SHA
+    {
+        return Err(
+            "O02 native Kubernetes catalog successor: exact reconstructed predecessor required"
+                .into(),
+        );
     }
     Ok(raw)
 }
@@ -547,7 +572,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
-    let raw = o04_native_topology_catalog_prior(raw)?;
+    let raw = o04_native_topology_catalog_prior(o04_native_kube_catalog_prior(raw)?)?;
     let raw = o04_listener_catalog_prior(o04_compose_catalog_prior(
         o04_worker_compose_catalog_prior(o04_mcp_compose_catalog_prior(raw)?)?,
     )?)?;
@@ -678,7 +703,10 @@ pub(super) fn controls(root: &std::path::Path) {
     let raw = std::fs::read(root.join(PATH)).unwrap();
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
-    let before_topology = o04_native_topology_catalog_prior(raw.clone()).unwrap();
+    let before_kube = o04_native_kube_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_kube), O04_NATIVE_TOPOLOGY_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_kube.clone()).is_err());
+    let before_topology = o04_native_topology_catalog_prior(before_kube).unwrap();
     assert_eq!(hash(&before_topology), O04_MCP_COMPOSE_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_topology.clone()).is_err());
     let before_mcp_compose = o04_mcp_compose_catalog_prior(before_topology).unwrap();
@@ -757,7 +785,7 @@ pub(super) fn controls(root: &std::path::Path) {
     }
     assert_eq!(
         physical_bytes(PATH, PRIOR_BYTES),
-        O04_NATIVE_TOPOLOGY_CATALOG_BYTES
+        O04_NATIVE_KUBE_CATALOG_BYTES
     );
     assert_eq!(physical_bytes("unlisted", 7), 7);
     let mut ci_workflow = std::fs::read(root.join(CI_WORKFLOW_PATH)).unwrap();
