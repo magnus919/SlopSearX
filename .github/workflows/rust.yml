@@ -759,6 +759,7 @@ jobs:
           set -euo pipefail
           evidence="target/rust-evidence/partitions/runtime"
           test_name=packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm
+          cargo build --locked -p ssx-infra --bin ssx-html-parser
           cargo test --locked -p ssx-server --test o04_process --no-run --message-format=json-render-diagnostics > "$evidence/O04-process-build.jsonl"
           executable() {
             jq -ser --arg name "$1" --arg kind "$2" '

@@ -73,7 +73,7 @@ pub async fn assemble(
     tenants: BTreeSet<TenantId>,
     connected: Arc<AtomicBool>,
     env: &BTreeMap<String, String>,
-) -> Result<(PlanningRegistry, SearchService, EvidenceOwner)> {
+) -> Result<(PlanningRegistry, SearchRuntime, EvidenceOwner)> {
     let staged_limits = staged_limits(env)?;
     let config = load_config_with(env.get("SLOPSEARX_CONFIG").map(Path::new), env)?;
     let engine_names = selected_engines(env)?;
@@ -93,14 +93,7 @@ pub async fn assemble(
             policy.grants.insert(grant.into());
         }
     }
-    let SearchRuntime {
-        search,
-        registry,
-        config,
-        policy,
-        clock,
-        metrics,
-    } = assemble_search(
+    let runtime = assemble_search(
         store.clone(),
         config,
         &engine_names,
@@ -112,31 +105,31 @@ pub async fn assemble(
     .await?;
     let ports = WorkflowInputs {
         connected,
-        clock,
-        metrics,
+        clock: runtime.clock.clone(),
+        metrics: runtime.metrics.clone(),
         staged_limits,
     };
     let assembled = workflows(
         store,
         tenants,
-        registry,
-        config,
-        policy,
-        search.clone(),
+        runtime.registry.clone(),
+        runtime.config.clone(),
+        runtime.policy.clone(),
+        runtime.search.clone(),
         ports,
     );
     let (registry, evidence_owner) = match assembled {
         Ok(assembled) => assembled,
         Err(error) => {
-            search.shutdown().await;
+            let _ = runtime.shutdown().await;
             return Err(error);
         }
     };
     if evidence_owner.establish_readiness().await.is_err() {
-        search.shutdown().await;
+        let _ = runtime.shutdown().await;
         return Err("Valkey is unavailable".into());
     }
-    Ok((registry, search, evidence_owner))
+    Ok((registry, runtime, evidence_owner))
 }
 
 /// Parse the provisioned tenant set used by native workflow runtime roots.

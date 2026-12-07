@@ -177,6 +177,72 @@ fn json_fixture(body: &'static str) -> (SocketAddr, thread::JoinHandle<String>) 
     (address, worker)
 }
 
+fn duckduckgo_fixture() -> (SocketAddr, thread::JoinHandle<Vec<(String, String)>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let address = listener.local_addr().unwrap();
+    let worker = thread::spawn(move || {
+        let mut requests = Vec::new();
+        let deadline = Instant::now() + PROCESS_TIMEOUT;
+        loop {
+            let mut stream = loop {
+                assert!(
+                    Instant::now() < deadline,
+                    "DuckDuckGo request deadline exceeded"
+                );
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("DuckDuckGo fixture accept: {error}"),
+                }
+            };
+            stream.set_read_timeout(Some(IO_TIMEOUT)).unwrap();
+            stream.set_write_timeout(Some(IO_TIMEOUT)).unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut request_line = String::new();
+            reader.read_line(&mut request_line).unwrap();
+            let mut content_length = 0usize;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some(value) = line
+                    .strip_prefix("content-length:")
+                    .or_else(|| line.strip_prefix("Content-Length:"))
+                {
+                    content_length = value.trim().parse().unwrap();
+                }
+            }
+            let mut request_body = vec![0; content_length];
+            reader.read_exact(&mut request_body).unwrap();
+            requests.push((request_line, String::from_utf8(request_body).unwrap()));
+            let is_bootstrap = requests.last().unwrap().0.contains(" /bootstrap ");
+            let is_search = requests.last().unwrap().0.contains(" /search ");
+            let body = if is_search {
+                "<html><body><div class='result'><a class='result__a' href='https://fixture.invalid/ddg'>DuckDuckGo fixture</a><a class='result__snippet'>private loopback result</a></div><div class='result'><a class='result__a' href='https://fixture.invalid/extra'>Extra fixture</a></div></body></html>"
+            } else {
+                "<html><body>fixture bootstrap</body></html>"
+            };
+            let response = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            if is_search {
+                response.unwrap();
+                break;
+            }
+            let _ = response;
+            assert!(is_bootstrap, "unexpected DuckDuckGo fixture request");
+        }
+        requests
+    });
+    (address, worker)
+}
+
 fn http_get(address: SocketAddr, path: &str) -> (u16, String) {
     let mut stream = TcpStream::connect_timeout(&address, IO_TIMEOUT).unwrap();
     stream.set_read_timeout(Some(IO_TIMEOUT)).unwrap();
@@ -204,6 +270,7 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
     let (dockerhub_upstream, dockerhub_fixture) = json_fixture(
         r#"{"results":[{"name":"nginx","namespace":"library","description":"Docker fixture","pull_count":123,"star_count":7},{"name":"extra","namespace":"library","description":"Should be truncated"}]}"#,
     );
+    let (duckduckgo_upstream, duckduckgo_fixture) = duckduckgo_fixture();
     let config = scratch.0.join("config.yml");
     fs::write(
         &config,
@@ -213,20 +280,41 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
                 "  rubygems:\n    enabled: true\n    base_url: http://{rubygems}/api/v1/search.json\n    timeout_ms: 2500\n    max_results: 1\n",
                 "  dockerhub:\n    enabled: true\n    base_url: http://{dockerhub}/v2/search/repositories\n    timeout_ms: 2500\n    max_results: 1\n",
                 "  npm:\n    enabled: false\n  crates:\n    enabled: false\n",
-                "  pypi:\n    enabled: false\n  nvd:\n    enabled: false\n  github:\n    enabled: false\n"
+                "  pypi:\n    enabled: false\n  nvd:\n    enabled: false\n  github:\n    enabled: false\n",
+                "  duckduckgo:\n    enabled: true\n    base_url: http://{duckduckgo}/search\n    timeout_ms: 2500\n    max_results: 1\n"
             ),
             fixture = upstream,
             rubygems = rubygems_upstream,
-            dockerhub = dockerhub_upstream
+            dockerhub = dockerhub_upstream,
+            duckduckgo = duckduckgo_upstream
         ),
     )
     .unwrap();
     let mut server = Process(
         Command::new(SERVER)
-            .args(["--listen", "127.0.0.1:0"])
+            .args([
+                "--listen",
+                "127.0.0.1:0",
+                "--engine",
+                "wikipedia",
+                "--engine",
+                "rubygems",
+                "--engine",
+                "dockerhub",
+                "--engine",
+                "duckduckgo",
+            ])
             .env_clear()
             .env("VALKEY_URL", format!("unix://{}", socket.display()))
             .env("SLOPSEARX_CONFIG", &config)
+            .env(
+                "ENGINE_DUCKDUCKGO_FALLBACK_BASE_URL",
+                format!("http://{duckduckgo_upstream}/fallback"),
+            )
+            .env(
+                "ENGINE_DUCKDUCKGO_BOOTSTRAP_URL",
+                format!("http://{duckduckgo_upstream}/bootstrap"),
+            )
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .spawn()
@@ -265,7 +353,7 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
         .collect();
     assert_eq!(
         active,
-        std::collections::BTreeSet::from(["dockerhub", "rubygems", "wikipedia"])
+        std::collections::BTreeSet::from(["dockerhub", "duckduckgo", "rubygems", "wikipedia"])
     );
     assert_eq!(http_get(address, "/search?format=json").0, 400);
     let (status, _) = http_get(
@@ -321,6 +409,25 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
     assert!(request.starts_with("GET /v2/search/repositories?"));
     assert!(request.contains("name=nginx"));
     assert!(request.contains("page_size=3"));
+
+    let (status, body) = http_get(
+        address,
+        "/search?q=private%20query&engines=duckduckgo&format=json",
+    );
+    assert_eq!(status, 200, "{body}");
+    let response: Value = serde_json::from_str(&body).unwrap();
+    let results = response["results"].as_array().unwrap();
+    assert_eq!(results.len(), 1, "configured max_results must be projected");
+    assert_eq!(results[0]["title"], "DuckDuckGo fixture");
+    assert_eq!(results[0]["content"], "private loopback result");
+    let requests = duckduckgo_fixture.join().unwrap();
+    assert!(requests.last().unwrap().0.starts_with("POST /search "));
+    assert!(requests.last().unwrap().1.contains("q=private+query"));
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.0.contains(" /bootstrap ") || request.0.contains(" /search "))
+    );
 
     assert!(
         Command::new("/bin/kill")
