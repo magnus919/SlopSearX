@@ -33,7 +33,7 @@ use std::{
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 /// Adapters whose typed settings are projected by this runtime constructor.
-pub const CONFIGURED_SEARCH_ENGINES: [&str; 9] = [
+pub const CONFIGURED_SEARCH_ENGINES: [&str; 10] = [
     "wikipedia",
     "npm",
     "crates",
@@ -43,6 +43,7 @@ pub const CONFIGURED_SEARCH_ENGINES: [&str; 9] = [
     "nvd",
     "github",
     "duckduckgo",
+    "google",
 ];
 /// Native HTTP default set, held constant as newly bound adapters are admitted.
 pub const DEFAULT_SEARCH_ENGINES: [&str; 8] = [
@@ -101,11 +102,19 @@ pub async fn assemble_search(
     {
         return Err("selected adapter has no native search configuration binding".into());
     }
-    let html_config = engine_names
+    let duckduckgo_config = engine_names
         .contains("duckduckgo")
         .then(|| duckduckgo(&config))
         .transpose()?;
-    let html_parser = if html_config.is_some() {
+    let google_config = engine_names
+        .contains("google")
+        .then(|| google(&config))
+        .transpose()?;
+    let html_engines: Vec<_> = ["duckduckgo", "google"]
+        .into_iter()
+        .filter(|name| engine_names.contains(*name))
+        .collect();
+    let html_parser = if !html_engines.is_empty() {
         let executable = std::env::current_exe()?;
         let mut directory = executable
             .parent()
@@ -118,18 +127,17 @@ pub async fn assemble_search(
         let helper = directory.join(format!("ssx-html-parser{}", std::env::consts::EXE_SUFFIX));
         if !helper.is_file() {
             return Err(format!(
-                "DuckDuckGo requires the packaged HTML parser helper at {}",
+                "selected HTML engine(s) {} require the packaged HTML parser helper at {}",
+                html_engines.join(", "),
                 helper.display()
             )
             .into());
         }
         #[cfg(unix)]
         if std::os::unix::fs::PermissionsExt::mode(&helper.metadata()?.permissions()) & 0o111 == 0 {
-            return Err(format!(
-                "DuckDuckGo HTML parser helper is not executable: {}",
-                helper.display()
-            )
-            .into());
+            return Err(
+                format!("HTML parser helper is not executable: {}", helper.display()).into(),
+            );
         }
         Some(Arc::new(
             crate::html::ParserPool::new(
@@ -137,7 +145,7 @@ pub async fn assemble_search(
                 std::num::NonZeroUsize::new(4).expect("nonzero fixed parser capacity"),
             )
             .map_err(|error| {
-                std::io::Error::other(format!("cannot start DuckDuckGo HTML parser: {error}"))
+                std::io::Error::other(format!("cannot start HTML parser helper: {error}"))
             })?,
         ))
     } else {
@@ -158,14 +166,14 @@ pub async fn assemble_search(
     .await
     .map_err(|_| "could not prepare outbound adapter HTTP")?;
     let mut registry = Registry::builtins()?;
-    if let (Some(parser), Some(duckduckgo)) = (&html_parser, html_config) {
+    if let Some(parser) = &html_parser {
         crate::adapters::register_html_with_parser(
             &mut registry,
             http.clone(),
             admission.clone(),
             HtmlConfig {
-                duckduckgo,
-                ..Default::default()
+                duckduckgo: duckduckgo_config.unwrap_or_default(),
+                google: google_config.unwrap_or_default(),
             },
             parser.clone(),
         )?;
@@ -245,7 +253,7 @@ pub async fn assemble_search(
                     engine: Arc::from(binding),
                     generation: format!("{}:{config_sha}", env!("CARGO_PKG_VERSION")),
                     timeout: Duration::from_millis(timeout),
-                    scrape: name == "duckduckgo",
+                    scrape: matches!(name.as_str(), "duckduckgo" | "google"),
                 },
             ))
         })
@@ -434,6 +442,30 @@ fn duckduckgo(config: &Config) -> Result<crate::adapters::DuckDuckGoConfig> {
                 .parse()
                 .map_err(|_| "invalid DuckDuckGo bootstrap timeout")?;
         }
+        if let Some(value) = &entry.proxy_pool {
+            engine.scrape.proxy_pool = value
+                .split(',')
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+                .collect();
+        }
+        engine
+            .scrape
+            .scrape_proxy_url
+            .clone_from(&entry.scrape_proxy_url);
+    }
+    Ok(engine)
+}
+
+fn google(config: &Config) -> Result<crate::adapters::GoogleConfig> {
+    let mut engine = crate::adapters::GoogleConfig::default();
+    if let Some(entry) = config.engines.get("google") {
+        if !entry.base_url.is_empty() {
+            engine.base_url.clone_from(&entry.base_url);
+        }
+        engine.timeout_ms = entry.timeout_ms.clone();
+        engine.max_results = ssx_json::json!(entry.max_results.effective_i64()?);
         if let Some(value) = &entry.proxy_pool {
             engine.scrape.proxy_pool = value
                 .split(',')
