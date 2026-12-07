@@ -1,0 +1,21 @@
+services:
+  mcp:
+    image: ${SSX_STAGING_MCP_IMAGE:?Load the native MCP image and set SSX_STAGING_MCP_IMAGE}
+    pull_policy: never
+    environment:
+      VALKEY_URL: redis://valkey:6379/0
+      MCP_HOST: 127.0.0.1
+      MCP_PORT: "8000"
+      MCP_OAUTH_ISSUER_URL: "${SSX_STAGING_MCP_ISSUER_URL:?Set the root issuer URL for the disposable MCP authority}"
+      MCP_NATIVE_OAUTH_AUTHORITY: "${SSX_STAGING_MCP_AUTHORITY:?Set the disposable MCP authority namespace}"
+      MCP_NATIVE_TENANTS: "${SSX_STAGING_MCP_TENANTS:?Set the disposable MCP tenant allowlist}"
+    depends_on:
+      valkey:
+        condition: service_healthy
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    stop_grace_period: 30s
+    networks: [staging]
