@@ -44,3 +44,25 @@ The process emits `{"mode":"durable-research-worker","ready":true}` when it
 has connected to Valkey and started its research pool. Hosted worker-image CI
 starts only the worker and Valkey to qualify the worker's readiness and exit
 status, then removes the disposable project and its volume.
+
+## Native MCP resource server
+
+Preload the qualified MCP image and set `SSX_STAGING_MCP_IMAGE` to its local
+reference. Set `SSX_STAGING_MCP_AUTHORITY` to the disposable OAuth authority
+namespace, `SSX_STAGING_MCP_TENANTS` to its comma-separated tenant allowlist,
+and `SSX_STAGING_MCP_ISSUER_URL` to the authority's root issuer URL. The hosted
+fixture uses `http://127.0.0.1:8000/` inside the container.
+
+```bash
+staging_mcp=( "${staging[@]}" -f compose.native-mcp.yml )
+"${staging_mcp[@]}" config --quiet
+"${staging_mcp[@]}" up --detach --no-build --wait --wait-timeout 90
+"${staging_mcp[@]}" logs --no-color mcp
+"${staging_mcp[@]}" down
+```
+
+The service listens on loopback inside its container and uses the private
+Valkey service. Hosted MCP image CI exercises OAuth resource metadata and
+anonymous denial from within the container, then verifies graceful shutdown
+and removes its disposable project and volume. Deployment through a reverse
+proxy requires its own TLS, session affinity, and reconnect qualification.

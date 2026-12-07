@@ -8,6 +8,9 @@ on:
       - 'crates/ssx-mcp/**'
       - 'crates/ssx-infra/**'
       - 'scripts/rust-valkey-build.sh'
+      - 'compose.native-staging.yml'
+      - 'compose.native-mcp.yml'
+      - 'scripts/check-native-staging-mcp.sh'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
   pull_request:
@@ -17,6 +20,9 @@ on:
       - 'crates/ssx-mcp/**'
       - 'crates/ssx-infra/**'
       - 'scripts/rust-valkey-build.sh'
+      - 'compose.native-staging.yml'
+      - 'compose.native-mcp.yml'
+      - 'scripts/check-native-staging-mcp.sh'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
   workflow_dispatch:
@@ -160,6 +166,27 @@ jobs:
               listener:"127.0.0.1:8000",anonymous_http_status:401,valkey_transport:"unix-socket",container_network:"none",
               sigterm_exit:0,authenticated_fixture:$fixture,authenticated_binary:"exported-from-image",authenticated_result:"passed"}' \
             > "$evidence/source.json"
+
+      - name: Qualify the native MCP resource server with Compose
+        timeout-minutes: 5
+        shell: bash
+        env:
+          # Compose resolves the full project before selecting MCP and Valkey.
+          SSX_STAGING_SERVER_IMAGE: ssx-server:${{ github.sha }}
+          SSX_STAGING_MCP_IMAGE: ssx-mcp:${{ github.sha }}
+          SSX_STAGING_VALKEY_IMAGE: valkey/valkey:8-alpine
+          SSX_STAGING_MCP_ISSUER_URL: http://127.0.0.1:8000/
+          SSX_STAGING_MCP_AUTHORITY: qualification
+          SSX_STAGING_MCP_TENANTS: qualification
+        run: |
+          set -euo pipefail
+          evidence=target/o04-mcp-image/compose
+          mkdir -p "$evidence"
+          docker compose version > "$evidence/compose-version.txt"
+          docker pull "$SSX_STAGING_VALKEY_IMAGE"
+          docker image inspect --format '{{json .RepoDigests}}' "$SSX_STAGING_VALKEY_IMAGE" > "$evidence/valkey-image-digests.json"
+          jq -e 'any(.[]; test("@sha256:[0-9a-f]{64}$"))' "$evidence/valkey-image-digests.json" >/dev/null
+          bash scripts/check-native-staging-mcp.sh "$evidence"
 
       - name: Retain exact source and runtime evidence
         if: always()
