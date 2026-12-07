@@ -40,7 +40,11 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-kind create cluster --name "$cluster" --kubeconfig "$scratch/kubeconfig" --wait 120s
+node_args=()
+if [ -n "${SSX_NATIVE_KUBE_NODE_IMAGE:-}" ]; then
+  node_args=(--image "$SSX_NATIVE_KUBE_NODE_IMAGE")
+fi
+kind create cluster --name "$cluster" --kubeconfig "$scratch/kubeconfig" --wait 120s "${node_args[@]}"
 kind load docker-image --name "$cluster" ssx-server:qualification "$SSX_NATIVE_KUBE_VALKEY_IMAGE"
 "${kube[@]}" create namespace "$namespace"
 "${namespaced[@]}" run valkey --image="$SSX_NATIVE_KUBE_VALKEY_IMAGE" --image-pull-policy=Never \

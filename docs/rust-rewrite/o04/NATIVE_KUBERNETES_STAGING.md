@@ -32,3 +32,10 @@ bash scripts/check-native-kubernetes-http.sh "$RUNNER_TEMP/native-kube-http-evid
 The smoke creates a new kind cluster and kubeconfig, checks server-side dry
 run and rollout, verifies a ready EndpointSlice, and probes the HTTP API from
 a Pod on the cluster network. It removes the cluster when it exits.
+
+For the hosted Linux amd64 rehearsal, run **O04 packaged native server
+image** with `export_staging_image` enabled for the revision being rehearsed.
+Once it succeeds, pass its run ID to **O04 native HTTP Kubernetes staging**
+for that same revision. The Kubernetes workflow checks the component
+archive and loaded image ID, uses the Valkey digest from the server's Compose
+receipt, and retains the result as a short-lived CI artifact.
