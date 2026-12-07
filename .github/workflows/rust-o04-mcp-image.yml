@@ -1,0 +1,170 @@
+name: O04 packaged native MCP service image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/rust-o04-mcp-image.yml'
+      - 'crates/ssx-mcp/**'
+      - 'crates/ssx-infra/**'
+      - 'scripts/rust-valkey-build.sh'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/rust-o04-mcp-image.yml'
+      - 'crates/ssx-mcp/**'
+      - 'crates/ssx-infra/**'
+      - 'scripts/rust-valkey-build.sh'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mcp-image:
+    name: Native MCP service image (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 80
+    env:
+      ARCH: ${{ matrix.arch }}
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Build exact native MCP service image
+        timeout-minutes: 45
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          docker build --pull --file crates/ssx-mcp/Dockerfile --tag "ssx-mcp:$GITHUB_SHA" .
+
+      - name: Verify isolated container lifecycle and authenticated installed binary
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence=target/o04-mcp-image
+          image="ssx-mcp:$GITHUB_SHA"
+          fixture_case=actual_authenticated_http_preview_execute_followup_replay_and_completion
+          mkdir -p "$evidence"
+          docker image inspect "$image" > "$evidence/image-inspect.json"
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" = "linux/$ARCH"
+          test "$(docker image inspect --format '{{.Config.User}}' "$image")" = '65532:65532'
+          test "$(docker image inspect --format '{{json .Config.Entrypoint}}' "$image")" = '["/usr/local/bin/ssx-mcp"]'
+          scratch=$(mktemp -d "$RUNNER_TEMP/o04-mcp.XXXXXX")
+          container=
+          valkey_pid=
+          cleanup() {
+            if [ -n "$container" ]; then docker rm -f "$container" >/dev/null 2>&1 || true; fi
+            if [ -n "$valkey_pid" ]; then kill "$valkey_pid" >/dev/null 2>&1 || true; wait "$valkey_pid" >/dev/null 2>&1 || true; fi
+            rm -rf "$scratch"
+          }
+          trap cleanup EXIT
+
+          mkdir -m 0755 "$scratch/socket" "$scratch/installed" "$scratch/auth-fixture"
+          container=$(docker create "$image")
+          docker export "$container" | tar -tf - > "$scratch/rootfs-entries"
+          if grep -E '(^|/)((python|pypy)([0-9]+(\.[0-9]+)*)?d?|libpython[^/]*)$' "$scratch/rootfs-entries"; then
+            echo 'MCP service image contains a Python interpreter or libpython' >&2
+            exit 1
+          fi
+          docker cp "$container:/usr/local/bin/ssx-mcp" "$scratch/installed/ssx-mcp"
+          docker cp "$container:/usr/local/bin/ssx-html-parser" "$scratch/installed/ssx-html-parser"
+          docker rm "$container" >/dev/null
+          container=
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --entrypoint /bin/sh "$image" -ec '
+              test "$(id -u)" = 65532
+              test -s /etc/ssl/certs/ca-certificates.crt
+              test -x /usr/local/bin/ssx-mcp
+              test -x /usr/local/bin/ssx-html-parser
+              sha256sum /usr/local/bin/ssx-mcp /usr/local/bin/ssx-html-parser
+            ' > "$evidence/binaries.sha256"
+          for name in ssx-mcp ssx-html-parser; do
+            expected=$(awk -v path="/usr/local/bin/$name" '$2==path {print $1}' "$evidence/binaries.sha256")
+            printf '%s  %s\n' "$expected" "$scratch/installed/$name" | sha256sum --check
+          done
+
+          bash scripts/rust-valkey-build.sh "$scratch/valkey"
+          valkey_sha=$(sha256sum "$scratch/valkey/valkey-server" | cut -d ' ' -f 1)
+          "$scratch/valkey/valkey-server" --port 0 --unixsocket "$scratch/socket/v.sock" --unixsocketperm 666 \
+            --save '' --appendonly no --daemonize no --dir "$scratch" > "$evidence/valkey.log" 2>&1 &
+          valkey_pid=$!
+          for attempt in $(seq 1 50); do
+            if [ -S "$scratch/socket/v.sock" ]; then break; fi
+            kill -0 "$valkey_pid"
+            sleep 0.2
+          done
+          test -S "$scratch/socket/v.sock"
+          container=$(docker run -d --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+            --mount "type=bind,source=$scratch/socket,target=/run/ssx-valkey" \
+            -e VALKEY_URL=unix:///run/ssx-valkey/v.sock \
+            -e MCP_OAUTH_ISSUER_URL=http://127.0.0.1:8000/ \
+            -e MCP_NATIVE_OAUTH_AUTHORITY=qualification \
+            -e MCP_NATIVE_TENANTS=qualification "$image")
+          ready=false
+          for attempt in $(seq 1 50); do
+            if docker logs "$container" 2>&1 | grep -Fxq '{"address":"127.0.0.1:8000"}'; then ready=true; break; fi
+            test "$(docker inspect --format '{{.State.Running}}' "$container")" = true
+            sleep 0.2
+          done
+          docker logs "$container" > "$evidence/mcp-startup.log" 2>&1
+          test "$ready" = true
+          docker exec "$container" /bin/bash -ec '
+            exec 3<>/dev/tcp/127.0.0.1/8000
+            printf "GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:8000\r\nConnection: close\r\n\r\n" >&3
+            IFS= read -r -t 5 status <&3
+            [[ "$status" == "HTTP/1.1 401 "* ]]
+          '
+          test "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$container")" = none
+          docker kill --signal=TERM "$container" >/dev/null
+          status=$(timeout 30s docker wait "$container")
+          test "$status" = 0
+          docker logs "$container" > "$evidence/mcp-shutdown.log" 2>&1
+          docker rm "$container" >/dev/null
+          container=
+          kill "$valkey_pid"
+          wait "$valkey_pid"
+          valkey_pid=
+
+          cargo test --locked -p ssx-mcp --test w03 --no-run --message-format=json-render-diagnostics > "$scratch/w03-build.jsonl"
+          test_bin=$(jq -ser '[.[]|select(.reason=="compiler-artifact" and .target.name=="w03" and (.target.kind|index("test")) and .executable!=null)|.executable] | if length==1 then .[0] else error("expected one W03 executable") end' "$scratch/w03-build.jsonl")
+          timeout 120s sudo unshare --net -- /bin/bash -euc '
+            ip link set dev lo up
+            exec setpriv --reuid "$1" --regid "$2" --init-groups --bounding-set=-all --no-new-privs \
+              env TZ=America/New_York TMPDIR="$3" SLOPSEARX_TEST_TEMP_ROOT="$3" \
+              SLOPSEARX_TEST_VALKEY_SERVER="$4" SLOPSEARX_TEST_INSTALLED_MCP="$5" \
+              "$6" --exact "$7" --test-threads=1
+          ' qualification "$(id -u)" "$(id -g)" "$scratch/auth-fixture" "$scratch/valkey/valkey-server" \
+            "$scratch/installed/ssx-mcp" "$test_bin" "$fixture_case" | tee "$evidence/authenticated-installed-mcp.log"
+          test "$(grep -Fxc "test $fixture_case ... ok" "$evidence/authenticated-installed-mcp.log")" = 1
+          jq -n --arg source "$GITHUB_SHA" --arg arch "$ARCH" --arg fixture "$fixture_case" \
+            --arg image_id "$(docker image inspect --format '{{.Id}}' "$image")" --arg valkey "$valkey_sha" \
+            '{source_sha:$source,architecture:$arch,image_id:$image_id,valkey_binary_sha256:$valkey,
+              listener:"127.0.0.1:8000",anonymous_http_status:401,valkey_transport:"unix-socket",container_network:"none",
+              sigterm_exit:0,authenticated_fixture:$fixture,authenticated_binary:"exported-from-image",authenticated_result:"passed"}' \
+            > "$evidence/source.json"
+
+      - name: Retain exact source and runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: o04-mcp-image-${{ matrix.arch }}-${{ github.sha }}
+          path: target/o04-mcp-image
+          if-no-files-found: error
