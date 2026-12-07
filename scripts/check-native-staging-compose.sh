@@ -88,4 +88,4 @@ jq -n --arg source "$revision" --arg project "$project" \
   --arg server_image "$server_image" --arg valkey_image "$valkey_image" \
   '{source_sha:$source,project:$project,server_image:$server_image,valkey_image:$valkey_image,
     internal_network:true,published_ports:0,peer_health:"200",native_contract:"passed",
-    valkey_recreated:true,retained_value:true,server_sigterm_exit:0}' > "$evidence/source.json"
+    valkey_recreated:true,retained_value:true,server_sigterm_exit:0}' > "$evidence/compose-source.json"

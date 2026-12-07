@@ -8,6 +8,8 @@ on:
       - 'crates/ssx-server/**'
       - 'crates/ssx-healthcheck/**'
       - 'scripts/rust-valkey-build.sh'
+      - 'compose.native-staging.yml'
+      - 'scripts/check-native-staging-compose.sh'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
   pull_request:
@@ -17,6 +19,8 @@ on:
       - 'crates/ssx-server/**'
       - 'crates/ssx-healthcheck/**'
       - 'scripts/rust-valkey-build.sh'
+      - 'compose.native-staging.yml'
+      - 'scripts/check-native-staging-compose.sh'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
   workflow_dispatch:
@@ -156,6 +160,23 @@ jobs:
               listener:"127.0.0.1:8080",health:"200",valkey_transport:"unix-socket",network:"none",
               invalid_configuration:"rejected",sigterm_exit:0,
               staging_listener:{address:"0.0.0.0:8080",requires_opt_in:true,health:"200",network:"none",sigterm_exit:0}}' > "$evidence/source.json"
+
+      - name: Qualify native HTTP and retained Valkey state with Compose
+        timeout-minutes: 5
+        shell: bash
+        env:
+          SSX_STAGING_SERVER_IMAGE: ssx-server:${{ github.sha }}
+          SSX_STAGING_VALKEY_IMAGE: valkey/valkey:8-alpine
+        run: |
+          set -euo pipefail
+          evidence=target/o04-server-image/compose
+          mkdir -p "$evidence"
+          docker compose version > "$evidence/compose-version.txt"
+          docker pull "$SSX_STAGING_VALKEY_IMAGE"
+          docker image inspect --format '{{json .RepoDigests}}' "$SSX_STAGING_VALKEY_IMAGE" |
+            jq -e 'any(.[]; test("@sha256:[0-9a-f]{64}$"))' > /dev/null
+          docker image inspect --format '{{json .RepoDigests}}' "$SSX_STAGING_VALKEY_IMAGE" > "$evidence/valkey-image-digests.json"
+          bash scripts/check-native-staging-compose.sh "$evidence"
 
       - name: Retain exact source and runtime evidence
         if: always()
