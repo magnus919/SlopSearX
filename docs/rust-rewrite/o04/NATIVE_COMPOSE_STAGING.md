@@ -66,3 +66,21 @@ Valkey service. Hosted MCP image CI exercises OAuth resource metadata and
 anonymous denial from within the container, then verifies graceful shutdown
 and removes its disposable project and volume. Deployment through a reverse
 proxy requires its own TLS, session affinity, and reconnect qualification.
+
+## Combined native staging
+
+On a disposable Linux host, preload the qualified server, worker, MCP, and
+Valkey images for the same architecture and set all image and fixture
+variables above. Use the image IDs recorded by the component qualification
+runs. Pass a fresh evidence directory under the disposable host's temporary
+root.
+
+```bash
+bash scripts/check-native-staging-topology.sh "$RUNNER_TEMP/native-topology-evidence"
+```
+
+The smoke runs all four services in one private Compose project with one
+Valkey instance. It checks peer HTTP readiness and the native API contract,
+worker readiness, anonymous MCP denial, and clean shutdown of all three
+native processes. Verify the recorded image IDs against their qualification
+receipts. The smoke removes the project and its disposable volume.
