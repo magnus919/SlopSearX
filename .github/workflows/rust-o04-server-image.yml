@@ -1,0 +1,145 @@
+name: O04 packaged native server image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/rust-o04-server-image.yml'
+      - 'crates/ssx-server/**'
+      - 'crates/ssx-healthcheck/**'
+      - 'scripts/rust-valkey-build.sh'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/rust-o04-server-image.yml'
+      - 'crates/ssx-server/**'
+      - 'crates/ssx-healthcheck/**'
+      - 'scripts/rust-valkey-build.sh'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  server-image:
+    name: Native server image (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Build exact native server image
+        timeout-minutes: 45
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          docker build --pull --file crates/ssx-server/Dockerfile --tag "ssx-server:$GITHUB_SHA" .
+
+      - name: Qualify native server and healthcheck against private Valkey
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence=target/o04-server-image
+          image="ssx-server:$GITHUB_SHA"
+          mkdir -p "$evidence"
+          docker image inspect "$image" > "$evidence/image-inspect.json"
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" = "linux/$ARCH"
+          test "$(docker image inspect --format '{{.Config.User}}' "$image")" = '65532:65532'
+          test "$(docker image inspect --format '{{json .Config.Entrypoint}}' "$image")" = '["/usr/local/bin/ssx-server"]'
+          scratch=$(mktemp -d "$RUNNER_TEMP/ssx-server.XXXXXX")
+          socket_root="$scratch/socket"
+          valkey_pid=
+          container=
+          cleanup() {
+            if [ -n "$container" ]; then docker rm -f "$container" >/dev/null 2>&1 || true; fi
+            if [ -n "$valkey_pid" ]; then kill "$valkey_pid" >/dev/null 2>&1 || true; wait "$valkey_pid" >/dev/null 2>&1 || true; fi
+            rm -rf "$scratch"
+          }
+          trap cleanup EXIT
+          container=$(docker create "$image")
+          docker export "$container" | tar -tf - > "$scratch/rootfs-entries"
+          if grep -E '(^|/)((python|pypy)([0-9]+(\.[0-9]+)*)?d?|libpython[^/]*)$' "$scratch/rootfs-entries"; then
+            echo 'server image contains a Python interpreter or libpython' >&2
+            exit 1
+          fi
+          docker rm "$container" >/dev/null
+          container=
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --entrypoint /bin/sh "$image" -ec '
+              test "$(id -u)" = 65532
+              test -s /etc/ssl/certs/ca-certificates.crt
+              test -x /usr/local/bin/ssx-server
+              test -x /usr/local/bin/ssx-html-parser
+              test -x /usr/local/bin/ssx-healthcheck
+              sha256sum /usr/local/bin/ssx-server /usr/local/bin/ssx-html-parser /usr/local/bin/ssx-healthcheck
+            ' > "$evidence/binaries.sha256"
+          set +e
+          invalid=$(docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges "$image" 2>&1)
+          invalid_exit=$?
+          set -e
+          test "$invalid_exit" = 1
+          case "$invalid" in
+            'Error: VALKEY_URL is required for native search'|'Error: "VALKEY_URL is required for native search"') ;;
+            *) echo 'server did not reject missing Valkey configuration with the expected diagnostic' >&2; exit 1 ;;
+          esac
+          mkdir -m 0755 "$socket_root"
+          bash scripts/rust-valkey-build.sh "$scratch/valkey"
+          valkey_sha=$(sha256sum "$scratch/valkey/valkey-server" | cut -d ' ' -f 1)
+          "$scratch/valkey/valkey-server" --port 0 --unixsocket "$socket_root/v.sock" --unixsocketperm 666 \
+            --save '' --appendonly no --daemonize no --dir "$scratch" > "$evidence/valkey.log" 2>&1 &
+          valkey_pid=$!
+          for attempt in $(seq 1 50); do
+            if [ -S "$socket_root/v.sock" ]; then break; fi
+            kill -0 "$valkey_pid"
+            sleep 0.2
+          done
+          test -S "$socket_root/v.sock"
+          container=$(docker run -d --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+            --mount "type=bind,source=$socket_root,target=/run/ssx-valkey" \
+            -e VALKEY_URL=unix:///run/ssx-valkey/v.sock "$image")
+          health=
+          for attempt in $(seq 1 60); do
+            health=$(docker inspect --format '{{.State.Health.Status}}' "$container")
+            if [ "$health" = healthy ]; then break; fi
+            test "$(docker inspect --format '{{.State.Running}}' "$container")" = true
+            sleep 1
+          done
+          docker logs "$container" > "$evidence/server-startup.log" 2>&1
+          test "$health" = healthy
+          docker exec "$container" /usr/local/bin/ssx-healthcheck
+          test "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$container")" = none
+          docker kill --signal=TERM "$container" >/dev/null
+          status=$(timeout 30s docker wait "$container")
+          test "$status" = 0
+          docker logs "$container" > "$evidence/server-shutdown.log" 2>&1
+          jq -n --arg source "$GITHUB_SHA" --arg arch "$ARCH" \
+            --arg image_id "$(docker image inspect --format '{{.Id}}' "$image")" --arg valkey "$valkey_sha" \
+            '{source_sha:$source,architecture:$arch,image_id:$image_id,valkey_binary_sha256:$valkey,
+              listener:"127.0.0.1:8080",health:"200",valkey_transport:"unix-socket",network:"none",
+              invalid_configuration:"rejected",sigterm_exit:0}' > "$evidence/source.json"
+
+      - name: Retain exact source and runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: o04-server-image-${{ matrix.arch }}-${{ github.sha }}
+          path: target/o04-server-image
+          if-no-files-found: error
