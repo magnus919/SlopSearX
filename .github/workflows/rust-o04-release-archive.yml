@@ -1,0 +1,132 @@
+name: O04 Linux native release archive
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/rust-o04-release-archive.yml'
+      - 'scripts/package-native-release.sh'
+      - 'scripts/tests/package-native-release.test.sh'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'LICENSE'
+      - '.cargo/**'
+      - 'vendor/**'
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/rust-o04-release-archive.yml'
+      - 'scripts/package-native-release.sh'
+      - 'scripts/tests/package-native-release.test.sh'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'LICENSE'
+      - '.cargo/**'
+      - 'vendor/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  archive:
+    name: Native Linux release archive (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+    env:
+      NATIVE_TARGET: ${{ matrix.target }}
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      LC_ALL: C
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Verify reproducibility and reject invalid archive inputs
+        shell: bash
+        run: SLOPSEARX_TEST_TEMP_ROOT="$RUNNER_TEMP" bash scripts/tests/package-native-release.test.sh
+
+      - name: Build the exact Linux release binaries
+        timeout-minutes: 40
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rustc --version --verbose | grep -Fx "host: $NATIVE_TARGET"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/o04-linux-archive-target"
+          cargo build --locked --release --target "$NATIVE_TARGET" \
+            -p ssx-cli -p ssx-server -p ssx-worker -p ssx-mcp -p ssx-gateway -p ssx-healthcheck -p ssx-infra \
+            --bin ssx --bin ssx-server --bin ssx-worker --bin ssx-mcp --bin ssx-gateway --bin ssx-healthcheck \
+            --bin ssx-html-parser --bin ssx-atom-parser
+
+      - name: Assemble and smoke-test a fresh Linux install
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/o04-linux-archive-evidence"
+          extract="$RUNNER_TEMP/o04-linux-archive-install"
+          mkdir -p "$evidence" "$extract"
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name=="ssx-cli") | .version')
+          basename="slopsearx-$version-$NATIVE_TARGET"
+          archive="$basename.tar.gz"
+          scripts/package-native-release.sh --source-root "$GITHUB_WORKSPACE" \
+            --binary-dir "$RUNNER_TEMP/o04-linux-archive-target/$NATIVE_TARGET/release" \
+            --output-dir "$evidence" --version "$version" --revision "$GITHUB_SHA" --target "$NATIVE_TARGET"
+          tar -xzf "$evidence/$archive" -C "$extract"
+          installed="$extract/$basename"
+          (
+            cd "$installed"
+            sha256sum --strict --check SHA256SUMS
+            grep -Fx "source_revision=$GITHUB_SHA" RELEASE-INFO
+            grep -Fx "target=$NATIVE_TARGET" RELEASE-INFO
+          )
+          for bin in ssx ssx-server ssx-worker ssx-mcp ssx-gateway ssx-healthcheck ssx-html-parser ssx-atom-parser; do
+            executable="$installed/bin/$bin"
+            test -x "$executable"
+            readelf -l "$executable" > "$extract/$bin.elf"
+            if grep -Fq 'Requesting program interpreter:' "$extract/$bin.elf"; then
+              env -i PATH=/usr/bin:/bin LC_ALL=C ldd "$executable" > "$extract/$bin.ldd"
+              if grep -Ei 'not found|libpython' "$extract/$bin.ldd"; then
+                printf 'Unusable runtime dependency for %s\n' "$bin" >&2
+                exit 1
+              fi
+            fi
+          done
+          for bin in ssx ssx-server ssx-worker ssx-gateway; do
+            timeout 10s env -i PATH="$installed/bin" LC_ALL=C "$installed/bin/$bin" --help > "$evidence/$bin-help.txt"
+            test -s "$evidence/$bin-help.txt"
+          done
+          (
+            cd "$evidence"
+            sha256sum "$archive" > "$archive.sha256"
+          )
+          cp "$installed/RELEASE-INFO" "$installed/SHA256SUMS" "$evidence/"
+          rustc --version --verbose > "$evidence/toolchain.txt"
+          ldd --version > "$evidence/libc.txt"
+
+      - name: Retain exact Linux archive and qualification evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: o04-linux-archive-${{ matrix.target }}-${{ github.sha }}
+          path: ${{ runner.temp }}/o04-linux-archive-evidence
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Retire qualification scratch
+        if: always()
+        shell: bash
+        run: |
+          rm -rf -- "${RUNNER_TEMP:?}/o04-linux-archive-target" \
+            "$RUNNER_TEMP/o04-linux-archive-evidence" "$RUNNER_TEMP/o04-linux-archive-install"
