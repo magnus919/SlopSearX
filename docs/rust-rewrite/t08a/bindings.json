@@ -88,7 +88,7 @@
     {
       "path": "Cargo.lock",
       "bytes": 101640,
-      "sha256": "839eefe11154ec56a5c189fdfe428a7d7dd9905c4687067b6a65587bb772c09f",
+      "sha256": "f9c2b54c1dc6bb9a6a4c21d5ce9244396cba302f9752b2575832cc605b43d864",
       "mode": 420,
       "unix_modes": [
         420
@@ -97,7 +97,7 @@
     {
       "path": "Cargo.toml",
       "bytes": 2245,
-      "sha256": "14acba4db8d71b4c6d66d731b0e2045f8256a02dab9813130fb477ab59da9e35",
+      "sha256": "3277a26cf3973c771afc42898405c4740dd153bb335c5a0f0bc5092a12ac1f52",
       "mode": 420,
       "unix_modes": [
         420
@@ -1297,8 +1297,8 @@
       "unix_modes": [
         420
       ],
-      "bytes": 20322,
-      "sha256": "2ca8837c64975cbe886a7f4ef768c55f92b9cf7f7199c436450dec1648a7a48e"
+      "bytes": 21499,
+      "sha256": "7f54d2b1065dfd4ea0d6933c95ca59bdac4258c632570d05209c11916ee40b21"
     },
     {
       "path": "docs/rust-rewrite/t08a/legacy-input-successor-v2.json",
@@ -3730,6 +3730,15 @@
       "unix_modes": [
         420
       ]
+    },
+    {
+      "path": "docs/rust-rewrite/t08a/serde-json-security-afterimage.json",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ],
+      "bytes": 1475,
+      "sha256": "fdc6d43e5fdac464169dddac5b9eb77c1c461ea30665f952bea06a67e246fc58"
     }
   ]
 }
