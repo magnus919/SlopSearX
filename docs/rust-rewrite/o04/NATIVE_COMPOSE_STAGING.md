@@ -84,3 +84,16 @@ Valkey instance. It checks peer HTTP readiness and the native API contract,
 worker readiness, anonymous MCP denial, and clean shutdown of all three
 native processes. Verify the recorded image IDs against their qualification
 receipts. The smoke removes the project and its disposable volume.
+
+For hosted staging, dispatch the server, worker, and MCP image qualification
+workflows for the same source revision with `export_staging_image` enabled.
+Wait for all three to succeed and note their numeric run IDs. Then dispatch
+**O04 combined native Compose staging** for that revision with the three IDs.
+The combined workflow runs on Linux amd64 and arm64 and rejects component
+runs from another revision. It verifies each transferred archive and loaded
+image ID before starting Compose. It uses the Valkey digest recorded by the
+MCP qualification job for that architecture.
+
+Exported image bundles are available for two days. Use the
+`o04-native-topology-<architecture>-<revision>` evidence artifact to review
+the combined smoke and the component run IDs it consumed.
