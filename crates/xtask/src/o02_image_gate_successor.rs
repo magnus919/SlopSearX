@@ -117,6 +117,12 @@ const CONSTRAINED_CI_WORKFLOW_SHA: &str =
 const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
+// Remove the exact Linux release archive gate before the existing catalog projections.
+const O04_RELEASE_ARCHIVE_CATALOG_BYTES: usize = 238074;
+const O04_RELEASE_ARCHIVE_CATALOG_SHA: &str =
+    "b27ed6f2fdac8b6f6a8435815f46762f4c739cf4577c33f5033ca5dcbff3fca5";
+const O04_RELEASE_ARCHIVE_CATALOG_EDITS: &[(usize, usize)] = &[(106163, 6342)];
+
 // Remove the exact native MCP image gate before the existing catalog projections.
 const O04_MCP_IMAGE_CATALOG_BYTES: usize = 231732;
 const O04_MCP_IMAGE_CATALOG_SHA: &str =
@@ -225,7 +231,7 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => O04_MCP_IMAGE_CATALOG_BYTES,
+        (PATH, PRIOR_BYTES) => O04_RELEASE_ARCHIVE_CATALOG_BYTES,
         (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CONSTRAINED_CI_WORKFLOW_BYTES,
         _ => expected,
     }
@@ -248,6 +254,17 @@ fn reverse_integration_edits(
         return Err("O02 CI successor: exact reconstructed predecessor required".into());
     }
     Ok(raw)
+}
+
+fn o04_release_archive_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
+    reverse_integration_edits(
+        raw,
+        O04_RELEASE_ARCHIVE_CATALOG_BYTES,
+        O04_RELEASE_ARCHIVE_CATALOG_SHA,
+        O04_MCP_IMAGE_CATALOG_BYTES,
+        O04_MCP_IMAGE_CATALOG_SHA,
+        O04_RELEASE_ARCHIVE_CATALOG_EDITS,
+    )
 }
 
 fn o04_mcp_image_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
@@ -360,7 +377,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
-    let raw = o04_mcp_image_catalog_prior(raw)?;
+    let raw = o04_mcp_image_catalog_prior(o04_release_archive_catalog_prior(raw)?)?;
     let raw = o04_ddg_helper_catalog_prior(o04_server_image_catalog_prior(raw)?)?;
     let raw = o04_worker_catalog_prior(o04_worker_helper_catalog_prior(raw)?)?;
     let raw = w09_catalog_prior(o04_catalog_prior(o04_default_catalog_prior(raw)?)?)?;
@@ -487,7 +504,10 @@ pub(super) fn controls(root: &std::path::Path) {
     let raw = std::fs::read(root.join(PATH)).unwrap();
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
-    let before_mcp = o04_mcp_image_catalog_prior(raw.clone()).unwrap();
+    let before_archive = o04_release_archive_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_archive), O04_MCP_IMAGE_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_archive.clone()).is_err());
+    let before_mcp = o04_mcp_image_catalog_prior(before_archive).unwrap();
     assert_eq!(hash(&before_mcp), O04_SERVER_IMAGE_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_mcp.clone()).is_err());
     let before_server = o04_server_image_catalog_prior(before_mcp).unwrap();
@@ -548,7 +568,7 @@ pub(super) fn controls(root: &std::path::Path) {
     }
     assert_eq!(
         physical_bytes(PATH, PRIOR_BYTES),
-        O04_MCP_IMAGE_CATALOG_BYTES
+        O04_RELEASE_ARCHIVE_CATALOG_BYTES
     );
     assert_eq!(physical_bytes("unlisted", 7), 7);
     let mut ci_workflow = std::fs::read(root.join(CI_WORKFLOW_PATH)).unwrap();

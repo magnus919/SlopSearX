@@ -402,8 +402,8 @@
     },
     {
       "path": "crates/xtask/src/o02_image_gate_successor.rs",
-      "bytes": 38505,
-      "sha256": "0694a0209dcd5a692eb1f56d64b1ba5e8471e6e2c48f691f05d148d402e5e0e2",
+      "bytes": 39446,
+      "sha256": "a50e813c066dd431397a1507545df6adb985fcb53e871220a43bc835fc2c4146",
       "mode": 420,
       "unix_modes": [
         420
@@ -672,8 +672,8 @@
     },
     {
       "path": "docs/rust-rewrite/ci/gates.json",
-      "bytes": 231732,
-      "sha256": "a23d928c103c2b1666536020a115e4ac4d779b01634d9d0c1f7cf3da9c72c4cb",
+      "bytes": 238074,
+      "sha256": "b27ed6f2fdac8b6f6a8435815f46762f4c739cf4577c33f5033ca5dcbff3fca5",
       "mode": 420,
       "unix_modes": [
         420
