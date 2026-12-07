@@ -2323,7 +2323,7 @@
     "rust-o04-release-archive.yml:archive": {
       "source": {
         "workflow": {
-          "name": "O04 Linux native release archive",
+          "name": "O04 native release archives",
           "on": {
             "push": {
               "branches": [
@@ -2364,7 +2364,7 @@
           }
         },
         "job": {
-          "name": "Native Linux release archive (${{ matrix.target }})",
+          "name": "Native ${{ matrix.platform }} release archive (${{ matrix.target }})",
           "runs-on": "${{ matrix.runner }}",
           "timeout-minutes": 55,
           "strategy": {
@@ -2373,11 +2373,21 @@
               "include": [
                 {
                   "target": "x86_64-unknown-linux-gnu",
+                  "platform": "Linux",
+                  "artifact_platform": "linux",
                   "runner": "ubuntu-24.04"
                 },
                 {
                   "target": "aarch64-unknown-linux-gnu",
+                  "platform": "Linux",
+                  "artifact_platform": "linux",
                   "runner": "ubuntu-24.04-arm"
+                },
+                {
+                  "target": "aarch64-apple-darwin",
+                  "platform": "Apple Silicon",
+                  "artifact_platform": "macos",
+                  "runner": "macos-15"
                 }
               ]
             }
@@ -2401,23 +2411,23 @@
               "run": "SLOPSEARX_TEST_TEMP_ROOT=\"$RUNNER_TEMP\" bash scripts/tests/package-native-release.test.sh"
             },
             {
-              "name": "Build the exact Linux release binaries",
+              "name": "Build the exact native release binaries",
               "timeout-minutes": 40,
               "shell": "bash",
-              "run": "set -euo pipefail\ntest \"$(git rev-parse HEAD)\" = \"$GITHUB_SHA\"\nrustc --version --verbose | grep -Fx \"host: $NATIVE_TARGET\"\nexport CARGO_TARGET_DIR=\"$RUNNER_TEMP/o04-linux-archive-target\"\ncargo build --locked --release --target \"$NATIVE_TARGET\" \\\n  -p ssx-cli -p ssx-server -p ssx-worker -p ssx-mcp -p ssx-gateway -p ssx-healthcheck -p ssx-infra \\\n  --bin ssx --bin ssx-server --bin ssx-worker --bin ssx-mcp --bin ssx-gateway --bin ssx-healthcheck \\\n  --bin ssx-html-parser --bin ssx-atom-parser\n"
+              "run": "set -euo pipefail\ntest \"$(git rev-parse HEAD)\" = \"$GITHUB_SHA\"\nrustc --version --verbose | grep -Fx \"host: $NATIVE_TARGET\"\nexport CARGO_TARGET_DIR=\"$RUNNER_TEMP/o04-native-archive-target\"\ncargo build --locked --release --target \"$NATIVE_TARGET\" \\\n  -p ssx-cli -p ssx-server -p ssx-worker -p ssx-mcp -p ssx-gateway -p ssx-healthcheck -p ssx-infra \\\n  --bin ssx --bin ssx-server --bin ssx-worker --bin ssx-mcp --bin ssx-gateway --bin ssx-healthcheck \\\n  --bin ssx-html-parser --bin ssx-atom-parser\n"
             },
             {
-              "name": "Assemble and smoke-test a fresh Linux install",
+              "name": "Assemble and smoke-test a fresh native install",
               "timeout-minutes": 10,
               "shell": "bash",
-              "run": "set -euo pipefail\nevidence=\"$RUNNER_TEMP/o04-linux-archive-evidence\"\nextract=\"$RUNNER_TEMP/o04-linux-archive-install\"\nmkdir -p \"$evidence\" \"$extract\"\nversion=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name==\"ssx-cli\") | .version')\nbasename=\"slopsearx-$version-$NATIVE_TARGET\"\narchive=\"$basename.tar.gz\"\nscripts/package-native-release.sh --source-root \"$GITHUB_WORKSPACE\" \\\n  --binary-dir \"$RUNNER_TEMP/o04-linux-archive-target/$NATIVE_TARGET/release\" \\\n  --output-dir \"$evidence\" --version \"$version\" --revision \"$GITHUB_SHA\" --target \"$NATIVE_TARGET\"\ntar -xzf \"$evidence/$archive\" -C \"$extract\"\ninstalled=\"$extract/$basename\"\n(\n  cd \"$installed\"\n  sha256sum --strict --check SHA256SUMS\n  grep -Fx \"source_revision=$GITHUB_SHA\" RELEASE-INFO\n  grep -Fx \"target=$NATIVE_TARGET\" RELEASE-INFO\n)\nfor bin in ssx ssx-server ssx-worker ssx-mcp ssx-gateway ssx-healthcheck ssx-html-parser ssx-atom-parser; do\n  executable=\"$installed/bin/$bin\"\n  test -x \"$executable\"\n  readelf -l \"$executable\" > \"$extract/$bin.elf\"\n  if grep -Fq 'Requesting program interpreter:' \"$extract/$bin.elf\"; then\n    env -i PATH=/usr/bin:/bin LC_ALL=C ldd \"$executable\" > \"$extract/$bin.ldd\"\n    if grep -Ei 'not found|libpython' \"$extract/$bin.ldd\"; then\n      printf 'Unusable runtime dependency for %s\\n' \"$bin\" >&2\n      exit 1\n    fi\n  fi\ndone\nfor bin in ssx ssx-server ssx-worker ssx-gateway; do\n  timeout 10s env -i PATH=\"$installed/bin\" LC_ALL=C \"$installed/bin/$bin\" --help > \"$evidence/$bin-help.txt\"\n  test -s \"$evidence/$bin-help.txt\"\ndone\n(\n  cd \"$evidence\"\n  sha256sum \"$archive\" > \"$archive.sha256\"\n)\ncp \"$installed/RELEASE-INFO\" \"$installed/SHA256SUMS\" \"$evidence/\"\nrustc --version --verbose > \"$evidence/toolchain.txt\"\nldd --version > \"$evidence/libc.txt\"\n"
+              "run": "set -euo pipefail\nevidence=\"$RUNNER_TEMP/o04-native-archive-evidence\"\nextract=\"$RUNNER_TEMP/o04-native-archive-install\"\nmkdir -p \"$evidence\" \"$extract\"\nchecksum=(sha256sum)\ncheck_flags=(--strict --check)\nif [[ \"$RUNNER_OS\" == macOS ]]; then\n  checksum=(shasum -a 256)\n  check_flags=(--check)\nfi\nversion=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name==\"ssx-cli\") | .version')\nbasename=\"slopsearx-$version-$NATIVE_TARGET\"\narchive=\"$basename.tar.gz\"\nscripts/package-native-release.sh --source-root \"$GITHUB_WORKSPACE\" \\\n  --binary-dir \"$RUNNER_TEMP/o04-native-archive-target/$NATIVE_TARGET/release\" \\\n  --output-dir \"$evidence\" --version \"$version\" --revision \"$GITHUB_SHA\" --target \"$NATIVE_TARGET\"\ntar -xzf \"$evidence/$archive\" -C \"$extract\"\ninstalled=\"$extract/$basename\"\n(\n  cd \"$installed\"\n  \"${checksum[@]}\" \"${check_flags[@]}\" SHA256SUMS\n  grep -Fx \"source_revision=$GITHUB_SHA\" RELEASE-INFO\n  grep -Fx \"target=$NATIVE_TARGET\" RELEASE-INFO\n)\nfor bin in ssx ssx-server ssx-worker ssx-mcp ssx-gateway ssx-healthcheck ssx-html-parser ssx-atom-parser; do\n  executable=\"$installed/bin/$bin\"\n  test -x \"$executable\"\n  if [[ \"$RUNNER_OS\" == macOS ]]; then\n    test \"$(lipo -archs \"$executable\")\" = arm64\n    otool -L \"$executable\" > \"$evidence/$bin.dylibs.txt\"\n    awk 'NR > 1 && (tolower($1) ~ /libpython|python\\.framework/ ||\n        $1 !~ /^\\/(usr\\/lib|System\\/Library)\\//) { print; bad=1 }\n        END { exit bad }' \"$evidence/$bin.dylibs.txt\"\n  else\n    readelf -l \"$executable\" > \"$extract/$bin.elf\"\n    if grep -Fq 'Requesting program interpreter:' \"$extract/$bin.elf\"; then\n      env -i PATH=/usr/bin:/bin LC_ALL=C ldd \"$executable\" > \"$extract/$bin.ldd\"\n      if grep -Ei 'not found|libpython' \"$extract/$bin.ldd\"; then\n        printf 'Unusable runtime dependency for %s\\n' \"$bin\" >&2\n        exit 1\n      fi\n    fi\n  fi\ndone\nfor bin in ssx ssx-server ssx-worker ssx-gateway; do\n  if [[ \"$RUNNER_OS\" == macOS ]]; then\n    env -i PATH=\"$installed/bin\" LC_ALL=C \"$installed/bin/$bin\" --help > \"$evidence/$bin-help.txt\"\n  else\n    timeout 10s env -i PATH=\"$installed/bin\" LC_ALL=C \"$installed/bin/$bin\" --help > \"$evidence/$bin-help.txt\"\n  fi\n  test -s \"$evidence/$bin-help.txt\"\ndone\n(\n  cd \"$evidence\"\n  \"${checksum[@]}\" \"$archive\" > \"$archive.sha256\"\n)\ncp \"$installed/RELEASE-INFO\" \"$installed/SHA256SUMS\" \"$evidence/\"\nrustc --version --verbose > \"$evidence/toolchain.txt\"\nif [[ \"$RUNNER_OS\" == macOS ]]; then\n  sw_vers > \"$evidence/platform.txt\"\nelse\n  ldd --version > \"$evidence/libc.txt\"\nfi\n"
             },
             {
-              "name": "Retain exact Linux archive and qualification evidence",
+              "name": "Retain exact native archive and qualification evidence",
               "uses": "actions/upload-artifact@v7",
               "with": {
-                "name": "o04-linux-archive-${{ matrix.target }}-${{ github.sha }}",
-                "path": "${{ runner.temp }}/o04-linux-archive-evidence",
+                "name": "o04-${{ matrix.artifact_platform }}-archive-${{ matrix.target }}-${{ github.sha }}",
+                "path": "${{ runner.temp }}/o04-native-archive-evidence",
                 "if-no-files-found": "error",
                 "compression-level": 0
               }
@@ -2426,14 +2436,14 @@
               "name": "Retire qualification scratch",
               "if": "always()",
               "shell": "bash",
-              "run": "rm -rf -- \"${RUNNER_TEMP:?}/o04-linux-archive-target\" \\\n  \"$RUNNER_TEMP/o04-linux-archive-evidence\" \"$RUNNER_TEMP/o04-linux-archive-install\"\n"
+              "run": "rm -rf -- \"${RUNNER_TEMP:?}/o04-native-archive-target\" \\\n  \"$RUNNER_TEMP/o04-native-archive-evidence\" \"$RUNNER_TEMP/o04-native-archive-install\"\n"
             }
           ]
         }
       },
       "owner": "operations owner",
       "state": "additive",
-      "successor": "O04 locked Linux release archive build, installed-binary qualification, and packaging reproducibility on x86_64 and ARM64"
+      "successor": "O04 locked native release archive build, installed-binary qualification, and packaging reproducibility on Linux x86_64, Linux ARM64, and Apple Silicon"
     },
     "rust-o04-server-image.yml:server-image": {
       "source": {
