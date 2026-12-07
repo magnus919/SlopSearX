@@ -2459,6 +2459,8 @@
                 "crates/ssx-server/**",
                 "crates/ssx-healthcheck/**",
                 "scripts/rust-valkey-build.sh",
+                "compose.native-staging.yml",
+                "scripts/check-native-staging-compose.sh",
                 "Cargo.lock",
                 "rust-toolchain.toml"
               ]
@@ -2472,6 +2474,8 @@
                 "crates/ssx-server/**",
                 "crates/ssx-healthcheck/**",
                 "scripts/rust-valkey-build.sh",
+                "compose.native-staging.yml",
+                "scripts/check-native-staging-compose.sh",
                 "Cargo.lock",
                 "rust-toolchain.toml"
               ]
@@ -2523,6 +2527,16 @@
               "run": "set -euo pipefail\nevidence=target/o04-server-image\nimage=\"ssx-server:$GITHUB_SHA\"\nmkdir -p \"$evidence\"\ndocker image inspect \"$image\" > \"$evidence/image-inspect.json\"\ntest \"$(docker image inspect --format '{{.Os}}/{{.Architecture}}' \"$image\")\" = \"linux/$ARCH\"\ntest \"$(docker image inspect --format '{{.Config.User}}' \"$image\")\" = '65532:65532'\ntest \"$(docker image inspect --format '{{json .Config.Entrypoint}}' \"$image\")\" = '[\"/usr/local/bin/ssx-server\"]'\nscratch=$(mktemp -d \"$RUNNER_TEMP/ssx-server.XXXXXX\")\nsocket_root=\"$scratch/socket\"\nvalkey_pid=\ncontainer=\ncleanup() {\n  if [ -n \"$container\" ]; then docker rm -f \"$container\" >/dev/null 2>&1 || true; fi\n  if [ -n \"$valkey_pid\" ]; then kill \"$valkey_pid\" >/dev/null 2>&1 || true; wait \"$valkey_pid\" >/dev/null 2>&1 || true; fi\n  rm -rf \"$scratch\"\n}\ntrap cleanup EXIT\ncontainer=$(docker create \"$image\")\ndocker export \"$container\" | tar -tf - > \"$scratch/rootfs-entries\"\nif grep -E '(^|/)((python|pypy)([0-9]+(\\.[0-9]+)*)?d?|libpython[^/]*)$' \"$scratch/rootfs-entries\"; then\n  echo 'server image contains a Python interpreter or libpython' >&2\n  exit 1\nfi\ndocker rm \"$container\" >/dev/null\ncontainer=\ndocker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \\\n  --entrypoint /bin/sh \"$image\" -ec '\n    test \"$(id -u)\" = 65532\n    test -s /etc/ssl/certs/ca-certificates.crt\n    test -x /usr/local/bin/ssx-server\n    test -x /usr/local/bin/ssx-html-parser\n    test -x /usr/local/bin/ssx-healthcheck\n    sha256sum /usr/local/bin/ssx-server /usr/local/bin/ssx-html-parser /usr/local/bin/ssx-healthcheck\n  ' > \"$evidence/binaries.sha256\"\nset +e\ninvalid=$(docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \"$image\" 2>&1)\ninvalid_exit=$?\nset -e\ntest \"$invalid_exit\" = 1\ncase \"$invalid\" in\n  'Error: VALKEY_URL is required for native search'|'Error: \"VALKEY_URL is required for native search\"') ;;\n  *) echo 'server did not reject missing Valkey configuration with the expected diagnostic' >&2; exit 1 ;;\nesac\nmkdir -m 0755 \"$socket_root\"\nbash scripts/rust-valkey-build.sh \"$scratch/valkey\"\nvalkey_sha=$(sha256sum \"$scratch/valkey/valkey-server\" | cut -d ' ' -f 1)\n\"$scratch/valkey/valkey-server\" --port 0 --unixsocket \"$socket_root/v.sock\" --unixsocketperm 666 \\\n  --save '' --appendonly no --daemonize no --dir \"$scratch\" > \"$evidence/valkey.log\" 2>&1 &\nvalkey_pid=$!\nfor attempt in $(seq 1 50); do\n  if [ -S \"$socket_root/v.sock\" ]; then break; fi\n  kill -0 \"$valkey_pid\"\n  sleep 0.2\ndone\ntest -S \"$socket_root/v.sock\"\nset +e\ndenied=$(docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \\\n  \"$image\" --listen 0.0.0.0:8080 2>&1)\ndenied_exit=$?\nset -e\ntest \"$denied_exit\" = 1\ncase \"$denied\" in\n  'Error: a non-loopback HTTP listener requires --allow-non-loopback'|'Error: \"a non-loopback HTTP listener requires --allow-non-loopback\"') ;;\n  *) echo 'server did not reject a non-loopback listener with the expected diagnostic' >&2; exit 1 ;;\nesac\nprintf '%s\\n' \"$denied\" > \"$evidence/non-loopback-denied.log\"\n\nqualify_listener() {\n  local expected_address=$1 log_prefix=$2 health attempt\n  shift 2\n  container=$(docker run -d --network none --read-only --cap-drop ALL --security-opt no-new-privileges \\\n    --tmpfs /tmp:rw,noexec,nosuid,size=16m \\\n    --mount \"type=bind,source=$socket_root,target=/run/ssx-valkey\" \\\n    -e VALKEY_URL=unix:///run/ssx-valkey/v.sock \"$image\" \"$@\")\n  for attempt in $(seq 1 60); do\n    health=$(docker inspect --format '{{.State.Health.Status}}' \"$container\")\n    if [ \"$health\" = healthy ]; then break; fi\n    test \"$(docker inspect --format '{{.State.Running}}' \"$container\")\" = true\n    sleep 1\n  done\n  docker logs \"$container\" > \"$evidence/$log_prefix-startup.log\" 2>&1\n  test \"$health\" = healthy\n  test \"$(jq -Rr 'fromjson? | select(.mode==\"native-search\") | .address' \"$evidence/$log_prefix-startup.log\")\" = \"$expected_address\"\n  docker exec \"$container\" /usr/local/bin/ssx-healthcheck\n  test \"$(docker inspect --format '{{.HostConfig.NetworkMode}}' \"$container\")\" = none\n  docker kill --signal=TERM \"$container\" >/dev/null\n  test \"$(timeout 30s docker wait \"$container\")\" = 0\n  docker logs \"$container\" > \"$evidence/$log_prefix-shutdown.log\" 2>&1\n  docker rm \"$container\" >/dev/null\n  container=\n}\n\nqualify_listener 127.0.0.1:8080 server\nqualify_listener 0.0.0.0:8080 staging-server --listen 0.0.0.0:8080 --allow-non-loopback\njq -n --arg source \"$GITHUB_SHA\" --arg arch \"$ARCH\" \\\n  --arg image_id \"$(docker image inspect --format '{{.Id}}' \"$image\")\" --arg valkey \"$valkey_sha\" \\\n  '{source_sha:$source,architecture:$arch,image_id:$image_id,valkey_binary_sha256:$valkey,\n    listener:\"127.0.0.1:8080\",health:\"200\",valkey_transport:\"unix-socket\",network:\"none\",\n    invalid_configuration:\"rejected\",sigterm_exit:0,\n    staging_listener:{address:\"0.0.0.0:8080\",requires_opt_in:true,health:\"200\",network:\"none\",sigterm_exit:0}}' > \"$evidence/source.json\"\n"
             },
             {
+              "name": "Qualify native HTTP and retained Valkey state with Compose",
+              "timeout-minutes": 5,
+              "shell": "bash",
+              "env": {
+                "SSX_STAGING_SERVER_IMAGE": "ssx-server:${{ github.sha }}",
+                "SSX_STAGING_VALKEY_IMAGE": "valkey/valkey:8-alpine"
+              },
+              "run": "set -euo pipefail\nevidence=target/o04-server-image/compose\nmkdir -p \"$evidence\"\ndocker compose version > \"$evidence/compose-version.txt\"\ndocker pull \"$SSX_STAGING_VALKEY_IMAGE\"\ndocker image inspect --format '{{json .RepoDigests}}' \"$SSX_STAGING_VALKEY_IMAGE\" |\n  jq -e 'any(.[]; test(\"@sha256:[0-9a-f]{64}$\"))' > /dev/null\ndocker image inspect --format '{{json .RepoDigests}}' \"$SSX_STAGING_VALKEY_IMAGE\" > \"$evidence/valkey-image-digests.json\"\nbash scripts/check-native-staging-compose.sh \"$evidence\"\n"
+            },
+            {
               "name": "Retain exact source and runtime evidence",
               "if": "always()",
               "uses": "actions/upload-artifact@v7",
@@ -2537,7 +2551,7 @@
       },
       "owner": "operations owner",
       "state": "additive",
-      "successor": "O04 non-root native server image with private Valkey, loopback defaults, explicit container listener opt-in, health, and shutdown qualification on Linux x86_64 and ARM64"
+      "successor": "O04 native server image build, loopback and explicit staging listener qualification, and isolated Compose HTTP, Valkey persistence, and cleanup checks on hosted Linux amd64 and arm64."
     },
     "rust-o04-worker-image.yml:worker-image": {
       "source": {
