@@ -117,6 +117,11 @@ const CONSTRAINED_CI_WORKFLOW_SHA: &str =
 const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
+// Restore the accepted worker Compose ledger before applying its historical projection.
+const O04_MCP_COMPOSE_CATALOG_BYTES: usize = 244442;
+const O04_MCP_COMPOSE_CATALOG_SHA: &str =
+    "a1fd8e5dac85abb788c3e20053c42cda2540dec6dfe281242d6463e549091cff";
+
 // Restore the accepted HTTP Compose ledger before applying its historical projection.
 const O04_WORKER_COMPOSE_CATALOG_BYTES: usize = 242958;
 const O04_WORKER_COMPOSE_CATALOG_SHA: &str =
@@ -251,7 +256,7 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => O04_WORKER_COMPOSE_CATALOG_BYTES,
+        (PATH, PRIOR_BYTES) => O04_MCP_COMPOSE_CATALOG_BYTES,
         (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CONSTRAINED_CI_WORKFLOW_BYTES,
         _ => expected,
     }
@@ -272,6 +277,24 @@ fn reverse_integration_edits(
     }
     if raw.len() != prior_bytes || hash(&raw) != prior_sha {
         return Err("O02 CI successor: exact reconstructed predecessor required".into());
+    }
+    Ok(raw)
+}
+
+fn o04_mcp_compose_catalog_prior(mut raw: Vec<u8>) -> Result<Vec<u8>> {
+    if raw.len() != O04_MCP_COMPOSE_CATALOG_BYTES || hash(&raw) != O04_MCP_COMPOSE_CATALOG_SHA {
+        return Err("O02 MCP Compose catalog successor: exact current source required".into());
+    }
+    raw.splice(107433..107640, r###"      "successor": "O04 native MCP service image and authenticated installed-binary qualification on Linux x86_64 and ARM64"
+"###.bytes());
+    raw.drain(105849..106965);
+    raw.drain(98239..98382);
+    raw.drain(97690..97833);
+    if raw.len() != O04_WORKER_COMPOSE_CATALOG_BYTES || hash(&raw) != O04_WORKER_COMPOSE_CATALOG_SHA
+    {
+        return Err(
+            "O02 MCP Compose catalog successor: exact reconstructed predecessor required".into(),
+        );
     }
     Ok(raw)
 }
@@ -462,7 +485,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
         return Ok(raw);
     }
     let raw = o04_listener_catalog_prior(o04_compose_catalog_prior(
-        o04_worker_compose_catalog_prior(raw)?,
+        o04_worker_compose_catalog_prior(o04_mcp_compose_catalog_prior(raw)?)?,
     )?)?;
     let raw = o04_mcp_image_catalog_prior(o04_release_archive_catalog_prior(raw)?)?;
     let raw = o04_ddg_helper_catalog_prior(o04_server_image_catalog_prior(raw)?)?;
@@ -591,7 +614,10 @@ pub(super) fn controls(root: &std::path::Path) {
     let raw = std::fs::read(root.join(PATH)).unwrap();
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
-    let before_worker_compose = o04_worker_compose_catalog_prior(raw.clone()).unwrap();
+    let before_mcp_compose = o04_mcp_compose_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_mcp_compose), O04_WORKER_COMPOSE_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_mcp_compose.clone()).is_err());
+    let before_worker_compose = o04_worker_compose_catalog_prior(before_mcp_compose).unwrap();
     assert_eq!(hash(&before_worker_compose), O04_COMPOSE_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_worker_compose.clone()).is_err());
     let before_compose = o04_compose_catalog_prior(before_worker_compose).unwrap();
@@ -664,7 +690,7 @@ pub(super) fn controls(root: &std::path::Path) {
     }
     assert_eq!(
         physical_bytes(PATH, PRIOR_BYTES),
-        O04_WORKER_COMPOSE_CATALOG_BYTES
+        O04_MCP_COMPOSE_CATALOG_BYTES
     );
     assert_eq!(physical_bytes("unlisted", 7), 7);
     let mut ci_workflow = std::fs::read(root.join(CI_WORKFLOW_PATH)).unwrap();

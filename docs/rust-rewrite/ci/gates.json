@@ -2238,6 +2238,9 @@
                 "crates/ssx-mcp/**",
                 "crates/ssx-infra/**",
                 "scripts/rust-valkey-build.sh",
+                "compose.native-staging.yml",
+                "compose.native-mcp.yml",
+                "scripts/check-native-staging-mcp.sh",
                 "Cargo.lock",
                 "rust-toolchain.toml"
               ]
@@ -2251,6 +2254,9 @@
                 "crates/ssx-mcp/**",
                 "crates/ssx-infra/**",
                 "scripts/rust-valkey-build.sh",
+                "compose.native-staging.yml",
+                "compose.native-mcp.yml",
+                "scripts/check-native-staging-mcp.sh",
                 "Cargo.lock",
                 "rust-toolchain.toml"
               ]
@@ -2304,6 +2310,20 @@
               "run": "set -euo pipefail\nevidence=target/o04-mcp-image\nimage=\"ssx-mcp:$GITHUB_SHA\"\nfixture_case=actual_authenticated_http_preview_execute_followup_replay_and_completion\nmkdir -p \"$evidence\"\ndocker image inspect \"$image\" > \"$evidence/image-inspect.json\"\ntest \"$(docker image inspect --format '{{.Os}}/{{.Architecture}}' \"$image\")\" = \"linux/$ARCH\"\ntest \"$(docker image inspect --format '{{.Config.User}}' \"$image\")\" = '65532:65532'\ntest \"$(docker image inspect --format '{{json .Config.Entrypoint}}' \"$image\")\" = '[\"/usr/local/bin/ssx-mcp\"]'\nscratch=$(mktemp -d \"$RUNNER_TEMP/o04-mcp.XXXXXX\")\ncontainer=\nvalkey_pid=\ncleanup() {\n  if [ -n \"$container\" ]; then docker rm -f \"$container\" >/dev/null 2>&1 || true; fi\n  if [ -n \"$valkey_pid\" ]; then kill \"$valkey_pid\" >/dev/null 2>&1 || true; wait \"$valkey_pid\" >/dev/null 2>&1 || true; fi\n  rm -rf \"$scratch\"\n}\ntrap cleanup EXIT\n\nmkdir -m 0755 \"$scratch/socket\" \"$scratch/installed\" \"$scratch/auth-fixture\"\ncontainer=$(docker create \"$image\")\ndocker export \"$container\" | tar -tf - > \"$scratch/rootfs-entries\"\nif grep -E '(^|/)((python|pypy)([0-9]+(\\.[0-9]+)*)?d?|libpython[^/]*)$' \"$scratch/rootfs-entries\"; then\n  echo 'MCP service image contains a Python interpreter or libpython' >&2\n  exit 1\nfi\ndocker cp \"$container:/usr/local/bin/ssx-mcp\" \"$scratch/installed/ssx-mcp\"\ndocker cp \"$container:/usr/local/bin/ssx-html-parser\" \"$scratch/installed/ssx-html-parser\"\ndocker rm \"$container\" >/dev/null\ncontainer=\ndocker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \\\n  --entrypoint /bin/sh \"$image\" -ec '\n    test \"$(id -u)\" = 65532\n    test -s /etc/ssl/certs/ca-certificates.crt\n    test -x /usr/local/bin/ssx-mcp\n    test -x /usr/local/bin/ssx-html-parser\n    sha256sum /usr/local/bin/ssx-mcp /usr/local/bin/ssx-html-parser\n  ' > \"$evidence/binaries.sha256\"\nfor name in ssx-mcp ssx-html-parser; do\n  expected=$(awk -v path=\"/usr/local/bin/$name\" '$2==path {print $1}' \"$evidence/binaries.sha256\")\n  printf '%s  %s\\n' \"$expected\" \"$scratch/installed/$name\" | sha256sum --check\ndone\n\nbash scripts/rust-valkey-build.sh \"$scratch/valkey\"\nvalkey_sha=$(sha256sum \"$scratch/valkey/valkey-server\" | cut -d ' ' -f 1)\n\"$scratch/valkey/valkey-server\" --port 0 --unixsocket \"$scratch/socket/v.sock\" --unixsocketperm 666 \\\n  --save '' --appendonly no --daemonize no --dir \"$scratch\" > \"$evidence/valkey.log\" 2>&1 &\nvalkey_pid=$!\nfor attempt in $(seq 1 50); do\n  if [ -S \"$scratch/socket/v.sock\" ]; then break; fi\n  kill -0 \"$valkey_pid\"\n  sleep 0.2\ndone\ntest -S \"$scratch/socket/v.sock\"\ncontainer=$(docker run -d --network none --read-only --cap-drop ALL --security-opt no-new-privileges \\\n  --tmpfs /tmp:rw,noexec,nosuid,size=16m \\\n  --mount \"type=bind,source=$scratch/socket,target=/run/ssx-valkey\" \\\n  -e VALKEY_URL=unix:///run/ssx-valkey/v.sock \\\n  -e MCP_OAUTH_ISSUER_URL=http://127.0.0.1:8000/ \\\n  -e MCP_NATIVE_OAUTH_AUTHORITY=qualification \\\n  -e MCP_NATIVE_TENANTS=qualification \"$image\")\nready=false\nfor attempt in $(seq 1 50); do\n  if docker logs \"$container\" 2>&1 | grep -Fxq '{\"address\":\"127.0.0.1:8000\"}'; then ready=true; break; fi\n  test \"$(docker inspect --format '{{.State.Running}}' \"$container\")\" = true\n  sleep 0.2\ndone\ndocker logs \"$container\" > \"$evidence/mcp-startup.log\" 2>&1\ntest \"$ready\" = true\ndocker exec \"$container\" /bin/bash -ec '\n  exec 3<>/dev/tcp/127.0.0.1/8000\n  printf \"GET /mcp HTTP/1.1\\r\\nHost: 127.0.0.1:8000\\r\\nConnection: close\\r\\n\\r\\n\" >&3\n  IFS= read -r -t 5 status <&3\n  [[ \"$status\" == \"HTTP/1.1 401 \"* ]]\n'\ntest \"$(docker inspect --format '{{.HostConfig.NetworkMode}}' \"$container\")\" = none\ndocker kill --signal=TERM \"$container\" >/dev/null\nstatus=$(timeout 30s docker wait \"$container\")\ntest \"$status\" = 0\ndocker logs \"$container\" > \"$evidence/mcp-shutdown.log\" 2>&1\ndocker rm \"$container\" >/dev/null\ncontainer=\nkill \"$valkey_pid\"\nwait \"$valkey_pid\"\nvalkey_pid=\n\ncargo test --locked -p ssx-mcp --test w03 --no-run --message-format=json-render-diagnostics > \"$scratch/w03-build.jsonl\"\ntest_bin=$(jq -ser '[.[]|select(.reason==\"compiler-artifact\" and .target.name==\"w03\" and (.target.kind|index(\"test\")) and .executable!=null)|.executable] | if length==1 then .[0] else error(\"expected one W03 executable\") end' \"$scratch/w03-build.jsonl\")\ntimeout 120s sudo unshare --net -- /bin/bash -euc '\n  ip link set dev lo up\n  exec setpriv --reuid \"$1\" --regid \"$2\" --init-groups --bounding-set=-all --no-new-privs \\\n    env TZ=America/New_York TMPDIR=\"$3\" SLOPSEARX_TEST_TEMP_ROOT=\"$3\" \\\n    SLOPSEARX_TEST_VALKEY_SERVER=\"$4\" SLOPSEARX_TEST_INSTALLED_MCP=\"$5\" \\\n    \"$6\" --exact \"$7\" --test-threads=1\n' qualification \"$(id -u)\" \"$(id -g)\" \"$scratch/auth-fixture\" \"$scratch/valkey/valkey-server\" \\\n  \"$scratch/installed/ssx-mcp\" \"$test_bin\" \"$fixture_case\" | tee \"$evidence/authenticated-installed-mcp.log\"\ntest \"$(grep -Fxc \"test $fixture_case ... ok\" \"$evidence/authenticated-installed-mcp.log\")\" = 1\njq -n --arg source \"$GITHUB_SHA\" --arg arch \"$ARCH\" --arg fixture \"$fixture_case\" \\\n  --arg image_id \"$(docker image inspect --format '{{.Id}}' \"$image\")\" --arg valkey \"$valkey_sha\" \\\n  '{source_sha:$source,architecture:$arch,image_id:$image_id,valkey_binary_sha256:$valkey,\n    listener:\"127.0.0.1:8000\",anonymous_http_status:401,valkey_transport:\"unix-socket\",container_network:\"none\",\n    sigterm_exit:0,authenticated_fixture:$fixture,authenticated_binary:\"exported-from-image\",authenticated_result:\"passed\"}' \\\n  > \"$evidence/source.json\"\n"
             },
             {
+              "name": "Qualify the native MCP resource server with Compose",
+              "timeout-minutes": 5,
+              "shell": "bash",
+              "env": {
+                "SSX_STAGING_SERVER_IMAGE": "ssx-server:${{ github.sha }}",
+                "SSX_STAGING_MCP_IMAGE": "ssx-mcp:${{ github.sha }}",
+                "SSX_STAGING_VALKEY_IMAGE": "valkey/valkey:8-alpine",
+                "SSX_STAGING_MCP_ISSUER_URL": "http://127.0.0.1:8000/",
+                "SSX_STAGING_MCP_AUTHORITY": "qualification",
+                "SSX_STAGING_MCP_TENANTS": "qualification"
+              },
+              "run": "set -euo pipefail\nevidence=target/o04-mcp-image/compose\nmkdir -p \"$evidence\"\ndocker compose version > \"$evidence/compose-version.txt\"\ndocker pull \"$SSX_STAGING_VALKEY_IMAGE\"\ndocker image inspect --format '{{json .RepoDigests}}' \"$SSX_STAGING_VALKEY_IMAGE\" > \"$evidence/valkey-image-digests.json\"\njq -e 'any(.[]; test(\"@sha256:[0-9a-f]{64}$\"))' \"$evidence/valkey-image-digests.json\" >/dev/null\nbash scripts/check-native-staging-mcp.sh \"$evidence\"\n"
+            },
+            {
               "name": "Retain exact source and runtime evidence",
               "if": "always()",
               "uses": "actions/upload-artifact@v7",
@@ -2318,7 +2338,7 @@
       },
       "owner": "operations owner",
       "state": "additive",
-      "successor": "O04 native MCP service image and authenticated installed-binary qualification on Linux x86_64 and ARM64"
+      "successor": "O04 non-root native MCP resource-server image, loopback OAuth enforcement, authenticated installed workflow and isolated Compose lifecycle qualification on hosted Linux AMD64 and ARM64."
     },
     "rust-o04-release-archive.yml:archive": {
       "source": {
