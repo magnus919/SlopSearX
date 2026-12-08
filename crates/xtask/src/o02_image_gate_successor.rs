@@ -117,6 +117,18 @@ const CONSTRAINED_CI_WORKFLOW_SHA: &str =
 const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
+// Remove the opt-in archive provenance gate before projecting the prior catalog.
+const O04_ARCHIVE_PROVENANCE_CATALOG_BYTES: usize = 269215;
+const O04_ARCHIVE_PROVENANCE_CATALOG_SHA: &str =
+    "176c5d6cb982acd078bd69c43df4efa86a0f03b6e5cacd8f28f617538828941b";
+const O04_ARCHIVE_PROVENANCE_CATALOG_INSERTIONS: &[(usize, usize)] = &[
+    (124271, 18),
+    (124290, 190),
+    (124482, 6),
+    (124489, 50),
+    (130938, 5898),
+];
+
 // Remove the proxy qualification additions before projecting the previous catalog.
 const O04_PROXY_CATALOG_BYTES: usize = 263053;
 const O04_PROXY_CATALOG_SHA: &str =
@@ -355,7 +367,7 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => O04_PROXY_CATALOG_BYTES,
+        (PATH, PRIOR_BYTES) => O04_ARCHIVE_PROVENANCE_CATALOG_BYTES,
         (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CONSTRAINED_CI_WORKFLOW_BYTES,
         _ => expected,
     }
@@ -378,6 +390,17 @@ fn reverse_integration_edits(
         return Err("O02 CI successor: exact reconstructed predecessor required".into());
     }
     Ok(raw)
+}
+
+fn o04_archive_provenance_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
+    reverse_integration_edits(
+        raw,
+        O04_ARCHIVE_PROVENANCE_CATALOG_BYTES,
+        O04_ARCHIVE_PROVENANCE_CATALOG_SHA,
+        O04_PROXY_CATALOG_BYTES,
+        O04_PROXY_CATALOG_SHA,
+        O04_ARCHIVE_PROVENANCE_CATALOG_INSERTIONS,
+    )
 }
 
 fn o04_proxy_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
@@ -716,7 +739,8 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
-    let raw = o04_kube_mcp_catalog_prior(o04_proxy_catalog_prior(raw)?)?;
+    let raw = o04_proxy_catalog_prior(o04_archive_provenance_catalog_prior(raw)?)?;
+    let raw = o04_kube_mcp_catalog_prior(raw)?;
     let raw = o04_worker_readiness_catalog_prior(o04_kube_worker_catalog_prior(raw)?)?;
     let raw = o04_native_topology_catalog_prior(o04_native_kube_catalog_prior(raw)?)?;
     let raw = o04_listener_catalog_prior(o04_compose_catalog_prior(
@@ -849,7 +873,10 @@ pub(super) fn controls(root: &std::path::Path) {
     let raw = std::fs::read(root.join(PATH)).unwrap();
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
-    let before_proxy = o04_proxy_catalog_prior(raw.clone()).unwrap();
+    let before_provenance = o04_archive_provenance_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_provenance), O04_PROXY_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_provenance.clone()).is_err());
+    let before_proxy = o04_proxy_catalog_prior(before_provenance).unwrap();
     assert_eq!(hash(&before_proxy), O04_KUBE_MCP_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_proxy.clone()).is_err());
     let before_kube_mcp = o04_kube_mcp_catalog_prior(before_proxy).unwrap();
@@ -941,7 +968,10 @@ pub(super) fn controls(root: &std::path::Path) {
     ] {
         assert!(project(PATH, PRIOR_BYTES, mutant).is_err());
     }
-    assert_eq!(physical_bytes(PATH, PRIOR_BYTES), O04_PROXY_CATALOG_BYTES);
+    assert_eq!(
+        physical_bytes(PATH, PRIOR_BYTES),
+        O04_ARCHIVE_PROVENANCE_CATALOG_BYTES
+    );
     assert_eq!(physical_bytes("unlisted", 7), 7);
     let mut ci_workflow = std::fs::read(root.join(CI_WORKFLOW_PATH)).unwrap();
     let audit_workflow = project(

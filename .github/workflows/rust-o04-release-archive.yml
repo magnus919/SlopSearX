@@ -26,6 +26,11 @@ on:
       - '.cargo/**'
       - 'vendor/**'
   workflow_dispatch:
+    inputs:
+      attest:
+        description: Attest the qualified native archives from canonical main
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -160,3 +165,87 @@ jobs:
         run: |
           rm -rf -- "${RUNNER_TEMP:?}/o04-native-archive-target" \
             "$RUNNER_TEMP/o04-native-archive-evidence" "$RUNNER_TEMP/o04-native-archive-install"
+
+  provenance:
+    name: Attest qualified native release archives
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'magnus919/SlopSearX' && github.ref == 'refs/heads/main' && inputs.attest }}
+    needs: archive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download qualified archives from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: o04-*-archive-*-${{ github.sha }}
+          path: ${{ runner.temp }}/o04-provenance-inputs
+
+      - name: Validate exact archive subjects
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          inputs="$RUNNER_TEMP/o04-provenance-inputs"
+          subjects="$RUNNER_TEMP/o04-provenance-subjects"
+          evidence="$RUNNER_TEMP/o04-provenance-evidence"
+          mkdir "$subjects" "$evidence"
+          release_version=
+          for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-darwin; do
+            platform=linux
+            if [[ "$target" == aarch64-apple-darwin ]]; then platform=macos; fi
+            input="$inputs/o04-$platform-archive-$target-$GITHUB_SHA"
+            archives=("$input"/slopsearx-*.tar.gz)
+            test "${#archives[@]}" -eq 1
+            archive=${archives[0]##*/}
+            info="$input/RELEASE-INFO"
+            grep -Fx 'format=slopsearx-native-release/1' "$info"
+            grep -Fx "source_revision=$GITHUB_SHA" "$info"
+            grep -Fx "target=$target" "$info"
+            version=$(sed -n 's/^version=//p' "$info")
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]
+            release_version=${release_version:-$version}
+            test "$version" = "$release_version"
+            basename="slopsearx-$version-$target"
+            test "$archive" = "$basename.tar.gz"
+            (
+              cd "$input"
+              sha256sum "$archive" | cmp - "$archive.sha256"
+              tar -xOzf "$archive" -- "$basename/RELEASE-INFO" | cmp - RELEASE-INFO
+              cp "$archive" "$subjects/"
+              cp "$archive.sha256" "$evidence/"
+            )
+          done
+
+      - name: Attest the qualified archives
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/o04-provenance-subjects/*.tar.gz
+          create-storage-record: false
+
+      - name: Verify signed provenance by workflow, source revision, and digest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROVENANCE_BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/o04-provenance-evidence"
+          signer="$GITHUB_REPOSITORY/.github/workflows/rust-o04-release-archive.yml"
+          cp "$PROVENANCE_BUNDLE" "$evidence/provenance.sigstore.json"
+          for archive in "$RUNNER_TEMP"/o04-provenance-subjects/*.tar.gz; do
+            gh attestation verify "$archive" --repo "$GITHUB_REPOSITORY" \
+              --bundle "$evidence/provenance.sigstore.json" --signer-workflow "$signer" \
+              --source-ref refs/heads/main --source-digest "$GITHUB_SHA" \
+              --deny-self-hosted-runners --format json > "$evidence/${archive##*/}.provenance.json"
+          done
+
+      - name: Retain native archive provenance and verification evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: o04-native-archive-provenance-${{ github.sha }}
+          path: ${{ runner.temp }}/o04-provenance-evidence
+          if-no-files-found: error
