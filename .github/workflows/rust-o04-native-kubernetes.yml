@@ -11,6 +11,10 @@ on:
         description: Optional successful native worker image export run ID
         type: string
         required: false
+      mcp_run:
+        description: Optional successful native MCP image export run ID
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -54,6 +58,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          MCP_RUN: ${{ inputs.mcp_run }}
           WORKER_RUN: ${{ inputs.worker_run }}
           SERVER_RUN: ${{ inputs.server_run }}
         run: |
@@ -94,6 +99,11 @@ jobs:
             export SSX_NATIVE_KUBE_WORKER_IMAGE=ssx-worker:qualification
           fi
 
+          if [ -n "$MCP_RUN" ]; then
+            load_bundle "$MCP_RUN" mcp "O04 packaged native MCP service image"
+            export SSX_NATIVE_KUBE_MCP_IMAGE=ssx-mcp:qualification
+          fi
+
           gh run download "$SERVER_RUN" --repo "$GITHUB_REPOSITORY" \
             --name "o04-server-image-amd64-$GITHUB_SHA" --dir "$scratch/server-evidence"
           jq -e --arg source "$GITHUB_SHA" --arg image "$image" '
@@ -109,8 +119,8 @@ jobs:
           evidence="$RUNNER_TEMP/native-kube-http-evidence"
           bash scripts/check-native-kubernetes-http.sh "$evidence"
           jq -n --arg run "$SERVER_RUN" --arg valkey "$SSX_NATIVE_KUBE_VALKEY_IMAGE" \
-            --arg node "$SSX_NATIVE_KUBE_NODE_IMAGE" --arg worker "$WORKER_RUN" \
-            '{component_run:$run,valkey_reference:$valkey,kind_node_reference:$node,worker_run:($worker|select(length>0)//null)}' > "$evidence/qualified-inputs.json"
+            --arg node "$SSX_NATIVE_KUBE_NODE_IMAGE" --arg worker "$WORKER_RUN" --arg mcp "$MCP_RUN" \
+            '{component_run:$run,valkey_reference:$valkey,kind_node_reference:$node,worker_run:($worker|select(length>0)//null),mcp_run:($mcp|select(length>0)//null)}' > "$evidence/qualified-inputs.json"
 
       - name: Retain Kubernetes staging evidence
         if: always()

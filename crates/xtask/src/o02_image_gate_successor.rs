@@ -117,6 +117,19 @@ const CONSTRAINED_CI_WORKFLOW_SHA: &str =
 const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
+// Reverse the optional Kubernetes MCP image and its receipt input.
+const O04_KUBE_MCP_CATALOG_BYTES: usize = 262443;
+const O04_KUBE_MCP_CATALOG_SHA: &str =
+    "dff2d841d96d6dc4933d3a33ab95e755c68d62fb13c8a92fe410329dd810c999";
+const O04_KUBE_MCP_CATALOG_INSERTIONS: &[(usize, usize)] = &[
+    (115893, 207),
+    (118323, 1),
+    (118325, 51),
+    (120413, 168),
+    (121558, 23),
+    (121702, 38),
+];
+
 // Remove the optional worker input and restore the original HTTP bundle step.
 const O04_KUBE_WORKER_CATALOG_BYTES: usize = 261955;
 const O04_KUBE_WORKER_CATALOG_SHA: &str =
@@ -329,7 +342,7 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => O04_KUBE_WORKER_CATALOG_BYTES,
+        (PATH, PRIOR_BYTES) => O04_KUBE_MCP_CATALOG_BYTES,
         (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CONSTRAINED_CI_WORKFLOW_BYTES,
         _ => expected,
     }
@@ -352,6 +365,17 @@ fn reverse_integration_edits(
         return Err("O02 CI successor: exact reconstructed predecessor required".into());
     }
     Ok(raw)
+}
+
+fn o04_kube_mcp_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
+    reverse_integration_edits(
+        raw,
+        O04_KUBE_MCP_CATALOG_BYTES,
+        O04_KUBE_MCP_CATALOG_SHA,
+        O04_KUBE_WORKER_CATALOG_BYTES,
+        O04_KUBE_WORKER_CATALOG_SHA,
+        O04_KUBE_MCP_CATALOG_INSERTIONS,
+    )
 }
 
 fn o04_kube_worker_catalog_prior(mut raw: Vec<u8>) -> Result<Vec<u8>> {
@@ -668,6 +692,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
+    let raw = o04_kube_mcp_catalog_prior(raw)?;
     let raw = o04_worker_readiness_catalog_prior(o04_kube_worker_catalog_prior(raw)?)?;
     let raw = o04_native_topology_catalog_prior(o04_native_kube_catalog_prior(raw)?)?;
     let raw = o04_listener_catalog_prior(o04_compose_catalog_prior(
@@ -800,7 +825,10 @@ pub(super) fn controls(root: &std::path::Path) {
     let raw = std::fs::read(root.join(PATH)).unwrap();
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
-    let before_kube_worker = o04_kube_worker_catalog_prior(raw.clone()).unwrap();
+    let before_kube_mcp = o04_kube_mcp_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_kube_mcp), O04_KUBE_WORKER_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_kube_mcp.clone()).is_err());
+    let before_kube_worker = o04_kube_worker_catalog_prior(before_kube_mcp).unwrap();
     assert_eq!(hash(&before_kube_worker), O04_WORKER_READINESS_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_kube_worker.clone()).is_err());
     let before_readiness = o04_worker_readiness_catalog_prior(before_kube_worker).unwrap();
@@ -888,7 +916,7 @@ pub(super) fn controls(root: &std::path::Path) {
     }
     assert_eq!(
         physical_bytes(PATH, PRIOR_BYTES),
-        O04_KUBE_WORKER_CATALOG_BYTES
+        O04_KUBE_MCP_CATALOG_BYTES
     );
     assert_eq!(physical_bytes("unlisted", 7), 7);
     let mut ci_workflow = std::fs::read(root.join(CI_WORKFLOW_PATH)).unwrap();
