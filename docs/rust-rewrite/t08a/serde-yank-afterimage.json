@@ -1,0 +1,40 @@
+[
+  {
+    "path": "Cargo.lock",
+    "current_bytes": 101640,
+    "current_sha256": "e9ce038493984cc7609a537138848a96bd234dad236cfa92c24d3c0540123493",
+    "prior_bytes": 101640,
+    "prior_sha256": "f9c2b54c1dc6bb9a6a4c21d5ce9244396cba302f9752b2575832cc605b43d864",
+    "spans": [
+      {
+        "at": 64971,
+        "current": "[[package]]\nname = \"serde\"\nversion = \"1.0.230\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9\"\ndependencies = [\n \"serde_core\",\n \"serde_derive\",\n]\n\n",
+        "prior": "[[package]]\nname = \"serde\"\nversion = \"1.0.229\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba\"\ndependencies = [\n \"serde_core\",\n \"serde_derive\",\n]\n\n"
+      },
+      {
+        "at": 65530,
+        "current": "[[package]]\nname = \"serde_core\"\nversion = \"1.0.230\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28\"\ndependencies = [\n \"serde_derive\",\n]\n\n",
+        "prior": "[[package]]\nname = \"serde_core\"\nversion = \"1.0.229\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48\"\ndependencies = [\n \"serde_derive\",\n]\n\n"
+      },
+      {
+        "at": 65762,
+        "current": "[[package]]\nname = \"serde_derive\"\nversion = \"1.0.230\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e\"\ndependencies = [\n \"proc-macro2\",\n \"quote\",\n \"syn 3.0.9\",\n]\n\n",
+        "prior": "[[package]]\nname = \"serde_derive\"\nversion = \"1.0.229\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348\"\ndependencies = [\n \"proc-macro2\",\n \"quote\",\n \"syn 3.0.9\",\n]\n\n"
+      }
+    ]
+  },
+  {
+    "path": "Cargo.toml",
+    "current_bytes": 2245,
+    "current_sha256": "684b86ef46cbd1087d9aee783b12eef94842976e8f368b5f63d84251853c1e74",
+    "prior_bytes": 2245,
+    "prior_sha256": "3277a26cf3973c771afc42898405c4740dd153bb335c5a0f0bc5092a12ac1f52",
+    "spans": [
+      {
+        "at": 937,
+        "current": "serde = { version = \"=1.0.230\", features = [\"derive\"] }\n",
+        "prior": "serde = { version = \"=1.0.229\", features = [\"derive\"] }\n"
+      }
+    ]
+  }
+]

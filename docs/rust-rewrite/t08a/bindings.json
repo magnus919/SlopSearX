@@ -88,7 +88,7 @@
     {
       "path": "Cargo.lock",
       "bytes": 101640,
-      "sha256": "f9c2b54c1dc6bb9a6a4c21d5ce9244396cba302f9752b2575832cc605b43d864",
+      "sha256": "e9ce038493984cc7609a537138848a96bd234dad236cfa92c24d3c0540123493",
       "mode": 420,
       "unix_modes": [
         420
@@ -97,7 +97,7 @@
     {
       "path": "Cargo.toml",
       "bytes": 2245,
-      "sha256": "3277a26cf3973c771afc42898405c4740dd153bb335c5a0f0bc5092a12ac1f52",
+      "sha256": "684b86ef46cbd1087d9aee783b12eef94842976e8f368b5f63d84251853c1e74",
       "mode": 420,
       "unix_modes": [
         420
@@ -1297,8 +1297,8 @@
       "unix_modes": [
         420
       ],
-      "bytes": 21499,
-      "sha256": "7f54d2b1065dfd4ea0d6933c95ca59bdac4258c632570d05209c11916ee40b21"
+      "bytes": 22603,
+      "sha256": "c2985a7723327f16708c8f83e3d985290094e2288a9f4e1ae7f2cd50e65bd2ec"
     },
     {
       "path": "docs/rust-rewrite/t08a/legacy-input-successor-v2.json",
@@ -3739,6 +3739,15 @@
       ],
       "bytes": 1475,
       "sha256": "fdc6d43e5fdac464169dddac5b9eb77c1c461ea30665f952bea06a67e246fc58"
+    },
+    {
+      "path": "docs/rust-rewrite/t08a/serde-yank-afterimage.json",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ],
+      "bytes": 2615,
+      "sha256": "fb7219733070d93c7b34e7f4015577e2f938649e841cb9c2f6874f476fc3f9da"
     }
   ]
 }
