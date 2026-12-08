@@ -490,6 +490,8 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         .env("MCP_GRANT_SECURITY", "1")
         .env("MCP_GRANT_DEPENDENCY_DOSSIER", "1")
         .env("MCP_OAUTH_ISSUER_URL", issuer)
+        .env_remove("MCP_NATIVE_HTTP_SESSION_MODE")
+        .env_remove("MCP_NATIVE_LEGACY_SSE")
         .env("MCP_NATIVE_OAUTH_AUTHORITY", namespace)
         .env("MCP_NATIVE_TENANTS", format!("{owner},{second_owner}"))
         .env("MCP_GRANT_SAVED_SEARCHES", "1")
@@ -521,6 +523,15 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     let (child, address) = start_installed(&mut command).await?;
     let url = format!("http://{address}/mcp");
     let anonymous = reqwest::Client::builder().no_proxy().build()?;
+    assert_eq!(
+        anonymous
+            .get(format!("http://{address}/sse"))
+            .bearer_auth(issued[0].expose())
+            .send()
+            .await?
+            .status(),
+        404
+    );
     let denied = anonymous
         .get(&url)
         .bearer_auth(issued[1].expose())
@@ -916,6 +927,7 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     research_only.cancel().await?;
     stop_installed(child, address).await?;
     verify_installed_session_mode(&mut command, issued[0].expose(), issued[2].expose()).await?;
+    verify_installed_legacy_sse(&mut command, issued[0].expose(), issued[2].expose()).await?;
     provider.shutdown().await?;
     println!("W09_INSTALLED_MCP_COMPLETE");
     Ok(())
@@ -982,6 +994,103 @@ async fn verify_installed_session_mode(
     assert_eq!(initialized(owner_token).send().await?.status(), 404);
     stop_installed(child, address).await?;
     println!("W09_INSTALLED_MCP_STATEFUL_SESSION_COMPLETE");
+    Ok(())
+}
+
+#[cfg(unix)]
+async fn verify_installed_legacy_sse(
+    command: &mut tokio::process::Command,
+    owner_token: &str,
+    other_token: &str,
+) -> Result<()> {
+    let rejected = tokio::time::timeout(
+        Duration::from_secs(6),
+        command.env("MCP_NATIVE_LEGACY_SSE", "unsupported").output(),
+    )
+    .await??;
+    assert!(!rejected.status.success());
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr).contains("MCP_NATIVE_LEGACY_SSE must be 0 or 1")
+    );
+
+    // Exercise legacy SSE with stateful Streamable HTTP still enabled.
+    let (child, address) = start_installed(command.env("MCP_NATIVE_LEGACY_SSE", "1")).await?;
+    let http = reqwest::Client::builder().no_proxy().build()?;
+    let base = format!("http://{address}");
+    let sse = format!("{base}/sse");
+    assert_eq!(http.get(&sse).send().await?.status(), 401);
+    let mut stream = http.get(&sse).bearer_auth(owner_token).send().await?;
+    assert_eq!(stream.status(), 200);
+    let mut pending = Vec::new();
+    let (kind, endpoint) = super::legacy_event(&mut stream, &mut pending).await?;
+    assert_eq!(kind, "endpoint");
+    assert!(endpoint.starts_with("/messages/?session_id="));
+    let post = format!("{base}{endpoint}");
+    let initialize = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-11-25", "capabilities": {},
+            "clientInfo": {"name": "installed-legacy-test", "version": "1"}
+        }
+    });
+    assert_eq!(
+        http.post(&post).json(&initialize).send().await?.status(),
+        401
+    );
+    assert_eq!(
+        http.post(&post)
+            .bearer_auth(other_token)
+            .json(&initialize)
+            .send()
+            .await?
+            .status(),
+        404
+    );
+    assert_eq!(
+        http.post(&post)
+            .bearer_auth(owner_token)
+            .json(&initialize)
+            .send()
+            .await?
+            .status(),
+        202
+    );
+    let (kind, initialized) = super::legacy_event(&mut stream, &mut pending).await?;
+    assert_eq!(kind, "message");
+    let response: serde_json::Value = serde_json::from_str(&initialized)?;
+    assert_eq!(response["id"], 1);
+    assert!(response["result"]["serverInfo"]["name"].is_string());
+    let notified = http
+        .post(&post)
+        .bearer_auth(owner_token)
+        .json(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
+        .send()
+        .await?;
+    assert_eq!(notified.status(), 202);
+    let listed = http
+        .post(&post)
+        .bearer_auth(owner_token)
+        .json(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}))
+        .send()
+        .await?;
+    assert_eq!(listed.status(), 202);
+    let (_, listing) = super::legacy_event(&mut stream, &mut pending).await?;
+    let listing: serde_json::Value = serde_json::from_str(&listing)?;
+    assert_eq!(listing["id"], 2);
+    assert!(
+        !listing["result"]["tools"]
+            .as_array()
+            .ok_or("missing legacy tool catalog")?
+            .is_empty()
+    );
+    // Leave the stream open to exercise cancellation of a live packaged session.
+    stop_installed(child, address).await?;
+    assert!(
+        tokio::time::timeout(Duration::from_secs(2), stream.chunk())
+            .await??
+            .is_none()
+    );
+    println!("W09_INSTALLED_MCP_LEGACY_SSE_COMPLETE");
     Ok(())
 }
 

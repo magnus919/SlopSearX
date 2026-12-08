@@ -31,6 +31,11 @@ async fn main() -> Result<()> {
         Some("stateful") => true,
         Some(_) => return Err("MCP_NATIVE_HTTP_SESSION_MODE must be stateless or stateful".into()),
     };
+    let legacy_sse = match env.get("MCP_NATIVE_LEGACY_SSE").map(String::as_str) {
+        None | Some("0") => false,
+        Some("1") => true,
+        Some(_) => return Err("MCP_NATIVE_LEGACY_SSE must be 0 or 1".into()),
+    };
     let tenants = workflow_runtime::parse_tenants(&env)?;
     let ttls = OAuthTtls::default();
     let settings = OAuthSettings::new(required(&env, "MCP_OAUTH_ISSUER_URL")?, ttls)?;
@@ -58,17 +63,18 @@ async fn main() -> Result<()> {
     let (registry, runtime, evidence_owner) =
         workflow_runtime::assemble(store.clone(), tenants, connected.clone(), &env).await?;
     let stop = CancellationToken::new();
-    let host =
-        match WorkflowHttp::start_with_session_mode(listener, registry, authority, stop, stateful)
-            .await
-        {
-            Ok(host) => host,
-            Err(error) => {
-                evidence_owner.stop_admission();
-                let _ = runtime.shutdown().await;
-                return Err(error);
-            }
-        };
+    let host = match WorkflowHttp::start_with_transport_modes(
+        listener, registry, authority, stop, stateful, legacy_sse,
+    )
+    .await
+    {
+        Ok(host) => host,
+        Err(error) => {
+            evidence_owner.stop_admission();
+            let _ = runtime.shutdown().await;
+            return Err(error);
+        }
+    };
     println!(
         "{}",
         serde_json::json!({"address":host.address().to_string()})

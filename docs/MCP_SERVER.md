@@ -64,6 +64,8 @@ Set `VALKEY_URL`, `MCP_OAUTH_ISSUER_URL`, `MCP_NATIVE_OAUTH_AUTHORITY`, and `MCP
 
 Set `MCP_NATIVE_HTTP_SESSION_MODE=stateful` to opt into session-bound Streamable HTTP. The default is `stateless`. In stateful mode, the reverse proxy must send requests for a session to the process that issued its session ID. If that process restarts, the client must initialize a new session. The OAuth tenant that initializes the session must own its subsequent requests.
 
+Set `MCP_NATIVE_LEGACY_SSE=1` for clients that use legacy SSE. They open `GET /sse` and POST to the `/messages/` URL sent in the endpoint event. Both requests use a bearer token for the existing `/mcp` audience and must reach the same process. The issuing OAuth tenant owns the session. A client reconnects and initializes again after process loss.
+
 ## 3. Configuration
 
 Configuration is layered: defaults → `config.yaml` `mcp:` section → `MCP_*`
