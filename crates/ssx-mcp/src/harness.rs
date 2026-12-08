@@ -582,6 +582,7 @@ struct Activity {
     closing: bool,
 }
 struct SessionEntry {
+    owner: Option<ssx_domain::TenantId>,
     wire: SharedWire,
     _permit: tokio::sync::OwnedSemaphorePermit,
     activity: std::sync::Mutex<Activity>,
@@ -634,11 +635,19 @@ async fn opaque_catalog(
         .get("mcp-session-id")
         .and_then(|s| s.to_str().ok())
         .map(str::to_owned);
+    let owner = request
+        .extensions()
+        .get::<crate::oauth::AuthenticatedClient>()
+        .map(|identity| identity.0.clone());
     // Only server-issued sessions are retained; arbitrary client headers never
     // allocate persistent alias state or consume session admission capacity.
     let entry = session
         .as_ref()
         .and_then(|id| state.sessions.lock().unwrap().get(id).cloned());
+    // Reject a different owner before exposing aliases or calling the SDK.
+    if entry.as_ref().is_some_and(|entry| entry.owner != owner) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let wire = entry
         .as_ref()
         .map(|entry| entry.wire.clone())
@@ -734,6 +743,7 @@ async fn opaque_catalog(
             .and_then(|s| s.to_str().ok())
     {
         let entry = std::sync::Arc::new(SessionEntry {
+            owner,
             wire: wire.clone(),
             _permit: admission,
             activity: std::sync::Mutex::new(Activity {
@@ -901,6 +911,96 @@ impl Drop for Host {
 #[cfg(test)]
 mod lifecycle_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn authenticated_session_requires_its_owner_on_every_request() -> Result<()> {
+        let cancel = CancellationToken::new();
+        let (router, probe) = http_router_with_session_expiry(
+            Registry::synthetic(),
+            None,
+            cancel.clone(),
+            Duration::from_secs(300),
+        );
+        // Inject the same trusted identity extension as OAuth after token validation.
+        let router = router.map(|router| {
+            router.layer(middleware::from_fn(
+                |mut request: Request<Body>, next: Next| async move {
+                    let owner = request.headers().get("x-test-owner").cloned();
+                    if let Some(owner) = owner {
+                        let tenant =
+                            ssx_domain::TenantId::new(owner.to_str().unwrap().to_owned()).unwrap();
+                        request
+                            .extensions_mut()
+                            .insert(crate::oauth::AuthenticatedClient(tenant));
+                    }
+                    next.run(request).await
+                },
+            ))
+        });
+        let host = Host::start(router, cancel).await?;
+        let url = format!("http://{}/mcp", host.address);
+        let client = reqwest::Client::new();
+        let accept = "application/json, text/event-stream";
+        let response = client
+            .post(&url)
+            .header("x-test-owner", "tenant-one")
+            .header("accept", accept)
+            .json(&serde_json::json!({
+                "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-11-25", "capabilities": {},
+                    "clientInfo": {"name": "session-owner-test", "version": "1"}
+                }
+            }))
+            .send()
+            .await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        let session = response.headers()["mcp-session-id"].to_str()?.to_owned();
+        let _ = response.bytes().await?;
+        let notification = serde_json::json!({
+            "jsonrpc": "2.0", "method": "notifications/initialized"
+        });
+        for method in [
+            reqwest::Method::GET,
+            reqwest::Method::POST,
+            reqwest::Method::DELETE,
+        ] {
+            for owner in [None, Some("tenant-two")] {
+                let mut request = client
+                    .request(method.clone(), &url)
+                    .header("accept", accept)
+                    .header("mcp-session-id", &session)
+                    .json(&notification);
+                if let Some(owner) = owner {
+                    request = request.header("x-test-owner", owner);
+                }
+                assert_eq!(request.send().await?.status(), StatusCode::NOT_FOUND);
+            }
+        }
+        assert_eq!(probe.aliases(), 1);
+        assert_eq!(probe.available_permits(), 127);
+        let response = client
+            .post(&url)
+            .header("x-test-owner", "tenant-one")
+            .header("accept", accept)
+            .header("mcp-session-id", &session)
+            .json(&notification)
+            .send()
+            .await?;
+        assert_eq!(response.status(), StatusCode::ACCEPTED);
+        let response = client
+            .delete(&url)
+            .header("x-test-owner", "tenant-one")
+            .header("mcp-session-id", &session)
+            .send()
+            .await?;
+        assert!(response.status().is_success());
+        assert_eq!(probe.aliases(), 0);
+        assert_eq!(probe.available_permits(), 128);
+        host.shutdown().await?;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn sdk_close_lock_timeout_retains_alias_admission_until_actual_removal() -> Result<()> {
         let cancel = CancellationToken::new();
