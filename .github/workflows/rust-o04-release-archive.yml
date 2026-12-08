@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/rust-o04-release-archive.yml'
       - 'scripts/package-native-release.sh'
+      - 'scripts/install-native-release.sh'
       - 'scripts/tests/package-native-release.test.sh'
       - 'Cargo.toml'
       - 'Cargo.lock'
@@ -18,6 +19,7 @@ on:
     paths:
       - '.github/workflows/rust-o04-release-archive.yml'
       - 'scripts/package-native-release.sh'
+      - 'scripts/install-native-release.sh'
       - 'scripts/tests/package-native-release.test.sh'
       - 'Cargo.toml'
       - 'Cargo.lock'
@@ -136,6 +138,9 @@ jobs:
             --output-dir "$evidence" --version "$version" --revision "$GITHUB_SHA" --target "$NATIVE_TARGET"
           tar -xzf "$evidence/$archive" -C "$extract"
           installed="$extract/$basename"
+          prefix="$extract/managed"
+          scripts/install-native-release.sh install "$prefix" "$installed"
+          installed=$(cd "$prefix/current" && pwd -P)
           (
             cd "$installed"
             "${checksum[@]}" "${check_flags[@]}" SHA256SUMS
@@ -193,6 +198,17 @@ jobs:
             --argjson binaries "$binaries" \
             '{source_revision:$revision,target:$target,archive:{name:$archive,sha256:$archive_sha256},
               sbom:{name:$sbom,sha256:$sbom_sha256},binaries:$binaries}' > "$evidence/$archive.sbom-evidence.json"
+          scripts/install-native-release.sh install "$prefix" "$extract/$basename"
+          test "$(readlink "$prefix/current")" = "releases/$version"
+          scripts/install-native-release.sh uninstall "$prefix" "$version"
+          [[ ! -e "$prefix/current" && ! -L "$prefix/current" ]]
+          test ! -e "$prefix/releases/$version"
+          jq -n --arg revision "$GITHUB_SHA" --arg target "$NATIVE_TARGET" \
+            --arg archive "$archive" --arg version "$version" \
+            --arg archive_sha256 "$("${checksum[@]}" "$evidence/$archive" | awk '{print $1}')" \
+            '{source_revision:$revision,target:$target,archive:$archive,version:$version,
+              archive_sha256:$archive_sha256,fresh_install:"passed",
+              same_version_reinstall:"passed",uninstall:"passed"}' > "$evidence/$archive.install-evidence.json"
           rustc --version --verbose > "$evidence/toolchain.txt"
           if [[ "$RUNNER_OS" == macOS ]]; then
             sw_vers > "$evidence/platform.txt"

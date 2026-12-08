@@ -79,6 +79,102 @@ if invoke "$negative/input" "$negative/output" aarch64-apple-darwin >"$negative/
 grep -Fq 'not Mach-O MH_EXECUTE' "$negative/mach-object.err"
 [[ ! -e "$negative/output/slopsearx-$version-aarch64-apple-darwin.tar.gz" ]]
 
+install_script="$repo/scripts/install-native-release.sh"
+case "$(uname -s):$(uname -m)" in
+  Linux:x86_64) install_target=x86_64-unknown-linux-gnu ;;
+  Linux:aarch64) install_target=aarch64-unknown-linux-gnu ;;
+  Darwin:arm64) install_target=aarch64-apple-darwin ;;
+  *) echo 'native lifecycle tests require a supported host' >&2; exit 2 ;;
+esac
+
+write_install_fixture() {
+  local release=$1 fixture_version=$2 binary
+  mkdir -p "$release/bin"
+  cp "$repo/LICENSE" "$release/LICENSE"
+  printf 'format=slopsearx-native-release/1\nversion=%s\nsource_revision=%s\ntarget=%s\narchive_mtime_epoch=0\n' \
+    "$fixture_version" "$revision" "$install_target" > "$release/RELEASE-INFO"
+  for binary in $binaries; do
+    printf '#!/bin/sh\nprintf "%%s\\\\n" %s\n' "$fixture_version" > "$release/bin/$binary"
+    chmod 0755 "$release/bin/$binary"
+  done
+  (cd "$release" && "${checksum[@]}" LICENSE RELEASE-INFO bin/* > SHA256SUMS)
+}
+
+prefix="$test_root/managed install"
+older="$test_root/older"
+newer="$test_root/newer"
+write_install_fixture "$older" 1.0.0
+write_install_fixture "$newer" 1.1.0
+
+interrupted="$test_root/interrupted first install"
+mkdir "$interrupted"
+"$install_script" install "$interrupted" "$older"
+[[ "$("$interrupted/current/bin/ssx")" == 1.0.0 ]]
+
+marked="$test_root/interrupted after ownership marker"
+mkdir "$marked"
+printf '%s\n' slopsearx-native-install/1 > "$marked/.slopsearx-install"
+"$install_script" install "$marked" "$older"
+[[ "$("$marked/current/bin/ssx")" == 1.0.0 ]]
+
+"$install_script" install "$prefix" "$older"
+[[ "$("$prefix/current/bin/ssx")" == 1.0.0 ]]
+printf 'operator data\n' > "$prefix/operator-state"
+"$install_script" install "$prefix" "$older"
+
+collision="$test_root/same-version-different-bytes"
+write_install_fixture "$collision" 1.0.0
+printf '# Changed binary content\n' >> "$collision/bin/ssx"
+(cd "$collision" && "${checksum[@]}" LICENSE RELEASE-INFO bin/* > SHA256SUMS)
+if "$install_script" install "$prefix" "$collision" >"$test_root/install-rejected.log" 2>&1; then
+  echo 'existing version unexpectedly replaced with different contents' >&2; exit 1
+fi
+grep -Fq 'already installed with different contents' "$test_root/install-rejected.log"
+cmp "$older/bin/ssx" "$prefix/current/bin/ssx"
+
+foreign="$test_root/foreign prefix"
+mkdir "$foreign"
+printf 'keep me\n' > "$foreign/unrelated"
+if "$install_script" install "$foreign" "$newer" >"$test_root/install-rejected.log" 2>&1; then
+  echo 'unmanaged prefix unexpectedly accepted' >&2; exit 1
+fi
+grep -Fq 'prefix is not a managed installation' "$test_root/install-rejected.log"
+grep -Fxq 'keep me' "$foreign/unrelated"
+[[ ! -e "$foreign/releases" ]]
+
+mv "$newer/RELEASE-INFO" "$test_root/metadata"
+ln -s "$test_root/metadata" "$newer/RELEASE-INFO"
+if "$install_script" install "$prefix" "$newer" >"$test_root/install-rejected.log" 2>&1; then
+  echo 'symlinked release metadata unexpectedly accepted' >&2; exit 1
+fi
+grep -Fq 'release metadata is missing or not a regular file' "$test_root/install-rejected.log"
+rm "$newer/RELEASE-INFO"
+mv "$test_root/metadata" "$newer/RELEASE-INFO"
+
+printf 'tampered\n' >> "$newer/bin/ssx"
+if "$install_script" install "$prefix" "$newer" >"$test_root/install-rejected.log" 2>&1; then
+  echo 'corrupt upgrade unexpectedly accepted' >&2; exit 1
+fi
+grep -Fq 'release checksum manifest does not match' "$test_root/install-rejected.log"
+[[ "$(readlink "$prefix/current")" == releases/1.0.0 && ! -e "$prefix/releases/1.1.0" ]]
+rm -r -- "$newer"
+write_install_fixture "$newer" 1.1.0
+"$install_script" install "$prefix" "$newer"
+[[ "$("$prefix/current/bin/ssx")" == 1.1.0 && -x "$prefix/releases/1.0.0/bin/ssx" ]]
+"$install_script" activate "$prefix" 1.0.0
+[[ "$("$prefix/current/bin/ssx")" == 1.0.0 ]]
+mkdir "$prefix/.install-lock"
+if "$install_script" uninstall "$prefix" 1.1.0 >"$test_root/install-rejected.log" 2>&1; then
+  echo 'busy prefix unexpectedly mutated' >&2; exit 1
+fi
+rmdir "$prefix/.install-lock"
+"$install_script" uninstall "$prefix" 1.1.0
+[[ "$(readlink "$prefix/current")" == releases/1.0.0 && ! -e "$prefix/releases/1.1.0" ]]
+"$install_script" uninstall "$prefix" 1.0.0
+[[ ! -e "$prefix/current" && ! -L "$prefix/current" && ! -e "$prefix/releases/1.0.0" ]]
+grep -Fxq 'operator data' "$prefix/operator-state"
+printf 'native install, upgrade, rollback and uninstall fixtures passed\n'
+
 if ! "$archive_tar" --version 2>&1 | head -n 1 | grep -q 'GNU tar'; then
   echo 'fail-closed fixture checks passed; archive reproducibility checks require GNU tar' >&2
   exit 77

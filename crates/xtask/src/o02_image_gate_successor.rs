@@ -117,6 +117,19 @@ const CONSTRAINED_CI_WORKFLOW_SHA: &str =
 const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
+// Remove managed archive installation qualification before projecting the previous catalog.
+const O04_NATIVE_INSTALL_CATALOG_BYTES: usize = 274320;
+const O04_NATIVE_INSTALL_CATALOG_SHA: &str =
+    "8bca9f1b00025885267dd4f872012fbcb564b303e91b0d052f14f8dd3695cba4";
+const O04_NATIVE_INSTALL_CATALOG_INSERTIONS: &[(usize, usize)] = &[
+    (123465, 53),
+    (123992, 53),
+    (129763, 146),
+    (132912, 795),
+    (135440, 53),
+    (135967, 53),
+];
+
 // Restore archive-only provenance before projecting the previous catalog.
 const O04_SIGNED_SBOM_CATALOG_BYTES: usize = 273167;
 const O04_SIGNED_SBOM_CATALOG_SHA: &str =
@@ -399,7 +412,7 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => O04_SIGNED_SBOM_CATALOG_BYTES,
+        (PATH, PRIOR_BYTES) => O04_NATIVE_INSTALL_CATALOG_BYTES,
         (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CONSTRAINED_CI_WORKFLOW_BYTES,
         _ => expected,
     }
@@ -422,6 +435,17 @@ fn reverse_integration_edits(
         return Err("O02 CI successor: exact reconstructed predecessor required".into());
     }
     Ok(raw)
+}
+
+fn o04_native_install_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
+    reverse_integration_edits(
+        raw,
+        O04_NATIVE_INSTALL_CATALOG_BYTES,
+        O04_NATIVE_INSTALL_CATALOG_SHA,
+        O04_SIGNED_SBOM_CATALOG_BYTES,
+        O04_SIGNED_SBOM_CATALOG_SHA,
+        O04_NATIVE_INSTALL_CATALOG_INSERTIONS,
+    )
 }
 
 fn o04_signed_sbom_catalog_prior(mut raw: Vec<u8>) -> Result<Vec<u8>> {
@@ -795,6 +819,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
+    let raw = o04_native_install_catalog_prior(raw)?;
     let raw = o04_signed_sbom_catalog_prior(raw)?;
     let raw = o04_archive_sbom_catalog_prior(raw)?;
     let raw = o04_proxy_catalog_prior(o04_archive_provenance_catalog_prior(raw)?)?;
@@ -931,7 +956,10 @@ pub(super) fn controls(root: &std::path::Path) {
     let raw = std::fs::read(root.join(PATH)).unwrap();
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
-    let before_signed_sbom = o04_signed_sbom_catalog_prior(raw.clone()).unwrap();
+    let before_native_install = o04_native_install_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_native_install), O04_SIGNED_SBOM_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_native_install.clone()).is_err());
+    let before_signed_sbom = o04_signed_sbom_catalog_prior(before_native_install).unwrap();
     assert_eq!(hash(&before_signed_sbom), O04_ARCHIVE_SBOM_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_signed_sbom.clone()).is_err());
     let before_sbom = o04_archive_sbom_catalog_prior(before_signed_sbom).unwrap();
@@ -1034,7 +1062,7 @@ pub(super) fn controls(root: &std::path::Path) {
     }
     assert_eq!(
         physical_bytes(PATH, PRIOR_BYTES),
-        O04_SIGNED_SBOM_CATALOG_BYTES
+        O04_NATIVE_INSTALL_CATALOG_BYTES
     );
     assert_eq!(physical_bytes("unlisted", 7), 7);
     let mut ci_workflow = std::fs::read(root.join(CI_WORKFLOW_PATH)).unwrap();
