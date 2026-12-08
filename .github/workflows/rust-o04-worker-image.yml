@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/rust-o04-worker-image.yml'
+      - 'scripts/rust-o04-image-release-identity.sh'
+      - 'scripts/rust-o04-bundle-image.sh'
       - 'crates/*/Cargo.toml'
       - 'crates/ssx-application/**'
       - 'crates/ssx-config/**'
@@ -33,6 +35,8 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/rust-o04-worker-image.yml'
+      - 'scripts/rust-o04-image-release-identity.sh'
+      - 'scripts/rust-o04-bundle-image.sh'
       - 'crates/*/Cargo.toml'
       - 'crates/ssx-application/**'
       - 'crates/ssx-config/**'
@@ -87,7 +91,7 @@ jobs:
 
       - name: Build exact worker source image
         timeout-minutes: 45
-        run: docker build --pull --file crates/ssx-worker/Dockerfile --tag ssx-worker:${{ github.sha }} .
+        run: bash scripts/rust-o04-image-release-identity.sh build worker "$GITHUB_SHA"
 
       - name: Verify packaged runtime and record image identity
         run: |

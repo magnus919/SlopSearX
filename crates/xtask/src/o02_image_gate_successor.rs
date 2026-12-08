@@ -117,6 +117,38 @@ const CONSTRAINED_CI_WORKFLOW_SHA: &str =
 const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
+// Restore the prior catalog before native image release identity was bound.
+const O04_IMAGE_RELEASE_IDENTITY_CATALOG_BYTES: usize = 275263;
+const O04_IMAGE_RELEASE_IDENTITY_CATALOG_SHA: &str =
+    "7758162297a9987bb0b1f097c62a91bc8c459f764f5b9ac7c89bf9af571e3484";
+const O04_IMAGE_RELEASE_IDENTITY_CATALOG_EDITS: &[(usize, usize, &str)] = &[
+    (97566, 114, ""),
+    (97947, 75, ""),
+    (98304, 114, ""),
+    (98685, 75, ""),
+    (
+        100299,
+        168,
+        "              \"run\": \"set -euo pipefail\\ntest \\\"$(git rev-parse HEAD)\\\" = \\\"$GITHUB_SHA\\\"\\ndocker build --pull --file crates/ssx-mcp/Dockerfile --tag \\\"ssx-mcp:$GITHUB_SHA\\\" .\\n\"\n",
+    ),
+    (142656, 114, ""),
+    (143008, 75, ""),
+    (143368, 114, ""),
+    (143720, 75, ""),
+    (
+        145253,
+        171,
+        "              \"run\": \"set -euo pipefail\\ntest \\\"$(git rev-parse HEAD)\\\" = \\\"$GITHUB_SHA\\\"\\ndocker build --pull --file crates/ssx-server/Dockerfile --tag \\\"ssx-server:$GITHUB_SHA\\\" .\\n\"\n",
+    ),
+    (153890, 114, ""),
+    (155182, 114, ""),
+    (
+        157574,
+        100,
+        "              \"run\": \"docker build --pull --file crates/ssx-worker/Dockerfile --tag ssx-worker:${{ github.sha }} .\"\n",
+    ),
+];
+
 // Remove managed archive installation qualification before projecting the previous catalog.
 const O04_NATIVE_INSTALL_CATALOG_BYTES: usize = 274320;
 const O04_NATIVE_INSTALL_CATALOG_SHA: &str =
@@ -412,7 +444,7 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => O04_NATIVE_INSTALL_CATALOG_BYTES,
+        (PATH, PRIOR_BYTES) => O04_IMAGE_RELEASE_IDENTITY_CATALOG_BYTES,
         (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CONSTRAINED_CI_WORKFLOW_BYTES,
         _ => expected,
     }
@@ -432,6 +464,22 @@ fn reverse_integration_edits(
         raw.drain(offset..offset + length);
     }
     if raw.len() != prior_bytes || hash(&raw) != prior_sha {
+        return Err("O02 CI successor: exact reconstructed predecessor required".into());
+    }
+    Ok(raw)
+}
+
+fn o04_image_release_identity_catalog_prior(mut raw: Vec<u8>) -> Result<Vec<u8>> {
+    if raw.len() != O04_IMAGE_RELEASE_IDENTITY_CATALOG_BYTES
+        || hash(&raw) != O04_IMAGE_RELEASE_IDENTITY_CATALOG_SHA
+    {
+        return Err("O02 CI successor: exact current source required".into());
+    }
+    for &(offset, length, prior) in O04_IMAGE_RELEASE_IDENTITY_CATALOG_EDITS.iter().rev() {
+        raw.splice(offset..offset + length, prior.bytes());
+    }
+    if raw.len() != O04_NATIVE_INSTALL_CATALOG_BYTES || hash(&raw) != O04_NATIVE_INSTALL_CATALOG_SHA
+    {
         return Err("O02 CI successor: exact reconstructed predecessor required".into());
     }
     Ok(raw)
@@ -819,6 +867,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
+    let raw = o04_image_release_identity_catalog_prior(raw)?;
     let raw = o04_native_install_catalog_prior(raw)?;
     let raw = o04_signed_sbom_catalog_prior(raw)?;
     let raw = o04_archive_sbom_catalog_prior(raw)?;
@@ -956,7 +1005,10 @@ pub(super) fn controls(root: &std::path::Path) {
     let raw = std::fs::read(root.join(PATH)).unwrap();
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
-    let before_native_install = o04_native_install_catalog_prior(raw.clone()).unwrap();
+    let before_image_identity = o04_image_release_identity_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_image_identity), O04_NATIVE_INSTALL_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_image_identity.clone()).is_err());
+    let before_native_install = o04_native_install_catalog_prior(before_image_identity).unwrap();
     assert_eq!(hash(&before_native_install), O04_SIGNED_SBOM_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_native_install.clone()).is_err());
     let before_signed_sbom = o04_signed_sbom_catalog_prior(before_native_install).unwrap();
@@ -1062,7 +1114,7 @@ pub(super) fn controls(root: &std::path::Path) {
     }
     assert_eq!(
         physical_bytes(PATH, PRIOR_BYTES),
-        O04_NATIVE_INSTALL_CATALOG_BYTES
+        O04_IMAGE_RELEASE_IDENTITY_CATALOG_BYTES
     );
     assert_eq!(physical_bytes("unlisted", 7), 7);
     let mut ci_workflow = std::fs::read(root.join(CI_WORKFLOW_PATH)).unwrap();

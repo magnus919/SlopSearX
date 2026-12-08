@@ -2235,12 +2235,16 @@
               ],
               "paths": [
                 ".github/workflows/rust-o04-mcp-image.yml",
+                "scripts/rust-o04-image-release-identity.sh",
+                "scripts/rust-o04-bundle-image.sh",
                 "crates/ssx-mcp/**",
                 "crates/ssx-infra/**",
                 "scripts/rust-valkey-build.sh",
                 "compose.native-staging.yml",
                 "compose.native-mcp.yml",
                 "scripts/check-native-staging-mcp.sh",
+                "Cargo.toml",
+                "crates/ssx-cli/Cargo.toml",
                 "Cargo.lock",
                 "rust-toolchain.toml"
               ]
@@ -2251,12 +2255,16 @@
               ],
               "paths": [
                 ".github/workflows/rust-o04-mcp-image.yml",
+                "scripts/rust-o04-image-release-identity.sh",
+                "scripts/rust-o04-bundle-image.sh",
                 "crates/ssx-mcp/**",
                 "crates/ssx-infra/**",
                 "scripts/rust-valkey-build.sh",
                 "compose.native-staging.yml",
                 "compose.native-mcp.yml",
                 "scripts/check-native-staging-mcp.sh",
+                "Cargo.toml",
+                "crates/ssx-cli/Cargo.toml",
                 "Cargo.lock",
                 "rust-toolchain.toml"
               ]
@@ -2309,7 +2317,7 @@
             {
               "name": "Build exact native MCP service image",
               "timeout-minutes": 45,
-              "run": "set -euo pipefail\ntest \"$(git rev-parse HEAD)\" = \"$GITHUB_SHA\"\ndocker build --pull --file crates/ssx-mcp/Dockerfile --tag \"ssx-mcp:$GITHUB_SHA\" .\n"
+              "run": "set -euo pipefail\ntest \"$(git rev-parse HEAD)\" = \"$GITHUB_SHA\"\nbash scripts/rust-o04-image-release-identity.sh build mcp \"$GITHUB_SHA\"\n"
             },
             {
               "name": "Install the disposable staging proxy",
@@ -2828,11 +2836,15 @@
               ],
               "paths": [
                 ".github/workflows/rust-o04-server-image.yml",
+                "scripts/rust-o04-image-release-identity.sh",
+                "scripts/rust-o04-bundle-image.sh",
                 "crates/ssx-server/**",
                 "crates/ssx-healthcheck/**",
                 "scripts/rust-valkey-build.sh",
                 "compose.native-staging.yml",
                 "scripts/check-native-staging-compose.sh",
+                "Cargo.toml",
+                "crates/ssx-cli/Cargo.toml",
                 "Cargo.lock",
                 "rust-toolchain.toml"
               ]
@@ -2843,11 +2855,15 @@
               ],
               "paths": [
                 ".github/workflows/rust-o04-server-image.yml",
+                "scripts/rust-o04-image-release-identity.sh",
+                "scripts/rust-o04-bundle-image.sh",
                 "crates/ssx-server/**",
                 "crates/ssx-healthcheck/**",
                 "scripts/rust-valkey-build.sh",
                 "compose.native-staging.yml",
                 "scripts/check-native-staging-compose.sh",
+                "Cargo.toml",
+                "crates/ssx-cli/Cargo.toml",
                 "Cargo.lock",
                 "rust-toolchain.toml"
               ]
@@ -2898,7 +2914,7 @@
             {
               "name": "Build exact native server image",
               "timeout-minutes": 45,
-              "run": "set -euo pipefail\ntest \"$(git rev-parse HEAD)\" = \"$GITHUB_SHA\"\ndocker build --pull --file crates/ssx-server/Dockerfile --tag \"ssx-server:$GITHUB_SHA\" .\n"
+              "run": "set -euo pipefail\ntest \"$(git rev-parse HEAD)\" = \"$GITHUB_SHA\"\nbash scripts/rust-o04-image-release-identity.sh build server \"$GITHUB_SHA\"\n"
             },
             {
               "name": "Qualify native server and healthcheck against private Valkey",
@@ -2962,6 +2978,8 @@
               ],
               "paths": [
                 ".github/workflows/rust-o04-worker-image.yml",
+                "scripts/rust-o04-image-release-identity.sh",
+                "scripts/rust-o04-bundle-image.sh",
                 "crates/*/Cargo.toml",
                 "crates/ssx-application/**",
                 "crates/ssx-config/**",
@@ -2994,6 +3012,8 @@
               ],
               "paths": [
                 ".github/workflows/rust-o04-worker-image.yml",
+                "scripts/rust-o04-image-release-identity.sh",
+                "scripts/rust-o04-bundle-image.sh",
                 "crates/*/Cargo.toml",
                 "crates/ssx-application/**",
                 "crates/ssx-config/**",
@@ -3063,7 +3083,7 @@
             {
               "name": "Build exact worker source image",
               "timeout-minutes": 45,
-              "run": "docker build --pull --file crates/ssx-worker/Dockerfile --tag ssx-worker:${{ github.sha }} ."
+              "run": "bash scripts/rust-o04-image-release-identity.sh build worker \"$GITHUB_SHA\""
             },
             {
               "name": "Verify packaged runtime and record image identity",

@@ -5,24 +5,32 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/rust-o04-mcp-image.yml'
+      - 'scripts/rust-o04-image-release-identity.sh'
+      - 'scripts/rust-o04-bundle-image.sh'
       - 'crates/ssx-mcp/**'
       - 'crates/ssx-infra/**'
       - 'scripts/rust-valkey-build.sh'
       - 'compose.native-staging.yml'
       - 'compose.native-mcp.yml'
       - 'scripts/check-native-staging-mcp.sh'
+      - 'Cargo.toml'
+      - 'crates/ssx-cli/Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
   pull_request:
     branches: [main]
     paths:
       - '.github/workflows/rust-o04-mcp-image.yml'
+      - 'scripts/rust-o04-image-release-identity.sh'
+      - 'scripts/rust-o04-bundle-image.sh'
       - 'crates/ssx-mcp/**'
       - 'crates/ssx-infra/**'
       - 'scripts/rust-valkey-build.sh'
       - 'compose.native-staging.yml'
       - 'compose.native-mcp.yml'
       - 'scripts/check-native-staging-mcp.sh'
+      - 'Cargo.toml'
+      - 'crates/ssx-cli/Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
   workflow_dispatch:
@@ -62,7 +70,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          docker build --pull --file crates/ssx-mcp/Dockerfile --tag "ssx-mcp:$GITHUB_SHA" .
+          bash scripts/rust-o04-image-release-identity.sh build mcp "$GITHUB_SHA"
 
       - name: Install the disposable staging proxy
         timeout-minutes: 5
