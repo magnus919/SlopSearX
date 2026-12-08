@@ -13,21 +13,24 @@ The platform evidence records dynamically linked system libraries.
 
 For an approved provenance rehearsal, dispatch that workflow on canonical
 `main` with `attest` enabled. After all three archive jobs pass, the provenance
-job takes the tarballs from that same run. It checks version, target, source
-revision, and archive digest before requesting a GitHub Actions Sigstore
-attestation. The job verifies the resulting bundle against each archive and
-retains the bundle and per-archive verification results.
+job takes the tarballs and SBOMs from that same run. It checks the version,
+target, source revision, and both digests against the archive metadata and
+SBOM receipt before requesting a GitHub Actions Sigstore attestation. The
+same bundle covers all three archives and their three SBOMs. The workflow
+retains the bundle, digest bindings, and verification result for each file.
 
-Download an archive and the matching provenance bundle from the same workflow
-run. Verify the digest, workflow identity, and source revision before using
-the archive:
+Download an archive, its matching SBOM, and the provenance bundle from the
+same workflow run. Verify both files against the approved revision and use the
+SBOM receipt to confirm they are the expected pair.
 
 ```sh
-gh attestation verify "$archive" --repo magnus919/SlopSearX \
-  --bundle provenance.sigstore.json \
-  --signer-workflow magnus919/SlopSearX/.github/workflows/rust-o04-release-archive.yml \
-  --source-ref refs/heads/main --source-digest "$approved_revision" \
-  --deny-self-hosted-runners
+for subject in "$archive" "$archive.cdx.json"; do
+  gh attestation verify "$subject" --repo magnus919/SlopSearX \
+    --bundle provenance.sigstore.json \
+    --signer-workflow magnus919/SlopSearX/.github/workflows/rust-o04-release-archive.yml \
+    --source-ref refs/heads/main --source-digest "$approved_revision" \
+    --deny-self-hosted-runners
+done
 ```
 
 This workflow retains qualification artifacts in GitHub Actions. Publishing a

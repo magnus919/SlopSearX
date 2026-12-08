@@ -264,16 +264,31 @@ jobs:
               cd "$input"
               sha256sum "$archive" | cmp - "$archive.sha256"
               tar -xOzf "$archive" -- "$basename/RELEASE-INFO" | cmp - RELEASE-INFO
-              cp "$archive" "$subjects/"
+              sbom="$archive.cdx.json"
+              binding="$archive.sbom-evidence.json"
+              read -r archive_sha256 _ < "$archive.sha256"
+              sbom_sha256=$(sha256sum "$sbom" | cut -d ' ' -f 1)
+              jq -es --arg revision "$GITHUB_SHA" --arg target "$target" \
+                --arg archive "$archive" --arg archive_sha256 "$archive_sha256" \
+                --arg sbom "$sbom" --arg sbom_sha256 "$sbom_sha256" '
+                length == 1 and .[0].source_revision == $revision and .[0].target == $target and
+                .[0].archive == {name:$archive,sha256:$archive_sha256} and
+                .[0].sbom == {name:$sbom,sha256:$sbom_sha256}
+              ' "$binding" >/dev/null
+              jq -es 'length == 1 and .[0].bomFormat == "CycloneDX" and (.[0].components | length > 0)' "$sbom" >/dev/null
+              cp "$archive" "$sbom" "$subjects/"
+              cp "$binding" "$evidence/"
               cp "$archive.sha256" "$evidence/"
             )
           done
 
-      - name: Attest the qualified archives
+      - name: Attest the qualified archives and SBOMs
         id: attest
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: ${{ runner.temp }}/o04-provenance-subjects/*.tar.gz
+          subject-path: |
+            ${{ runner.temp }}/o04-provenance-subjects/*.tar.gz
+            ${{ runner.temp }}/o04-provenance-subjects/*.cdx.json
           create-storage-record: false
 
       - name: Verify signed provenance by workflow, source revision, and digest
@@ -286,11 +301,11 @@ jobs:
           evidence="$RUNNER_TEMP/o04-provenance-evidence"
           signer="$GITHUB_REPOSITORY/.github/workflows/rust-o04-release-archive.yml"
           cp "$PROVENANCE_BUNDLE" "$evidence/provenance.sigstore.json"
-          for archive in "$RUNNER_TEMP"/o04-provenance-subjects/*.tar.gz; do
-            gh attestation verify "$archive" --repo "$GITHUB_REPOSITORY" \
+          for subject in "$RUNNER_TEMP"/o04-provenance-subjects/*.tar.gz "$RUNNER_TEMP"/o04-provenance-subjects/*.cdx.json; do
+            gh attestation verify "$subject" --repo "$GITHUB_REPOSITORY" \
               --bundle "$evidence/provenance.sigstore.json" --signer-workflow "$signer" \
               --source-ref refs/heads/main --source-digest "$GITHUB_SHA" \
-              --deny-self-hosted-runners --format json > "$evidence/${archive##*/}.provenance.json"
+              --deny-self-hosted-runners --format json > "$evidence/${subject##*/}.provenance.json"
           done
 
       - name: Retain native archive provenance and verification evidence
