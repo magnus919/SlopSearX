@@ -1,0 +1,70 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: slopsearx-native-worker
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: slopsearx-native-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: slopsearx-native-worker
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: worker
+          image: ssx-worker:qualification
+          imagePullPolicy: Never
+          args: ["research", "--readiness-listen", "127.0.0.1:8081"]
+          env:
+            - name: VALKEY_URL
+              valueFrom:
+                secretKeyRef:
+                  name: slopsearx-native-staging-valkey
+                  key: url
+            - name: MCP_NATIVE_TENANTS
+              value: worker-owner
+            - name: MCP_GRANT_RESEARCH
+              value: "true"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          startupProbe:
+            exec:
+              command: ["/usr/local/bin/ssx-worker", "check-readiness", "--address", "127.0.0.1:8081"]
+            periodSeconds: 2
+            timeoutSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            exec:
+              command: ["/usr/local/bin/ssx-worker", "check-readiness", "--address", "127.0.0.1:8081"]
+            periodSeconds: 5
+            timeoutSeconds: 2
+          volumeMounts:
+            - name: temporary
+              mountPath: /tmp
+      volumes:
+        - name: temporary
+          emptyDir:
+            sizeLimit: 16Mi
