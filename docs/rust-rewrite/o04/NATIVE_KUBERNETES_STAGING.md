@@ -100,3 +100,14 @@ replica, including legacy SSE GET and its advertised POST URL. After shutting
 down that replica, verify the client detects the loss and initializes on a
 ready replica. Run the proxy check alongside the component fixture to verify
 affinity and recovery through the deployed route.
+
+The packaged Linux CI rehearsal deploys HAProxy and both installed native
+MCP processes in a disposable loopback network namespace. Two loopback source
+addresses exercise both healthy replicas. The proxy keeps a client's SSE GET
+and POST and stateful HTTP requests on the same replica. After the issuing
+replica shuts down, the fixture verifies that the surviving route rejects
+both stale session IDs and accepts fresh sessions for both transports.
+
+This fixture expects each client to keep its source IP across requests.
+Repeat the rehearsal through the selected ingress before rollout to validate
+affinity and reconnect with the deployed configuration.

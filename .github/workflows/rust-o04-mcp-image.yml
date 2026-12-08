@@ -64,6 +64,14 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           docker build --pull --file crates/ssx-mcp/Dockerfile --tag "ssx-mcp:$GITHUB_SHA" .
 
+      - name: Install the disposable staging proxy
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends haproxy
+          test -x /usr/sbin/haproxy
+
       - name: Verify isolated container lifecycle and authenticated installed binary
         timeout-minutes: 30
         shell: bash
@@ -73,6 +81,8 @@ jobs:
           image="ssx-mcp:$GITHUB_SHA"
           fixture_case=actual_authenticated_http_preview_execute_followup_replay_and_completion
           mkdir -p "$evidence"
+          /usr/sbin/haproxy -v > "$evidence/haproxy-version.txt"
+          sha256sum /usr/sbin/haproxy > "$evidence/haproxy.sha256"
           docker image inspect "$image" > "$evidence/image-inspect.json"
           test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" = "linux/$ARCH"
           test "$(docker image inspect --format '{{.Config.User}}' "$image")" = '65532:65532'
@@ -161,15 +171,17 @@ jobs:
             exec setpriv --reuid "$1" --regid "$2" --init-groups --bounding-set=-all --no-new-privs \
               env TZ=America/New_York TMPDIR="$3" SLOPSEARX_TEST_TEMP_ROOT="$3" \
               SLOPSEARX_TEST_VALKEY_SERVER="$4" SLOPSEARX_TEST_INSTALLED_MCP="$5" \
-              "$6" --exact "$7" --test-threads=1
+              SLOPSEARX_TEST_MCP_PROXY=/usr/sbin/haproxy \
+              "$6" --exact "$7" --test-threads=1 --show-output
           ' qualification "$(id -u)" "$(id -g)" "$scratch/auth-fixture" "$scratch/valkey/valkey-server" \
             "$scratch/installed/ssx-mcp" "$test_bin" "$fixture_case" | tee "$evidence/authenticated-installed-mcp.log"
           test "$(grep -Fxc "test $fixture_case ... ok" "$evidence/authenticated-installed-mcp.log")" = 1
+          test "$(grep -Fxc W09_INSTALLED_MCP_PROXY_AFFINITY_COMPLETE "$evidence/authenticated-installed-mcp.log")" = 1
           jq -n --arg source "$GITHUB_SHA" --arg arch "$ARCH" --arg fixture "$fixture_case" \
             --arg image_id "$(docker image inspect --format '{{.Id}}' "$image")" --arg valkey "$valkey_sha" \
             '{source_sha:$source,architecture:$arch,image_id:$image_id,valkey_binary_sha256:$valkey,
               listener:"127.0.0.1:8000",anonymous_http_status:401,valkey_transport:"unix-socket",container_network:"none",
-              sigterm_exit:0,authenticated_fixture:$fixture,authenticated_binary:"exported-from-image",authenticated_result:"passed"}' \
+              sigterm_exit:0,authenticated_fixture:$fixture,authenticated_binary:"exported-from-image",authenticated_result:"passed",proxy_affinity_result:"passed"}' \
             > "$evidence/source.json"
 
       - name: Qualify the native MCP resource server with Compose
