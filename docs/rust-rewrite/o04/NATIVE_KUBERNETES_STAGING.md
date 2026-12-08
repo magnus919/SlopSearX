@@ -85,3 +85,18 @@ and pass its run ID as `mcp_run`. The fixture checks the anonymous challenge
 and OAuth resource metadata inside the Pod, then signals the MCP process and
 verifies exit code zero and readiness after one restart. The same namespace
 can exercise HTTP, the worker, and the MCP resource server.
+
+## Session ownership across replicas
+
+The packaged MCP fixture exercises two native processes sharing one disposable
+Valkey and OAuth authority. A session initialized on one process is rejected
+by the other, including after the issuing process stops. A client can
+initialize a fresh session on the surviving process for either stateful
+Streamable HTTP or legacy SSE.
+
+Before exposing these stateful modes in staging, exercise the deployed proxy
+with this sequence. Keep requests for an active session on the issuing
+replica, including legacy SSE GET and its advertised POST URL. After shutting
+down that replica, verify the client detects the loss and initializes on a
+ready replica. Run the proxy check alongside the component fixture to verify
+affinity and recovery through the deployed route.

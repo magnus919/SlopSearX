@@ -956,45 +956,102 @@ async fn verify_installed_session_mode(
     let (child, address) = start_installed(command).await?;
     let http = reqwest::Client::builder().no_proxy().build()?;
     let url = format!("http://{address}/mcp");
-    let accept = "application/json, text/event-stream";
-    let initialize = http
-        .post(&url)
-        .bearer_auth(owner_token)
-        .header("accept", accept)
-        .json(&json!({
-            "jsonrpc": "2.0", "id": 1, "method": "initialize",
-            "params": {
-                "protocolVersion": "2025-11-25", "capabilities": {},
-                "clientInfo": {"name": "installed-session-test", "version": "1"}
-            }
-        }))
-        .send()
-        .await?;
-    assert_eq!(initialize.status(), 200);
-    let session = initialize.headers()["mcp-session-id"].to_str()?.to_owned();
-    let _ = initialize.bytes().await?;
-    let initialized = |token: &str| {
-        http.post(&url)
+    let (survivor, survivor_address) = start_installed(command).await?;
+    assert_ne!(address, survivor_address);
+    let survivor_url = format!("http://{survivor_address}/mcp");
+    let session = initialize_stateful(&http, &url, owner_token).await?;
+    let initialized = |url: &str, token: &str, session: &str| {
+        http.post(url)
             .bearer_auth(token)
-            .header("accept", accept)
-            .header("mcp-session-id", &session)
+            .header("accept", "application/json, text/event-stream")
+            .header("mcp-session-id", session)
             .header("mcp-protocol-version", "2025-11-25")
             .json(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
     };
-    assert_eq!(initialized(other_token).send().await?.status(), 404);
-    assert_eq!(initialized(owner_token).send().await?.status(), 202);
+    assert_eq!(
+        initialized(&url, other_token, &session)
+            .send()
+            .await?
+            .status(),
+        404
+    );
+    assert_eq!(
+        initialized(&url, owner_token, &session)
+            .send()
+            .await?
+            .status(),
+        202
+    );
+    assert_eq!(
+        initialized(&survivor_url, owner_token, &session)
+            .send()
+            .await?
+            .status(),
+        404
+    );
+    stop_installed(child, address).await?;
+    assert_eq!(
+        initialized(&survivor_url, owner_token, &session)
+            .send()
+            .await?
+            .status(),
+        404
+    );
+
+    let replacement = initialize_stateful(&http, &survivor_url, owner_token).await?;
+    assert_ne!(replacement, session);
+    assert_eq!(
+        initialized(&survivor_url, owner_token, &replacement)
+            .send()
+            .await?
+            .status(),
+        202
+    );
     let deleted = http
-        .delete(&url)
+        .delete(&survivor_url)
         .bearer_auth(owner_token)
-        .header("mcp-session-id", &session)
+        .header("accept", "application/json, text/event-stream")
+        .header("mcp-session-id", &replacement)
         .header("mcp-protocol-version", "2025-11-25")
         .send()
         .await?;
     assert_eq!(deleted.status(), 202);
-    assert_eq!(initialized(owner_token).send().await?.status(), 404);
-    stop_installed(child, address).await?;
+    assert_eq!(
+        initialized(&survivor_url, owner_token, &replacement)
+            .send()
+            .await?
+            .status(),
+        404
+    );
+    stop_installed(survivor, survivor_address).await?;
     println!("W09_INSTALLED_MCP_STATEFUL_SESSION_COMPLETE");
     Ok(())
+}
+
+#[cfg(unix)]
+async fn initialize_stateful(http: &reqwest::Client, url: &str, token: &str) -> Result<String> {
+    let response = http
+        .post(url)
+        .bearer_auth(token)
+        .header("accept", "application/json, text/event-stream")
+        .json(&installed_initialize("installed-session-test"))
+        .send()
+        .await?;
+    assert_eq!(response.status(), 200);
+    let session = response.headers()["mcp-session-id"].to_str()?.to_owned();
+    let _ = response.bytes().await?;
+    Ok(session)
+}
+
+#[cfg(unix)]
+fn installed_initialize(client: &str) -> serde_json::Value {
+    json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-11-25", "capabilities": {},
+            "clientInfo": {"name": client, "version": "1"}
+        }
+    })
 }
 
 #[cfg(unix)]
@@ -1018,6 +1075,9 @@ async fn verify_installed_legacy_sse(
     let http = reqwest::Client::builder().no_proxy().build()?;
     let base = format!("http://{address}");
     let sse = format!("{base}/sse");
+    let (survivor, survivor_address) = start_installed(command).await?;
+    assert_ne!(address, survivor_address);
+    let survivor_base = format!("http://{survivor_address}");
     assert_eq!(http.get(&sse).send().await?.status(), 401);
     let mut stream = http.get(&sse).bearer_auth(owner_token).send().await?;
     assert_eq!(stream.status(), 200);
@@ -1026,13 +1086,14 @@ async fn verify_installed_legacy_sse(
     assert_eq!(kind, "endpoint");
     assert!(endpoint.starts_with("/messages/?session_id="));
     let post = format!("{base}{endpoint}");
-    let initialize = json!({
-        "jsonrpc": "2.0", "id": 1, "method": "initialize",
-        "params": {
-            "protocolVersion": "2025-11-25", "capabilities": {},
-            "clientInfo": {"name": "installed-legacy-test", "version": "1"}
-        }
-    });
+    let initialize = installed_initialize("installed-legacy-test");
+    let misplaced = format!("{survivor_base}{endpoint}");
+    let try_misplaced = || {
+        http.post(&misplaced)
+            .bearer_auth(owner_token)
+            .json(&initialize)
+    };
+    assert_eq!(try_misplaced().send().await?.status(), 404);
     assert_eq!(
         http.post(&post).json(&initialize).send().await?.status(),
         401
@@ -1046,35 +1107,70 @@ async fn verify_installed_legacy_sse(
             .status(),
         404
     );
+    verify_legacy_tool_catalog(&http, &post, owner_token, &mut stream, &mut pending).await?;
+    stop_installed(child, address).await?;
+    assert!(
+        tokio::time::timeout(Duration::from_secs(2), stream.chunk())
+            .await??
+            .is_none()
+    );
+    assert_eq!(try_misplaced().send().await?.status(), 404);
+
+    let mut stream = http
+        .get(format!("{survivor_base}/sse"))
+        .bearer_auth(owner_token)
+        .send()
+        .await?;
+    assert_eq!(stream.status(), 200);
+    let mut pending = Vec::new();
+    let (kind, replacement) = super::legacy_event(&mut stream, &mut pending).await?;
+    assert_eq!(kind, "endpoint");
+    assert!(replacement.starts_with("/messages/?session_id="));
+    assert_ne!(replacement, endpoint);
+    let post = format!("{survivor_base}{replacement}");
+    verify_legacy_tool_catalog(&http, &post, owner_token, &mut stream, &mut pending).await?;
+    stop_installed(survivor, survivor_address).await?;
+    println!("W09_INSTALLED_MCP_LEGACY_SSE_COMPLETE");
+    Ok(())
+}
+
+#[cfg(unix)]
+async fn verify_legacy_tool_catalog(
+    http: &reqwest::Client,
+    post: &str,
+    owner_token: &str,
+    stream: &mut reqwest::Response,
+    pending: &mut Vec<u8>,
+) -> Result<()> {
     assert_eq!(
-        http.post(&post)
+        http.post(post)
             .bearer_auth(owner_token)
-            .json(&initialize)
+            .json(&installed_initialize("installed-legacy-test"))
             .send()
             .await?
             .status(),
         202
     );
-    let (kind, initialized) = super::legacy_event(&mut stream, &mut pending).await?;
+    let (kind, initialized) = super::legacy_event(stream, pending).await?;
     assert_eq!(kind, "message");
     let response: serde_json::Value = serde_json::from_str(&initialized)?;
     assert_eq!(response["id"], 1);
     assert!(response["result"]["serverInfo"]["name"].is_string());
     let notified = http
-        .post(&post)
+        .post(post)
         .bearer_auth(owner_token)
         .json(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
         .send()
         .await?;
     assert_eq!(notified.status(), 202);
     let listed = http
-        .post(&post)
+        .post(post)
         .bearer_auth(owner_token)
         .json(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}))
         .send()
         .await?;
     assert_eq!(listed.status(), 202);
-    let (_, listing) = super::legacy_event(&mut stream, &mut pending).await?;
+    let (_, listing) = super::legacy_event(stream, pending).await?;
     let listing: serde_json::Value = serde_json::from_str(&listing)?;
     assert_eq!(listing["id"], 2);
     assert!(
@@ -1083,14 +1179,6 @@ async fn verify_installed_legacy_sse(
             .ok_or("missing legacy tool catalog")?
             .is_empty()
     );
-    // Leave the stream open to exercise cancellation of a live packaged session.
-    stop_installed(child, address).await?;
-    assert!(
-        tokio::time::timeout(Duration::from_secs(2), stream.chunk())
-            .await??
-            .is_none()
-    );
-    println!("W09_INSTALLED_MCP_LEGACY_SSE_COMPLETE");
     Ok(())
 }
 
