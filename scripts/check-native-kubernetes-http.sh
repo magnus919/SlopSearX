@@ -9,6 +9,12 @@ server_image=$(docker image inspect --format '{{.Id}}' ssx-server:qualification)
 valkey_image=$(docker image inspect --format '{{.Id}}' "$SSX_NATIVE_KUBE_VALKEY_IMAGE")
 [[ "$SSX_NATIVE_KUBE_VALKEY_IMAGE" =~ ^(docker.io/)?valkey/valkey@sha256:[a-f0-9]{64}$ ]]
 [[ "$server_image" =~ ^sha256:[a-f0-9]{64}$ && "$valkey_image" =~ ^sha256:[a-f0-9]{64}$ ]]
+worker_image=
+if [ -n "${SSX_NATIVE_KUBE_WORKER_IMAGE:-}" ]; then
+  test "$SSX_NATIVE_KUBE_WORKER_IMAGE" = ssx-worker:qualification
+  worker_image=$(docker image inspect --format '{{.Id}}' "$SSX_NATIVE_KUBE_WORKER_IMAGE")
+  [[ "$worker_image" =~ ^sha256:[a-f0-9]{64}$ ]]
+fi
 mkdir "$evidence"
 scratch=$(mktemp -d "$RUNNER_TEMP/ssx-native-http-kind.XXXXXXXX")
 suffix=${scratch##*.}
@@ -93,3 +99,38 @@ jq -n --arg source "$(git rev-parse HEAD)" --arg cluster "$cluster" \
   --arg server "$server_image" --arg valkey "$valkey_image" --arg valkey_tag "$valkey_tag" \
   '{source_sha:$source,cluster:$cluster,server_image:$server,valkey_image:$valkey,valkey_import_tag:$valkey_tag,
     server_side_dry_run:true,ready_service_endpoints:1,service_http_status:200}' > "$evidence/source.json"
+
+if [ -n "$worker_image" ]; then
+  kind load docker-image --name "$cluster" "$SSX_NATIVE_KUBE_WORKER_IMAGE"
+  docker exec "$cluster-control-plane" crictl inspecti --output=json "$SSX_NATIVE_KUBE_WORKER_IMAGE" \
+    > "$evidence/worker-node-image.json"
+  jq -e --arg image "$worker_image" '.status.id == $image' "$evidence/worker-node-image.json" >/dev/null
+
+  worker_manifests=k8s/native-worker-staging
+  worker_name=slopsearx-native-worker
+  "${namespaced[@]}" apply --dry-run=server -k "$worker_manifests" > "$evidence/worker-server-dry-run.log"
+  "${namespaced[@]}" apply -k "$worker_manifests"
+  "${namespaced[@]}" rollout status "deployment/$worker_name" --timeout=90s
+  "${namespaced[@]}" get "deployment/$worker_name" -o json > "$evidence/worker-deployment.json"
+  worker_pod=$("${namespaced[@]}" get pod -l "app.kubernetes.io/name=$worker_name" -o json |
+    jq -er '[.items[]|select(.metadata.deletionTimestamp==null)] |
+      select(length==1 and .[0].status.containerStatuses[0].restartCount==0) | .[0].metadata.name')
+  worker_probe=(/usr/local/bin/ssx-worker check-readiness --address 127.0.0.1:8081)
+  "${namespaced[@]}" exec "$worker_pod" -- "${worker_probe[@]}"
+
+  # Signal only this disposable worker. Its replacement must pass the native probe.
+  "${namespaced[@]}" exec "$worker_pod" -- /bin/sh -ec 'kill -TERM 1'
+  "${namespaced[@]}" wait --for='jsonpath={.status.containerStatuses[0].restartCount}=1' \
+    "pod/$worker_pod" --timeout=90s
+  "${namespaced[@]}" wait --for=condition=Ready "pod/$worker_pod" --timeout=90s
+  "${namespaced[@]}" exec "$worker_pod" -- "${worker_probe[@]}"
+  "${namespaced[@]}" get "pod/$worker_pod" -o json > "$evidence/worker-pod-after-sigterm.json"
+  jq -e '
+    .status.containerStatuses[0] |
+    .restartCount==1 and .ready==true and
+    .lastState.terminated.exitCode==0 and .state.running!=null
+  ' "$evidence/worker-pod-after-sigterm.json" >/dev/null
+  jq -n --arg source "$(git rev-parse HEAD)" --arg worker "$worker_image" \
+    '{source_sha:$source,worker_image:$worker,ready_before_and_after_sigterm:true,sigterm_exit:0}' \
+    > "$evidence/worker-source.json"
+fi

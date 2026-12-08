@@ -56,3 +56,9 @@ The deployment starts one replica and replaces it before starting a new
 revision. It allows 30 seconds for shutdown. The CPU and memory values are
 initial staging budgets. Check the server-side dry-run, rollout, probe result,
 and joined shutdown against disposable Valkey before relying on this manifest.
+
+For a hosted rehearsal with the worker enabled, also export the native worker
+image for the same revision and pass its run ID as `worker_run`. The workflow
+checks both archives and imports both qualified images. After HTTP verification
+it deploys the worker, checks the native probe, signals that disposable worker,
+and verifies exit code zero and readiness after one restart.
