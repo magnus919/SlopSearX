@@ -218,10 +218,18 @@ jobs:
             sleep 0.2
           done
           bash -c 'exec 3<>/dev/tcp/'"$gateway"'/6379'
+          readiness_address=127.0.0.1:8081
+          if docker run --rm --network none "ssx-worker:${GITHUB_SHA}" \
+            check-readiness --address "$readiness_address" > "$evidence/worker-readiness-before.log" 2>&1; then
+            echo 'worker readiness unexpectedly succeeded without a running worker' >&2
+            exit 1
+          else
+            test "$?" -eq 1
+          fi
           docker run -d --name "$container" --network "$network" --cap-drop ALL \
             --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m \
             -e VALKEY_URL="redis://$gateway:6379/" -e MCP_NATIVE_TENANTS=worker-owner \
-            -e MCP_GRANT_RESEARCH=true "ssx-worker:${GITHUB_SHA}" research
+            -e MCP_GRANT_RESEARCH=true "ssx-worker:${GITHUB_SHA}" research --readiness-listen "$readiness_address"
           ready=false
           for attempt in $(seq 1 50); do
             if docker logs "$container" 2>&1 | grep -Fq '{"mode":"durable-research-worker","ready":true}'; then ready=true; break; fi
@@ -230,12 +238,13 @@ jobs:
             sleep 0.2
           done
           test "$ready" = true
+          docker exec "$container" /usr/local/bin/ssx-worker check-readiness --address "$readiness_address"
           docker logs "$container" > "$evidence/worker-startup.log" 2>&1
           docker kill --signal=TERM "$container" > /dev/null
           status=$(timeout 30s docker wait "$container")
           test "$status" = 0
           docker logs "$container" > "$evidence/worker-shutdown.log" 2>&1
-          printf '{"valkey_version":"8.1.10","valkey_binary_sha256":"%s","startup":"ready","sigterm_exit":%s,"network":"internal-only"}\n' \
+          printf '{"valkey_version":"8.1.10","valkey_binary_sha256":"%s","startup":"ready","loopback_readiness_probe":"passed","sigterm_exit":%s,"network":"internal-only"}\n' \
             "$valkey_sha" "$status" > "$evidence/startup-shutdown.json"
 
       - name: Qualify the native research worker with Compose
