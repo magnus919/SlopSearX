@@ -1,7 +1,7 @@
 //! Streamable HTTP listener for the assembled native workflow registry.
 use crate::{
     Result,
-    harness::{Host, http_router_for_with_limits},
+    harness::{Host, http_router_for_with_session_limits},
     oauth::OAuthEndpoints,
     output_limits::OutputLimits,
     research_planning::PlanningRegistry,
@@ -27,11 +27,23 @@ impl WorkflowHttp {
         authority: OAuthEndpoints,
         shutdown: CancellationToken,
     ) -> Result<Self> {
-        let router = http_router_for_with_limits(
+        Self::start_with_session_mode(listener, registry, authority, shutdown, false).await
+    }
+
+    /// Keep authenticated Streamable HTTP sessions in this process when enabled.
+    pub async fn start_with_session_mode(
+        listener: TcpListener,
+        registry: PlanningRegistry,
+        authority: OAuthEndpoints,
+        shutdown: CancellationToken,
+        stateful: bool,
+    ) -> Result<Self> {
+        let router = http_router_for_with_session_limits(
             registry.clone(),
             registry.runtime_catalogs(),
             shutdown.clone(),
             OutputLimits::new(32 * 1024 * 1024)?,
+            stateful,
         )
         .map(|router| authority.mount_resource(router));
         registry.start_dossier_worker().await;

@@ -220,12 +220,21 @@ pub fn http_router_for_with_limits<H: rmcp::ServerHandler + Clone + 'static>(
     cancel: CancellationToken,
     limits: crate::output_limits::OutputLimits,
 ) -> ManagedRouter {
+    http_router_for_with_session_limits(handler, catalogs, cancel, limits, false)
+}
+pub(crate) fn http_router_for_with_session_limits<H: rmcp::ServerHandler + Clone + 'static>(
+    handler: H,
+    catalogs: std::sync::Arc<crate::opaque::Catalogs>,
+    cancel: CancellationToken,
+    limits: crate::output_limits::OutputLimits,
+    stateful: bool,
+) -> ManagedRouter {
     configured_router_for(
         handler,
         catalogs,
         None,
         cancel,
-        false,
+        stateful,
         Duration::from_secs(300),
         limits,
     )
