@@ -79,3 +79,9 @@ the HTTP and worker fixtures and need measurement during staging.
 The manifest deploys one replica and replaces it before starting a new
 revision. It has no Service. A public issuer, reverse proxy, and
 multi-replica session routing require separate integration and qualification.
+
+For the hosted rehearsal, export the native MCP image for the same revision
+and pass its run ID as `mcp_run`. The fixture checks the anonymous challenge
+and OAuth resource metadata inside the Pod, then signals the MCP process and
+verifies exit code zero and readiness after one restart. The same namespace
+can exercise HTTP, the worker, and the MCP resource server.
