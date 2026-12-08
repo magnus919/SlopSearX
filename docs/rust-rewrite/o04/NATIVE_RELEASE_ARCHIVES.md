@@ -4,6 +4,13 @@ The **O04 native release archives** workflow builds and smoke-tests native
 archives on Linux x86-64, Linux ARM64, and Apple Silicon. Each qualification
 artifact includes the tarball, its digest, and the installed-binary evidence.
 
+Each archive also carries a CycloneDX SBOM sidecar and a receipt that binds the
+archive and SBOM digests to the source revision and target. Cargo Auditable
+records Rust runtime dependencies in the shipped executables. Syft reads the
+embedded metadata after installation and requires crate evidence from all
+eight binaries. The dependency inventory covers embedded Rust crate metadata.
+The platform evidence records dynamically linked system libraries.
+
 For an approved provenance rehearsal, dispatch that workflow on canonical
 `main` with `attest` enabled. After all three archive jobs pass, the provenance
 job takes the tarballs from that same run. It checks version, target, source

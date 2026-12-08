@@ -48,14 +48,17 @@ jobs:
             platform: Linux
             artifact_platform: linux
             runner: ubuntu-24.04
+            auditable_sha256: b45933cd4e6ad7be0b70bf62de81efd7ff33c6d254bfba059137aa0a6a9b6783
           - target: aarch64-unknown-linux-gnu
             platform: Linux
             artifact_platform: linux
             runner: ubuntu-24.04-arm
+            auditable_sha256: a5c316bafde3585b85c55c568dbb9153f144f7dbbaa6c663c2a9037e3df66fe9
           - target: aarch64-apple-darwin
             platform: Apple Silicon
             artifact_platform: macos
             runner: macos-15
+            auditable_sha256: 1bbebe331e6e3f97e9dbfdf9394b2604c725b80aafa66c5c991b89478f92f3c7
     env:
       NATIVE_TARGET: ${{ matrix.target }}
       CARGO_BUILD_JOBS: 2
@@ -70,6 +73,25 @@ jobs:
         shell: bash
         run: SLOPSEARX_TEST_TEMP_ROOT="$RUNNER_TEMP" bash scripts/tests/package-native-release.test.sh
 
+      - name: Install the pinned Rust dependency metadata tool
+        timeout-minutes: 3
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUDITABLE_SHA256: ${{ matrix.auditable_sha256 }}
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/o04-native-archive-tools"
+          folder="cargo-auditable-$NATIVE_TARGET"
+          asset="$folder.tar.xz"
+          mkdir "$tools"
+          gh release download v0.7.8 --repo rust-secure-code/cargo-auditable \
+            --pattern "$asset" --dir "$tools"
+          printf '%s  %s\n' "$AUDITABLE_SHA256" "$tools/$asset" | shasum -a 256 -c
+          tar -xJOf "$tools/$asset" "$folder/cargo-auditable" > "$tools/cargo-auditable"
+          chmod 0755 "$tools/cargo-auditable"
+          printf '%s\n' "$tools" >> "$GITHUB_PATH"
+
       - name: Build the exact native release binaries
         timeout-minutes: 40
         shell: bash
@@ -78,14 +100,23 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           rustc --version --verbose | grep -Fx "host: $NATIVE_TARGET"
           export CARGO_TARGET_DIR="$RUNNER_TEMP/o04-native-archive-target"
-          cargo build --locked --release --target "$NATIVE_TARGET" \
+          cargo auditable build --locked --release --target "$NATIVE_TARGET" \
             -p ssx-cli -p ssx-server -p ssx-worker -p ssx-mcp -p ssx-gateway -p ssx-healthcheck -p ssx-infra \
             --bin ssx --bin ssx-server --bin ssx-worker --bin ssx-mcp --bin ssx-gateway --bin ssx-healthcheck \
             --bin ssx-html-parser --bin ssx-atom-parser
 
+      - name: Install the pinned SBOM scanner
+        id: syft
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          syft-version: v1.57.2
+
       - name: Assemble and smoke-test a fresh native install
         timeout-minutes: 10
         shell: bash
+        env:
+          SYFT: ${{ steps.syft.outputs.cmd }}
+          SYFT_CHECK_FOR_APP_UPDATE: "false"
         run: |
           set -euo pipefail
           evidence="$RUNNER_TEMP/o04-native-archive-evidence"
@@ -144,6 +175,24 @@ jobs:
             "${checksum[@]}" "$archive" > "$archive.sha256"
           )
           cp "$installed/RELEASE-INFO" "$installed/SHA256SUMS" "$evidence/"
+          sbom="$archive.cdx.json"
+          "$SYFT" scan "dir:$installed/bin" \
+            --override-default-catalogers cargo-auditable-binary-cataloger \
+            --output "cyclonedx-json=$evidence/$sbom" --output "syft-json=$extract/sbom-scan.json"
+          binaries='["ssx","ssx-atom-parser","ssx-gateway","ssx-healthcheck","ssx-html-parser","ssx-mcp","ssx-server","ssx-worker"]'
+          jq -e --argjson binaries "$binaries" '
+            ([.artifacts[] | select(.type == "rust-crate" and .foundBy == "cargo-auditable-binary-cataloger") |
+              .locations[].accessPath | split("/") | last] | unique | sort) == $binaries
+          ' "$extract/sbom-scan.json" >/dev/null
+          jq -e '.bomFormat == "CycloneDX" and (.components | length > 0) and (.dependencies | length > 0)' \
+            "$evidence/$sbom" >/dev/null
+          jq -n --arg revision "$GITHUB_SHA" --arg target "$NATIVE_TARGET" \
+            --arg archive "$archive" --arg sbom "$sbom" \
+            --arg archive_sha256 "$("${checksum[@]}" "$evidence/$archive" | awk '{print $1}')" \
+            --arg sbom_sha256 "$("${checksum[@]}" "$evidence/$sbom" | awk '{print $1}')" \
+            --argjson binaries "$binaries" \
+            '{source_revision:$revision,target:$target,archive:{name:$archive,sha256:$archive_sha256},
+              sbom:{name:$sbom,sha256:$sbom_sha256},binaries:$binaries}' > "$evidence/$archive.sbom-evidence.json"
           rustc --version --verbose > "$evidence/toolchain.txt"
           if [[ "$RUNNER_OS" == macOS ]]; then
             sw_vers > "$evidence/platform.txt"
@@ -164,7 +213,8 @@ jobs:
         shell: bash
         run: |
           rm -rf -- "${RUNNER_TEMP:?}/o04-native-archive-target" \
-            "$RUNNER_TEMP/o04-native-archive-evidence" "$RUNNER_TEMP/o04-native-archive-install"
+            "$RUNNER_TEMP/o04-native-archive-evidence" "$RUNNER_TEMP/o04-native-archive-install" \
+            "$RUNNER_TEMP/o04-native-archive-tools"
 
   provenance:
     name: Attest qualified native release archives
