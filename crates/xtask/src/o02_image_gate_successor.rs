@@ -117,6 +117,12 @@ const CONSTRAINED_CI_WORKFLOW_SHA: &str =
 const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
+// Remove the disposable OCI image promotion rehearsal before projecting its predecessor.
+const O04_IMAGE_PROMOTION_CATALOG_BYTES: usize = 281367;
+const O04_IMAGE_PROMOTION_CATALOG_SHA: &str =
+    "2aa9d3dea792010c1683d86128e13c501573529c5d43c36762584a7a78a6cde3";
+const O04_IMAGE_PROMOTION_CATALOG_INSERTIONS: &[(usize, usize)] = &[(109949, 6104)];
+
 // Restore the prior catalog before native image release identity was bound.
 const O04_IMAGE_RELEASE_IDENTITY_CATALOG_BYTES: usize = 275263;
 const O04_IMAGE_RELEASE_IDENTITY_CATALOG_SHA: &str =
@@ -444,7 +450,7 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => O04_IMAGE_RELEASE_IDENTITY_CATALOG_BYTES,
+        (PATH, PRIOR_BYTES) => O04_IMAGE_PROMOTION_CATALOG_BYTES,
         (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CONSTRAINED_CI_WORKFLOW_BYTES,
         _ => expected,
     }
@@ -467,6 +473,17 @@ fn reverse_integration_edits(
         return Err("O02 CI successor: exact reconstructed predecessor required".into());
     }
     Ok(raw)
+}
+
+fn o04_image_promotion_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
+    reverse_integration_edits(
+        raw,
+        O04_IMAGE_PROMOTION_CATALOG_BYTES,
+        O04_IMAGE_PROMOTION_CATALOG_SHA,
+        O04_IMAGE_RELEASE_IDENTITY_CATALOG_BYTES,
+        O04_IMAGE_RELEASE_IDENTITY_CATALOG_SHA,
+        O04_IMAGE_PROMOTION_CATALOG_INSERTIONS,
+    )
 }
 
 fn o04_image_release_identity_catalog_prior(mut raw: Vec<u8>) -> Result<Vec<u8>> {
@@ -867,6 +884,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
+    let raw = o04_image_promotion_catalog_prior(raw)?;
     let raw = o04_image_release_identity_catalog_prior(raw)?;
     let raw = o04_native_install_catalog_prior(raw)?;
     let raw = o04_signed_sbom_catalog_prior(raw)?;
@@ -1005,7 +1023,14 @@ pub(super) fn controls(root: &std::path::Path) {
     let raw = std::fs::read(root.join(PATH)).unwrap();
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
-    let before_image_identity = o04_image_release_identity_catalog_prior(raw.clone()).unwrap();
+    let before_image_promotion = o04_image_promotion_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(
+        hash(&before_image_promotion),
+        O04_IMAGE_RELEASE_IDENTITY_CATALOG_SHA
+    );
+    assert!(project(PATH, PRIOR_BYTES, before_image_promotion.clone()).is_err());
+    let before_image_identity =
+        o04_image_release_identity_catalog_prior(before_image_promotion).unwrap();
     assert_eq!(hash(&before_image_identity), O04_NATIVE_INSTALL_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_image_identity.clone()).is_err());
     let before_native_install = o04_native_install_catalog_prior(before_image_identity).unwrap();
@@ -1114,7 +1139,7 @@ pub(super) fn controls(root: &std::path::Path) {
     }
     assert_eq!(
         physical_bytes(PATH, PRIOR_BYTES),
-        O04_IMAGE_RELEASE_IDENTITY_CATALOG_BYTES
+        O04_IMAGE_PROMOTION_CATALOG_BYTES
     );
     assert_eq!(physical_bytes("unlisted", 7), 7);
     let mut ci_workflow = std::fs::read(root.join(CI_WORKFLOW_PATH)).unwrap();
