@@ -2582,7 +2582,15 @@
                 "vendor/**"
               ]
             },
-            "workflow_dispatch": null
+            "workflow_dispatch": {
+              "inputs": {
+                "attest": {
+                  "description": "Attest the qualified native archives from canonical main",
+                  "type": "boolean",
+                  "default": false
+                }
+              }
+            }
           },
           "permissions": {
             "contents": "read"
@@ -2669,6 +2677,116 @@
       "owner": "operations owner",
       "state": "additive",
       "successor": "O04 locked native release archive build, installed-binary qualification, and packaging reproducibility on Linux x86_64, Linux ARM64, and Apple Silicon"
+    },
+    "rust-o04-release-archive.yml:provenance": {
+      "source": {
+        "workflow": {
+          "name": "O04 native release archives",
+          "on": {
+            "push": {
+              "branches": [
+                "main"
+              ],
+              "paths": [
+                ".github/workflows/rust-o04-release-archive.yml",
+                "scripts/package-native-release.sh",
+                "scripts/tests/package-native-release.test.sh",
+                "Cargo.toml",
+                "Cargo.lock",
+                "rust-toolchain.toml",
+                "LICENSE",
+                ".cargo/**",
+                "vendor/**"
+              ]
+            },
+            "pull_request": {
+              "branches": [
+                "main"
+              ],
+              "paths": [
+                ".github/workflows/rust-o04-release-archive.yml",
+                "scripts/package-native-release.sh",
+                "scripts/tests/package-native-release.test.sh",
+                "Cargo.toml",
+                "Cargo.lock",
+                "rust-toolchain.toml",
+                "LICENSE",
+                ".cargo/**",
+                "vendor/**"
+              ]
+            },
+            "workflow_dispatch": {
+              "inputs": {
+                "attest": {
+                  "description": "Attest the qualified native archives from canonical main",
+                  "type": "boolean",
+                  "default": false
+                }
+              }
+            }
+          },
+          "permissions": {
+            "contents": "read"
+          }
+        },
+        "job": {
+          "name": "Attest qualified native release archives",
+          "if": "${{ github.event_name == 'workflow_dispatch' && github.repository == 'magnus919/SlopSearX' && github.ref == 'refs/heads/main' && inputs.attest }}",
+          "needs": "archive",
+          "runs-on": "ubuntu-24.04",
+          "timeout-minutes": 10,
+          "permissions": {
+            "contents": "read",
+            "id-token": "write",
+            "attestations": "write"
+          },
+          "steps": [
+            {
+              "name": "Download qualified archives from this run",
+              "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+              "with": {
+                "pattern": "o04-*-archive-*-${{ github.sha }}",
+                "path": "${{ runner.temp }}/o04-provenance-inputs"
+              }
+            },
+            {
+              "name": "Validate exact archive subjects",
+              "shell": "bash",
+              "run": "set -euo pipefail\nshopt -s nullglob\ninputs=\"$RUNNER_TEMP/o04-provenance-inputs\"\nsubjects=\"$RUNNER_TEMP/o04-provenance-subjects\"\nevidence=\"$RUNNER_TEMP/o04-provenance-evidence\"\nmkdir \"$subjects\" \"$evidence\"\nrelease_version=\nfor target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-darwin; do\n  platform=linux\n  if [[ \"$target\" == aarch64-apple-darwin ]]; then platform=macos; fi\n  input=\"$inputs/o04-$platform-archive-$target-$GITHUB_SHA\"\n  archives=(\"$input\"/slopsearx-*.tar.gz)\n  test \"${#archives[@]}\" -eq 1\n  archive=${archives[0]##*/}\n  info=\"$input/RELEASE-INFO\"\n  grep -Fx 'format=slopsearx-native-release/1' \"$info\"\n  grep -Fx \"source_revision=$GITHUB_SHA\" \"$info\"\n  grep -Fx \"target=$target\" \"$info\"\n  version=$(sed -n 's/^version=//p' \"$info\")\n  [[ \"$version\" =~ ^[0-9]+\\.[0-9]+\\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]\n  release_version=${release_version:-$version}\n  test \"$version\" = \"$release_version\"\n  basename=\"slopsearx-$version-$target\"\n  test \"$archive\" = \"$basename.tar.gz\"\n  (\n    cd \"$input\"\n    sha256sum \"$archive\" | cmp - \"$archive.sha256\"\n    tar -xOzf \"$archive\" -- \"$basename/RELEASE-INFO\" | cmp - RELEASE-INFO\n    cp \"$archive\" \"$subjects/\"\n    cp \"$archive.sha256\" \"$evidence/\"\n  )\ndone\n"
+            },
+            {
+              "name": "Attest the qualified archives",
+              "id": "attest",
+              "uses": "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6",
+              "with": {
+                "subject-path": "${{ runner.temp }}/o04-provenance-subjects/*.tar.gz",
+                "create-storage-record": false
+              }
+            },
+            {
+              "name": "Verify signed provenance by workflow, source revision, and digest",
+              "shell": "bash",
+              "env": {
+                "GH_TOKEN": "${{ github.token }}",
+                "PROVENANCE_BUNDLE": "${{ steps.attest.outputs.bundle-path }}"
+              },
+              "run": "set -euo pipefail\nevidence=\"$RUNNER_TEMP/o04-provenance-evidence\"\nsigner=\"$GITHUB_REPOSITORY/.github/workflows/rust-o04-release-archive.yml\"\ncp \"$PROVENANCE_BUNDLE\" \"$evidence/provenance.sigstore.json\"\nfor archive in \"$RUNNER_TEMP\"/o04-provenance-subjects/*.tar.gz; do\n  gh attestation verify \"$archive\" --repo \"$GITHUB_REPOSITORY\" \\\n    --bundle \"$evidence/provenance.sigstore.json\" --signer-workflow \"$signer\" \\\n    --source-ref refs/heads/main --source-digest \"$GITHUB_SHA\" \\\n    --deny-self-hosted-runners --format json > \"$evidence/${archive##*/}.provenance.json\"\ndone\n"
+            },
+            {
+              "name": "Retain native archive provenance and verification evidence",
+              "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+              "with": {
+                "name": "o04-native-archive-provenance-${{ github.sha }}",
+                "path": "${{ runner.temp }}/o04-provenance-evidence",
+                "if-no-files-found": "error"
+              }
+            }
+          ]
+        }
+      },
+      "owner": "operations owner",
+      "state": "additive",
+      "successor": "O04 opt-in provenance and signature verification for exact qualified native archives from canonical main"
     },
     "rust-o04-server-image.yml:server-image": {
       "source": {
