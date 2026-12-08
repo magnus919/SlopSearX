@@ -105,6 +105,18 @@ older="$test_root/older"
 newer="$test_root/newer"
 write_install_fixture "$older" 1.0.0
 write_install_fixture "$newer" 1.1.0
+
+interrupted="$test_root/interrupted first install"
+mkdir "$interrupted"
+"$install_script" install "$interrupted" "$older"
+[[ "$("$interrupted/current/bin/ssx")" == 1.0.0 ]]
+
+marked="$test_root/interrupted after ownership marker"
+mkdir "$marked"
+printf '%s\n' slopsearx-native-install/1 > "$marked/.slopsearx-install"
+"$install_script" install "$marked" "$older"
+[[ "$("$marked/current/bin/ssx")" == 1.0.0 ]]
+
 "$install_script" install "$prefix" "$older"
 [[ "$("$prefix/current/bin/ssx")" == 1.0.0 ]]
 printf 'operator data\n' > "$prefix/operator-state"

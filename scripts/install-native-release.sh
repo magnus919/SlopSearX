@@ -81,25 +81,38 @@ fi
 if [[ ! -e "$prefix" ]]; then
   [[ "$operation" == install ]] || fail 'installation prefix does not exist'
   mkdir -m 0755 -- "$prefix"
-  mkdir -m 0755 -- "$prefix/releases"
-  printf '%s\n' slopsearx-native-install/1 > "$prefix/.slopsearx-install"
 fi
-[[ -d "$prefix" && ! -L "$prefix" &&
-   -d "$prefix/releases" && ! -L "$prefix/releases" &&
-   -f "$prefix/.slopsearx-install" && ! -L "$prefix/.slopsearx-install" &&
-   "$(cat "$prefix/.slopsearx-install")" == slopsearx-native-install/1 ]] || fail 'prefix is not a managed installation'
+[[ -d "$prefix" && ! -L "$prefix" ]] || fail 'prefix is not a managed installation'
 prefix=$(cd "$prefix" && pwd -P)
 lock="$prefix/.install-lock"
 mkdir -- "$lock" || fail 'another installation operation holds the prefix lock'
 scratch=
 cleanup() {
   if [[ -n "$scratch" ]]; then rm -rf -- "$scratch"; fi
+  rm -f -- "$lock/marker"
   rmdir -- "$lock"
 }
 trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+marker="$prefix/.slopsearx-install"
+if [[ ! -e "$marker" && ! -L "$marker" ]]; then
+  [[ "$operation" == install ]] || fail 'prefix is not a managed installation'
+  shopt -s nullglob dotglob
+  entries=("$prefix"/*)
+  shopt -u nullglob dotglob
+  [[ ${#entries[@]} == 1 && "${entries[0]}" == "$lock" ]] || fail 'prefix is not a managed installation'
+  printf '%s\n' slopsearx-native-install/1 > "$lock/marker"
+  mv -- "$lock/marker" "$marker"
+fi
+[[ -f "$marker" && ! -L "$marker" && "$(cat "$marker")" == slopsearx-native-install/1 ]] || fail 'prefix is not a managed installation'
+if [[ "$operation" == install && ! -e "$prefix/releases" && ! -L "$prefix/releases" &&
+      ! -e "$prefix/current" && ! -L "$prefix/current" ]]; then
+  mkdir -m 0755 -- "$prefix/releases"
+fi
+[[ -d "$prefix/releases" && ! -L "$prefix/releases" ]] || fail 'prefix is not a managed installation'
 scratch=$(mktemp -d "$prefix/.install.XXXXXXXX")
 
 active=
