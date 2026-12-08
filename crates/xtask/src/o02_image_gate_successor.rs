@@ -117,6 +117,60 @@ const CONSTRAINED_CI_WORKFLOW_SHA: &str =
 const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
+// Remove the optional worker input and restore the original HTTP bundle step.
+const O04_KUBE_WORKER_CATALOG_BYTES: usize = 261955;
+const O04_KUBE_WORKER_CATALOG_SHA: &str =
+    "51fcb81345389bc6d5f8ee463e4735749e19dc34d0fa9b6172a08da44867163a";
+const O04_KUBE_WORKER_CATALOG_INSERTIONS: &[(usize, usize)] = &[(115680, 213), (118002, 58)];
+const O04_KUBE_WORKER_RUN_SPAN: std::ops::Range<usize> = 118175..121252;
+const PRIOR_KUBE_HTTP_BUNDLE_SPAN: &str = concat!(
+    r###"[[ \"$SERVER_RUN\" =~ ^[0-9]+$ ]]\n"###,
+    r###"gh run view \"$SERVER_RUN\" --repo \"$GITHUB_REPOSITORY\" \\\n"###,
+    r###"  --json status,conclusion,event,headSha,workflowName |\n"###,
+    r###"  jq -e --arg sha \"$GITHUB_SHA\" '\n"###,
+    r###"    .status==\"completed\" and .conclusion==\"success\" and .event==\"workflow_dispatch\" and\n"###,
+    r###"    .headSha==$sha and .workflowName==\"O04 packaged native server image\"\n"###,
+    r###"  ' >/dev/null\n"###,
+    r###"scratch=$(mktemp -d \"$RUNNER_TEMP/ssx-native-kube-images.XXXXXXXX\")\n"###,
+    r###"trap 'rm -rf -- \"$scratch\"' EXIT\n"###,
+    r###"bundle=\"$scratch/bundle\"\n"###,
+    r###"gh run download \"$SERVER_RUN\" --repo \"$GITHUB_REPOSITORY\" \\\n"###,
+    r###"  --name \"o04-server-image-bundle-amd64-$GITHUB_SHA\" --dir \"$bundle\"\n"###,
+    r###"reference=\"ssx-server:$GITHUB_SHA\"\n"###,
+    r###"image=$(jq -er --arg source \"$GITHUB_SHA\" --arg ref \"$reference\" '\n"###,
+    r###"  select(.source_sha==$source and .reference==$ref and .platform==\"linux/amd64\") |\n"###,
+    r###"  .image_id | select(test(\"^sha256:[a-f0-9]{64}$\"))\n"###,
+    r###"' \"$bundle/bundle.json\")\n"###,
+    r###"jq -e --arg source \"$GITHUB_SHA\" --arg image \"$image\" '\n"###,
+    r###"  .source_sha==$source and .architecture==\"amd64\" and .image_id==$image\n"###,
+    r###"' \"$bundle/source.json\" >/dev/null\n"###,
+    r###"digest=$(jq -er '.archive_sha256 | select(test(\"^[a-f0-9]{64}$\"))' \"$bundle/bundle.json\")\n"###,
+    r###"printf '%s  %s\\n"###,
+    r###"' \"$digest\" \"$bundle/image.tar.gz\" | sha256sum -c -\n"###,
+    r###"docker load --input \"$bundle/image.tar.gz\"\n"###,
+    r###"test \"$(docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' \"$reference\")\" = \"$image linux/amd64\"\n"###,
+    r###"docker tag \"$reference\" ssx-server:qualification\n"###,
+    r###"rm \"$bundle/image.tar.gz\"\n"###,
+    r###"\n"###,
+    r###"gh run download \"$SERVER_RUN\" --repo \"$GITHUB_REPOSITORY\" \\\n"###,
+    r###"  --name \"o04-server-image-amd64-$GITHUB_SHA\" --dir \"$scratch/server-evidence\"\n"###,
+    r###"jq -e --arg source \"$GITHUB_SHA\" --arg image \"$image\" '\n"###,
+    r###"  .source_sha==$source and .architecture==\"amd64\" and .image_id==$image\n"###,
+    r###"' \"$scratch/server-evidence/source.json\" >/dev/null\n"###,
+    r###"SSX_NATIVE_KUBE_VALKEY_IMAGE=$(jq -er '\n"###,
+    r###"  [.[] | select(test(\"^(docker.io/)?valkey/valkey@sha256:[0-9a-f]{64}$\"))]\n"###,
+    r###"  | unique | if length==1 then .[0] else error(\"expected one qualified Valkey digest\") end\n"###,
+    r###"' \"$scratch/server-evidence/compose/valkey-image-digests.json\")\n"###,
+    r###"export SSX_NATIVE_KUBE_VALKEY_IMAGE\n"###,
+    r###"docker pull \"$SSX_NATIVE_KUBE_VALKEY_IMAGE\"\n"###,
+    r###"\n"###,
+    r###"evidence=\"$RUNNER_TEMP/native-kube-http-evidence\"\n"###,
+    r###"bash scripts/check-native-kubernetes-http.sh \"$evidence\"\n"###,
+    r###"jq -n --arg run \"$SERVER_RUN\" --arg valkey \"$SSX_NATIVE_KUBE_VALKEY_IMAGE\" \\\n"###,
+    r###"  --arg node \"$SSX_NATIVE_KUBE_NODE_IMAGE\" \\\n"###,
+    r###"  '{component_run:$run,valkey_reference:$valkey,kind_node_reference:$node"###,
+);
+
 // Reverse the worker readiness checks before restoring the Kubernetes catalog.
 const O04_WORKER_READINESS_CATALOG_BYTES: usize = 261155;
 const O04_WORKER_READINESS_CATALOG_SHA: &str =
@@ -275,7 +329,7 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => O04_WORKER_READINESS_CATALOG_BYTES,
+        (PATH, PRIOR_BYTES) => O04_KUBE_WORKER_CATALOG_BYTES,
         (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CONSTRAINED_CI_WORKFLOW_BYTES,
         _ => expected,
     }
@@ -296,6 +350,30 @@ fn reverse_integration_edits(
     }
     if raw.len() != prior_bytes || hash(&raw) != prior_sha {
         return Err("O02 CI successor: exact reconstructed predecessor required".into());
+    }
+    Ok(raw)
+}
+
+fn o04_kube_worker_catalog_prior(mut raw: Vec<u8>) -> Result<Vec<u8>> {
+    if raw.len() != O04_KUBE_WORKER_CATALOG_BYTES || hash(&raw) != O04_KUBE_WORKER_CATALOG_SHA {
+        return Err(
+            "O02 Kubernetes worker catalog successor: exact current source required".into(),
+        );
+    }
+    raw.splice(
+        O04_KUBE_WORKER_RUN_SPAN,
+        PRIOR_KUBE_HTTP_BUNDLE_SPAN.bytes(),
+    );
+    for &(offset, length) in O04_KUBE_WORKER_CATALOG_INSERTIONS.iter().rev() {
+        raw.drain(offset..offset + length);
+    }
+    if raw.len() != O04_WORKER_READINESS_CATALOG_BYTES
+        || hash(&raw) != O04_WORKER_READINESS_CATALOG_SHA
+    {
+        return Err(
+            "O02 Kubernetes worker catalog successor: exact reconstructed predecessor required"
+                .into(),
+        );
     }
     Ok(raw)
 }
@@ -590,7 +668,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
-    let raw = o04_worker_readiness_catalog_prior(raw)?;
+    let raw = o04_worker_readiness_catalog_prior(o04_kube_worker_catalog_prior(raw)?)?;
     let raw = o04_native_topology_catalog_prior(o04_native_kube_catalog_prior(raw)?)?;
     let raw = o04_listener_catalog_prior(o04_compose_catalog_prior(
         o04_worker_compose_catalog_prior(o04_mcp_compose_catalog_prior(raw)?)?,
@@ -722,7 +800,10 @@ pub(super) fn controls(root: &std::path::Path) {
     let raw = std::fs::read(root.join(PATH)).unwrap();
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
-    let before_readiness = o04_worker_readiness_catalog_prior(raw.clone()).unwrap();
+    let before_kube_worker = o04_kube_worker_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_kube_worker), O04_WORKER_READINESS_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_kube_worker.clone()).is_err());
+    let before_readiness = o04_worker_readiness_catalog_prior(before_kube_worker).unwrap();
     assert_eq!(hash(&before_readiness), O04_NATIVE_KUBE_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_readiness.clone()).is_err());
     let before_kube = o04_native_kube_catalog_prior(before_readiness).unwrap();
@@ -807,7 +888,7 @@ pub(super) fn controls(root: &std::path::Path) {
     }
     assert_eq!(
         physical_bytes(PATH, PRIOR_BYTES),
-        O04_WORKER_READINESS_CATALOG_BYTES
+        O04_KUBE_WORKER_CATALOG_BYTES
     );
     assert_eq!(physical_bytes("unlisted", 7), 7);
     let mut ci_workflow = std::fs::read(root.join(CI_WORKFLOW_PATH)).unwrap();

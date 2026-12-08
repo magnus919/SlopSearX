@@ -39,3 +39,26 @@ Once it succeeds, pass its run ID to **O04 native HTTP Kubernetes staging**
 for that same revision. The Kubernetes workflow checks the component
 archive and loaded image ID, uses the Valkey digest from the server's Compose
 receipt, and retains the result as a short-lived CI artifact.
+
+## Durable research worker
+
+Use `k8s/native-worker-staging` in the same disposable namespace. Load the
+qualified `ssx-worker:qualification` image with loopback readiness support.
+The worker reads the namespace's Valkey Secret and grants research to the
+disposable `worker-owner` tenant.
+
+The startup and readiness probes execute the packaged worker probe inside the
+Pod. The listener opens after Valkey setup and research-pool startup, and closes
+when shutdown begins. Probe success observes that process lifecycle. There is
+no Service for the worker.
+
+The deployment starts one replica and replaces it before starting a new
+revision. It allows 30 seconds for shutdown. The CPU and memory values are
+initial staging budgets. Check the server-side dry-run, rollout, probe result,
+and joined shutdown against disposable Valkey before relying on this manifest.
+
+For a hosted rehearsal with the worker enabled, also export the native worker
+image for the same revision and pass its run ID as `worker_run`. The workflow
+checks both archives and imports both qualified images. After HTTP verification
+it deploys the worker, checks the native probe, signals that disposable worker,
+and verifies exit code zero and readiness after one restart.
