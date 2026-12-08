@@ -1,0 +1,107 @@
+name: O04 native HTTP Kubernetes staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      server_run:
+        description: Successful opted-in native server image qualification run ID
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  native-http:
+    name: Native HTTP on disposable Kubernetes (amd64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SSX_NATIVE_KUBE_NODE_IMAGE: kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install pinned kind and kubectl
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/native-kubernetes-tools"
+          mkdir "$tools"
+          gh release download v0.33.0 --repo kubernetes-sigs/kind --pattern kind-linux-amd64 --dir "$tools"
+          printf '%s  %s\n' aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d \
+            "$tools/kind-linux-amd64" | sha256sum -c -
+          install -m 0755 "$tools/kind-linux-amd64" "$tools/kind"
+          rm "$tools/kind-linux-amd64"
+
+          archive="$tools/kubernetes-client-linux-amd64.tar.gz"
+          curl --fail --silent --show-error --location \
+            https://dl.k8s.io/v1.36.3/kubernetes-client-linux-amd64.tar.gz --output "$archive"
+          printf '%s  %s\n' f68e81568b0356e81d27073876356f5516b84f3bc55ddfd7ebab199045b82a720e2adbac7124e800b8b705d1647721b1a529ba524b982d4ff433f62f26f5cdc9 \
+            "$archive" | sha512sum -c -
+          tar -xOf "$archive" kubernetes/client/bin/kubectl > "$tools/kubectl"
+          chmod +x "$tools/kubectl"
+          rm "$archive"
+          printf '%s\n' "$tools" >> "$GITHUB_PATH"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Load the qualified native server and exercise its Service
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SERVER_RUN: ${{ inputs.server_run }}
+        run: |
+          set -euo pipefail
+          [[ "$SERVER_RUN" =~ ^[0-9]+$ ]]
+          gh run view "$SERVER_RUN" --repo "$GITHUB_REPOSITORY" \
+            --json status,conclusion,event,headSha,workflowName |
+            jq -e --arg sha "$GITHUB_SHA" '
+              .status=="completed" and .conclusion=="success" and .event=="workflow_dispatch" and
+              .headSha==$sha and .workflowName=="O04 packaged native server image"
+            ' >/dev/null
+          scratch=$(mktemp -d "$RUNNER_TEMP/ssx-native-kube-images.XXXXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          bundle="$scratch/bundle"
+          gh run download "$SERVER_RUN" --repo "$GITHUB_REPOSITORY" \
+            --name "o04-server-image-bundle-amd64-$GITHUB_SHA" --dir "$bundle"
+          reference="ssx-server:$GITHUB_SHA"
+          image=$(jq -er --arg source "$GITHUB_SHA" --arg ref "$reference" '
+            select(.source_sha==$source and .reference==$ref and .platform=="linux/amd64") |
+            .image_id | select(test("^sha256:[a-f0-9]{64}$"))
+          ' "$bundle/bundle.json")
+          jq -e --arg source "$GITHUB_SHA" --arg image "$image" '
+            .source_sha==$source and .architecture=="amd64" and .image_id==$image
+          ' "$bundle/source.json" >/dev/null
+          digest=$(jq -er '.archive_sha256 | select(test("^[a-f0-9]{64}$"))' "$bundle/bundle.json")
+          printf '%s  %s\n' "$digest" "$bundle/image.tar.gz" | sha256sum -c -
+          docker load --input "$bundle/image.tar.gz"
+          test "$(docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$reference")" = "$image linux/amd64"
+          docker tag "$reference" ssx-server:qualification
+          rm "$bundle/image.tar.gz"
+
+          gh run download "$SERVER_RUN" --repo "$GITHUB_REPOSITORY" \
+            --name "o04-server-image-amd64-$GITHUB_SHA" --dir "$scratch/server-evidence"
+          jq -e --arg source "$GITHUB_SHA" --arg image "$image" '
+            .source_sha==$source and .architecture=="amd64" and .image_id==$image
+          ' "$scratch/server-evidence/source.json" >/dev/null
+          SSX_NATIVE_KUBE_VALKEY_IMAGE=$(jq -er '
+            [.[] | select(test("^(docker.io/)?valkey/valkey@sha256:[0-9a-f]{64}$"))]
+            | unique | if length==1 then .[0] else error("expected one qualified Valkey digest") end
+          ' "$scratch/server-evidence/compose/valkey-image-digests.json")
+          export SSX_NATIVE_KUBE_VALKEY_IMAGE
+          docker pull "$SSX_NATIVE_KUBE_VALKEY_IMAGE"
+
+          evidence="$RUNNER_TEMP/native-kube-http-evidence"
+          bash scripts/check-native-kubernetes-http.sh "$evidence"
+          jq -n --arg run "$SERVER_RUN" --arg valkey "$SSX_NATIVE_KUBE_VALKEY_IMAGE" \
+            --arg node "$SSX_NATIVE_KUBE_NODE_IMAGE" \
+            '{component_run:$run,valkey_reference:$valkey,kind_node_reference:$node}' > "$evidence/qualified-inputs.json"
+
+      - name: Retain Kubernetes staging evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: o04-native-kubernetes-http-amd64-${{ github.sha }}
+          path: ${{ runner.temp }}/native-kube-http-evidence
+          if-no-files-found: ignore

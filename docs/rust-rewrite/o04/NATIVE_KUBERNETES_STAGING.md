@@ -1,0 +1,41 @@
+# Native HTTP staging on Kubernetes
+
+Use the standalone `k8s/native-http-staging` manifests in a disposable
+namespace. Load the qualified `ssx-server:qualification` image on the cluster
+nodes and check its image ID against the component qualification receipt. The
+namespace needs a disposable Valkey instance and a
+`slopsearx-native-staging-valkey` Secret with a `url` key. The deployment reads
+that value at startup.
+
+The HTTP listener is available through the namespace's ClusterIP Service.
+Startup and readiness use the native `/healthz` endpoint. It reports local
+HTTP readiness. Establish whether the shared store and search path are usable
+with a separate Service-level probe against a deterministic upstream fixture.
+Liveness checks the HTTP socket. The initial CPU and memory settings match the
+existing deployment's budgets and need measurement during staging.
+
+Before applying, render and server-side dry-run the staging manifests against
+the selected disposable namespace. Record the workload conditions,
+EndpointSlice membership, a Service-level HTTP probe, and graceful Pod
+termination. This slice covers the native HTTP workload and Service. The
+combined HTTP, worker, and MCP deployment, ingress, and transport affinity
+have separate qualification requirements.
+
+On a disposable Linux CI runner with Docker, kind, and kubectl, preload the
+server image and set `SSX_NATIVE_KUBE_VALKEY_IMAGE` to the qualified local
+Valkey fixture reference. Run the smoke with a fresh evidence directory:
+
+```bash
+bash scripts/check-native-kubernetes-http.sh "$RUNNER_TEMP/native-kube-http-evidence"
+```
+
+The smoke creates a new kind cluster and kubeconfig, checks server-side dry
+run and rollout, verifies a ready EndpointSlice, and probes the HTTP API from
+a Pod on the cluster network. It removes the cluster when it exits.
+
+For the hosted Linux amd64 rehearsal, run **O04 packaged native server
+image** with `export_staging_image` enabled for the revision being rehearsed.
+Once it succeeds, pass its run ID to **O04 native HTTP Kubernetes staging**
+for that same revision. The Kubernetes workflow checks the component
+archive and loaded image ID, uses the Valkey digest from the server's Compose
+receipt, and retains the result as a short-lived CI artifact.
