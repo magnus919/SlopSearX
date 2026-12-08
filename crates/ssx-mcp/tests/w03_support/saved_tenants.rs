@@ -915,8 +915,73 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     .await?;
     research_only.cancel().await?;
     stop_installed(child, address).await?;
+    verify_installed_session_mode(&mut command, issued[0].expose(), issued[2].expose()).await?;
     provider.shutdown().await?;
     println!("W09_INSTALLED_MCP_COMPLETE");
+    Ok(())
+}
+
+#[cfg(unix)]
+async fn verify_installed_session_mode(
+    command: &mut tokio::process::Command,
+    owner_token: &str,
+    other_token: &str,
+) -> Result<()> {
+    let rejected = tokio::time::timeout(
+        Duration::from_secs(6),
+        command
+            .env("MCP_NATIVE_HTTP_SESSION_MODE", "unsupported")
+            .output(),
+    )
+    .await??;
+    assert!(!rejected.status.success());
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr)
+            .contains("MCP_NATIVE_HTTP_SESSION_MODE must be stateless or stateful")
+    );
+
+    command.env("MCP_NATIVE_HTTP_SESSION_MODE", "stateful");
+    let (child, address) = start_installed(command).await?;
+    let http = reqwest::Client::builder().no_proxy().build()?;
+    let url = format!("http://{address}/mcp");
+    let accept = "application/json, text/event-stream";
+    let initialize = http
+        .post(&url)
+        .bearer_auth(owner_token)
+        .header("accept", accept)
+        .json(&json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-11-25", "capabilities": {},
+                "clientInfo": {"name": "installed-session-test", "version": "1"}
+            }
+        }))
+        .send()
+        .await?;
+    assert_eq!(initialize.status(), 200);
+    let session = initialize.headers()["mcp-session-id"].to_str()?.to_owned();
+    let _ = initialize.bytes().await?;
+    let initialized = |token: &str| {
+        http.post(&url)
+            .bearer_auth(token)
+            .header("accept", accept)
+            .header("mcp-session-id", &session)
+            .header("mcp-protocol-version", "2025-11-25")
+            .json(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
+    };
+    assert_eq!(initialized(other_token).send().await?.status(), 404);
+    assert_eq!(initialized(owner_token).send().await?.status(), 202);
+    let deleted = http
+        .delete(&url)
+        .bearer_auth(owner_token)
+        .header("mcp-session-id", &session)
+        .header("mcp-protocol-version", "2025-11-25")
+        .send()
+        .await?;
+    assert_eq!(deleted.status(), 202);
+    assert_eq!(initialized(owner_token).send().await?.status(), 404);
+    stop_installed(child, address).await?;
+    println!("W09_INSTALLED_MCP_STATEFUL_SESSION_COMPLETE");
     Ok(())
 }
 
