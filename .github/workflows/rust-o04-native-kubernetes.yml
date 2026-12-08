@@ -100,7 +100,7 @@ jobs:
           fi
 
           if [ -n "$MCP_RUN" ]; then
-            load_bundle "$MCP_RUN" mcp "O04 packaged native MCP image"
+            load_bundle "$MCP_RUN" mcp "O04 packaged native MCP service image"
             export SSX_NATIVE_KUBE_MCP_IMAGE=ssx-mcp:qualification
           fi
 

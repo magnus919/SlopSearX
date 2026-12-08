@@ -118,16 +118,16 @@ const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
 // Reverse the optional Kubernetes MCP image and its receipt input.
-const O04_KUBE_MCP_CATALOG_BYTES: usize = 262435;
+const O04_KUBE_MCP_CATALOG_BYTES: usize = 262443;
 const O04_KUBE_MCP_CATALOG_SHA: &str =
-    "8fb5c07748ab314104f9777a0cb8763dd289669123d2172f951d59fc595df2f7";
+    "dff2d841d96d6dc4933d3a33ab95e755c68d62fb13c8a92fe410329dd810c999";
 const O04_KUBE_MCP_CATALOG_INSERTIONS: &[(usize, usize)] = &[
     (115893, 207),
     (118323, 1),
     (118325, 51),
-    (120413, 160),
-    (121550, 23),
-    (121694, 38),
+    (120413, 168),
+    (121558, 23),
+    (121702, 38),
 ];
 
 // Remove the optional worker input and restore the original HTTP bundle step.
