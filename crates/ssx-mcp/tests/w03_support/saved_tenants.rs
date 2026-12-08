@@ -1,6 +1,9 @@
 #[cfg(unix)]
 #[path = "catalog.rs"]
 mod catalog;
+#[cfg(unix)]
+#[path = "proxy.rs"]
+mod proxy;
 
 use super::{PlanningRegistry, Result, call, w03_support};
 use rmcp::{
@@ -465,7 +468,7 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     let mut command = Command::new(installed);
     command
         .env_clear()
-        .env("SLOPSEARX_CONFIG", config)
+        .env("SLOPSEARX_CONFIG", &config)
         .env("MCP_HOST", "127.0.0.1")
         .env("MCP_PORT", "0")
         .env(
@@ -928,6 +931,15 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     stop_installed(child, address).await?;
     verify_installed_session_mode(&mut command, issued[0].expose(), issued[2].expose()).await?;
     verify_installed_legacy_sse(&mut command, issued[0].expose(), issued[2].expose()).await?;
+    if let Some(haproxy) = std::env::var_os("SLOPSEARX_TEST_MCP_PROXY") {
+        proxy::verify(
+            &mut command,
+            &haproxy,
+            &config.with_file_name("installed-mcp-proxy.cfg"),
+            issued[0].expose(),
+        )
+        .await?;
+    }
     provider.shutdown().await?;
     println!("W09_INSTALLED_MCP_COMPLETE");
     Ok(())
