@@ -117,6 +117,22 @@ const CONSTRAINED_CI_WORKFLOW_SHA: &str =
 const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
+// Restore archive-only provenance before projecting the previous catalog.
+const O04_SIGNED_SBOM_CATALOG_BYTES: usize = 273167;
+const O04_SIGNED_SBOM_CATALOG_SHA: &str =
+    "e8e27afe8ee550f7e3aa90b02adb949d4deebbbe65f65d36424ac8083f8e1f24";
+const O04_SIGNED_SBOM_CATALOG_EDITS: &[(usize, usize, &str)] = &[
+    (137792, 757, ""),
+    (138569, 10, ""),
+    (138586, 36, ""),
+    (138763, 10, ""),
+    (138996, 57, ""),
+    (139680, 7, "archive"),
+    (139740, 52, ""),
+    (139825, 7, "archive"),
+    (140085, 7, "archive"),
+];
+
 // Remove archive SBOM generation before projecting the provenance catalog.
 const O04_ARCHIVE_SBOM_CATALOG_BYTES: usize = 272245;
 const O04_ARCHIVE_SBOM_CATALOG_SHA: &str =
@@ -383,7 +399,7 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => O04_ARCHIVE_SBOM_CATALOG_BYTES,
+        (PATH, PRIOR_BYTES) => O04_SIGNED_SBOM_CATALOG_BYTES,
         (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CONSTRAINED_CI_WORKFLOW_BYTES,
         _ => expected,
     }
@@ -403,6 +419,19 @@ fn reverse_integration_edits(
         raw.drain(offset..offset + length);
     }
     if raw.len() != prior_bytes || hash(&raw) != prior_sha {
+        return Err("O02 CI successor: exact reconstructed predecessor required".into());
+    }
+    Ok(raw)
+}
+
+fn o04_signed_sbom_catalog_prior(mut raw: Vec<u8>) -> Result<Vec<u8>> {
+    if raw.len() != O04_SIGNED_SBOM_CATALOG_BYTES || hash(&raw) != O04_SIGNED_SBOM_CATALOG_SHA {
+        return Err("O02 CI successor: exact current source required".into());
+    }
+    for &(offset, length, prior) in O04_SIGNED_SBOM_CATALOG_EDITS.iter().rev() {
+        raw.splice(offset..offset + length, prior.bytes());
+    }
+    if raw.len() != O04_ARCHIVE_SBOM_CATALOG_BYTES || hash(&raw) != O04_ARCHIVE_SBOM_CATALOG_SHA {
         return Err("O02 CI successor: exact reconstructed predecessor required".into());
     }
     Ok(raw)
@@ -766,6 +795,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
+    let raw = o04_signed_sbom_catalog_prior(raw)?;
     let raw = o04_archive_sbom_catalog_prior(raw)?;
     let raw = o04_proxy_catalog_prior(o04_archive_provenance_catalog_prior(raw)?)?;
     let raw = o04_kube_mcp_catalog_prior(raw)?;
@@ -901,7 +931,10 @@ pub(super) fn controls(root: &std::path::Path) {
     let raw = std::fs::read(root.join(PATH)).unwrap();
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
-    let before_sbom = o04_archive_sbom_catalog_prior(raw.clone()).unwrap();
+    let before_signed_sbom = o04_signed_sbom_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_signed_sbom), O04_ARCHIVE_SBOM_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_signed_sbom.clone()).is_err());
+    let before_sbom = o04_archive_sbom_catalog_prior(before_signed_sbom).unwrap();
     assert_eq!(hash(&before_sbom), O04_ARCHIVE_PROVENANCE_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_sbom.clone()).is_err());
     let before_provenance = o04_archive_provenance_catalog_prior(before_sbom).unwrap();
@@ -1001,7 +1034,7 @@ pub(super) fn controls(root: &std::path::Path) {
     }
     assert_eq!(
         physical_bytes(PATH, PRIOR_BYTES),
-        O04_ARCHIVE_SBOM_CATALOG_BYTES
+        O04_SIGNED_SBOM_CATALOG_BYTES
     );
     assert_eq!(physical_bytes("unlisted", 7), 7);
     let mut ci_workflow = std::fs::read(root.join(CI_WORKFLOW_PATH)).unwrap();
