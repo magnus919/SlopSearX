@@ -37,4 +37,13 @@ Add `--snapshots OUTPUT_DIRECTORY` to retain the frozen result pools in a fresh 
 
 The replay snapshot schemas are `slopsearx-coverage-frozen-replay-pool/1` and `slopsearx-coverage-frozen-replay-index/1`. These files carry offline replay evidence and explicitly record zero provider requests and zero quality credit. Authorized live collection uses its own permit and collection receipt.
 
-Run `cargo xtask check O07` for the offline adapter, schedule, replay, and frozen-pool fixtures. The tests cover all 13 registered operations, profile timing, successful and inconclusive operations, order, budget and fixture tampering, and snapshot index bindings. Native selector integration and authorized collection qualification remain part of [O07 #940](https://github.com/magnus919/SlopSearX/issues/940).
+Prepare selector inputs from a frozen stage using the independently recorded snapshot index digest.
+
+```sh
+cargo run --locked -p ssx-infra --bin ssx-coverage-replay -- \
+  prepare-selector-inputs OUTPUT_DIRECTORY "$snapshot_index_sha256"
+```
+
+The reader verifies the original stage manifest, call plan, and all operation snapshots before emitting a `slopsearx-coverage-frozen-selector-inputs/1` document. Complete operations carry candidate cards and their native order. Research inputs also include the registered purpose and facet descriptions. Card URLs omit user information, queries and fragments, and card text uses the native reranker's size limits. Inconclusive operations carry a null selector input. A verified inconclusive stage still produces a document and exits successfully. An integrity failure exits nonzero before writing one. Preparation makes zero provider requests and grants zero quality credit.
+
+Run `cargo xtask check O07` for the offline adapter, schedule, replay, frozen-pool and selector-input fixtures. The tests cover all 13 registered operations, profile timing, successful and inconclusive operations, order, budget and fixture tampering, and snapshot index bindings. Native selector execution and authorized collection qualification remain part of [O07 #940](https://github.com/magnus919/SlopSearX/issues/940).
