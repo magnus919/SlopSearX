@@ -1,5 +1,6 @@
 //! Native, offline execution of the frozen coverage-study replay format.
 mod acquisition;
+mod acquisition_execution;
 mod transport;
 
 use serde::Deserialize;
@@ -16,7 +17,7 @@ use ssx_infra::{
         register_broad_api, register_community,
         scholarly_config::Scalar,
     },
-    http::AdapterHttp,
+    http::{AdapterHttp, Transport},
 };
 use ssx_registry::Registry;
 use std::{
@@ -30,7 +31,7 @@ use std::{
 };
 use transport::{Engine, EngineReplay, MAX_BUNDLE_BYTES};
 
-const USAGE: &str = "Usage: ssx-coverage-replay BUNDLE SHA256 PLAN.json\n       ssx-coverage-replay prepare-acquisition MANIFEST SHA256 ACQUISITION_PLAN";
+const USAGE: &str = "Usage: ssx-coverage-replay BUNDLE SHA256 PLAN.json\n       ssx-coverage-replay prepare-acquisition MANIFEST SHA256 ACQUISITION_PLAN\n       ssx-coverage-replay replay-acquisition-operation MANIFEST SHA256 ACQUISITION_PLAN OPERATION BUNDLE SHA256";
 const MAX_PLAN_BYTES: usize = 64 * 1024;
 const MAX_DISPATCHES: usize = 32;
 const PLAN_DEADLINE: Duration = Duration::from_secs(30);
@@ -104,18 +105,20 @@ fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
     Ok(data)
 }
 
-async fn dispatch(
-    input: Dispatch,
-    replay: &Arc<EngineReplay>,
+fn configured_adapter(
+    engine: Engine,
+    base_url: String,
+    max_results: u8,
+    timeout_ms: Option<u64>,
+    transport: Arc<dyn Transport>,
     parser: &AtomPool,
-    deadline: Instant,
-) -> Result<Option<AdapterResponse>, String> {
+) -> Result<(Box<dyn ssx_registry::Engine>, Arc<AdapterHttp>), String> {
     let http = Arc::new(AdapterHttp::default());
-    http.set_transport(replay.for_engine(input.engine))
+    http.set_transport(transport)
         .map_err(|_| "cannot attach offline adapter transport")?;
     let admission = Arc::new(AllowAllAdmission);
     let mut registry = Registry::builtins().map_err(|error| error.to_string())?;
-    let name = match input.engine {
+    let name = match engine {
         Engine::Github => {
             register_community(
                 &mut registry,
@@ -123,9 +126,9 @@ async fn dispatch(
                 admission,
                 CommunityConfig {
                     github: GitHubConfig(CommunitySettings {
-                        base_url: input.base_url,
-                        timeout_ms: 5000.0,
-                        max_results: usize::from(input.max_results),
+                        base_url,
+                        timeout_ms: timeout_ms.map_or(5000.0, |value| value as f64),
+                        max_results: usize::from(max_results),
                         api_key: None,
                     }),
                     ..CommunityConfig::default()
@@ -140,8 +143,9 @@ async fn dispatch(
                 http.clone(),
                 admission,
                 ArxivConfig {
-                    base_url: Arc::from(input.base_url),
-                    max_results: Scalar::Integer(i64::from(input.max_results)),
+                    base_url: Arc::from(base_url),
+                    max_results: Scalar::Integer(i64::from(max_results)),
+                    timeout_ms: Scalar::Integer(timeout_ms.unwrap_or(10000) as i64),
                     ..ArxivConfig::default()
                 },
                 parser.clone(),
@@ -155,8 +159,9 @@ async fn dispatch(
                 http.clone(),
                 admission,
                 OpenAlexConfig {
-                    base_url: Arc::from(input.base_url),
-                    max_results: Scalar::Integer(i64::from(input.max_results)),
+                    base_url: Arc::from(base_url),
+                    max_results: Scalar::Integer(i64::from(max_results)),
+                    timeout_ms: Scalar::Integer(timeout_ms.unwrap_or(5000) as i64),
                     ..OpenAlexConfig::default()
                 },
                 parser.clone(),
@@ -171,8 +176,9 @@ async fn dispatch(
                 admission,
                 BroadApiConfig {
                     wikipedia: WikipediaConfig {
-                        base_url: input.base_url,
-                        max_results: usize::from(input.max_results),
+                        base_url,
+                        max_results: usize::from(max_results),
+                        timeout_ms: timeout_ms.unwrap_or(3000),
                         ..WikipediaConfig::default()
                     },
                     ..BroadApiConfig::default()
@@ -185,6 +191,23 @@ async fn dispatch(
     let adapter = registry
         .instantiate(name)
         .ok_or("replay adapter unavailable")?;
+    Ok((adapter, http))
+}
+
+async fn dispatch(
+    input: Dispatch,
+    replay: &Arc<EngineReplay>,
+    parser: &AtomPool,
+    deadline: Instant,
+) -> Result<Option<AdapterResponse>, String> {
+    let (adapter, http) = configured_adapter(
+        input.engine,
+        input.base_url,
+        input.max_results,
+        None,
+        replay.for_engine(input.engine),
+        parser,
+    )?;
     let request = SearchRequest {
         query: input.query,
         ..SearchRequest::default()
@@ -277,6 +300,27 @@ async fn main() -> Result<(), String> {
             pin.to_str().ok_or("invalid SHA-256 pin")?,
             Path::new(plan),
         );
+    }
+    if let [
+        command,
+        manifest,
+        manifest_pin,
+        plan,
+        id,
+        bundle,
+        bundle_pin,
+    ] = args.as_slice()
+        && command == OsStr::new("replay-acquisition-operation")
+    {
+        return acquisition_execution::cli(
+            Path::new(manifest),
+            manifest_pin.to_str().ok_or("invalid manifest pin")?,
+            Path::new(plan),
+            id.to_str().ok_or("invalid operation identity")?,
+            Path::new(bundle),
+            bundle_pin.to_str().ok_or("invalid bundle pin")?,
+        )
+        .await;
     }
     let [bundle, pin, plan] = args.as_slice() else {
         return Err(USAGE.into());

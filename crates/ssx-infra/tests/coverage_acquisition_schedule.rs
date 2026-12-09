@@ -1,4 +1,5 @@
 //! Run the shipped CLI against the registered confirmation schedule.
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use ssx_json::{JsonProfile, canonical_json_text};
@@ -46,6 +47,31 @@ impl Scratch {
             .arg(manifest_path)
             .arg(digest)
             .arg(plan_path)
+            .output()
+            .unwrap()
+    }
+
+    fn replay(&self, operation: &str, scenarios: &[Value]) -> Output {
+        let manifest_path = self.0.join("manifest.json");
+        let plan_path = self.0.join("acquisition-plan.json");
+        let bundle_path = self.0.join("bundle.json");
+        let bundle = serde_json::to_vec(&json!({
+            "schema": "slopsearx-coverage-engine-replay/1",
+            "mode": "synthetic-scenario",
+            "scenarios": scenarios,
+        }))
+        .unwrap();
+        fs::write(&manifest_path, MANIFEST).unwrap();
+        fs::write(&plan_path, PLAN).unwrap();
+        fs::write(&bundle_path, &bundle).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+            .arg("replay-acquisition-operation")
+            .arg(manifest_path)
+            .arg(MANIFEST_SHA)
+            .arg(plan_path)
+            .arg(operation)
+            .arg(bundle_path)
+            .arg(digest(&bundle))
             .output()
             .unwrap()
     }
@@ -180,4 +206,121 @@ fn native_acquisition_schedule_rejects_scope_digest_order_and_budget_drift() {
         let baseline = canonical(&baseline);
         denied(scratch.run(&baseline, &digest(&baseline), &plan), reason);
     }
+}
+
+fn successful_scenario(engine: &str, url: &str, body: &Value) -> Value {
+    let body = serde_json::to_vec(body).unwrap();
+    json!({
+        "engine": engine,
+        "scenario_id": engine,
+        "request": {"method": "GET", "url": url},
+        "outcome": {
+            "kind": "http",
+            "status_code": 200,
+            "headers": {"content-type": "application/json"},
+            "body_base64": STANDARD.encode(&body),
+            "body_sha256": digest(&body),
+        },
+    })
+}
+
+fn github_repository(repository: &str, query: &str) -> Value {
+    successful_scenario(
+        "github",
+        &format!("https://api.github.com/search/repositories?q={query}&per_page=20&page=1"),
+        &json!({"total_count": 1, "items": [{
+            "full_name": repository,
+            "html_url": format!("https://github.com/{repository}"),
+            "description": "Synthetic repository fixture",
+            "stargazers_count": 7,
+        }]}),
+    )
+}
+
+#[test]
+fn native_registered_operation_replays_ranked_research_and_navigation() {
+    let scratch = Scratch::new();
+    let research = accepted(scratch.replay(
+        "C-R01",
+        &[
+            github_repository("sample/project", "dependency+updates"),
+            successful_scenario(
+                "openalex",
+                "https://api.openalex.org/works?search=dependency%20updates&per_page=20",
+                &json!({"results": [{
+                    "id": "https://openalex.org/W123", "doi": null,
+                    "title": "Synthetic work", "relevance_score": 1.2,
+                    "publication_date": "2025-01-01",
+                    "abstract_inverted_index": {"Fixture.": [0]},
+                }]}),
+            ),
+        ],
+    ));
+    assert_eq!(research["status"], "complete");
+    assert_eq!(research["manifest_sha256"], MANIFEST_SHA);
+    assert_eq!(research["acquisition_plan_sha256"], PLAN_SHA);
+    assert_eq!(research["provider_requests"], 0);
+    assert_eq!(research["fresh_execution_authorized"], false);
+    assert_eq!(research["band_valid"], true);
+    assert_eq!(research["replay"]["quality_credit"], false);
+    assert_eq!(research["replay"]["unused_scenario_ids"], json!([]));
+    assert_eq!(
+        research["engine_calls"]["github"],
+        json!({"maximum": 1, "admitted": 1, "denied": 0})
+    );
+    assert_eq!(
+        research["engine_calls"]["openalex"],
+        research["engine_calls"]["github"]
+    );
+    let response = &research["canonical_response"];
+    assert_eq!(
+        response["scope"]["selected_engines"],
+        json!(["github", "openalex"])
+    );
+    assert_eq!(
+        response["ranking_explanation"],
+        "tier_then_cross_engine_presence"
+    );
+    assert_eq!(response["results"].as_array().unwrap().len(), 2);
+
+    let navigation = accepted(scratch.replay(
+        "C-N01",
+        &[github_repository("docker/buildx", "docker+buildx")],
+    ));
+    assert_eq!(navigation["target_found_at_rank1"], true);
+    assert_eq!(
+        navigation["canonical_response"]["results"][0]["url"],
+        "https://github.com/docker/buildx"
+    );
+}
+
+#[test]
+fn native_registered_operation_preserves_inconclusive_replay() {
+    let scratch = Scratch::new();
+    let output = scratch.replay(
+        "C-N01",
+        &[github_repository("sample/project", "docker+buildx")],
+    );
+    assert!(!output.status.success());
+    let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(receipt["status"], "inconclusive");
+    assert_eq!(receipt["target_found_at_rank1"], false);
+    assert_eq!(
+        receipt["failure_reasons"],
+        json!(["exact_target_not_rank1"])
+    );
+
+    let wrong_request = scratch.replay(
+        "C-N01",
+        &[github_repository("docker/buildx", "other+query")],
+    );
+    assert!(!wrong_request.status.success());
+    let receipt: Value = serde_json::from_slice(&wrong_request.stdout).unwrap();
+    assert_eq!(receipt["status"], "inconclusive");
+    assert_eq!(receipt["provider_requests"], 0);
+    assert_eq!(receipt["replay"]["denied_requests"], 1);
+    assert_eq!(receipt["replay"]["unused_scenario_ids"], json!(["github"]));
+    let reasons = receipt["failure_reasons"].as_array().unwrap();
+    assert!(reasons.contains(&json!("replay_request_denied")));
+    assert!(reasons.contains(&json!("replay_scenario_unused")));
 }
