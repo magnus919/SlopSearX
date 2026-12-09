@@ -65,3 +65,18 @@ cargo run --locked -p ssx-infra --bin ssx-coverage-replay -- \
 The default variant is `base`. Research ordinals 1, 4, 7 and 8 also support `repeat` and `rotate`. W0 retains the first 40 cards, rotates that prefix one position for `rotate`, and assigns fresh request-local IDs. The receipt records the order of the snapshot IDs in `candidate_source_ids`. Navigation uses the verified native order and requires at least two cards. The same command accepts `neutral-w0-first40` with its pinned synthetic fixture and the base variant. The receipt binds the exact V1 request and original input bytes by digest and makes zero provider calls.
 
 Run `cargo xtask check O07` for the offline adapter, schedule, replay, frozen-pool, selector-input and request fixtures. The tests cover all 13 registered operations, profile timing, successful and inconclusive operations, order, budget and fixture tampering, and snapshot index bindings. Native selector response replay and authorized collection qualification remain part of [O07 #940](https://github.com/magnus919/SlopSearX/issues/940).
+
+### Replay an archived W0 response
+
+Run `ssx-coverage-replay replay-w0-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256`
+with a verified snapshot index and the independently pinned receipt for the
+selected W0 archive slot. Use `base`, `repeat`, or `rotate` where registered
+by the request compiler. The command checks the stage, operation, source
+revision, reconstructed request digest, and archived response bytes before
+emitting a result.
+
+The receipt records the frozen V1 ranking or fallback for the submitted cards,
+their source IDs, and a separate current strict JSON compatibility result.
+On fallback the effective IDs retain the compiled request order. Token counts
+are decimal strings when valid and the usage field is null otherwise. The
+command reads the archive without writing to it or contacting a provider.

@@ -19,6 +19,8 @@ use std::{
 };
 use tokio::{sync::Semaphore, time::Instant};
 mod strict_json;
+mod w0_replay;
+pub use w0_replay::{FrozenW0Replay, replay_frozen_w0_response};
 
 /// Deliberately neither Debug nor Serialize: credential bytes never enter reports.
 pub struct JevConfig {

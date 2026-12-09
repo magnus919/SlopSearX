@@ -815,3 +815,111 @@ fn native_w0_request_compiles_frozen_base_repeat_rotate_navigation_and_neutral()
         "https://github.com/other/second"
     );
 }
+
+#[test]
+fn native_w0_response_replay_binds_archives_and_preserves_v1_fallback() {
+    let scratch = Scratch::new();
+    let (snapshots, pin) = selector_snapshot_fixture(&scratch);
+    let request = accepted(scratch.compile_w0_request(&snapshots, &pin, "C-R01", "rotate"));
+    let root = scratch.0.join("w0-archive");
+    let stage = root.join(request["stage_uuid"].as_str().unwrap());
+    let slot = stage.join(request["operation_id"].as_str().unwrap());
+    fs::create_dir_all(&slot).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        for path in [&stage, &slot] {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+    }
+    let save = |body: &[u8], request_pin: &Value| {
+        let receipt = json!({
+            "schema": "intent-ranking-response-archive/1",
+            "stage_uuid": request["stage_uuid"],
+            "operation_id": request["operation_id"],
+            "request_body_sha256": request_pin,
+            "source_revision": request["source_revision"],
+            "complete": true,
+            "status": "complete",
+            "http_status": 200,
+            "response_body_sha256": digest(body),
+            "response_body_bytes": body.len(),
+        });
+        let receipt = format!("{receipt}\n");
+        for (path, bytes) in [
+            (slot.join("receipt.json"), receipt.as_bytes()),
+            (slot.join("response.bin"), body),
+        ] {
+            fs::write(&path, bytes).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+
+                fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+            }
+        }
+        digest(receipt.as_bytes())
+    };
+    let replay = |receipt_pin: &str| {
+        Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+            .arg("replay-w0-response")
+            .arg(&snapshots)
+            .arg(&pin)
+            .args(["C-R01", "rotate"])
+            .arg(&root)
+            .arg(receipt_pin)
+            .output()
+            .unwrap()
+    };
+
+    let duplicate = br#"{"model":"jev-1.13.0","answers":{"c0":{"type":"score","score":9,"score":1},"c1":{"type":"score","score":4}},"usage":{"input_tokens":12,"output_tokens":3}}"#;
+    let request_pin = &request["request_sha256"];
+    let receipt_pin = save(duplicate, request_pin);
+    let ranked = accepted(replay(&receipt_pin));
+    assert_eq!(ranked["status"], "applied");
+    assert_eq!(ranked["ordered_ids"], json!(["c1", "c0"]));
+    assert_eq!(ranked["ordered_source_ids"], json!(["c0", "c1"]));
+    assert_eq!(ranked["current_strict_json_compatible"], false);
+    assert_eq!(
+        ranked["current_strict_json_reason"],
+        "strict_json_rejected:ValueError"
+    );
+    assert_eq!(
+        ranked["usage"],
+        json!({"input_tokens":"12","output_tokens":"3"})
+    );
+    assert_eq!(ranked["archive_receipt_sha256"], receipt_pin);
+    assert_eq!(ranked["response_sha256"], digest(duplicate));
+    assert_eq!(ranked["provider_requests"], 0);
+    assert_eq!(ranked["fresh_execution_authorized"], false);
+    assert_eq!(ranked["quality_credit"], false);
+    assert!(ranked.get("response").is_none());
+    denied(
+        replay(&"0".repeat(64)),
+        "W0 archive receipt digest mismatch",
+    );
+    fs::write(slot.join("response.bin"), b"altered").unwrap();
+    denied(
+        replay(&receipt_pin),
+        "W0 archive response digest or length mismatch",
+    );
+    let wrong_request = save(duplicate, &json!("0".repeat(64)));
+    denied(
+        replay(&wrong_request),
+        "W0 archive receipt binding mismatch",
+    );
+
+    let tied = br#"{"model":"jev-1.13.0","answers":{"c1":{"type":"score","score":3},"c0":{"type":"score","score":3.0}}}"#;
+    let stable = accepted(replay(&save(tied, request_pin)));
+    assert_eq!(stable["status"], "applied");
+    assert_eq!(stable["current_strict_json_compatible"], true);
+    assert_eq!(stable["ordered_source_ids"], json!(["c1", "c0"]));
+
+    let fallback = accepted(replay(&save(b"not JSON", request_pin)));
+    assert_eq!(fallback["status"], "fallback");
+    assert_eq!(fallback["ordered_ids"], Value::Null);
+    assert_eq!(fallback["ordered_source_ids"], json!(["c1", "c0"]));
+    assert_eq!(fallback["current_strict_json_compatible"], false);
+    assert_eq!(fallback["usage"], Value::Null);
+}

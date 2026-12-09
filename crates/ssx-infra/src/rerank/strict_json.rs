@@ -48,6 +48,12 @@ impl Ref<'_> {
             _ => None,
         }
     }
+    pub(super) fn is_object(&self) -> bool {
+        matches!(self.value(), Value::Object(_))
+    }
+    pub(super) fn is_number(&self) -> bool {
+        matches!(self.value(), Value::Number(..))
+    }
     pub(super) fn score(&self) -> Option<f64> {
         match self.value() {
             Value::Number(_, number) => number.filter(|n| (0.0..=9.0).contains(n)),
@@ -190,12 +196,19 @@ async fn decode(raw: &[u8], budget: &mut Budget) -> Option<Vec<u32>> {
 // All nesting lives in Vec frames and arena indices. Success, parse error and
 // document destruction cannot recurse, even for a near-2MiB chain of containers.
 pub(super) async fn parse(bytes: &[u8], deadline: tokio::time::Instant) -> Option<Document> {
-    parse_with_progress(bytes, deadline, None).await
+    parse_with_progress(bytes, deadline, None, false).await
+}
+pub(super) async fn parse_frozen_v1(
+    bytes: &[u8],
+    deadline: tokio::time::Instant,
+) -> Option<Document> {
+    parse_with_progress(bytes, deadline, None, true).await
 }
 async fn parse_with_progress(
     bytes: &[u8],
     deadline: tokio::time::Instant,
     progress: Option<&std::sync::atomic::AtomicUsize>,
+    frozen_v1: bool,
 ) -> Option<Document> {
     if bytes.len() > super::MAX_RESPONSE_BYTES {
         return None;
@@ -237,7 +250,7 @@ async fn parse_with_progress(
                             let Value::Object(map) = &mut nodes[*node] else {
                                 return None;
                             };
-                            if map.insert(key.clone(), usize::MAX).is_some() {
+                            if map.insert(key.clone(), usize::MAX).is_some() && !frozen_v1 {
                                 return None;
                             }
                             *pending = Some(key);
@@ -299,7 +312,19 @@ async fn parse_with_progress(
                 p.at += 1;
                 (Value::Array, 2)
             }
-            _ => (p.number().await?, 0),
+            78 if frozen_v1 => {
+                p.word("NaN")?;
+                (Value::Null, 0)
+            }
+            73 if frozen_v1 => {
+                p.word("Infinity")?;
+                (Value::Null, 0)
+            }
+            45 if frozen_v1 && p.chars.get(p.at + 1) == Some(&73) => {
+                p.word("-Infinity")?;
+                (Value::Null, 0)
+            }
+            _ => (p.number(frozen_v1).await?, 0),
         };
         let index = nodes.len();
         nodes.push(value);
@@ -485,7 +510,7 @@ impl Parser {
         }
         Some(out)
     }
-    async fn number(&mut self) -> Option<Value> {
+    async fn number(&mut self, frozen_v1: bool) -> Option<Value> {
         let start = self.at;
         self.eat(b'-');
         if !self.eat(b'0') {
@@ -549,14 +574,14 @@ impl Parser {
             return None;
         }
         let number = if float {
-            Some(finite_float(&raw, &mut self.budget).await?)
+            finite_float(&raw, &mut self.budget).await
         } else {
             raw.parse::<f64>().ok().filter(|n| n.is_finite())
         };
         if tokio::time::Instant::now() >= self.budget.deadline {
             return None;
         }
-        if float && number.is_none() {
+        if float && number.is_none() && !frozen_v1 {
             return None;
         }
         Some(Value::Number(raw, number))
@@ -724,6 +749,7 @@ mod tests {
                 raw.as_bytes(),
                 tokio::time::Instant::now() + std::time::Duration::from_secs(10),
                 Some(&observer),
+                false,
             )
             .await
         });
