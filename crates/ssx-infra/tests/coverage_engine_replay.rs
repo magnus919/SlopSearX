@@ -38,13 +38,24 @@ fn sha256(data: &[u8]) -> String {
 }
 
 fn scenario(id: &str, engine: &str, url: &str, content_type: &str, body: &[u8]) -> Value {
+    http_scenario(id, engine, url, content_type, 200, body)
+}
+
+fn http_scenario(
+    id: &str,
+    engine: &str,
+    url: &str,
+    content_type: &str,
+    status: u16,
+    body: &[u8],
+) -> Value {
     json!({
         "engine": engine,
         "scenario_id": id,
         "request": {"method": "GET", "url": url},
         "outcome": {
             "kind": "http",
-            "status_code": 200,
+            "status_code": status,
             "headers": {"content-type": content_type},
             "body_base64": STANDARD.encode(body),
             "body_sha256": sha256(body),
@@ -185,4 +196,101 @@ fn native_replay_command_uses_pinned_responses_and_reports_each_dispatch() {
     assert!(!refused.status.success());
     assert!(refused.stdout.is_empty());
     assert!(String::from_utf8_lossy(&refused.stderr).contains("bundle-hash-mismatch"));
+}
+
+#[test]
+fn native_replay_preserves_classified_failures_and_denies_unmatched_requests() {
+    let github = "https://replay.example/github";
+    let arxiv = "https://replay.example/arxiv/api/query";
+    let openalex = "https://replay.example/openalex";
+    let wikipedia = "https://replay.example/wikipedia/api.php";
+    let github_url = format!("{github}/search/repositories?q=test&per_page=2&page=1");
+    let arxiv_url = format!(
+        "{arxiv}?search_query=all%3Atest&start=0&max_results=2&sortBy=relevance&sortOrder=descending"
+    );
+    let openalex_url = format!("{openalex}/works?search=test&per_page=2");
+    let wikipedia_url =
+        format!("{wikipedia}?action=opensearch&search=test&limit=2&format=json&origin=%2A");
+    let fault = |id, engine, url, kind| {
+        json!({
+            "scenario_id": id,
+            "engine": engine,
+            "request": {"method": "GET", "url": url},
+            "outcome": {"kind": kind},
+        })
+    };
+    let bundle = serde_json::to_vec(&json!({
+        "schema": "slopsearx-coverage-engine-replay/1",
+        "mode": "synthetic-scenario",
+        "scenarios": [
+            http_scenario("blocked", "github", &github_url, "application/json", 403, b"forbidden"),
+            http_scenario("limited", "arxiv", &arxiv_url, "application/atom+xml", 429, b"rate limited"),
+            fault("timeout", "openalex", &openalex_url, "timeout"),
+            fault("incomplete", "wikipedia", &wikipedia_url, "incomplete"),
+            scenario("malformed", "github", &github_url, "application/json", b"{malformed"),
+        ],
+    }))
+    .unwrap();
+    let directory = Scratch::new();
+    let bundle_path = directory.0.join("bundle.json");
+    let plan_path = directory.0.join("plan.json");
+    fs::write(&bundle_path, &bundle).unwrap();
+    let run = |dispatches: Vec<Value>| {
+        let plan = json!({
+            "schema": "slopsearx-coverage-replay-plan/1",
+            "plan_id": "offline-failure-classification",
+            "dispatches": dispatches,
+        });
+        fs::write(&plan_path, serde_json::to_vec(&plan).unwrap()).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+            .arg(&bundle_path)
+            .arg(sha256(&bundle))
+            .arg(&plan_path)
+            .output()
+            .unwrap();
+        let receipt: Value = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(&output.stderr)));
+        assert_eq!(receipt["provider_requests"], 0);
+        assert_eq!(receipt["replay"]["quality_credit"], false);
+        (output.status, receipt)
+    };
+
+    // A replay can finish successfully even when every captured adapter response is a failure.
+    let (exit, receipt) = run(vec![
+        dispatch("github", "test", github, 2),
+        dispatch("arxiv", "test", arxiv, 2),
+        dispatch("openalex", "test", openalex, 2),
+        dispatch("wikipedia", "test", wikipedia, 2),
+        dispatch("github", "test", github, 2),
+    ]);
+    let ids = json!(["blocked", "limited", "timeout", "incomplete", "malformed"]);
+    assert!(exit.success(), "{receipt}");
+    assert_eq!(receipt["complete"], true);
+    assert_eq!(receipt["terminal"], "finished");
+    assert_eq!(receipt["replay"]["consumed_scenario_ids"], ids);
+    assert_eq!(receipt["replay"]["unused_scenario_ids"], json!([]));
+    assert_eq!(receipt["replay"]["denied_requests"], 0);
+    let outcomes = receipt["outcomes"].as_array().unwrap();
+    let expected = [
+        ("github", "blocked"),
+        ("arxiv", "rate_limited"),
+        ("openalex", "timeout"),
+        ("wikipedia", "error"),
+        ("github", "error"),
+    ];
+    assert_eq!(outcomes.len(), expected.len());
+    for (outcome, (engine, status)) in outcomes.iter().zip(expected) {
+        assert_eq!(outcome["engine"], engine);
+        assert_eq!(outcome["status"], status);
+        assert_eq!(outcome["results"], json!([]));
+    }
+
+    let (exit, receipt) = run(vec![dispatch("github", "unrecorded", github, 2)]);
+    assert!(!exit.success(), "{receipt}");
+    assert_eq!(receipt["complete"], false);
+    assert_eq!(receipt["replay"]["consumed_scenario_ids"], json!([]));
+    assert_eq!(receipt["replay"]["unused_scenario_ids"], ids);
+    assert_eq!(receipt["replay"]["denied_requests"], 1);
+    assert_eq!(receipt["outcomes"].as_array().unwrap().len(), 1);
+    assert_eq!(receipt["outcomes"][0]["status"], "error");
 }

@@ -31,6 +31,7 @@ mod o02_health_retirement;
 mod o02_upstream_contracts;
 mod o03;
 mod o06;
+mod o07;
 mod replay;
 #[path = "../../../docs/rust-rewrite/snapshot-fixture-amendment/validator.rs"]
 mod snapshot_fixture_amendment;
@@ -569,6 +570,7 @@ fn execute(root: &Path, id: &str, records: &mut Vec<Value>) -> Result<()> {
         "O02" => o06::check_operations(root, records),
         "O03" => o03::check(root, records),
         "O06" => o06::check(root, records),
+        "O07" => o07::check(root, records),
         "F01" | "F02" => source_check(root, id, records),
         "F04" => replay::check(root, records),
         "T01" => t01::check(root, records),
@@ -666,7 +668,8 @@ fn execute(root: &Path, id: &str, records: &mut Vec<Value>) -> Result<()> {
                     "intelx_static_source_inventory_closed",
                 ]);
             }
-            command(root, "cargo", &test_args, records)?;
+            let workspace_tests = command(root, "cargo", &test_args, records)?;
+            o07::verify_replay_tests(&workspace_tests, records)?;
             command(
                 root,
                 "cargo",
@@ -855,6 +858,8 @@ fn main() {
         "OAuth wire endpoints and all-network transport authentication with real clients/private Valkey; no provider, production cutover or browser identity claim"
     } else if id == "T04" {
         "authoritative machine OAuth state and atomic transitions with private Valkey; no endpoint, OIDC, provider or deployment claim"
+    } else if id == "O07" {
+        o07::REPLAY_SCOPE
     } else if id == "O06" {
         "additive CI inventory, native helpers and protected review trust preparation; pending-owner mappings are not semantic parity or cutover evidence"
     } else {

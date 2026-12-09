@@ -28,11 +28,12 @@ Use a version 1 plan with one to 32 dispatches. Each dispatch names an engine, q
 
 Pass the exact canonical `slopsearx-coverage-engine-replay/1` bundle and its lowercase SHA-256 digest. The driver enforces the bundle and dispatch limits before running the fixture. Each engine uses its own replay transport over the shared ordered scenario set. An unmatched, credential-bearing, or exhausted request is denied and counted. Incomplete replay emits its receipt with a failing exit status. Invalid plan or bundle inputs fail before dispatch.
 
-Run the native regressions with the workspace test suite or the focused commands below.
+Run the offline replay qualification from a clean checkout with cached locked dependencies. It writes a source-bound O07 receipt. Foundation validates the same test identities using its existing workspace run.
 
 ```sh
-cargo test --locked -p ssx-infra --bin ssx-coverage-replay
-cargo test --locked -p ssx-infra --test coverage_engine_replay
+cargo xtask check O07 --output target/rust-evidence/O07.json
 ```
+
+The qualification covers blocked and rate-limited HTTP responses, transport timeout and incomplete responses, malformed JSON, and unmatched requests. A fully consumed bundle can contain adapter failures. An unmatched request leaves the bundle unconsumed and exits unsuccessfully.
 
 This driver is the first replay slice for [#940](https://github.com/magnus919/SlopSearX/issues/940). The proposed `ssx experiment replay` entry point and the remaining acquisition drivers are tracked in that issue.
