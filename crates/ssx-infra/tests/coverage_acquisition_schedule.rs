@@ -57,7 +57,10 @@ impl Drop for Scratch {
 }
 
 fn digest(value: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(value))
+    Sha256::digest(value)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn canonical(value: &Value) -> Vec<u8> {
