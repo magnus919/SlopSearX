@@ -69,3 +69,9 @@ configuration and data live outside the managed release directories.
 ```sh
 ./scripts/install-native-release.sh uninstall "$prefix" "$installed_version"
 ```
+
+The native server, worker, and MCP staging images use the same workspace
+version as the archives. Their OCI configuration labels retain the source
+revision and version. The component workflows verify both labels before
+exporting an image bundle and record the version alongside the image ID,
+platform, and archive digest in `bundle.json`.
