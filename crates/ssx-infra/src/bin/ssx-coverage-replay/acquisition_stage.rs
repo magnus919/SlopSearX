@@ -145,7 +145,7 @@ pub(super) async fn cli(
     let schedule = acquisition::prepare(&manifest, manifest_pin, &plan)?;
     let operations = prepare(&schedule, index, index_pin)?;
     let admitted = admission_files
-        .map(|files| files.admit(&manifest, manifest_pin, &schedule))
+        .map(|files| files.admit(&manifest, manifest_pin, &schedule, index_pin))
         .transpose()?;
     let mut snapshots = snapshot_directory
         .map(|directory| FrozenPools::create(directory, &manifest, &plan))

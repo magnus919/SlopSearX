@@ -283,16 +283,19 @@ fn native_admitted_stage_replays_only_once_and_without_provider_requests() {
     };
     let permit = canonical(&receipt(&bindings));
     let permit_pin = digest(&permit);
-    let descriptor = canonical(&json!({
+    let replay_index_pin = digest(&serde_json::to_vec(&index).unwrap());
+    let mut descriptor_doc = json!({
         "schema": "slopsearx-admitted-acquisition-replay/1",
+        "replay_index_sha256": replay_index_pin,
         "stage_clock_sha256": clock_pin,
         "permit_sha256": permit_pin,
         "candidate_identity_sha256": candidate_identity,
         "candidate_endpoint_sha256": candidate_endpoint,
-    }));
+    });
+    let descriptor = canonical(&descriptor_doc);
     let descriptor_pin = digest(&descriptor);
     let descriptor_path = scratch.0.join("admission.json");
-    fs::write(&descriptor_path, descriptor).unwrap();
+    fs::write(&descriptor_path, &descriptor).unwrap();
     fs::write(scratch.0.join("clock.json"), clock).unwrap();
     fs::write(scratch.0.join("permit.json"), permit).unwrap();
     let run = |pin: &str| {
@@ -311,6 +314,16 @@ fn native_admitted_stage_replays_only_once_and_without_provider_requests() {
     );
     assert!(fs::read_dir(&lease_root).unwrap().next().is_none());
 
+    descriptor_doc["replay_index_sha256"] = json!("0".repeat(64));
+    let mismatched = canonical(&descriptor_doc);
+    fs::write(&descriptor_path, &mismatched).unwrap();
+    denied(
+        run(&digest(&mismatched)),
+        "admitted replay index does not match the operator descriptor",
+    );
+    assert!(fs::read_dir(&lease_root).unwrap().next().is_none());
+    fs::write(&descriptor_path, &descriptor).unwrap();
+
     let result = run(&descriptor_pin);
     // The registered fixture has known inconclusive research operations.
     assert!(!result.status.success());
@@ -323,6 +336,10 @@ fn native_admitted_stage_replays_only_once_and_without_provider_requests() {
     assert_eq!(
         output["offline_admission"]["descriptor_sha256"],
         descriptor_pin
+    );
+    assert_eq!(
+        output["offline_admission"]["replay_index_sha256"],
+        replay_index_pin
     );
     assert_eq!(output["offline_admission"]["permit_sha256"], permit_pin);
     assert_eq!(output["offline_admission"]["stage_clock_sha256"], clock_pin);

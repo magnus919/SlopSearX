@@ -17,6 +17,7 @@ pub(super) struct AdmissionFiles<'a> {
 #[serde(deny_unknown_fields)]
 struct Descriptor {
     schema: String,
+    replay_index_sha256: String,
     stage_clock_sha256: String,
     permit_sha256: String,
     candidate_identity_sha256: String,
@@ -34,6 +35,7 @@ impl AdmissionFiles<'_> {
         manifest: &[u8],
         manifest_pin: &str,
         schedule: &Value,
+        index_pin: &str,
     ) -> Result<AdmittedReplay, String> {
         if schedule["execution_profile"] != "coverage-acquisition-profile/2" {
             return Err(
@@ -48,6 +50,9 @@ impl AdmissionFiles<'_> {
             serde_json::from_slice(&raw).map_err(|_| "invalid admitted replay descriptor")?;
         if descriptor.schema != "slopsearx-admitted-acquisition-replay/1" {
             return Err("unsupported admitted replay descriptor".into());
+        }
+        if descriptor.replay_index_sha256 != index_pin {
+            return Err("admitted replay index does not match the operator descriptor".into());
         }
         let directory = self
             .descriptor
@@ -101,6 +106,7 @@ fn claim(
     )?;
     let witness = json!({
         "descriptor_sha256": files.descriptor_pin,
+        "replay_index_sha256": descriptor.replay_index_sha256,
         "stage_clock_sha256": descriptor.stage_clock_sha256,
         "permit_sha256": descriptor.permit_sha256,
         "lease_sha256": admission.lease_sha256,
