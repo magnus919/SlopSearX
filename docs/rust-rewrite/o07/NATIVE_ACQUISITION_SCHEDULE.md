@@ -46,4 +46,13 @@ cargo run --locked -p ssx-infra --bin ssx-coverage-replay -- \
 
 The reader verifies the original stage manifest, call plan, and all operation snapshots before emitting a `slopsearx-coverage-frozen-selector-inputs/1` document. Complete operations carry candidate cards and their native order. Research inputs also include the registered purpose and facet descriptions. Card URLs omit user information, queries and fragments, and card text uses the native reranker's size limits. Inconclusive operations carry a null selector input. A verified inconclusive stage still produces a document and exits successfully. An integrity failure exits nonzero before writing one. Preparation makes zero provider requests and grants zero quality credit.
 
-Run `cargo xtask check O07` for the offline adapter, schedule, replay, frozen-pool and selector-input fixtures. The tests cover all 13 registered operations, profile timing, successful and inconclusive operations, order, budget and fixture tampering, and snapshot index bindings. Native selector execution and authorized collection qualification remain part of [O07 #940](https://github.com/magnus919/SlopSearX/issues/940).
+Compile the research selector request for one complete operation in the verified stage.
+
+```sh
+cargo run --locked -p ssx-infra --bin ssx-coverage-replay -- \
+  compile-coverage-request OUTPUT_DIRECTORY "$snapshot_index_sha256" C-R01
+```
+
+The receipt includes the exact canonical request string in `request_json` and its SHA-256 in `request_sha256`. It binds the operation input and its request to the source snapshot and stage. The compiler preserves the coverage study's score and facet-choice rubrics and rejects incomplete, unknown, and navigation operations. It makes zero provider requests and grants zero quality credit.
+
+Run `cargo xtask check O07` for the offline adapter, schedule, replay, frozen-pool, selector-input and request fixtures. The tests cover all 13 registered operations, profile timing, successful and inconclusive operations, order, budget and fixture tampering, and snapshot index bindings. W0 request compilation, native selector response replay, and authorized collection qualification remain part of [O07 #940](https://github.com/magnus919/SlopSearX/issues/940).

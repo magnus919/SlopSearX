@@ -237,7 +237,7 @@ fn project_pool(
     Ok(input)
 }
 
-fn prepare(root: &Path, pin: &str) -> Result<Value, String> {
+pub(super) fn prepare(root: &Path, pin: &str) -> Result<Value, String> {
     if !fs::symlink_metadata(root).is_ok_and(|info| info.is_dir()) {
         return Err("frozen replay source must be a non-symlink directory".into());
     }
