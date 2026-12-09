@@ -816,6 +816,51 @@ fn native_w0_request_compiles_frozen_base_repeat_rotate_navigation_and_neutral()
     );
 }
 
+fn save_selector_archive(
+    request: &Value,
+    stage: &Path,
+    slot: &Path,
+    operation: &str,
+    body: &[u8],
+    request_pin: &Value,
+) -> String {
+    fs::create_dir_all(slot).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        for path in [stage, slot] {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+    }
+    let receipt = json!({
+        "schema": "intent-ranking-response-archive/1",
+        "stage_uuid": request["stage_uuid"],
+        "operation_id": operation,
+        "request_body_sha256": request_pin,
+        "source_revision": request["source_revision"],
+        "complete": true,
+        "status": "complete",
+        "http_status": 200,
+        "response_body_sha256": digest(body),
+        "response_body_bytes": body.len(),
+    });
+    let receipt = format!("{receipt}\n");
+    for (path, bytes) in [
+        (slot.join("receipt.json"), receipt.as_bytes()),
+        (slot.join("response.bin"), body),
+    ] {
+        fs::write(&path, bytes).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+    }
+    digest(receipt.as_bytes())
+}
+
 #[test]
 fn native_w0_response_replay_binds_archives_and_preserves_v1_fallback() {
     let scratch = Scratch::new();
@@ -824,42 +869,15 @@ fn native_w0_response_replay_binds_archives_and_preserves_v1_fallback() {
     let root = scratch.0.join("w0-archive");
     let stage = root.join(request["stage_uuid"].as_str().unwrap());
     let slot = stage.join(request["operation_id"].as_str().unwrap());
-    fs::create_dir_all(&slot).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-
-        for path in [&stage, &slot] {
-            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
-        }
-    }
     let save = |body: &[u8], request_pin: &Value| {
-        let receipt = json!({
-            "schema": "intent-ranking-response-archive/1",
-            "stage_uuid": request["stage_uuid"],
-            "operation_id": request["operation_id"],
-            "request_body_sha256": request_pin,
-            "source_revision": request["source_revision"],
-            "complete": true,
-            "status": "complete",
-            "http_status": 200,
-            "response_body_sha256": digest(body),
-            "response_body_bytes": body.len(),
-        });
-        let receipt = format!("{receipt}\n");
-        for (path, bytes) in [
-            (slot.join("receipt.json"), receipt.as_bytes()),
-            (slot.join("response.bin"), body),
-        ] {
-            fs::write(&path, bytes).unwrap();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-
-                fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
-            }
-        }
-        digest(receipt.as_bytes())
+        save_selector_archive(
+            &request,
+            &stage,
+            &slot,
+            request["operation_id"].as_str().unwrap(),
+            body,
+            request_pin,
+        )
     };
     let replay = |receipt_pin: &str| {
         Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
@@ -922,4 +940,153 @@ fn native_w0_response_replay_binds_archives_and_preserves_v1_fallback() {
     assert_eq!(fallback["ordered_source_ids"], json!(["c1", "c0"]));
     assert_eq!(fallback["current_strict_json_compatible"], false);
     assert_eq!(fallback["usage"], Value::Null);
+}
+
+#[test]
+fn native_coverage_response_replay_validates_distributions_and_reserves_facets() {
+    let scratch = Scratch::new();
+    let (snapshots, pin) = selector_snapshot_fixture(&scratch);
+    let request = accepted(scratch.compile_coverage_request(&snapshots, &pin, "C-R01"));
+    let compiled: Value = serde_json::from_str(request["request_json"].as_str().unwrap()).unwrap();
+    let facet = compiled["state"]["facets"][0]["id"].as_str().unwrap();
+    let lead = format!("facets:{facet}");
+    let mut answers = serde_json::Map::new();
+    for (id, score, choice) in [("c0", 9, "none"), ("c1", 5, lead.as_str())] {
+        let legend: serde_json::Map<_, _> =
+            compiled["questions"][format!("score:{id}")]["criteria"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .enumerate()
+                .map(|(index, name)| (index.to_string(), name.clone()))
+                .collect();
+        let probabilities: serde_json::Map<_, _> = (0..10)
+            .map(|index| (index.to_string(), json!(usize::from(index == score))))
+            .collect();
+        answers.insert(
+            format!("score:{id}"),
+            json!({"type": "score", "score": score, "legend": legend, "probabilities": probabilities, "confidence": 1}),
+        );
+        let options: serde_json::Map<_, _> =
+            compiled["questions"][format!("profile:{id}")]["criteria"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(|key| (key.clone(), json!(usize::from(key == choice))))
+                .collect();
+        answers.insert(
+            format!("profile:{id}"),
+            json!({"type": "choice", "choice": choice, "probabilities": options, "confidence": 1}),
+        );
+    }
+    let mut response = json!({
+        "model": compiled["model"],
+        "answers": answers,
+        "usage": {"input_tokens": 12, "output_tokens": 3},
+    });
+    let root = scratch.0.join("coverage-archive");
+    let stage = root.join(request["stage_uuid"].as_str().unwrap());
+    let save = |variant: &str, body: &[u8], request_pin: &Value| {
+        let operation = format!("research-01-{variant}-candidate");
+        let slot = stage.join(&operation);
+        save_selector_archive(&request, &stage, &slot, &operation, body, request_pin)
+    };
+    let replay = |variant, receipt_pin: &str| {
+        Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+            .arg("replay-coverage-response")
+            .arg(&snapshots)
+            .arg(&pin)
+            .args(["C-R01", variant])
+            .arg(&root)
+            .arg(receipt_pin)
+            .output()
+            .unwrap()
+    };
+
+    let request_pin = &request["request_sha256"];
+    let original = serde_json::to_vec(&response).unwrap();
+    let receipt = save("base", &original, request_pin);
+    let selected = accepted(replay("base", &receipt));
+    assert_eq!(selected["status"], "selected");
+    assert_eq!(selected["reason"], "partial_facet_lead_reservation");
+    assert_eq!(selected["ordered_ids"], json!(["c1", "c0"]));
+    assert_eq!(selected["audit"]["reserved_facets"][facet], "c1");
+    assert_eq!(
+        selected["audit"]["score_audit"]["c0"]["mean_validation"],
+        "exact"
+    );
+    assert_eq!(
+        selected["audit"]["usage"],
+        json!({"input_tokens": 12, "output_tokens": 3})
+    );
+    assert_eq!(
+        selected["operation_input_sha256"],
+        request["operation_input_sha256"]
+    );
+    assert_eq!(selected["archive_receipt_sha256"], receipt);
+    assert_eq!(selected["response_sha256"], digest(&original));
+    assert_eq!(selected["provider_requests"], 0);
+    assert_eq!(selected["fresh_execution_authorized"], false);
+    assert_eq!(selected["quality_credit"], false);
+
+    let rotate_pin = save("rotate", &original, request_pin);
+    let rotated = accepted(replay("rotate", &rotate_pin));
+    assert_eq!(rotated["ordered_ids"], selected["ordered_ids"]);
+    assert_eq!(rotated["request_sha256"], selected["request_sha256"]);
+    assert_ne!(
+        rotated["operation_input_sha256"],
+        selected["operation_input_sha256"]
+    );
+    denied(
+        replay("base", &rotate_pin),
+        "coverage archive receipt digest mismatch",
+    );
+    let wrong_request = save("base", &original, &json!("0".repeat(64)));
+    denied(
+        replay("base", &wrong_request),
+        "coverage archive receipt binding mismatch",
+    );
+
+    let mut score_probabilities = serde_json::Map::new();
+    for level in 0..10 {
+        score_probabilities.insert(level.to_string(), json!(0.1));
+    }
+    response["answers"]["score:c0"]["score"] = json!(4.45);
+    response["answers"]["score:c0"]["probabilities"] = json!(score_probabilities);
+    let rounded = serde_json::to_vec(&response).unwrap();
+    let ranked = accepted(replay("base", &save("base", &rounded, request_pin)));
+    assert_eq!(
+        ranked["audit"]["score_audit"]["c0"]["mean_validation"],
+        "hundredth-rounding-interval"
+    );
+    assert_eq!(ranked["audit"]["score_audit"]["c0"]["score"], 4.45);
+
+    response["answers"]["profile:c1"]["probabilities"][lead.as_str()] = json!(0.5);
+    response["answers"]["profile:c1"]["probabilities"]["none"] = json!(0.5_f64.next_down());
+    let tied = serde_json::to_vec(&response).unwrap();
+    let ranked = accepted(replay("base", &save("base", &tied, request_pin)));
+    assert_eq!(ranked["audit"]["profiles"]["c1"]["tied_maximum"], true);
+    assert_eq!(ranked["audit"]["unknown_profile_ids"], json!(["c1"]));
+    assert_eq!(ranked["reason"], "no_eligible_facet_leads_score_ranked");
+
+    response["answers"]["score:c0"]["probabilities"]["0"] = json!(0.111);
+    let impossible = serde_json::to_vec(&response).unwrap();
+    let duplicate = String::from_utf8(original.clone())
+        .unwrap()
+        .replace("\"confidence\":1", "\"confidence\":1,\"confidence\":1");
+    let unknown_question = String::from_utf8(original)
+        .unwrap()
+        .replace("score:c0", "score:unknown");
+    for raw in [
+        &impossible[..],
+        duplicate.as_bytes(),
+        unknown_question.as_bytes(),
+        b"bad",
+    ] {
+        let fallback = accepted(replay("base", &save("base", raw, request_pin)));
+        assert_eq!(fallback["status"], "fallback");
+        assert_eq!(fallback["reason"], "invalid_response");
+        assert_eq!(fallback["ordered_ids"], json!(["c0", "c1"]));
+        assert_eq!(fallback["audit"], json!({}));
+    }
 }

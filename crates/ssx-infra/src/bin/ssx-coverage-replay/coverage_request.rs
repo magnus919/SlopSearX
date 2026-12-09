@@ -16,7 +16,7 @@ const MAX_REQUEST_BYTES: usize = 384_000;
 const MAX_PURPOSE_BYTES: usize = 4096;
 const MAX_FACET_DESCRIPTION_BYTES: usize = 512;
 const MAX_ID_BYTES: usize = 128;
-const LEVELS: [&str; 10] = [
+pub(super) const LEVELS: [&str; 10] = [
     "No plausible source-to-task lead.",
     "Incidental word or topic overlap only.",
     "Broadly related background; no specific need indicated.",
@@ -46,10 +46,18 @@ struct Facet {
     description: String,
 }
 
+pub(super) struct SelectionInput {
+    pub(super) candidate_ids: Vec<String>,
+    pub(super) incumbent_order: Vec<String>,
+    pub(super) facets: Vec<String>,
+    pub(super) options: BTreeSet<String>,
+}
+
 struct Request {
     body: Vec<u8>,
     state_bytes: usize,
     question_count: usize,
+    selection: SelectionInput,
 }
 
 fn nonempty(value: &str, max: usize) -> bool {
@@ -201,23 +209,67 @@ fn compile(mut input: Input) -> Result<Request, String> {
         body,
         state_bytes,
         question_count,
+        selection: SelectionInput {
+            candidate_ids: input.candidates.into_iter().map(|card| card.id).collect(),
+            incumbent_order: input.incumbent_order,
+            facets: input.facets.into_iter().map(|facet| facet.id).collect(),
+            options: profiles.into_iter().map(|(name, _)| name).collect(),
+        },
     })
 }
 
 pub(super) fn cli(root: &Path, pin: &str, id: &str) -> Result<(), String> {
+    let (output, _, _) = prepare(root, pin, id, "base")?;
+    std::io::stdout()
+        .lock()
+        .write_all(&document(&output)?)
+        .map_err(|error| error.to_string())
+}
+
+pub(super) fn prepare(
+    root: &Path,
+    pin: &str,
+    id: &str,
+    variant: &str,
+) -> Result<(Value, SelectionInput, String), String> {
     let inputs = selector_inputs::prepare(root, pin)?;
-    let operation = inputs["operations"]
+    let research = inputs["operations"]
         .as_array()
-        .and_then(|operations| {
-            operations
-                .iter()
-                .find(|operation| operation["operation_id"] == id)
-        })
-        .ok_or("unknown frozen coverage request operation")?;
+        .ok_or("missing verified operations")?
+        .iter()
+        .filter(|operation| operation["kind"] == "research");
+    let (ordinal, operation) = research
+        .enumerate()
+        .find(|(_, operation)| operation["operation_id"] == id)
+        .ok_or_else(|| {
+            if inputs["operations"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(|operation| operation["operation_id"] == id))
+            {
+                "coverage request requires a complete frozen research operation"
+            } else {
+                "unknown frozen coverage request operation"
+            }
+        })?;
     if operation["kind"] != "research" || operation["status"] != "complete" {
         return Err("coverage request requires a complete frozen research operation".into());
     }
+    let ordinal = ordinal + 1;
+    match variant {
+        "base" => (),
+        "repeat" | "rotate" if [1, 4, 7, 8].contains(&ordinal) => (),
+        _ => return Err("coverage variant is not registered for this operation".into()),
+    }
+    let selector_id = format!("research-{ordinal:02}-{variant}-candidate");
     let mut wire = operation["selector_input"].clone();
+    if variant == "rotate" {
+        let cards = wire["candidates"]
+            .as_array_mut()
+            .ok_or("invalid coverage cards")?;
+        if cards.len() >= 2 {
+            cards.rotate_left(1);
+        }
+    }
     let input =
         serde_json::from_value(wire.clone()).map_err(|_| "invalid coverage request input")?;
     let request = compile(input)?;
@@ -241,10 +293,7 @@ pub(super) fn cli(root: &Path, pin: &str, id: &str) -> Result<(), String> {
         "fresh_execution_authorized": false,
         "quality_credit": false,
     });
-    std::io::stdout()
-        .lock()
-        .write_all(&document(&output)?)
-        .map_err(|error| error.to_string())
+    Ok((output, request.selection, selector_id))
 }
 
 #[cfg(test)]

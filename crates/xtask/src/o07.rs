@@ -2,9 +2,9 @@ use crate::{Result, command, source_snapshot, write_evidence};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector inputs, and research and W0 request compilation; selector response replay and authorized collection qualification remain open";
+const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector inputs, and research and W0 request compilation and archived response replay; complete stage integration and authorized collection qualification remain open";
 
-const REQUIRED_TESTS: [&str; 14] = [
+const REQUIRED_TESTS: [&str; 15] = [
     "native_replay_command_uses_pinned_responses_and_reports_each_dispatch",
     "native_replay_preserves_classified_failures_and_denies_unmatched_requests",
     "native_acquisition_schedule_preserves_all_registered_operations_and_budgets",
@@ -19,6 +19,7 @@ const REQUIRED_TESTS: [&str; 14] = [
     "native_coverage_request_compiles_only_verified_complete_research",
     "native_w0_request_compiles_frozen_base_repeat_rotate_navigation_and_neutral",
     "native_w0_response_replay_binds_archives_and_preserves_v1_fallback",
+    "native_coverage_response_replay_validates_distributions_and_reserves_facets",
 ];
 
 fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
