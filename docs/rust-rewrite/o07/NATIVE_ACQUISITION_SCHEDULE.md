@@ -64,7 +64,7 @@ cargo run --locked -p ssx-infra --bin ssx-coverage-replay -- \
 
 The default variant is `base`. Research ordinals 1, 4, 7 and 8 also support `repeat` and `rotate`. W0 retains the first 40 cards, rotates that prefix one position for `rotate`, and assigns fresh request-local IDs. The receipt records the order of the snapshot IDs in `candidate_source_ids`. Navigation uses the verified native order and requires at least two cards. The same command accepts `neutral-w0-first40` with its pinned synthetic fixture and the base variant. The receipt binds the exact V1 request and original input bytes by digest and makes zero provider calls.
 
-Run `cargo xtask check O07` for the offline adapter, schedule, replay, frozen-pool, selector-input and request fixtures. The tests cover all 13 registered operations, profile timing, successful and inconclusive operations, order, budget and fixture tampering, and snapshot index bindings. Native selector response replay and authorized collection qualification remain part of [O07 #940](https://github.com/magnus919/SlopSearX/issues/940).
+Run `cargo xtask check O07` for the offline adapter, schedule, replay, frozen-pool, selector-input and request fixtures. The tests cover all 13 registered operations, profile timing, successful and inconclusive operations, order, budget and fixture tampering, and snapshot index bindings. The stage replay cases cover registered response order and archive inventory. Authorized collection qualification remains part of [O07 #940](https://github.com/magnus919/SlopSearX/issues/940).
 
 ### Replay an archived W0 response
 
@@ -93,3 +93,21 @@ probabilities, legends, confidence, and usage. It reserves qualified facet
 leads and ranks the remaining cards using the registered tie key. Invalid
 responses with verified archive bytes fall back to the incumbent order. The
 receipt includes the ranking audit and makes zero provider requests.
+
+### Replay the registered selector stage
+
+Run `ssx-coverage-replay replay-selector-stage SNAPSHOTS SHA256 REGISTRATION SHA256 ARCHIVE INDEX SHA256`.
+Use the original stage registration and its independent digest. The archive
+index uses schema `slopsearx-coverage-selector-archive-index/1` with
+`stage_uuid`, `source_revision`, `registration_sha256`,
+`snapshot_index_sha256`, and an ordered `operations` array. Every row names
+its registered `operation_id` and has a `receipt_sha256` string or explicit
+null for an absent response. The archive directory is dedicated to this stage.
+Missing or extra archive slots, reordered operations, and invalid bindings
+fail the replay before a result is published.
+
+The stage reports results in registration order. For complete base pairs it
+reports the candidate ranking and the W0 order with the untouched incumbent
+tail appended. An absent response, unavailable input, or replay fallback
+makes the stage inconclusive. Every operation runs offline, including both
+pinned neutral requests.

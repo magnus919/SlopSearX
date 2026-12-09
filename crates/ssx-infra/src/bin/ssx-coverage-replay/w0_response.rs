@@ -1,6 +1,6 @@
 //! Replay the frozen V1 control response without provider access.
 use super::{frozen_pools::document, response_archive::read_archive, w0_request};
-use serde_json::json;
+use serde_json::{Value, json};
 use ssx_infra::rerank::replay_frozen_w0_response;
 use std::{io::Write, path::Path};
 
@@ -13,8 +13,21 @@ pub(super) async fn cli(
     receipt_pin: &str,
 ) -> Result<(), String> {
     let request = w0_request::prepare(snapshots, pin, id, variant)?;
+    let output = replay(&request, variant, archive, receipt_pin).await?;
+    std::io::stdout()
+        .lock()
+        .write_all(&document(&output)?)
+        .map_err(|error| error.to_string())
+}
+
+pub(super) async fn replay(
+    request: &Value,
+    variant: &str,
+    archive: &Path,
+    receipt_pin: &str,
+) -> Result<Value, String> {
     let (receipt, body) =
-        read_archive(archive, receipt_pin, &request).map_err(|error| format!("W0 {error}"))?;
+        read_archive(archive, receipt_pin, request).map_err(|error| format!("W0 {error}"))?;
     let candidates = request["candidate_source_ids"]
         .as_array()
         .ok_or("missing verified W0 source identities")?;
@@ -34,12 +47,12 @@ pub(super) async fn cli(
                 .collect()
         },
     );
-    let output = json!({
+    Ok(json!({
         "schema": "slopsearx-coverage-w0-response-replay/1",
         "stage_uuid": receipt.stage_uuid,
         "source_revision": receipt.source_revision,
         "frozen_v1_source_sha256": request["frozen_v1_source_sha256"],
-        "snapshot_index_sha256": pin,
+        "snapshot_index_sha256": request["snapshot_index_sha256"],
         "snapshot_sha256": request["snapshot_sha256"],
         "neutral_fixture_sha256": request["neutral_fixture_sha256"],
         "operation_id": receipt.operation_id,
@@ -62,9 +75,5 @@ pub(super) async fn cli(
         "provider_requests": 0,
         "fresh_execution_authorized": false,
         "quality_credit": false,
-    });
-    std::io::stdout()
-        .lock()
-        .write_all(&document(&output)?)
-        .map_err(|error| error.to_string())
+    }))
 }

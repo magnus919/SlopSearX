@@ -942,16 +942,12 @@ fn native_w0_response_replay_binds_archives_and_preserves_v1_fallback() {
     assert_eq!(fallback["usage"], Value::Null);
 }
 
-#[test]
-fn native_coverage_response_replay_validates_distributions_and_reserves_facets() {
-    let scratch = Scratch::new();
-    let (snapshots, pin) = selector_snapshot_fixture(&scratch);
-    let request = accepted(scratch.compile_coverage_request(&snapshots, &pin, "C-R01"));
-    let compiled: Value = serde_json::from_str(request["request_json"].as_str().unwrap()).unwrap();
-    let facet = compiled["state"]["facets"][0]["id"].as_str().unwrap();
-    let lead = format!("facets:{facet}");
+fn coverage_fixture_response<'a>(
+    compiled: &Value,
+    candidates: impl IntoIterator<Item = (&'a str, usize, &'a str)>,
+) -> Value {
     let mut answers = serde_json::Map::new();
-    for (id, score, choice) in [("c0", 9, "none"), ("c1", 5, lead.as_str())] {
+    for (id, score, choice) in candidates {
         let legend: serde_json::Map<_, _> =
             compiled["questions"][format!("score:{id}")]["criteria"]
                 .as_array()
@@ -979,11 +975,23 @@ fn native_coverage_response_replay_validates_distributions_and_reserves_facets()
             json!({"type": "choice", "choice": choice, "probabilities": options, "confidence": 1}),
         );
     }
-    let mut response = json!({
+    json!({
         "model": compiled["model"],
         "answers": answers,
         "usage": {"input_tokens": 12, "output_tokens": 3},
-    });
+    })
+}
+
+#[test]
+fn native_coverage_response_replay_validates_distributions_and_reserves_facets() {
+    let scratch = Scratch::new();
+    let (snapshots, pin) = selector_snapshot_fixture(&scratch);
+    let request = accepted(scratch.compile_coverage_request(&snapshots, &pin, "C-R01"));
+    let compiled: Value = serde_json::from_str(request["request_json"].as_str().unwrap()).unwrap();
+    let facet = compiled["state"]["facets"][0]["id"].as_str().unwrap();
+    let lead = format!("facets:{facet}");
+    let mut response =
+        coverage_fixture_response(&compiled, [("c0", 9, "none"), ("c1", 5, lead.as_str())]);
     let root = scratch.0.join("coverage-archive");
     let stage = root.join(request["stage_uuid"].as_str().unwrap());
     let save = |variant: &str, body: &[u8], request_pin: &Value| {
@@ -1089,4 +1097,161 @@ fn native_coverage_response_replay_validates_distributions_and_reserves_facets()
         assert_eq!(fallback["ordered_ids"], json!(["c0", "c1"]));
         assert_eq!(fallback["audit"], json!({}));
     }
+}
+
+#[test]
+fn native_selector_stage_binds_registered_inventory_and_paired_orders() {
+    const REGISTRATION: &[u8] = include_bytes!(
+        "../../../docs/experiments/evidence/coverage-first-study/registered-2026-10-12-acquisition-v2/confirmation/initial-registration.json"
+    );
+    const REGISTRATION_PIN: &str =
+        "b06d70a4a41e54e45af7f579b90792cd437ec2cef7fa3ca1fb0416b345b62cdd";
+    let scratch = Scratch::new();
+    let (snapshots, snapshot_pin) = selector_snapshot_fixture(&scratch);
+    let registration_path = scratch.0.join("registration.json");
+    let index_path = scratch.0.join("selector-archive-index.json");
+    fs::write(&registration_path, REGISTRATION).unwrap();
+    let registration: Value = serde_json::from_slice(REGISTRATION).unwrap();
+    let archive = scratch.0.join("selector-stage-archive");
+    let stage = archive.join(registration["stage_uuid"].as_str().unwrap());
+    let mut archived = serde_json::Map::new();
+    for (acquisition_id, operation_id) in [
+        ("neutral-w0-first40", "neutral-w0-first40"),
+        ("C-R01", "research-01-base-w0"),
+        ("neutral-candidate-80", "neutral-candidate-80"),
+        ("C-R01", "research-01-base-candidate"),
+    ] {
+        let compiled = if operation_id.ends_with("w0") || operation_id == "neutral-w0-first40" {
+            accepted(scratch.compile_w0_request(&snapshots, &snapshot_pin, acquisition_id, "base"))
+        } else {
+            accepted(scratch.compile_coverage_request(&snapshots, &snapshot_pin, acquisition_id))
+        };
+        let request: Value =
+            serde_json::from_str(compiled["request_json"].as_str().unwrap()).unwrap();
+        let candidates = request["state"]["candidates"].as_array().unwrap();
+        let body = if operation_id.ends_with("w0") || operation_id == "neutral-w0-first40" {
+            let answers: serde_json::Map<_, _> = candidates
+                .iter()
+                .map(|candidate| {
+                    let id = candidate["id"].as_str().unwrap();
+                    let score = if id == "c1" { 8 } else { 3 };
+                    (id.to_owned(), json!({"type":"score","score":score}))
+                })
+                .collect();
+            json!({"model":request["model"],"answers":answers})
+        } else {
+            let facet = request["state"]["facets"][0]["id"].as_str().unwrap();
+            let lead = format!("facets:{facet}");
+            let candidates = candidates.iter().map(|candidate| {
+                let id = candidate["id"].as_str().unwrap();
+                if id == "c1" {
+                    (id, 5, lead.as_str())
+                } else {
+                    (id, 9, "none")
+                }
+            });
+            coverage_fixture_response(&request, candidates)
+        };
+        let slot = stage.join(operation_id);
+        let receipt = save_selector_archive(
+            &compiled,
+            &stage,
+            &slot,
+            operation_id,
+            &serde_json::to_vec(&body).unwrap(),
+            &compiled["request_sha256"],
+        );
+        archived.insert(operation_id.to_owned(), json!(receipt));
+    }
+    let operations: Vec<_> = registration["operation_ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| json!({"operation_id":id,"receipt_sha256":archived.get(id.as_str().unwrap())}))
+        .collect();
+    assert_eq!(operations.len(), 39);
+    let index = json!({
+        "schema": "slopsearx-coverage-selector-archive-index/1",
+        "stage_uuid": registration["stage_uuid"],
+        "source_revision": registration["source_revision"],
+        "registration_sha256": REGISTRATION_PIN,
+        "snapshot_index_sha256": snapshot_pin,
+        "operations": operations,
+    });
+    let run = |index: &Value, registration_pin: &str| {
+        let bytes = serde_json::to_vec(index).unwrap();
+        fs::write(&index_path, &bytes).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+            .arg("replay-selector-stage")
+            .arg(&snapshots)
+            .arg(&snapshot_pin)
+            .arg(&registration_path)
+            .arg(registration_pin)
+            .arg(&archive)
+            .arg(&index_path)
+            .arg(digest(&bytes))
+            .output()
+            .unwrap()
+    };
+    let result = run(&index, REGISTRATION_PIN);
+    assert!(!result.status.success());
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["status"], "inconclusive");
+    assert_eq!(report["operations"].as_array().unwrap().len(), 39);
+    assert_eq!(
+        report["operations"][0]["replay"]["ordered_ids"]
+            .as_array()
+            .unwrap()
+            .len(),
+        40
+    );
+    assert_eq!(
+        report["operations"][1]["replay"]["ordered_ids"]
+            .as_array()
+            .unwrap()
+            .len(),
+        80
+    );
+    assert_eq!(
+        report["operations"][6]["unavailable"],
+        "acquisition_unavailable"
+    );
+    assert_eq!(
+        report["operations"][18]["unavailable"],
+        "archive_response_absent"
+    );
+    assert_eq!(report["operations"][38]["operation_id"], "navigation-05-w0");
+    assert_eq!(
+        report["research_orders"],
+        json!({"C-R01":{"w0":["c1","c0"],"candidate":["c1","c0"]}})
+    );
+    assert_eq!(report["provider_requests"], 0);
+    assert_eq!(report["fresh_execution_authorized"], false);
+    assert_eq!(report["quality_credit"], false);
+    denied(
+        run(&index, &"0".repeat(64)),
+        "selector stage input digest mismatch",
+    );
+
+    let mut permuted = index.clone();
+    permuted["operations"].as_array_mut().unwrap().swap(2, 3);
+    denied(
+        run(&permuted, REGISTRATION_PIN),
+        "selector archive index binding or operation order mismatch",
+    );
+
+    let extra = stage.join("unlisted-slot");
+    fs::create_dir(&extra).unwrap();
+    denied(
+        run(&index, REGISTRATION_PIN),
+        "selector archive slot inventory mismatch",
+    );
+    fs::remove_dir(extra).unwrap();
+
+    let mut bad_receipt = index.clone();
+    bad_receipt["operations"][3]["receipt_sha256"] = json!("0".repeat(64));
+    denied(
+        run(&bad_receipt, REGISTRATION_PIN),
+        "archive receipt digest mismatch",
+    );
 }

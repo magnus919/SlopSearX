@@ -411,7 +411,9 @@ struct Replay<'a> {
     snapshot_index_sha256: &'a str,
     snapshot_sha256: &'a serde_json::Value,
     operation_id: &'a str,
-    acquisition_operation_id: &'a str,
+    acquisition_operation_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    neutral_fixture_sha256: Option<&'a serde_json::Value>,
     variant: &'a str,
     operation_input_sha256: &'a serde_json::Value,
     request_sha256: &'a str,
@@ -447,7 +449,24 @@ pub(super) fn cli(
     archive: &Path,
     receipt_pin: &str,
 ) -> Result<(), String> {
-    let (mut request, input, selector_id) = coverage_request::prepare(snapshots, pin, id, variant)?;
+    let prepared = coverage_request::prepare(snapshots, pin, id, variant)?;
+    let raw = replay(prepared, variant, archive, receipt_pin)?;
+    let mut stdout = std::io::stdout().lock();
+    stdout.write_all(&raw).map_err(|error| error.to_string())?;
+    stdout.write_all(b"\n").map_err(|error| error.to_string())
+}
+
+pub(super) fn replay(
+    prepared: (serde_json::Value, SelectionInput, String),
+    variant: &str,
+    archive: &Path,
+    receipt_pin: &str,
+) -> Result<Vec<u8>, String> {
+    let (mut request, input, selector_id) = prepared;
+    let id = request["operation_id"]
+        .as_str()
+        .ok_or("missing verified coverage operation")?
+        .to_owned();
     request["operation_id"] = selector_id.into();
     let (receipt, body) = read_archive(archive, receipt_pin, &request)
         .map_err(|error| format!("coverage {error}"))?;
@@ -469,10 +488,13 @@ pub(super) fn cli(
         schema: "slopsearx-coverage-candidate-response-replay/1",
         stage_uuid: &receipt.stage_uuid,
         source_revision: &receipt.source_revision,
-        snapshot_index_sha256: pin,
+        snapshot_index_sha256: request["snapshot_index_sha256"]
+            .as_str()
+            .ok_or("missing verified snapshot pin")?,
         snapshot_sha256: &request["snapshot_sha256"],
         operation_id: &receipt.operation_id,
-        acquisition_operation_id: id,
+        acquisition_operation_id: (id != coverage_request::NEUTRAL_ID).then_some(id.as_str()),
+        neutral_fixture_sha256: request.get("neutral_fixture_sha256"),
         variant,
         operation_input_sha256: &request["operation_input_sha256"],
         request_sha256: &receipt.request_body_sha256,
@@ -487,7 +509,5 @@ pub(super) fn cli(
         fresh_execution_authorized: false,
         quality_credit: false,
     };
-    let mut stdout = std::io::stdout().lock();
-    serde_json::to_writer(&mut stdout, &replay).map_err(|error| error.to_string())?;
-    stdout.write_all(b"\n").map_err(|error| error.to_string())
+    serde_json::to_vec(&replay).map_err(|error| error.to_string())
 }

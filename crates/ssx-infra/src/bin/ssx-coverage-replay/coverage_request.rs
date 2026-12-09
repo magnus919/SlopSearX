@@ -1,7 +1,7 @@
 //! Canonical offline request compilation for the coverage-study research selector.
 use super::{
     frozen_pools::document,
-    selector_inputs::{self, ProjectedCard},
+    selector_inputs::{self, NEUTRAL_FIXTURE_SHA256, ProjectedCard, STABILITY_CASES},
     transport::digest,
 };
 use serde::{Deserialize, Serialize};
@@ -11,6 +11,7 @@ use ssx_json::{JsonProfile, canonical_json_text, python_whitespace};
 use std::{collections::BTreeSet, io::Write, path::Path};
 
 const MAX_CARDS: usize = 80;
+pub(super) const NEUTRAL_ID: &str = "neutral-candidate-80";
 const MAX_STATE_BYTES: usize = 128_000;
 const MAX_REQUEST_BYTES: usize = 384_000;
 const MAX_PURPOSE_BYTES: usize = 4096;
@@ -233,6 +234,14 @@ pub(super) fn prepare(
     variant: &str,
 ) -> Result<(Value, SelectionInput, String), String> {
     let inputs = selector_inputs::prepare(root, pin)?;
+    prepare_inputs(&inputs, pin, id, variant)
+}
+
+fn research_operation<'a>(
+    inputs: &'a Value,
+    id: &str,
+    variant: &str,
+) -> Result<(&'a Value, String), String> {
     let research = inputs["operations"]
         .as_array()
         .ok_or("missing verified operations")?
@@ -257,11 +266,42 @@ pub(super) fn prepare(
     let ordinal = ordinal + 1;
     match variant {
         "base" => (),
-        "repeat" | "rotate" if [1, 4, 7, 8].contains(&ordinal) => (),
+        "repeat" | "rotate" if STABILITY_CASES.contains(&ordinal) => (),
         _ => return Err("coverage variant is not registered for this operation".into()),
     }
-    let selector_id = format!("research-{ordinal:02}-{variant}-candidate");
-    let mut wire = operation["selector_input"].clone();
+    Ok((
+        operation,
+        format!("research-{ordinal:02}-{variant}-candidate"),
+    ))
+}
+
+pub(super) fn prepare_inputs(
+    inputs: &Value,
+    pin: &str,
+    id: &str,
+    variant: &str,
+) -> Result<(Value, SelectionInput, String), String> {
+    let (mut wire, snapshot_sha256, selector_id) = if id == NEUTRAL_ID {
+        if variant != "base" {
+            return Err("coverage variant is not registered for the neutral operation".into());
+        }
+        let mut input = selector_inputs::neutral_fixture(id)?;
+        if input["candidates"].as_array().map(Vec::len) != Some(MAX_CARDS) {
+            return Err("invalid neutral coverage card count".into());
+        }
+        input
+            .as_object_mut()
+            .expect("verified neutral input object")
+            .remove("schema");
+        (input, Value::Null, id.to_owned())
+    } else {
+        let (operation, selector_id) = research_operation(inputs, id, variant)?;
+        (
+            operation["selector_input"].clone(),
+            operation["snapshot_sha256"].clone(),
+            selector_id,
+        )
+    };
     if variant == "rotate" {
         let cards = wire["candidates"]
             .as_array_mut()
@@ -276,12 +316,12 @@ pub(super) fn prepare(
     wire["schema"] = json!("coverage-jev-operation-input/1");
     let mut input_bytes = canonical(&wire)?;
     input_bytes.push(b'\n');
-    let output = json!({
+    let mut output = json!({
         "schema": "slopsearx-coverage-research-request/1",
         "stage_uuid": inputs["stage_uuid"],
         "source_revision": inputs["source_revision"],
         "snapshot_index_sha256": pin,
-        "snapshot_sha256": operation["snapshot_sha256"],
+        "snapshot_sha256": snapshot_sha256,
         "operation_id": id,
         "operation_input_sha256": digest(&input_bytes),
         "request_sha256": digest(&request.body),
@@ -293,6 +333,9 @@ pub(super) fn prepare(
         "fresh_execution_authorized": false,
         "quality_credit": false,
     });
+    if id == NEUTRAL_ID {
+        output["neutral_fixture_sha256"] = json!(NEUTRAL_FIXTURE_SHA256);
+    }
     Ok((output, request.selection, selector_id))
 }
 

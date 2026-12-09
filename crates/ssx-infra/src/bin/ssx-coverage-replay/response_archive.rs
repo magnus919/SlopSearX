@@ -74,6 +74,46 @@ fn read_file(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+pub(super) fn verify_stage_inventory(
+    root: &Path,
+    stage_id: &str,
+    expected: &BTreeSet<&str>,
+) -> Result<(), String> {
+    directory(root, false)?;
+    let mut stages = fs::read_dir(root).map_err(|_| "cannot inspect selector archive root")?;
+    let Some(stage) = stages.next() else {
+        return if expected.is_empty() {
+            Ok(())
+        } else {
+            Err("selector archive stage missing".into())
+        };
+    };
+    let stage = stage.map_err(|_| "cannot inspect selector archive stage")?;
+    if stage.file_name() != OsStr::new(stage_id) || stages.next().is_some() {
+        return Err("selector archive stage inventory mismatch".into());
+    }
+    directory(&stage.path(), true)?;
+    let mut count = 0;
+    for entry in
+        fs::read_dir(stage.path()).map_err(|_| "cannot inspect selector archive inventory")?
+    {
+        let entry = entry.map_err(|_| "cannot read selector archive inventory")?;
+        if entry
+            .file_name()
+            .to_str()
+            .is_none_or(|name| !expected.contains(name))
+        {
+            return Err("selector archive slot inventory mismatch".into());
+        }
+        directory(&entry.path(), true)?;
+        count += 1;
+    }
+    if count != expected.len() {
+        return Err("selector archive slot inventory mismatch".into());
+    }
+    Ok(())
+}
+
 pub(super) fn read_archive(
     root: &Path,
     pin: &str,

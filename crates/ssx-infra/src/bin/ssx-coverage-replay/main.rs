@@ -7,6 +7,7 @@ mod coverage_response;
 mod frozen_pools;
 mod response_archive;
 mod selector_inputs;
+mod selector_stage;
 mod transport;
 mod w0_request;
 mod w0_response;
@@ -39,7 +40,7 @@ use std::{
 };
 use transport::{Engine, EngineReplay, MAX_BUNDLE_BYTES};
 
-const USAGE: &str = "Usage: ssx-coverage-replay BUNDLE SHA256 PLAN.json\n       ssx-coverage-replay prepare-acquisition MANIFEST SHA256 ACQUISITION_PLAN\n       ssx-coverage-replay replay-acquisition-operation MANIFEST SHA256 ACQUISITION_PLAN OPERATION BUNDLE SHA256\n       ssx-coverage-replay replay-acquisition-stage MANIFEST SHA256 ACQUISITION_PLAN INDEX SHA256 [--snapshots DIRECTORY]\n       ssx-coverage-replay prepare-selector-inputs SNAPSHOTS SHA256\n       ssx-coverage-replay compile-coverage-request SNAPSHOTS SHA256 OPERATION\n       ssx-coverage-replay compile-w0-request SNAPSHOTS SHA256 OPERATION [base|repeat|rotate]\n       ssx-coverage-replay replay-w0-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-coverage-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256";
+const USAGE: &str = "Usage: ssx-coverage-replay BUNDLE SHA256 PLAN.json\n       ssx-coverage-replay prepare-acquisition MANIFEST SHA256 ACQUISITION_PLAN\n       ssx-coverage-replay replay-acquisition-operation MANIFEST SHA256 ACQUISITION_PLAN OPERATION BUNDLE SHA256\n       ssx-coverage-replay replay-acquisition-stage MANIFEST SHA256 ACQUISITION_PLAN INDEX SHA256 [--snapshots DIRECTORY]\n       ssx-coverage-replay prepare-selector-inputs SNAPSHOTS SHA256\n       ssx-coverage-replay compile-coverage-request SNAPSHOTS SHA256 OPERATION\n       ssx-coverage-replay compile-w0-request SNAPSHOTS SHA256 OPERATION [base|repeat|rotate]\n       ssx-coverage-replay replay-w0-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-coverage-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-selector-stage SNAPSHOTS SHA256 REGISTRATION SHA256 ARCHIVE INDEX SHA256";
 const MAX_PLAN_BYTES: usize = 64 * 1024;
 const MAX_DISPATCHES: usize = 32;
 const PLAN_DEADLINE: Duration = Duration::from_secs(30);
@@ -412,6 +413,33 @@ async fn main() -> Result<(), String> {
             Path::new(archive),
             receipt_pin.to_str().ok_or("invalid archive receipt pin")?,
         );
+    }
+    if let [
+        command,
+        snapshots,
+        snapshot_pin,
+        registration,
+        registration_pin,
+        archive,
+        index,
+        index_pin,
+    ] = args.as_slice()
+        && command == OsStr::new("replay-selector-stage")
+    {
+        return selector_stage::cli(
+            Path::new(snapshots),
+            snapshot_pin.to_str().ok_or("invalid snapshot index pin")?,
+            Path::new(registration),
+            registration_pin
+                .to_str()
+                .ok_or("invalid selector registration pin")?,
+            Path::new(archive),
+            Path::new(index),
+            index_pin
+                .to_str()
+                .ok_or("invalid selector archive index pin")?,
+        )
+        .await;
     }
     let [bundle, pin, plan] = args.as_slice() else {
         return Err(USAGE.into());
