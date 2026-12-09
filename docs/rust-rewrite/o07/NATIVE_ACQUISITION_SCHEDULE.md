@@ -21,4 +21,16 @@ cargo run --locked -p ssx-infra --bin ssx-coverage-replay -- \
 
 The native search service uses the registered query, engine order and result limits. Its transport admits the scheduled number of recorded requests per engine and applies the registered arXiv request spacing. The receipt includes the canonical ranked response, request counts, and the research pool or exact rank-one navigation outcome. A replay with missing or unused responses, a failed engine, or a pool or navigation mismatch writes an inconclusive receipt and exits nonzero. The transport makes zero provider calls.
 
-The executable tests consume the committed confirmation manifest and call plan and check all 13 operations. They also cover legacy profile timing, changed plan inputs, and successful and inconclusive single-operation replays. Whole-stage execution and durable frozen-pool snapshot collection remain part of [O07 #940](https://github.com/magnus919/SlopSearX/issues/940).
+Replay an entire stage using an independently pinned bundle index.
+
+```sh
+cargo run --locked -p ssx-infra --bin ssx-coverage-replay -- \
+  replay-acquisition-stage acquisition-manifest.json "$manifest_sha256" \
+  acquisition-plan.json replay-index.json "$index_sha256"
+```
+
+Use schema `slopsearx-coverage-acquisition-replay-index/1` and the registered `stage_uuid` and `manifest_sha256`. List all operations in schedule order under `operations`, each with its `operation_id` and `bundle_sha256`. Store each fixture beside the index with the filename `<bundle_sha256>.json`. The command verifies the entire index and all bundle bytes before dispatch and caps the combined input at 32 MiB. Each operation gets its own fixture transport and keeps its registered request budget.
+
+The receipt records each operation's scheduled time offset without a wall-clock delay between offline operations. The stage preserves successful and inconclusive operations in order. It lists any inconclusive operation IDs, reports the total admitted replay requests and zero provider requests, and exits nonzero if any operation was inconclusive.
+
+Run `cargo xtask check O07` for the offline adapter, schedule, single-operation, and stage-replay fixtures. The tests cover all 13 registered operations, profile timing, successful and inconclusive operations, and rejection of order, budget and fixture tampering. Durable frozen-pool snapshot collection and live acquisition qualification remain part of [O07 #940](https://github.com/magnus919/SlopSearX/issues/940).

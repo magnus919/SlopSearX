@@ -55,12 +55,7 @@ impl Scratch {
         let manifest_path = self.0.join("manifest.json");
         let plan_path = self.0.join("acquisition-plan.json");
         let bundle_path = self.0.join("bundle.json");
-        let bundle = serde_json::to_vec(&json!({
-            "schema": "slopsearx-coverage-engine-replay/1",
-            "mode": "synthetic-scenario",
-            "scenarios": scenarios,
-        }))
-        .unwrap();
+        let bundle = replay_bundle(scenarios);
         fs::write(&manifest_path, MANIFEST).unwrap();
         fs::write(&plan_path, PLAN).unwrap();
         fs::write(&bundle_path, &bundle).unwrap();
@@ -72,6 +67,32 @@ impl Scratch {
             .arg(operation)
             .arg(bundle_path)
             .arg(digest(&bundle))
+            .output()
+            .unwrap()
+    }
+
+    fn bundle_pin(&self, scenarios: &[Value]) -> String {
+        let bundle = replay_bundle(scenarios);
+        let pin = digest(&bundle);
+        fs::write(self.0.join(format!("{pin}.json")), bundle).unwrap();
+        pin
+    }
+
+    fn replay_stage(&self, index: &Value, pin: Option<&str>) -> Output {
+        let manifest_path = self.0.join("manifest.json");
+        let plan_path = self.0.join("acquisition-plan.json");
+        let index_path = self.0.join("index.json");
+        let index = serde_json::to_vec(index).unwrap();
+        fs::write(&manifest_path, MANIFEST).unwrap();
+        fs::write(&plan_path, PLAN).unwrap();
+        fs::write(&index_path, &index).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+            .arg("replay-acquisition-stage")
+            .arg(manifest_path)
+            .arg(MANIFEST_SHA)
+            .arg(plan_path)
+            .arg(index_path)
+            .arg(pin.map_or_else(|| digest(&index), str::to_owned))
             .output()
             .unwrap()
     }
@@ -87,6 +108,15 @@ fn digest(value: &[u8]) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+fn replay_bundle(scenarios: &[Value]) -> Vec<u8> {
+    serde_json::to_vec(&json!({
+        "schema": "slopsearx-coverage-engine-replay/1",
+        "mode": "synthetic-scenario",
+        "scenarios": scenarios,
+    }))
+    .unwrap()
 }
 
 fn canonical(value: &Value) -> Vec<u8> {
@@ -237,25 +267,26 @@ fn github_repository(repository: &str, query: &str) -> Value {
     )
 }
 
+fn dependency_updates_scenarios() -> [Value; 2] {
+    [
+        github_repository("sample/project", "dependency+updates"),
+        successful_scenario(
+            "openalex",
+            "https://api.openalex.org/works?search=dependency%20updates&per_page=20",
+            &json!({"results": [{
+                "id": "https://openalex.org/W123", "doi": null,
+                "title": "Synthetic work", "relevance_score": 1.2,
+                "publication_date": "2025-01-01",
+                "abstract_inverted_index": {"Fixture.": [0]},
+            }]}),
+        ),
+    ]
+}
+
 #[test]
 fn native_registered_operation_replays_ranked_research_and_navigation() {
     let scratch = Scratch::new();
-    let research = accepted(scratch.replay(
-        "C-R01",
-        &[
-            github_repository("sample/project", "dependency+updates"),
-            successful_scenario(
-                "openalex",
-                "https://api.openalex.org/works?search=dependency%20updates&per_page=20",
-                &json!({"results": [{
-                    "id": "https://openalex.org/W123", "doi": null,
-                    "title": "Synthetic work", "relevance_score": 1.2,
-                    "publication_date": "2025-01-01",
-                    "abstract_inverted_index": {"Fixture.": [0]},
-                }]}),
-            ),
-        ],
-    ));
+    let research = accepted(scratch.replay("C-R01", &dependency_updates_scenarios()));
     assert_eq!(research["status"], "complete");
     assert_eq!(research["manifest_sha256"], MANIFEST_SHA);
     assert_eq!(research["acquisition_plan_sha256"], PLAN_SHA);
@@ -323,4 +354,117 @@ fn native_registered_operation_preserves_inconclusive_replay() {
     let reasons = receipt["failure_reasons"].as_array().unwrap();
     assert!(reasons.contains(&json!("replay_request_denied")));
     assert!(reasons.contains(&json!("replay_scenario_unused")));
+}
+
+fn confirmation_replay_index(scratch: &Scratch) -> Value {
+    let manifest: Value = serde_json::from_slice(MANIFEST).unwrap();
+    let plan: Value = serde_json::from_slice(PLAN).unwrap();
+    let research = scratch.bundle_pin(&dependency_updates_scenarios());
+    let unmatched = scratch.bundle_pin(&[github_repository("sample/project", "unused+fixture")]);
+    let operations: Vec<_> = plan["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|task| {
+            let id = task["task_id"].as_str().unwrap();
+            let target = manifest["navigation_targets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["target_id"] == id);
+            let bundle_sha256 = if let Some(target) = target {
+                let repository = target["target_url"]
+                    .as_str()
+                    .unwrap()
+                    .strip_prefix("https://github.com/")
+                    .unwrap();
+                let query = target["search_query"].as_str().unwrap().replace(' ', "+");
+                scratch.bundle_pin(&[github_repository(repository, &query)])
+            } else if id == "C-R01" {
+                research.clone()
+            } else {
+                unmatched.clone()
+            };
+            json!({"operation_id": id, "bundle_sha256": bundle_sha256})
+        })
+        .collect();
+    json!({
+        "schema": "slopsearx-coverage-acquisition-replay-index/1",
+        "stage_uuid": manifest["stage_uuid"],
+        "manifest_sha256": MANIFEST_SHA,
+        "operations": operations,
+    })
+}
+
+#[test]
+fn native_registered_stage_replays_in_order_after_fixture_failures() {
+    let scratch = Scratch::new();
+    let index = confirmation_replay_index(&scratch);
+    let output = scratch.replay_stage(&index, None);
+    assert!(!output.status.success());
+    let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(receipt["status"], "inconclusive");
+    assert_eq!(receipt["manifest_sha256"], MANIFEST_SHA);
+    assert_eq!(receipt["acquisition_plan_sha256"], PLAN_SHA);
+    assert_eq!(receipt["provider_requests"], 0);
+    assert_eq!(receipt["fresh_execution_authorized"], false);
+    assert_eq!(receipt["planned_requests"], 34);
+    assert_eq!(receipt["reserved_worst_case_requests"], 40);
+    let operations = receipt["operations"].as_array().unwrap();
+    assert_eq!(operations.len(), 13);
+    assert_eq!(
+        receipt["failed_operation_ids"],
+        json!([
+            "C-R02", "C-R03", "C-R04", "C-R05", "C-R06", "C-R07", "C-R08"
+        ])
+    );
+    for (offset, (operation, binding)) in operations
+        .iter()
+        .zip(index["operations"].as_array().unwrap())
+        .enumerate()
+    {
+        assert_eq!(operation["operation_id"], binding["operation_id"]);
+        assert_eq!(
+            operation["replay"]["bundle_sha256"],
+            binding["bundle_sha256"]
+        );
+        assert_eq!(
+            operation["scheduled_offset_microseconds"],
+            json!(offset * 7_000_001)
+        );
+        assert_eq!(operation["provider_requests"], 0);
+    }
+    assert_eq!(operations[0]["band_valid"], true);
+    assert_eq!(operations[12]["target_found_at_rank1"], true);
+    assert_eq!(operations[12]["status"], "complete");
+    let actual: u64 = operations
+        .iter()
+        .flat_map(|operation| operation["engine_calls"].as_object().unwrap().values())
+        .map(|engine| engine["admitted"].as_u64().unwrap())
+        .sum();
+    assert_eq!(receipt["admitted_replay_requests"], actual);
+    assert!((7..=34).contains(&actual));
+}
+
+#[test]
+fn native_registered_stage_refuses_unverified_index_or_bundle_before_execution() {
+    let scratch = Scratch::new();
+    let index = confirmation_replay_index(&scratch);
+    denied(
+        scratch.replay_stage(&index, Some(&"0".repeat(64))),
+        "acquisition replay index digest mismatch",
+    );
+    let mut reordered = index.clone();
+    reordered["operations"].as_array_mut().unwrap().swap(0, 1);
+    denied(
+        scratch.replay_stage(&reordered, None),
+        "acquisition replay index operation order",
+    );
+    let last = &index["operations"][12];
+    let pin = last["bundle_sha256"].as_str().unwrap();
+    fs::write(scratch.0.join(format!("{pin}.json")), b"{}").unwrap();
+    denied(
+        scratch.replay_stage(&index, None),
+        "C-N05: bundle-hash-mismatch",
+    );
 }
