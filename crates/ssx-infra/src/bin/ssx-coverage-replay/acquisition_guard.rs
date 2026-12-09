@@ -10,7 +10,7 @@ use std::{
 use tokio::{sync::Mutex as AsyncMutex, time::Instant};
 use url::Url;
 
-pub(super) type DispatchWindow = Arc<dyn Fn() -> Result<Duration, &'static str> + Send + Sync>;
+pub(super) type StageTimeBudget = Arc<dyn Fn() -> Result<Duration, &'static str> + Send + Sync>;
 
 const REQUEST_MATERIAL_LIMIT: usize = 64_000_000;
 const RESPONSE_LIMIT: usize = 2_000_000;
@@ -134,7 +134,7 @@ pub(super) struct GuardedTransport {
     request_timeout: Duration,
     operation_deadline: Instant,
     serial: AsyncMutex<()>,
-    stage_window: Option<DispatchWindow>,
+    stage_window: Option<StageTimeBudget>,
 }
 
 impl GuardedTransport {
@@ -159,7 +159,7 @@ impl GuardedTransport {
         }
     }
 
-    pub(super) fn with_stage_window(mut self, window: Option<DispatchWindow>) -> Self {
+    pub(super) fn with_stage_window(mut self, window: Option<StageTimeBudget>) -> Self {
         self.stage_window = window;
         self
     }

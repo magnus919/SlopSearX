@@ -1,6 +1,6 @@
 //! Verify an operator-pinned admission before replaying a disposable collection fixture.
 
-use super::{acquisition_guard::DispatchWindow, read_bounded, transport::digest};
+use super::{acquisition_guard::StageTimeBudget, read_bounded, transport::digest};
 use serde::Deserialize;
 use serde_json::Value;
 #[cfg(target_os = "linux")]
@@ -25,7 +25,8 @@ struct Descriptor {
 }
 
 pub(super) struct AdmittedReplay {
-    pub(super) dispatch_window: DispatchWindow,
+    pub(super) dispatch_window: StageTimeBudget,
+    pub(super) finalization_window: StageTimeBudget,
     pub(super) witness: Value,
 }
 
@@ -111,8 +112,13 @@ fn claim(
         "permit_sha256": descriptor.permit_sha256,
         "lease_sha256": admission.lease_sha256,
     });
+    let admission = Arc::new(admission);
     Ok(AdmittedReplay {
-        dispatch_window: Arc::new(move || admission.dispatch_remaining()),
+        dispatch_window: {
+            let admission = Arc::clone(&admission);
+            Arc::new(move || admission.dispatch_remaining())
+        },
+        finalization_window: Arc::new(move || admission.finalization_remaining()),
         witness,
     })
 }

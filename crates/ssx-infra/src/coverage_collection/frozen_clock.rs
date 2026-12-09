@@ -86,7 +86,11 @@ impl FrozenStageClock {
     }
 
     #[cfg(any(target_os = "linux", test))]
-    fn dispatch_remaining_at(&self, sample: ClockSample<'_>) -> Result<Duration, &'static str> {
+    fn remaining_at(
+        &self,
+        sample: ClockSample<'_>,
+        reserve: Duration,
+    ) -> Result<Duration, &'static str> {
         if sample.origin != self.origin {
             return Err("frozen collection clock origin mismatch");
         }
@@ -105,15 +109,29 @@ impl FrozenStageClock {
         }
         Duration::try_from_secs_f64(monotonic_remaining.min(wall_remaining))
             .ok()
-            .and_then(|remaining| remaining.checked_sub(FINALIZATION_RESERVE))
+            .and_then(|remaining| remaining.checked_sub(reserve))
             .filter(|remaining| !remaining.is_zero())
-            .ok_or("frozen collection dispatch window closed")
+            .ok_or(if reserve.is_zero() {
+                "frozen collection finalization window closed"
+            } else {
+                "frozen collection dispatch window closed"
+            })
     }
 
     /// Recheck immediately before admission and each dispatch. The returned
     /// duration reserves the final five minutes for evidence publication.
     #[cfg(target_os = "linux")]
     pub fn dispatch_remaining(&self) -> Result<Duration, &'static str> {
+        self.remaining(FINALIZATION_RESERVE)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn finalization_remaining(&self) -> Result<Duration, &'static str> {
+        self.remaining(Duration::ZERO)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn remaining(&self, reserve: Duration) -> Result<Duration, &'static str> {
         use nix::time::{ClockId, clock_gettime};
         let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
             .map_err(|_| "frozen collection clock origin unavailable")?;
@@ -123,12 +141,15 @@ impl FrozenStageClock {
         }
         let timestamp = clock_gettime(ClockId::CLOCK_MONOTONIC)
             .map_err(|_| "frozen collection monotonic clock unavailable")?;
-        self.dispatch_remaining_at(ClockSample {
-            origin: &digest(boot.as_bytes()),
-            monotonic_seconds: timestamp.tv_sec() as f64
-                + timestamp.tv_nsec() as f64 / 1_000_000_000.0,
-            utc: OffsetDateTime::now_utc(),
-        })
+        self.remaining_at(
+            ClockSample {
+                origin: &digest(boot.as_bytes()),
+                monotonic_seconds: timestamp.tv_sec() as f64
+                    + timestamp.tv_nsec() as f64 / 1_000_000_000.0,
+                utc: OffsetDateTime::now_utc(),
+            },
+            reserve,
+        )
     }
 }
 
@@ -166,31 +187,41 @@ mod tests {
     #[test]
     fn matches_operator_clock_and_preserves_finalization_window() {
         let clock = parse(&fixture()).unwrap();
-        let at = |monotonic_seconds, utc: &str| {
-            clock.dispatch_remaining_at(ClockSample {
-                origin: &"a".repeat(64),
-                monotonic_seconds,
-                utc: parse_utc(utc).unwrap(),
-            })
+        let at = |monotonic_seconds, utc: &str, reserve| {
+            clock.remaining_at(
+                ClockSample {
+                    origin: &"a".repeat(64),
+                    monotonic_seconds,
+                    utc: parse_utc(utc).unwrap(),
+                },
+                reserve,
+            )
         };
         assert_eq!(
-            at(1201.25, "2026-12-09T00:00:01.500000Z").unwrap(),
+            at(1201.25, "2026-12-09T00:00:01.500000Z", FINALIZATION_RESERVE).unwrap(),
             Duration::from_millis(28_498_500)
         );
         assert_eq!(
-            at(29700.25, "2026-12-09T07:55:00Z"),
+            at(29700.25, "2026-12-09T07:55:00Z", FINALIZATION_RESERVE),
             Err("frozen collection dispatch window closed")
         );
-        assert!(at(30000.25, "2026-12-09T08:00:00Z").is_err());
-        assert!(at(1199.25, "2026-12-08T23:59:59Z").is_err());
-        assert!(at(1203.25, "2026-12-09T00:00:00Z").is_err());
-        assert!(at(1200.25, "2026-12-09T00:00:03Z").is_err());
         assert_eq!(
-            clock.dispatch_remaining_at(ClockSample {
-                origin: &"b".repeat(64),
-                monotonic_seconds: 1200.25,
-                utc: parse_utc("2026-12-09T00:00:00Z").unwrap(),
-            }),
+            at(29700.25, "2026-12-09T07:55:00Z", Duration::ZERO).unwrap(),
+            Duration::from_secs(300)
+        );
+        assert!(at(30000.25, "2026-12-09T08:00:00Z", Duration::ZERO).is_err());
+        assert!(at(1199.25, "2026-12-08T23:59:59Z", FINALIZATION_RESERVE).is_err());
+        assert!(at(1203.25, "2026-12-09T00:00:00Z", FINALIZATION_RESERVE).is_err());
+        assert!(at(1200.25, "2026-12-09T00:00:03Z", FINALIZATION_RESERVE).is_err());
+        assert_eq!(
+            clock.remaining_at(
+                ClockSample {
+                    origin: &"b".repeat(64),
+                    monotonic_seconds: 1200.25,
+                    utc: parse_utc("2026-12-09T00:00:00Z").unwrap(),
+                },
+                FINALIZATION_RESERVE
+            ),
             Err("frozen collection clock origin mismatch")
         );
     }

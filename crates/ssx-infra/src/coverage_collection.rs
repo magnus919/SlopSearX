@@ -222,4 +222,8 @@ impl CollectionAdmission {
     pub fn dispatch_remaining(&self) -> Result<std::time::Duration, &'static str> {
         self.clock.dispatch_remaining()
     }
+
+    pub fn finalization_remaining(&self) -> Result<std::time::Duration, &'static str> {
+        self.clock.finalization_remaining()
+    }
 }

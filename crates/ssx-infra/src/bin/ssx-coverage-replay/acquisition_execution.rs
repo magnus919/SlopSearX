@@ -1,7 +1,7 @@
 //! Execute a registered acquisition operation through the real offline search path.
 use super::{
     acquisition,
-    acquisition_guard::{DispatchWindow, Endpoint, GuardedTransport},
+    acquisition_guard::{Endpoint, GuardedTransport, StageTimeBudget},
     configured_adapter, read_bounded,
     transport::{Engine, EngineReplay, MAX_BUNDLE_BYTES},
 };
@@ -57,7 +57,7 @@ async fn search(
     schedule: &Value,
     replay: &Arc<EngineReplay>,
     parser: &AtomPool,
-    window: Option<&DispatchWindow>,
+    window: Option<&StageTimeBudget>,
 ) -> Result<(Option<SearchResponse>, Value, Value, Vec<String>), String> {
     let request_timeout = schedule["request_timeout_seconds"]
         .as_u64()
@@ -290,7 +290,7 @@ pub(super) async fn execute(
     schedule: &Value,
     replay: &Arc<EngineReplay>,
     parser: &AtomPool,
-    window: Option<&DispatchWindow>,
+    window: Option<&StageTimeBudget>,
 ) -> Result<OperationReceipt, String> {
     let (response, calls, controls, mut reasons) =
         search(operation, schedule, replay, parser, window).await?;
