@@ -1,0 +1,14 @@
+{
+  "path": "crates/ssx-infra/Cargo.toml",
+  "current_bytes": 1343,
+  "current_sha256": "f87f08bcdedd2ca561b93e7810334c0a2bb626ec47248cc7dd65672494e29484",
+  "prior_bytes": 1339,
+  "prior_sha256": "d5b77bf856254de3b4599c2d42f7a96f7a35919e7dea2bc0ab1b51205106afe6",
+  "spans": [
+    {
+      "at": 1259,
+      "current": "[target.'cfg(unix)'.dependencies.nix]\nversion = \"=0.31.3\"\nfeatures = [\"fs\", \"user\"]\n",
+      "prior": "[target.'cfg(unix)'.dev-dependencies.nix]\nversion = \"=0.31.3\"\nfeatures = [\"fs\"]\n"
+    }
+  ]
+}
