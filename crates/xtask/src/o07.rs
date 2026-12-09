@@ -29,6 +29,8 @@ const REQUIRED_TESTS: &[&str] = &[
     "collection::native_collection_lease_denies_unsafe_roots_and_incomplete_claims",
     #[cfg(target_os = "linux")]
     "collection::native_collection_admission_verifies_current_host_before_claiming_lease",
+    #[cfg(target_os = "linux")]
+    "collection::native_admitted_stage_replays_only_once_and_without_provider_requests",
 ];
 
 fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {

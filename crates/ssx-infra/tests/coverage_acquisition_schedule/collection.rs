@@ -174,19 +174,10 @@ fn native_collection_lease_denies_unsafe_roots_and_incomplete_claims() {
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-fn native_collection_admission_verifies_current_host_before_claiming_lease() {
+fn host_stage_clock(origin: &str) -> Value {
     use nix::time::{ClockId, clock_gettime};
-    use ssx_infra::coverage_collection::CollectionAdmission;
-    use std::os::unix::fs::DirBuilderExt;
-
-    let scratch = Scratch::new();
-    let root = scratch.0.join("leases");
-    fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
-
     let process_clock = clock_gettime(ClockId::CLOCK_MONOTONIC).unwrap();
     let now = process_clock.tv_sec() as f64 + process_clock.tv_nsec() as f64 / 1_000_000_000.0;
-    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
     let utc = jiff::Timestamp::now();
     let started = now - 0.25;
     let started_utc = utc
@@ -195,14 +186,28 @@ fn native_collection_admission_verifies_current_host_before_claiming_lease() {
     let deadline_utc = started_utc
         .checked_add(jiff::SignedDuration::from_secs(28_800))
         .unwrap();
-    let mut doc = json!({
+    json!({
         "schema": "coverage-frozen-collection-stage-clock/1",
-        "clock_origin_sha256": "0".repeat(64),
+        "clock_origin_sha256": origin,
         "stage_started_monotonic": started,
         "stage_deadline_monotonic": started + 28_800.0,
         "stage_started_utc": started_utc.to_string(),
         "stage_deadline_utc": deadline_utc.to_string(),
-    });
+    })
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn native_collection_admission_verifies_current_host_before_claiming_lease() {
+    use ssx_infra::coverage_collection::CollectionAdmission;
+    use std::os::unix::fs::DirBuilderExt;
+
+    let scratch = Scratch::new();
+    let root = scratch.0.join("leases");
+    fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+
+    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+    let mut doc = host_stage_clock(&"0".repeat(64));
     let pins = pins();
     let revision = "c".repeat(40);
     let mut bindings = fixture_bindings(&pins, &revision);
@@ -239,4 +244,91 @@ fn native_collection_admission_verifies_current_host_before_claiming_lease() {
         claim(),
         Err("frozen collection lease already consumed")
     ));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn native_admitted_stage_replays_only_once_and_without_provider_requests() {
+    use super::{MANIFEST, MANIFEST_SHA, confirmation_replay_index, denied};
+    use std::os::unix::fs::DirBuilderExt;
+
+    let scratch = Scratch::new();
+    let index = confirmation_replay_index(&scratch);
+    let lease_root = scratch.0.join("leases");
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&lease_root)
+        .unwrap();
+
+    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+    let clock = canonical(&host_stage_clock(&digest(boot.trim().as_bytes())));
+    let clock_pin = digest(&clock);
+    let manifest: Value = serde_json::from_slice(MANIFEST).unwrap();
+    let field = |name: &str| manifest[name].as_str().unwrap();
+    let candidate_endpoint = "a".repeat(64);
+    let candidate_identity = "b".repeat(64);
+    let bindings = CollectionBindings {
+        acquisition_plan_sha256: field("acquisition_plan_sha256"),
+        candidate_endpoint_sha256: &candidate_endpoint,
+        candidate_identity_sha256: &candidate_identity,
+        cohorts_sha256: field("cohorts_sha256"),
+        input_manifest_sha256: field("input_manifest_sha256"),
+        legacy_manifest_sha256: MANIFEST_SHA,
+        protocol_sha256: field("protocol_sha256"),
+        source_closure_sha256: field("source_closure_sha256"),
+        source_revision: field("source_revision"),
+        stage_clock_sha256: &clock_pin,
+        stage_kind: field("stage"),
+        stage_uuid: field("stage_uuid"),
+    };
+    let permit = canonical(&receipt(&bindings));
+    let permit_pin = digest(&permit);
+    let descriptor = canonical(&json!({
+        "schema": "slopsearx-admitted-acquisition-replay/1",
+        "stage_clock_sha256": clock_pin,
+        "permit_sha256": permit_pin,
+        "candidate_identity_sha256": candidate_identity,
+        "candidate_endpoint_sha256": candidate_endpoint,
+    }));
+    let descriptor_pin = digest(&descriptor);
+    let descriptor_path = scratch.0.join("admission.json");
+    fs::write(&descriptor_path, descriptor).unwrap();
+    fs::write(scratch.0.join("clock.json"), clock).unwrap();
+    fs::write(scratch.0.join("permit.json"), permit).unwrap();
+    let run = |pin: &str| {
+        scratch
+            .replay_stage_command(&index, None, None)
+            .arg("--admission")
+            .arg(&descriptor_path)
+            .arg(pin)
+            .arg(&lease_root)
+            .output()
+            .unwrap()
+    };
+    denied(
+        run(&"0".repeat(64)),
+        "admitted replay descriptor digest mismatch",
+    );
+    assert!(fs::read_dir(&lease_root).unwrap().next().is_none());
+
+    let result = run(&descriptor_pin);
+    // The registered fixture has known inconclusive research operations.
+    assert!(!result.status.success());
+    let output: Value = serde_json::from_slice(&result.stdout)
+        .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&result.stderr)));
+    assert_eq!(output["status"], "inconclusive");
+    assert_eq!(output["operations"].as_array().unwrap().len(), 13);
+    assert_eq!(output["provider_requests"], 0);
+    assert_eq!(output["fresh_execution_authorized"], false);
+    assert_eq!(
+        output["offline_admission"]["descriptor_sha256"],
+        descriptor_pin
+    );
+    assert_eq!(output["offline_admission"]["permit_sha256"], permit_pin);
+    assert_eq!(output["offline_admission"]["stage_clock_sha256"], clock_pin);
+    assert_eq!(fs::read_dir(&lease_root).unwrap().count(), 1);
+    denied(
+        run(&descriptor_pin),
+        "frozen collection lease already consumed",
+    );
 }

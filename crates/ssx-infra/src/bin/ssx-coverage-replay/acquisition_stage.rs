@@ -1,7 +1,9 @@
 //! Replay every operation in a registered offline acquisition stage.
 use super::{
     acquisition,
+    acquisition_authority::AdmissionFiles,
     acquisition_execution::{Operation, execute, open_parser},
+    acquisition_guard::DispatchWindow,
     frozen_pools::FrozenPools,
     read_bounded,
     transport::{EngineReplay, MAX_BUNDLE_BYTES, digest, is_digest},
@@ -85,6 +87,7 @@ async fn replay_stage(
     operations: Vec<(Operation, Arc<EngineReplay>)>,
     parser: &AtomPool,
     mut snapshots: Option<&mut FrozenPools>,
+    window: Option<&DispatchWindow>,
 ) -> Result<(Value, bool), String> {
     let pacing = schedule["query_pacing_microseconds"]
         .as_u64()
@@ -93,7 +96,7 @@ async fn replay_stage(
     let mut failures = Vec::new();
     let mut admitted_requests = 0;
     for (offset, (operation, replay)) in operations.into_iter().enumerate() {
-        let receipt = execute(&operation, schedule, &replay, parser).await?;
+        let receipt = execute(&operation, schedule, &replay, parser, window).await?;
         if !receipt.complete {
             failures.push(operation.operation_id);
         }
@@ -135,11 +138,15 @@ pub(super) async fn cli(
     index: &Path,
     index_pin: &str,
     snapshot_directory: Option<&Path>,
+    admission_files: Option<AdmissionFiles<'_>>,
 ) -> Result<(), String> {
     let manifest = read_bounded(manifest, ssx_json::MAX_JSON_BYTES)?;
     let plan = read_bounded(plan, ssx_json::MAX_JSON_BYTES)?;
     let schedule = acquisition::prepare(&manifest, manifest_pin, &plan)?;
     let operations = prepare(&schedule, index, index_pin)?;
+    let admitted = admission_files
+        .map(|files| files.admit(&manifest, manifest_pin, &schedule))
+        .transpose()?;
     let mut snapshots = snapshot_directory
         .map(|directory| FrozenPools::create(directory, &manifest, &plan))
         .transpose()?;
@@ -150,10 +157,16 @@ pub(super) async fn cli(
         operations,
         &parser,
         snapshots.as_mut(),
+        admitted
+            .as_ref()
+            .map(|admission| &admission.dispatch_window),
     )
     .await;
     parser.shutdown().await.map_err(|error| error.to_string())?;
     let (mut output, complete) = result?;
+    if let Some(admission) = admitted {
+        output["offline_admission"] = admission.witness;
+    }
     if let Some(snapshots) = snapshots {
         output["snapshot_index"] = snapshots.publish(&output)?;
     }

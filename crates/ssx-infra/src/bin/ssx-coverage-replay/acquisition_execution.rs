@@ -1,7 +1,7 @@
 //! Execute a registered acquisition operation through the real offline search path.
 use super::{
     acquisition,
-    acquisition_guard::{Endpoint, GuardedTransport},
+    acquisition_guard::{DispatchWindow, Endpoint, GuardedTransport},
     configured_adapter, read_bounded,
     transport::{Engine, EngineReplay, MAX_BUNDLE_BYTES},
 };
@@ -57,6 +57,7 @@ async fn search(
     schedule: &Value,
     replay: &Arc<EngineReplay>,
     parser: &AtomPool,
+    window: Option<&DispatchWindow>,
 ) -> Result<(Option<SearchResponse>, Value, Value, Vec<String>), String> {
     let request_timeout = schedule["request_timeout_seconds"]
         .as_u64()
@@ -67,7 +68,14 @@ async fn search(
     let pacing = schedule["arxiv_physical_pacing_microseconds"]
         .as_u64()
         .ok_or("invalid scheduled arXiv pacing")?;
-    let operation_deadline = Instant::now() + Duration::from_secs(logical_timeout);
+    let now = Instant::now();
+    let mut operation_deadline = now + Duration::from_secs(logical_timeout);
+    if let Some(remaining) = window {
+        operation_deadline = operation_deadline.min(
+            now.checked_add(remaining()?)
+                .ok_or("invalid stage dispatch deadline")?,
+        );
+    }
     let mut bindings = BTreeMap::new();
     let mut owned_http = Vec::new();
     let mut limits = Vec::new();
@@ -75,18 +83,21 @@ async fn search(
         let endpoint = Endpoint::registered(name)?;
         let engine = endpoint.engine;
         let base_url = endpoint.base_url;
-        let limit = Arc::new(GuardedTransport::new(
-            endpoint,
-            replay.for_engine(engine),
-            operation.engine_calls[name],
-            if engine == Engine::Arxiv {
-                Duration::from_micros(pacing)
-            } else {
-                Duration::ZERO
-            },
-            Duration::from_secs(request_timeout),
-            operation_deadline,
-        ));
+        let limit = Arc::new(
+            GuardedTransport::new(
+                endpoint,
+                replay.for_engine(engine),
+                operation.engine_calls[name],
+                if engine == Engine::Arxiv {
+                    Duration::from_micros(pacing)
+                } else {
+                    Duration::ZERO
+                },
+                Duration::from_secs(request_timeout),
+                operation_deadline,
+            )
+            .with_stage_window(window.cloned()),
+        );
         let (adapter, http) = configured_adapter(
             engine,
             base_url.into(),
@@ -279,9 +290,10 @@ pub(super) async fn execute(
     schedule: &Value,
     replay: &Arc<EngineReplay>,
     parser: &AtomPool,
+    window: Option<&DispatchWindow>,
 ) -> Result<OperationReceipt, String> {
     let (response, calls, controls, mut reasons) =
-        search(operation, schedule, replay, parser).await?;
+        search(operation, schedule, replay, parser, window).await?;
     let (band_valid, target_found) = disposition(operation, response.as_ref(), &mut reasons);
     let replay_receipt = replay.receipt();
     if replay_receipt.denied_requests != 0 {
@@ -360,7 +372,7 @@ pub(super) async fn cli(
         bundle_pin,
     )?);
     let parser = open_parser()?;
-    let result = execute(&operation, &schedule, &replay, &parser).await;
+    let result = execute(&operation, &schedule, &replay, &parser, None).await;
     parser.shutdown().await.map_err(|error| error.to_string())?;
     let receipt = result?;
     let mut stdout = std::io::stdout().lock();
