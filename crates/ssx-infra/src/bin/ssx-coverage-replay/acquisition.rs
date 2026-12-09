@@ -177,7 +177,7 @@ fn operation<'a>(
     })
 }
 
-fn prepare(manifest_raw: &[u8], pin: &str, plan_raw: &[u8]) -> Result<Value, String> {
+pub(super) fn prepare(manifest_raw: &[u8], pin: &str, plan_raw: &[u8]) -> Result<Value, String> {
     if !is_digest(pin) || digest(manifest_raw) != pin {
         return Err("acquisition manifest digest mismatch".into());
     }
