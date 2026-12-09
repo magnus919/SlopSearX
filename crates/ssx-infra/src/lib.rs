@@ -1,5 +1,6 @@
 //! Native infrastructure and isolated foundation fixtures.
 pub mod adapters;
+pub mod coverage_collection;
 pub mod html;
 pub mod http;
 pub mod jev;

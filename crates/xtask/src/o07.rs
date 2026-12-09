@@ -2,9 +2,9 @@ use crate::{Result, command, source_snapshot, write_evidence};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector inputs, and research and W0 request compilation, archived response replay, and registered selector stage replay. Authorized collection qualification remains open";
+const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector inputs, and research and W0 request compilation, archived response replay, and registered selector stage replay. Frozen collection permit and lease compatibility is tested offline. Authorized collection execution and qualification remain open";
 
-const REQUIRED_TESTS: [&str; 17] = [
+const REQUIRED_TESTS: &[&str] = &[
     "native_replay_command_uses_pinned_responses_and_reports_each_dispatch",
     "native_replay_preserves_classified_failures_and_denies_unmatched_requests",
     "native_acquisition_schedule_preserves_all_registered_operations_and_budgets",
@@ -22,6 +22,11 @@ const REQUIRED_TESTS: [&str; 17] = [
     "native_coverage_response_replay_validates_distributions_and_reserves_facets",
     "native_selector_stage_binds_registered_inventory_and_paired_orders",
     "native_acquisition_records_guarded_physical_dispatch_without_following_redirect",
+    "collection::native_collection_permit_binds_exact_pinned_operator_receipt",
+    #[cfg(unix)]
+    "collection::native_collection_lease_excludes_retry_and_matches_python_slot",
+    #[cfg(unix)]
+    "collection::native_collection_lease_denies_unsafe_roots_and_incomplete_claims",
 ];
 
 fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
