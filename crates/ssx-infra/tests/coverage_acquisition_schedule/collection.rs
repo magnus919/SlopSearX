@@ -1,7 +1,10 @@
 #[cfg(unix)]
 use super::{Scratch, fs};
 use super::{Value, digest, json};
-use ssx_infra::coverage_collection::{CollectionBindings, VerifiedCollectionPermit};
+#[path = "../../src/coverage_collection.rs"]
+mod coverage_collection;
+
+use coverage_collection::{CollectionBindings, VerifiedCollectionPermit};
 
 const STAGE: &str = "abcd1234-5678-4abc-9def-0123456789ab";
 const PERMIT_PIN: &str = "89eb9afec006183af19724d93216c40e390be25293bc520a959bf56f3630dfef";
