@@ -82,6 +82,14 @@ fn compile(query: &str, cards: &[ProjectedCard]) -> Result<Vec<u8>, String> {
 }
 
 pub(super) fn cli(root: &Path, pin: &str, id: &str, variant: &str) -> Result<(), String> {
+    let output = prepare(root, pin, id, variant)?;
+    std::io::stdout()
+        .lock()
+        .write_all(&document(&output)?)
+        .map_err(|error| error.to_string())
+}
+
+pub(super) fn prepare(root: &Path, pin: &str, id: &str, variant: &str) -> Result<Value, String> {
     let inputs = selector_inputs::prepare(root, pin)?;
     let neutral;
     let (input, selector_id, snapshot_sha256, neutral_fixture_sha256) = if id == NEUTRAL_ID {
@@ -122,7 +130,7 @@ pub(super) fn cli(root: &Path, pin: &str, id: &str, variant: &str) -> Result<(),
     let mut input_bytes = canonical_json_text(&wire.to_string(), JsonProfile::Utf8Compact)
         .map_err(|error| error.to_string())?;
     input_bytes.push(b'\n');
-    let output = json!({
+    Ok(json!({
         "schema": "slopsearx-coverage-w0-request/1",
         "stage_uuid": inputs["stage_uuid"],
         "source_revision": inputs["source_revision"],
@@ -141,11 +149,7 @@ pub(super) fn cli(root: &Path, pin: &str, id: &str, variant: &str) -> Result<(),
         "provider_requests": 0,
         "fresh_execution_authorized": false,
         "quality_credit": false,
-    });
-    std::io::stdout()
-        .lock()
-        .write_all(&document(&output)?)
-        .map_err(|error| error.to_string())
+    }))
 }
 
 #[cfg(test)]
