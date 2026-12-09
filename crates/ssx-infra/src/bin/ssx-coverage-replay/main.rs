@@ -2,6 +2,7 @@
 mod acquisition;
 mod acquisition_execution;
 mod acquisition_stage;
+mod frozen_pools;
 mod transport;
 
 use serde::Deserialize;
@@ -32,7 +33,7 @@ use std::{
 };
 use transport::{Engine, EngineReplay, MAX_BUNDLE_BYTES};
 
-const USAGE: &str = "Usage: ssx-coverage-replay BUNDLE SHA256 PLAN.json\n       ssx-coverage-replay prepare-acquisition MANIFEST SHA256 ACQUISITION_PLAN\n       ssx-coverage-replay replay-acquisition-operation MANIFEST SHA256 ACQUISITION_PLAN OPERATION BUNDLE SHA256\n       ssx-coverage-replay replay-acquisition-stage MANIFEST SHA256 ACQUISITION_PLAN INDEX SHA256";
+const USAGE: &str = "Usage: ssx-coverage-replay BUNDLE SHA256 PLAN.json\n       ssx-coverage-replay prepare-acquisition MANIFEST SHA256 ACQUISITION_PLAN\n       ssx-coverage-replay replay-acquisition-operation MANIFEST SHA256 ACQUISITION_PLAN OPERATION BUNDLE SHA256\n       ssx-coverage-replay replay-acquisition-stage MANIFEST SHA256 ACQUISITION_PLAN INDEX SHA256 [--snapshots DIRECTORY]";
 const MAX_PLAN_BYTES: usize = 64 * 1024;
 const MAX_DISPATCHES: usize = 32;
 const PLAN_DEADLINE: Duration = Duration::from_secs(30);
@@ -323,15 +324,29 @@ async fn main() -> Result<(), String> {
         )
         .await;
     }
-    if let [command, manifest, manifest_pin, plan, index, index_pin] = args.as_slice()
+    if let [
+        command,
+        manifest,
+        manifest_pin,
+        plan,
+        index,
+        index_pin,
+        options @ ..,
+    ] = args.as_slice()
         && command == OsStr::new("replay-acquisition-stage")
     {
+        let snapshots = match options {
+            [] => None,
+            [flag, directory] if flag == OsStr::new("--snapshots") => Some(Path::new(directory)),
+            _ => return Err(USAGE.into()),
+        };
         return acquisition_stage::cli(
             Path::new(manifest),
             manifest_pin.to_str().ok_or("invalid manifest pin")?,
             Path::new(plan),
             Path::new(index),
             index_pin.to_str().ok_or("invalid index pin")?,
+            snapshots,
         )
         .await;
     }
