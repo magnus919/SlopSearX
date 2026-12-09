@@ -36,7 +36,7 @@ serde_json.workspace = true
 sha2.workspace = true
 ssx-json.workspace = true
 jiff = "=0.2.46"
-time = { version = "=0.3.55", features = ["large-dates", "local-offset"] }
+time = { version = "=0.3.55", features = ["large-dates", "local-offset", "parsing"] }
 
 [dev-dependencies]
 ssx-mcp.workspace = true
@@ -47,4 +47,4 @@ time = "=0.3.55"
 
 [target.'cfg(unix)'.dependencies.nix]
 version = "=0.31.3"
-features = ["fs", "user"]
+features = ["fs", "time", "user"]

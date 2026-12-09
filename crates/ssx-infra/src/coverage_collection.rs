@@ -5,6 +5,11 @@
 //! no authorization. The collector must also validate the pinned stage clock
 //! and enforce its dispatch limits before it uses the consumed lease.
 
+#[cfg(any(target_os = "linux", test))]
+mod frozen_clock;
+#[cfg(target_os = "linux")]
+use frozen_clock::FrozenStageClock;
+
 use serde::Serialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -185,5 +190,39 @@ impl<'a> VerifiedCollectionPermit<'a> {
             .and_then(|()| File::from(root).sync_all())
             .map_err(|_| "cannot persist frozen collection lease")?;
         Ok(digest(&bytes))
+    }
+}
+
+/// The same-host collection window and consumed lease for the registered stage.
+#[cfg(target_os = "linux")]
+pub struct CollectionAdmission {
+    clock: FrozenStageClock,
+    pub lease_sha256: String,
+}
+
+#[cfg(target_os = "linux")]
+impl CollectionAdmission {
+    /// Validate the bound clock and operator permit before the irreversible lease
+    /// claim. If the window closes during persistence, the slot stays spent.
+    pub fn claim(
+        bindings: &CollectionBindings<'_>,
+        clock_bytes: &[u8],
+        receipt: &[u8],
+        receipt_sha256: &str,
+        lease_root: &std::path::Path,
+    ) -> Result<Self, &'static str> {
+        let permit = VerifiedCollectionPermit::verify(bindings, receipt, receipt_sha256)?;
+        let clock = FrozenStageClock::from_pinned_bytes(clock_bytes, bindings.stage_clock_sha256)?;
+        clock.dispatch_remaining()?;
+        let lease_sha256 = permit.consume(lease_root)?;
+        clock.dispatch_remaining()?;
+        Ok(Self {
+            clock,
+            lease_sha256,
+        })
+    }
+
+    pub fn dispatch_remaining(&self) -> Result<std::time::Duration, &'static str> {
+        self.clock.dispatch_remaining()
     }
 }
