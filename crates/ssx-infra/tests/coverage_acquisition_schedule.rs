@@ -78,6 +78,15 @@ impl Scratch {
         pin
     }
 
+    fn selector_inputs(&self, snapshots: &Path, pin: &str) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+            .arg("prepare-selector-inputs")
+            .arg(snapshots)
+            .arg(pin)
+            .output()
+            .unwrap()
+    }
+
     fn replay_stage(&self, index: &Value, pin: Option<&str>, snapshots: Option<&Path>) -> Output {
         let manifest_path = self.0.join("manifest.json");
         let plan_path = self.0.join("acquisition-plan.json");
@@ -547,4 +556,105 @@ fn native_frozen_replay_snapshots_preserve_order_and_bind_every_artifact() {
         "cannot create fresh frozen replay directory",
     );
     assert_eq!(fs::read(index_path).unwrap(), raw);
+}
+
+fn selector_snapshot_fixture(scratch: &Scratch) -> (PathBuf, String) {
+    let snapshots = scratch.0.join("selector-snapshots");
+    let output = scratch.replay_stage(&confirmation_replay_index(scratch), None, Some(&snapshots));
+    assert!(!output.status.success());
+    let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(receipt["status"], "inconclusive");
+    let pin = receipt["snapshot_index"]["sha256"].as_str().unwrap();
+    (snapshots, pin.to_owned())
+}
+
+#[test]
+fn native_frozen_selector_inputs_verify_membership_and_project_ranked_cards() {
+    let scratch = Scratch::new();
+    let (snapshots, pin) = selector_snapshot_fixture(&scratch);
+    let prepared = accepted(scratch.selector_inputs(&snapshots, &pin));
+    assert_eq!(
+        prepared["schema"],
+        "slopsearx-coverage-frozen-selector-inputs/1"
+    );
+    assert_eq!(prepared["status"], "inconclusive");
+    assert_eq!(prepared["snapshot_index_sha256"], pin);
+    assert_eq!(prepared["stage_manifest_sha256"], MANIFEST_SHA);
+    assert_eq!(prepared["provider_requests"], 0);
+    assert_eq!(prepared["fresh_execution_authorized"], false);
+    assert_eq!(prepared["quality_credit"], false);
+
+    let operations = prepared["operations"].as_array().unwrap();
+    assert_eq!(operations.len(), 13);
+    assert_eq!(operations[0]["operation_id"], "C-R01");
+    let research = &operations[0]["selector_input"];
+    assert_eq!(research["query"], "dependency updates");
+    assert_eq!(research["incumbent_order"], json!(["c0", "c1"]));
+    let manifest: Value = serde_json::from_slice(MANIFEST).unwrap();
+    let plan = &manifest["research_cases"][0];
+    assert_eq!(
+        research["purpose"],
+        format!(
+            "{}\n{}",
+            plan["task_question"].as_str().unwrap(),
+            plan["purpose"].as_str().unwrap()
+        )
+    );
+    assert_eq!(
+        research["facets"][0],
+        json!({"id": plan["critical_facets"][0]["facet_id"], "description": plan["critical_facets"][0]["definition"]})
+    );
+    let path = snapshots.join("operation-01.json");
+    let original: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let results = original["operation"]["canonical_response"]["results"]
+        .as_array()
+        .unwrap();
+    let cards = research["candidates"].as_array().unwrap();
+    assert_eq!(cards.len(), 2);
+    for (index, (card, result)) in cards.iter().zip(results).enumerate() {
+        assert_eq!(card["id"], format!("c{index}"));
+        assert_eq!(card["title"], result["title"]);
+        assert!(card["snippet"].is_string());
+    }
+    assert_eq!(operations[1]["status"], "inconclusive");
+    assert!(operations[1]["selector_input"].is_null());
+    assert_eq!(operations[12]["status"], "complete");
+    let navigation = &operations[12]["selector_input"];
+    assert_eq!(navigation["incumbent_order"], json!(["c0"]));
+    assert_eq!(
+        navigation["candidates"][0]["url"],
+        manifest["navigation_targets"][4]["target_url"]
+    );
+}
+
+#[test]
+fn native_frozen_selector_inputs_reject_bad_pins_tampering_and_reordered_rows() {
+    let scratch = Scratch::new();
+    let (snapshots, pin) = selector_snapshot_fixture(&scratch);
+    denied(
+        scratch.selector_inputs(&snapshots, &"0".repeat(64)),
+        "frozen replay digest mismatch",
+    );
+
+    let last_pool = snapshots.join("operation-13.json");
+    let original = fs::read(&last_pool).unwrap();
+    let mut tampered = original.clone();
+    tampered[1] = b' ';
+    fs::write(&last_pool, tampered).unwrap();
+    denied(
+        scratch.selector_inputs(&snapshots, &pin),
+        "frozen replay digest mismatch",
+    );
+    fs::write(last_pool, original).unwrap();
+
+    let index = snapshots.join("frozen-replay-pool-index.json");
+    let mut reordered: Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
+    reordered["operations"].as_array_mut().unwrap().swap(0, 1);
+    let mut bytes = serde_json::to_vec(&reordered).unwrap();
+    bytes.push(b'\n');
+    fs::write(index, &bytes).unwrap();
+    denied(
+        scratch.selector_inputs(&snapshots, &digest(&bytes)),
+        "frozen replay pool membership or filename mismatch",
+    );
 }

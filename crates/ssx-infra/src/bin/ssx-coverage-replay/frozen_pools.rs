@@ -9,9 +9,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const INDEX_NAME: &str = "frozen-replay-pool-index.json";
+pub(super) const INDEX_NAME: &str = "frozen-replay-pool-index.json";
 const INDEX_STAGING_NAME: &str = ".frozen-replay-pool-index.pending";
-const MAX_SNAPSHOT_BYTES: usize = 64_000_000;
+pub(super) const MAX_SNAPSHOT_BYTES: usize = 64_000_000;
+pub(super) const INDEX_SCHEMA: &str = "slopsearx-coverage-frozen-replay-index/1";
+pub(super) const POOL_SCHEMA: &str = "slopsearx-coverage-frozen-replay-pool/1";
 
 pub(super) struct FrozenPools {
     root: PathBuf,
@@ -39,13 +41,17 @@ fn write_once(path: &Path, bytes: &[u8]) -> Result<(), String> {
     file.sync_all().map_err(|error| error.to_string())
 }
 
-fn document(value: &Value) -> Result<Vec<u8>, String> {
+pub(super) fn document(value: &Value) -> Result<Vec<u8>, String> {
     let mut bytes = serde_json::to_vec(value).map_err(|error| error.to_string())?;
     bytes.push(b'\n');
     if bytes.len() > MAX_SNAPSHOT_BYTES {
         return Err("frozen replay snapshot exceeds its byte limit".into());
     }
     Ok(bytes)
+}
+
+pub(super) fn operation_filename(index: usize) -> String {
+    format!("operation-{:02}.json", index + 1)
 }
 
 impl FrozenPools {
@@ -111,7 +117,7 @@ impl FrozenPools {
             None => Vec::new(),
         };
         let output = json!({
-            "schema": "slopsearx-coverage-frozen-replay-pool/1",
+            "schema": POOL_SCHEMA,
             "stage_uuid": self.manifest["stage_uuid"],
             "source_revision": self.manifest["source_revision"],
             "source_closure_sha256": self.manifest["source_closure_sha256"],
@@ -126,7 +132,7 @@ impl FrozenPools {
             "quality_credit": false,
         });
         let bytes = document(&output)?;
-        let filename = format!("operation-{:02}.json", self.rows.len() + 1);
+        let filename = operation_filename(self.rows.len());
         write_once(&self.root.join(&filename), &bytes)?;
         sync_directory(&self.root).map_err(|error| error.to_string())?;
         self.rows.push(json!({
@@ -147,7 +153,7 @@ impl FrozenPools {
             return Err("frozen replay operation inventory is incomplete".into());
         }
         let index = json!({
-            "schema": "slopsearx-coverage-frozen-replay-index/1",
+            "schema": INDEX_SCHEMA,
             "stage": stage["stage"],
             "stage_uuid": stage["stage_uuid"],
             "source_revision": stage["source_revision"],
