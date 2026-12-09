@@ -1,0 +1,188 @@
+//! Exercise the native replay executable and all four pinned engine adapters.
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    path::PathBuf,
+    process::Command,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+struct Scratch(PathBuf);
+impl Scratch {
+    fn new() -> Self {
+        let root = std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = root.join(format!("ssx-replay-{}-{unique}", std::process::id()));
+        fs::create_dir(&directory).unwrap();
+        Self(directory)
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn sha256(data: &[u8]) -> String {
+    Sha256::digest(data)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn scenario(id: &str, engine: &str, url: &str, content_type: &str, body: &[u8]) -> Value {
+    json!({
+        "engine": engine,
+        "scenario_id": id,
+        "request": {"method": "GET", "url": url},
+        "outcome": {
+            "kind": "http",
+            "status_code": 200,
+            "headers": {"content-type": content_type},
+            "body_base64": STANDARD.encode(body),
+            "body_sha256": sha256(body),
+        },
+    })
+}
+
+fn dispatch(engine: &str, query: &str, base_url: &str, max_results: u8) -> Value {
+    json!({
+        "engine": engine,
+        "query": query,
+        "base_url": base_url,
+        "max_results": max_results,
+    })
+}
+
+#[test]
+fn native_replay_command_uses_pinned_responses_and_reports_each_dispatch() {
+    let wikipedia: Value =
+        serde_json::from_str(include_str!("../../../docs/rust-rewrite/a04/cases.json")).unwrap();
+    let wikipedia = wikipedia["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "wikipedia.two_stage")
+        .unwrap();
+    let wiki_bodies = wikipedia["responses"].as_array().unwrap();
+    let rows = [
+        scenario(
+            "github",
+            "github",
+            "https://replay.example/github/search/repositories?q=synthetic+topic&per_page=2&page=1",
+            "application/json",
+            br#"{"total_count":1,"items":[{"full_name":"sample/project","html_url":"https://github.com/sample/project","description":"Synthetic repository fixture","stargazers_count":7}]}"#,
+        ),
+        scenario(
+            "arxiv",
+            "arxiv",
+            "https://replay.example/arxiv/api/query?search_query=all%3A%22synthetic+topic%22&start=0&max_results=2&sortBy=relevance&sortOrder=descending",
+            "application/atom+xml",
+            br#"<feed xmlns="http://www.w3.org/2005/Atom">
+              <entry><id>https://arxiv.org/abs/2601.12345</id>
+              <title>Synthetic paper</title><summary>Fixture abstract.</summary>
+              <published>2026-01-01T00:00:00Z</published></entry></feed>"#,
+        ),
+        scenario(
+            "openalex",
+            "openalex",
+            "https://replay.example/openalex/works?search=synthetic%20topic&per_page=2",
+            "application/json",
+            br#"{"results":[{"id":"https://openalex.org/W123","doi":null,"title":"Synthetic work","relevance_score":1.2,"publication_date":"2025-01-01","abstract_inverted_index":{"Replay":[0],"fixture.":[1]}}]}"#,
+        ),
+        scenario(
+            "wikipedia-first",
+            "wikipedia",
+            "https://replay.example/w/api.php?action=opensearch&search=test+query&limit=3&format=json&origin=*",
+            "application/json",
+            wiki_bodies[0]["body_utf8"].as_str().unwrap().as_bytes(),
+        ),
+        scenario(
+            "wikipedia-second",
+            "wikipedia",
+            "https://replay.example/w/api.php?action=query&titles=Test+Page+1%7CTest+Page+2&prop=extracts%7Cpageimages%7Cpageprops&exintro=1&explaintext=1&pithumbsize=300&format=json&origin=*",
+            "application/json",
+            wiki_bodies[1]["body_utf8"].as_str().unwrap().as_bytes(),
+        ),
+    ];
+    let bundle = serde_json::to_vec(&json!({
+        "schema": "slopsearx-coverage-engine-replay/1",
+        "mode": "synthetic-scenario",
+        "scenarios": rows,
+    }))
+    .unwrap();
+    let plan = json!({
+        "schema": "slopsearx-coverage-replay-plan/1",
+        "plan_id": "offline-four-engines",
+        "dispatches": [
+            dispatch("github", "synthetic topic", "https://replay.example/github", 2),
+            dispatch("arxiv", "synthetic topic", "https://replay.example/arxiv/api/query", 2),
+            dispatch("openalex", "synthetic topic", "https://replay.example/openalex", 2),
+            dispatch("wikipedia", "test query", "https://replay.example/w/api.php", 3),
+        ],
+    });
+    let directory = Scratch::new();
+    let bundle_path = directory.0.join("bundle.json");
+    let plan_path = directory.0.join("plan.json");
+    fs::write(&bundle_path, &bundle).unwrap();
+    fs::write(&plan_path, serde_json::to_vec(&plan).unwrap()).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        .arg(&bundle_path)
+        .arg(sha256(&bundle))
+        .arg(&plan_path)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr={} stdout={}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["plan_id"], "offline-four-engines");
+    assert_eq!(result["complete"], true);
+    assert_eq!(result["provider_requests"], 0);
+    assert_eq!(result["replay"]["quality_credit"], false);
+    assert_eq!(result["replay"]["denied_requests"], 0);
+    assert_eq!(result["replay"]["unused_scenario_ids"], json!([]));
+    assert_eq!(
+        result["replay"]["consumed_scenario_ids"],
+        json!([
+            "github",
+            "arxiv",
+            "openalex",
+            "wikipedia-first",
+            "wikipedia-second"
+        ])
+    );
+    let outcomes = result["outcomes"].as_array().unwrap();
+    assert_eq!(outcomes.len(), 4);
+    for (outcome, (engine, title, count)) in outcomes.iter().zip([
+        ("github", "sample/project", 1),
+        ("arxiv", "Synthetic paper", 1),
+        ("openalex", "Synthetic work", 1),
+        ("wikipedia", "Test Page 1", 2),
+    ]) {
+        assert_eq!(outcome["engine"], engine);
+        assert_eq!(outcome["status"], "ok");
+        assert_eq!(outcome["results"].as_array().unwrap().len(), count);
+        assert_eq!(outcome["results"][0]["title"], title);
+    }
+    let refused = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        .arg(&bundle_path)
+        .arg("0".repeat(64))
+        .arg(&plan_path)
+        .output()
+        .unwrap();
+    assert!(!refused.status.success());
+    assert!(refused.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("bundle-hash-mismatch"));
+}

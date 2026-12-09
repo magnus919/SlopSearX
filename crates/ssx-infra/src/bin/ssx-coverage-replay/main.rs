@@ -1,0 +1,288 @@
+//! Native, offline execution of the frozen coverage-study replay format.
+mod transport;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+use ssx_application::SearchContext;
+use ssx_domain::{AdapterResponse, SearchRequest, storage};
+use ssx_infra::{
+    adapters::{
+        AllowAllAdmission, BroadApiConfig, CommunityConfig, CommunitySettings, GitHubConfig,
+        WikipediaConfig,
+        arxiv_expat::AtomPool,
+        arxiv_runtime::{self, ArxivConfig},
+        openalex_runtime::{self, OpenAlexConfig},
+        register_broad_api, register_community,
+        scholarly_config::Scalar,
+    },
+    http::AdapterHttp,
+};
+use ssx_registry::Registry;
+use std::{
+    ffi::OsStr,
+    fs::File,
+    io::{Read, Write},
+    num::NonZeroUsize,
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use transport::{Engine, EngineReplay, MAX_BUNDLE_BYTES};
+
+const USAGE: &str = "Usage: ssx-coverage-replay BUNDLE SHA256 PLAN.json";
+const MAX_PLAN_BYTES: usize = 64 * 1024;
+const MAX_DISPATCHES: usize = 32;
+const PLAN_DEADLINE: Duration = Duration::from_secs(30);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Plan {
+    schema: String,
+    plan_id: String,
+    dispatches: Vec<Dispatch>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Dispatch {
+    engine: Engine,
+    query: String,
+    base_url: String,
+    max_results: u8,
+}
+
+impl Plan {
+    fn validate(&self) -> Result<(), String> {
+        if self.schema != "slopsearx-coverage-replay-plan/1"
+            || self.plan_id.is_empty()
+            || self.plan_id.len() > 128
+            || !self
+                .plan_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+            || !(1..=MAX_DISPATCHES).contains(&self.dispatches.len())
+        {
+            return Err("invalid coverage replay plan".into());
+        }
+        for item in &self.dispatches {
+            let url = url::Url::parse(&item.base_url).map_err(|_| "invalid adapter base URL")?;
+            if url.scheme() != "https"
+                || url.host_str().is_none()
+                || !url.username().is_empty()
+                || url.password().is_some()
+                || url.query().is_some()
+                || url.fragment().is_some()
+                || item.query.is_empty()
+                || item.query.len() > 4096
+                || !(1..=100).contains(&item.max_results)
+            {
+                return Err("invalid coverage replay dispatch".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
+    if !path
+        .metadata()
+        .map_err(|error| error.to_string())?
+        .is_file()
+    {
+        return Err("replay input must be a regular file".into());
+    }
+    let mut data = Vec::new();
+    File::open(path)
+        .map_err(|error| error.to_string())?
+        .take(limit as u64 + 1)
+        .read_to_end(&mut data)
+        .map_err(|error| error.to_string())?;
+    if data.len() > limit {
+        return Err("replay input exceeds its size limit".into());
+    }
+    Ok(data)
+}
+
+async fn dispatch(
+    input: Dispatch,
+    replay: &Arc<EngineReplay>,
+    parser: &AtomPool,
+    deadline: Instant,
+) -> Result<Option<AdapterResponse>, String> {
+    let http = Arc::new(AdapterHttp::default());
+    http.set_transport(replay.for_engine(input.engine))
+        .map_err(|_| "cannot attach offline adapter transport")?;
+    let admission = Arc::new(AllowAllAdmission);
+    let mut registry = Registry::builtins().map_err(|error| error.to_string())?;
+    let name = match input.engine {
+        Engine::Github => {
+            register_community(
+                &mut registry,
+                http.clone(),
+                admission,
+                CommunityConfig {
+                    github: GitHubConfig(CommunitySettings {
+                        base_url: input.base_url,
+                        timeout_ms: 5000.0,
+                        max_results: usize::from(input.max_results),
+                        api_key: None,
+                    }),
+                    ..CommunityConfig::default()
+                },
+            )
+            .map_err(|error| error.to_string())?;
+            "github"
+        }
+        Engine::Arxiv => {
+            arxiv_runtime::register(
+                &mut registry,
+                http.clone(),
+                admission,
+                ArxivConfig {
+                    base_url: Arc::from(input.base_url),
+                    max_results: Scalar::Integer(i64::from(input.max_results)),
+                    ..ArxivConfig::default()
+                },
+                parser.clone(),
+            )
+            .map_err(|error| error.to_string())?;
+            "arxiv"
+        }
+        Engine::Openalex => {
+            openalex_runtime::register(
+                &mut registry,
+                http.clone(),
+                admission,
+                OpenAlexConfig {
+                    base_url: Arc::from(input.base_url),
+                    max_results: Scalar::Integer(i64::from(input.max_results)),
+                    ..OpenAlexConfig::default()
+                },
+                parser.clone(),
+            )
+            .map_err(|error| error.to_string())?;
+            "openalex"
+        }
+        Engine::Wikipedia => {
+            register_broad_api(
+                &mut registry,
+                http.clone(),
+                admission,
+                BroadApiConfig {
+                    wikipedia: WikipediaConfig {
+                        base_url: input.base_url,
+                        max_results: usize::from(input.max_results),
+                        ..WikipediaConfig::default()
+                    },
+                    ..BroadApiConfig::default()
+                },
+            )
+            .map_err(|error| error.to_string())?;
+            "wikipedia"
+        }
+    };
+    let adapter = registry
+        .instantiate(name)
+        .ok_or("replay adapter unavailable")?;
+    let request = SearchRequest {
+        query: input.query,
+        ..SearchRequest::default()
+    };
+    let result = tokio::time::timeout_at(
+        deadline.into(),
+        adapter.search_with_context(&request, SearchContext { deadline }),
+    )
+    .await
+    .ok();
+    http.shutdown_and_wait().await;
+    Ok(result)
+}
+
+fn encode_outcome(engine: Engine, result: AdapterResponse) -> Result<Value, String> {
+    let results = result
+        .results
+        .iter()
+        .map(storage::encode_result)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    Ok(json!({
+        "engine": engine,
+        "status": result.status,
+        "error_message": result.error_message,
+        "results": results,
+        "answers": result.answers,
+        "corrections": result.corrections,
+        "infoboxes": result.infoboxes,
+        "synthetic": result.synthetic,
+    }))
+}
+
+async fn run(bundle_path: &Path, pin: &str, plan_path: &Path) -> Result<(Value, bool), String> {
+    let plan: Plan = serde_json::from_slice(&read_bounded(plan_path, MAX_PLAN_BYTES)?)
+        .map_err(|_| "invalid coverage replay plan JSON")?;
+    plan.validate()?;
+    let raw = read_bounded(bundle_path, MAX_BUNDLE_BYTES)?;
+    let replay = Arc::new(EngineReplay::from_bytes(&raw, pin)?);
+    let helper = std::env::current_exe()
+        .map_err(|error| error.to_string())?
+        .with_file_name(format!("ssx-atom-parser{}", std::env::consts::EXE_SUFFIX));
+    let parser = AtomPool::new(helper, NonZeroUsize::MIN).map_err(|error| error.to_string())?;
+    let deadline = Instant::now() + PLAN_DEADLINE;
+    let mut outcomes = Vec::new();
+    let execution = async {
+        for input in plan.dispatches {
+            let engine = input.engine;
+            if let Some(result) = dispatch(input, &replay, &parser, deadline).await? {
+                outcomes.push(encode_outcome(engine, result)?);
+            } else {
+                return Ok::<_, String>("deadline");
+            }
+        }
+        Ok("finished")
+    }
+    .await;
+    parser.shutdown().await.map_err(|error| error.to_string())?;
+    let terminal = execution?;
+    let receipt = replay.receipt();
+    let complete = terminal == "finished"
+        && receipt.denied_requests == 0
+        && receipt.unused_scenario_ids.is_empty();
+    Ok((
+        json!({
+            "schema": "slopsearx-coverage-replay-result/1",
+            "plan_id": plan.plan_id,
+            "complete": complete,
+            "terminal": terminal,
+            "provider_requests": 0,
+            "outcomes": outcomes,
+            "replay": receipt,
+        }),
+        complete,
+    ))
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), String> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.len() == 1 && args[0] == OsStr::new("--help") {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let [bundle, pin, plan] = args.as_slice() else {
+        return Err(USAGE.into());
+    };
+    let (receipt, complete) = run(
+        Path::new(bundle),
+        pin.to_str().ok_or("invalid SHA-256 pin")?,
+        Path::new(plan),
+    )
+    .await?;
+    let mut stdout = std::io::stdout().lock();
+    serde_json::to_writer(&mut stdout, &receipt).map_err(|error| error.to_string())?;
+    stdout.write_all(b"\n").map_err(|error| error.to_string())?;
+    if complete {
+        Ok(())
+    } else {
+        Err("coverage replay incomplete".into())
+    }
+}
