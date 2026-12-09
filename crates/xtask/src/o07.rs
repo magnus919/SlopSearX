@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector inputs, and research and W0 request compilation, archived response replay, and registered selector stage replay. Authorized collection qualification remains open";
 
-const REQUIRED_TESTS: [&str; 16] = [
+const REQUIRED_TESTS: [&str; 17] = [
     "native_replay_command_uses_pinned_responses_and_reports_each_dispatch",
     "native_replay_preserves_classified_failures_and_denies_unmatched_requests",
     "native_acquisition_schedule_preserves_all_registered_operations_and_budgets",
@@ -21,6 +21,7 @@ const REQUIRED_TESTS: [&str; 16] = [
     "native_w0_response_replay_binds_archives_and_preserves_v1_fallback",
     "native_coverage_response_replay_validates_distributions_and_reserves_facets",
     "native_selector_stage_binds_registered_inventory_and_paired_orders",
+    "native_acquisition_records_guarded_physical_dispatch_without_following_redirect",
 ];
 
 fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {

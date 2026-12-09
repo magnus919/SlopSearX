@@ -1255,3 +1255,30 @@ fn native_selector_stage_binds_registered_inventory_and_paired_orders() {
         "archive receipt digest mismatch",
     );
 }
+
+#[test]
+fn native_acquisition_records_guarded_physical_dispatch_without_following_redirect() {
+    let scratch = Scratch::new();
+    let mut fixture = github_repository("docker/buildx", "docker+buildx");
+    fixture["outcome"]["status_code"] = json!(302);
+    fixture["outcome"]["headers"]["location"] = json!("https://example.invalid/redirect");
+    let output = scratch.replay("C-N01", &[fixture]);
+    assert!(!output.status.success());
+    let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(receipt["status"], "inconclusive");
+    assert_eq!(receipt["provider_requests"], 0);
+    assert_eq!(
+        receipt["physical_controls"]["github"][0]["dispatched"],
+        true
+    );
+    assert_eq!(
+        receipt["physical_controls"]["github"][0]["outcome"],
+        "redirect_not_allowed"
+    );
+    assert_eq!(receipt["engine_calls"]["github"]["admitted"], 1);
+    assert_eq!(
+        receipt["replay"]["consumed_scenario_ids"],
+        json!(["github"])
+    );
+    assert_eq!(receipt["replay"]["denied_requests"], 0);
+}
