@@ -6,6 +6,7 @@
 //! and enforce its dispatch limits before it uses the consumed lease.
 
 #[cfg(any(target_os = "linux", test))]
+#[path = "coverage_collection/frozen_clock.rs"]
 mod frozen_clock;
 #[cfg(target_os = "linux")]
 use frozen_clock::FrozenStageClock;
@@ -122,10 +123,6 @@ impl<'a> VerifiedCollectionPermit<'a> {
             stage_uuid: bindings.stage_uuid,
             receipt_sha256: expected_receipt_sha256,
         })
-    }
-
-    pub fn receipt_sha256(&self) -> &str {
-        self.receipt_sha256
     }
 
     /// Reserve the same stage/scope slot as the Python runner. The lease root

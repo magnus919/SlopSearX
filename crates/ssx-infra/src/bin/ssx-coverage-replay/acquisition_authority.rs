@@ -75,7 +75,7 @@ fn claim(
     clock: &[u8],
     permit: &[u8],
 ) -> Result<AdmittedReplay, String> {
-    use ssx_infra::coverage_collection::{CollectionAdmission, CollectionBindings};
+    use super::coverage_collection::{CollectionAdmission, CollectionBindings};
     use std::sync::Arc;
 
     let field = |name: &str| {

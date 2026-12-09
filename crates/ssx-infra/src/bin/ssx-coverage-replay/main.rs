@@ -4,6 +4,9 @@ mod acquisition_authority;
 mod acquisition_execution;
 mod acquisition_guard;
 mod acquisition_stage;
+#[cfg(target_os = "linux")]
+#[path = "../../coverage_collection.rs"]
+mod coverage_collection;
 mod coverage_request;
 mod coverage_response;
 mod frozen_pools;
