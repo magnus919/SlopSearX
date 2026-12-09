@@ -24,8 +24,8 @@ use std::{
 use tokio::{sync::Mutex, time::Instant};
 
 #[derive(Deserialize)]
-struct Operation {
-    operation_id: String,
+pub(super) struct Operation {
+    pub(super) operation_id: String,
     kind: String,
     query: String,
     engines: Vec<String>,
@@ -286,41 +286,39 @@ fn disposition(
     }
 }
 
-pub(super) async fn cli(
+pub(super) fn read_schedule(
     manifest: &Path,
     manifest_pin: &str,
     plan: &Path,
-    id: &str,
-    bundle: &Path,
-    bundle_pin: &str,
-) -> Result<(), String> {
-    let schedule = acquisition::prepare(
+) -> Result<Value, String> {
+    acquisition::prepare(
         &read_bounded(manifest, ssx_json::MAX_JSON_BYTES)?,
         manifest_pin,
         &read_bounded(plan, ssx_json::MAX_JSON_BYTES)?,
-    )?;
-    let input = schedule["operations"]
-        .as_array()
-        .and_then(|operations| {
-            operations
-                .iter()
-                .find(|operation| operation["operation_id"] == id)
-        })
-        .ok_or("operation is not in the registered schedule")?;
-    let operation: Operation = serde_json::from_value(input.clone())
-        .map_err(|_| "invalid prepared acquisition operation")?;
-    let replay = Arc::new(EngineReplay::from_bytes(
-        &read_bounded(bundle, MAX_BUNDLE_BYTES)?,
-        bundle_pin,
-    )?);
+    )
+}
+
+pub(super) fn open_parser() -> Result<AtomPool, String> {
     let helper = std::env::current_exe()
         .map_err(|error| error.to_string())?
         .with_file_name(format!("ssx-atom-parser{}", std::env::consts::EXE_SUFFIX));
-    let parser = AtomPool::new(helper, NonZeroUsize::MIN).map_err(|error| error.to_string())?;
-    let result = search(&operation, &schedule, &replay, &parser).await;
-    parser.shutdown().await.map_err(|error| error.to_string())?;
-    let (response, calls, mut reasons) = result?;
-    let (band_valid, target_found) = disposition(&operation, response.as_ref(), &mut reasons);
+    AtomPool::new(helper, NonZeroUsize::MIN).map_err(|error| error.to_string())
+}
+
+pub(super) struct OperationReceipt {
+    pub(super) output: Value,
+    pub(super) complete: bool,
+    pub(super) admitted_requests: u64,
+}
+
+pub(super) async fn execute(
+    operation: &Operation,
+    schedule: &Value,
+    replay: &Arc<EngineReplay>,
+    parser: &AtomPool,
+) -> Result<OperationReceipt, String> {
+    let (response, calls, mut reasons) = search(operation, schedule, replay, parser).await?;
+    let (band_valid, target_found) = disposition(operation, response.as_ref(), &mut reasons);
     let replay_receipt = replay.receipt();
     if replay_receipt.denied_requests != 0 {
         reasons.push("replay_request_denied".into());
@@ -335,12 +333,18 @@ pub(super) async fn cli(
         .transpose()
         .map_err(|error| error.to_string())?;
     let complete = reasons.is_empty();
+    let admitted_requests = calls
+        .as_object()
+        .into_iter()
+        .flat_map(|engines| engines.values())
+        .filter_map(|engine| engine["admitted"].as_u64())
+        .sum();
     let output = json!({
         "schema": "slopsearx-coverage-acquisition-operation-replay/1",
         "stage": schedule["stage"],
         "stage_uuid": schedule["stage_uuid"],
         "source_revision": schedule["source_revision"],
-        "manifest_sha256": manifest_pin,
+        "manifest_sha256": schedule["manifest_sha256"],
         "acquisition_plan_sha256": schedule["acquisition_plan_sha256"],
         "execution_profile": schedule["execution_profile"],
         "operation_id": operation.operation_id,
@@ -360,10 +364,44 @@ pub(super) async fn cli(
         "fresh_execution_authorized": false,
         "replay": replay_receipt,
     });
+    Ok(OperationReceipt {
+        output,
+        complete,
+        admitted_requests,
+    })
+}
+
+pub(super) async fn cli(
+    manifest: &Path,
+    manifest_pin: &str,
+    plan: &Path,
+    id: &str,
+    bundle: &Path,
+    bundle_pin: &str,
+) -> Result<(), String> {
+    let schedule = read_schedule(manifest, manifest_pin, plan)?;
+    let input = schedule["operations"]
+        .as_array()
+        .and_then(|operations| {
+            operations
+                .iter()
+                .find(|operation| operation["operation_id"] == id)
+        })
+        .ok_or("operation is not in the registered schedule")?;
+    let operation: Operation = serde_json::from_value(input.clone())
+        .map_err(|_| "invalid prepared acquisition operation")?;
+    let replay = Arc::new(EngineReplay::from_bytes(
+        &read_bounded(bundle, MAX_BUNDLE_BYTES)?,
+        bundle_pin,
+    )?);
+    let parser = open_parser()?;
+    let result = execute(&operation, &schedule, &replay, &parser).await;
+    parser.shutdown().await.map_err(|error| error.to_string())?;
+    let receipt = result?;
     let mut stdout = std::io::stdout().lock();
-    serde_json::to_writer(&mut stdout, &output).map_err(|error| error.to_string())?;
+    serde_json::to_writer(&mut stdout, &receipt.output).map_err(|error| error.to_string())?;
     stdout.write_all(b"\n").map_err(|error| error.to_string())?;
-    if complete {
+    if receipt.complete {
         Ok(())
     } else {
         Err("acquisition operation replay inconclusive".into())

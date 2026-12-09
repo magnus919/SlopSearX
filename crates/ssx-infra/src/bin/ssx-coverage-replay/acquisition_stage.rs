@@ -1,0 +1,146 @@
+//! Replay every operation in a registered offline acquisition stage.
+use super::{
+    acquisition_execution::{Operation, execute, open_parser, read_schedule},
+    read_bounded,
+    transport::{EngineReplay, MAX_BUNDLE_BYTES, digest, is_digest},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use ssx_infra::adapters::arxiv_expat::AtomPool;
+use std::{io::Write, path::Path, sync::Arc};
+
+const INDEX_SCHEMA: &str = "slopsearx-coverage-acquisition-replay-index/1";
+const MAX_INDEX_BYTES: usize = 16 * 1024;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BundleIndex {
+    schema: String,
+    stage_uuid: String,
+    manifest_sha256: String,
+    operations: Vec<BundlePin>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BundlePin {
+    operation_id: String,
+    bundle_sha256: String,
+}
+
+fn prepare(
+    schedule: &Value,
+    index_path: &Path,
+    index_pin: &str,
+) -> Result<Vec<(Operation, Arc<EngineReplay>)>, String> {
+    let raw = read_bounded(index_path, MAX_INDEX_BYTES)?;
+    if !is_digest(index_pin) || digest(&raw) != index_pin {
+        return Err("acquisition replay index digest mismatch".into());
+    }
+    let index: BundleIndex =
+        serde_json::from_slice(&raw).map_err(|_| "invalid acquisition replay index")?;
+    if index.schema != INDEX_SCHEMA
+        || schedule["stage_uuid"] != index.stage_uuid
+        || schedule["manifest_sha256"] != index.manifest_sha256
+    {
+        return Err("acquisition replay index stage mismatch".into());
+    }
+    let operations = schedule["operations"]
+        .as_array()
+        .ok_or("invalid prepared acquisition operations")?;
+    if operations.len() != index.operations.len()
+        || operations.iter().zip(&index.operations).any(|(row, pin)| {
+            row["operation_id"] != pin.operation_id || !is_digest(&pin.bundle_sha256)
+        })
+    {
+        return Err("acquisition replay index operation order or bundle pin mismatch".into());
+    }
+
+    let bundle_directory = index_path
+        .parent()
+        .ok_or("acquisition replay index requires a parent directory")?;
+    let mut remaining_bytes = MAX_BUNDLE_BYTES;
+    operations
+        .iter()
+        .zip(index.operations)
+        .map(|(row, pin)| {
+            let operation = serde_json::from_value(row.clone())
+                .map_err(|_| "invalid prepared acquisition operation")?;
+            let path = bundle_directory.join(format!("{}.json", pin.bundle_sha256));
+            let raw = read_bounded(&path, remaining_bytes)
+                .map_err(|error| format!("{}: {error}", pin.operation_id))?;
+            remaining_bytes -= raw.len();
+            let replay = EngineReplay::from_bytes(&raw, &pin.bundle_sha256)
+                .map_err(|error| format!("{}: {error}", pin.operation_id))?;
+            Ok((operation, Arc::new(replay)))
+        })
+        .collect()
+}
+
+async fn replay_stage(
+    schedule: &Value,
+    index_pin: &str,
+    operations: Vec<(Operation, Arc<EngineReplay>)>,
+    parser: &AtomPool,
+) -> Result<(Value, bool), String> {
+    let pacing = schedule["query_pacing_microseconds"]
+        .as_u64()
+        .ok_or("invalid acquisition query spacing")?;
+    let mut operations_output = Vec::with_capacity(operations.len());
+    let mut failures = Vec::new();
+    let mut admitted_requests = 0;
+    for (offset, (operation, replay)) in operations.into_iter().enumerate() {
+        let receipt = execute(&operation, schedule, &replay, parser).await?;
+        if !receipt.complete {
+            failures.push(operation.operation_id);
+        }
+        admitted_requests += receipt.admitted_requests;
+        let mut output = receipt.output;
+        // Offline stage replay records the registered spacing without a real-time inter-query wait.
+        output["scheduled_offset_microseconds"] = json!(offset as u64 * pacing);
+        operations_output.push(output);
+    }
+    let complete = failures.is_empty();
+    let output = json!({
+        "schema": "slopsearx-coverage-acquisition-stage-replay/1",
+        "stage": schedule["stage"],
+        "stage_uuid": schedule["stage_uuid"],
+        "source_revision": schedule["source_revision"],
+        "manifest_sha256": schedule["manifest_sha256"],
+        "acquisition_plan_sha256": schedule["acquisition_plan_sha256"],
+        "replay_index_sha256": index_pin,
+        "execution_profile": schedule["execution_profile"],
+        "status": if complete { "complete" } else { "inconclusive" },
+        "planned_requests": schedule["planned_requests"],
+        "reserved_worst_case_requests": schedule["reserved_worst_case_requests"],
+        "admitted_replay_requests": admitted_requests,
+        "failed_operation_ids": failures,
+        "provider_requests": 0,
+        "fresh_execution_authorized": false,
+        "operations": operations_output,
+    });
+    Ok((output, complete))
+}
+
+pub(super) async fn cli(
+    manifest: &Path,
+    manifest_pin: &str,
+    plan: &Path,
+    index: &Path,
+    index_pin: &str,
+) -> Result<(), String> {
+    let schedule = read_schedule(manifest, manifest_pin, plan)?;
+    let operations = prepare(&schedule, index, index_pin)?;
+    let parser = open_parser()?;
+    let result = replay_stage(&schedule, index_pin, operations, &parser).await;
+    parser.shutdown().await.map_err(|error| error.to_string())?;
+    let (output, complete) = result?;
+    let mut stdout = std::io::stdout().lock();
+    serde_json::to_writer(&mut stdout, &output).map_err(|error| error.to_string())?;
+    stdout.write_all(b"\n").map_err(|error| error.to_string())?;
+    if complete {
+        Ok(())
+    } else {
+        Err("acquisition stage replay inconclusive".into())
+    }
+}
