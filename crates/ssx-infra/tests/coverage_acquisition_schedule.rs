@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use ssx_json::{JsonProfile, canonical_json_text};
 use std::{
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Output},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -78,7 +78,7 @@ impl Scratch {
         pin
     }
 
-    fn replay_stage(&self, index: &Value, pin: Option<&str>) -> Output {
+    fn replay_stage(&self, index: &Value, pin: Option<&str>, snapshots: Option<&Path>) -> Output {
         let manifest_path = self.0.join("manifest.json");
         let plan_path = self.0.join("acquisition-plan.json");
         let index_path = self.0.join("index.json");
@@ -86,15 +86,18 @@ impl Scratch {
         fs::write(&manifest_path, MANIFEST).unwrap();
         fs::write(&plan_path, PLAN).unwrap();
         fs::write(&index_path, &index).unwrap();
-        Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"));
+        command
             .arg("replay-acquisition-stage")
             .arg(manifest_path)
             .arg(MANIFEST_SHA)
             .arg(plan_path)
             .arg(index_path)
-            .arg(pin.map_or_else(|| digest(&index), str::to_owned))
-            .output()
-            .unwrap()
+            .arg(pin.map_or_else(|| digest(&index), str::to_owned));
+        if let Some(directory) = snapshots {
+            command.arg("--snapshots").arg(directory);
+        }
+        command.output().unwrap()
     }
 }
 impl Drop for Scratch {
@@ -400,7 +403,7 @@ fn confirmation_replay_index(scratch: &Scratch) -> Value {
 fn native_registered_stage_replays_in_order_after_fixture_failures() {
     let scratch = Scratch::new();
     let index = confirmation_replay_index(&scratch);
-    let output = scratch.replay_stage(&index, None);
+    let output = scratch.replay_stage(&index, None, None);
     assert!(!output.status.success());
     let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(receipt["status"], "inconclusive");
@@ -451,20 +454,97 @@ fn native_registered_stage_refuses_unverified_index_or_bundle_before_execution()
     let scratch = Scratch::new();
     let index = confirmation_replay_index(&scratch);
     denied(
-        scratch.replay_stage(&index, Some(&"0".repeat(64))),
+        scratch.replay_stage(&index, Some(&"0".repeat(64)), None),
         "acquisition replay index digest mismatch",
     );
     let mut reordered = index.clone();
     reordered["operations"].as_array_mut().unwrap().swap(0, 1);
     denied(
-        scratch.replay_stage(&reordered, None),
+        scratch.replay_stage(&reordered, None, None),
         "acquisition replay index operation order",
     );
     let last = &index["operations"][12];
     let pin = last["bundle_sha256"].as_str().unwrap();
     fs::write(scratch.0.join(format!("{pin}.json")), b"{}").unwrap();
+    let snapshots = scratch.0.join("uncreated-snapshots");
     denied(
-        scratch.replay_stage(&index, None),
+        scratch.replay_stage(&index, None, Some(&snapshots)),
         "C-N05: bundle-hash-mismatch",
     );
+    assert!(!snapshots.exists());
+}
+
+#[test]
+fn native_frozen_replay_snapshots_preserve_order_and_bind_every_artifact() {
+    let scratch = Scratch::new();
+    let index = confirmation_replay_index(&scratch);
+    let snapshots = scratch.0.join("snapshots");
+    let output = scratch.replay_stage(&index, None, Some(&snapshots));
+    assert!(!output.status.success());
+    let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(receipt["status"], "inconclusive");
+    assert_eq!(
+        fs::read(snapshots.join("acquisition-manifest.json")).unwrap(),
+        MANIFEST
+    );
+    assert_eq!(
+        fs::read(snapshots.join("acquisition-plan.json")).unwrap(),
+        PLAN
+    );
+    let index_path = snapshots.join("frozen-replay-pool-index.json");
+    let raw = fs::read(&index_path).unwrap();
+    assert_eq!(
+        receipt["snapshot_index"],
+        json!({"file":"frozen-replay-pool-index.json", "sha256":digest(&raw)})
+    );
+    let frozen: Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(frozen["status"], "inconclusive");
+    assert_eq!(frozen["stage_manifest_sha256"], MANIFEST_SHA);
+    assert_eq!(frozen["acquisition_plan_sha256"], PLAN_SHA);
+    assert_eq!(
+        frozen["replay_index_sha256"],
+        receipt["replay_index_sha256"]
+    );
+    assert_eq!(frozen["provider_requests"], 0);
+    assert_eq!(frozen["fresh_execution_authorized"], false);
+    assert_eq!(frozen["quality_credit"], false);
+    assert_eq!(
+        frozen["failed_operation_ids"],
+        receipt["failed_operation_ids"]
+    );
+    let manifest: Value = serde_json::from_slice(MANIFEST).unwrap();
+    let plans = manifest["research_cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(manifest["navigation_targets"].as_array().unwrap());
+    let rows = frozen["operations"].as_array().unwrap();
+    let operations = receipt["operations"].as_array().unwrap();
+    assert_eq!(rows.len(), 13);
+    for ((row, plan), operation) in rows.iter().zip(plans).zip(operations) {
+        assert_eq!(row["operation_id"], operation["operation_id"]);
+        assert_eq!(row["acquisition_status"], operation["status"]);
+        let path = snapshots.join(row["file"].as_str().unwrap());
+        let bytes = fs::read(&path).unwrap();
+        assert_eq!(row["sha256"], digest(&bytes));
+        assert_eq!(row["bytes"], bytes.len());
+        let artifact: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(artifact["task_plan"], *plan);
+        assert_eq!(artifact["operation"], *operation);
+        let count = operation["pool_count"].as_u64().unwrap_or(0);
+        let expected: Vec<_> = (0..count).map(|ordinal| format!("c{ordinal}")).collect();
+        assert_eq!(artifact["native_order"], json!(expected));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        }
+    }
+    assert!(!snapshots.join(".frozen-replay-pool-index.pending").exists());
+    denied(
+        scratch.replay_stage(&index, None, Some(&snapshots)),
+        "cannot create fresh frozen replay directory",
+    );
+    assert_eq!(fs::read(index_path).unwrap(), raw);
 }

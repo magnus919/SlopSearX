@@ -1,6 +1,8 @@
 //! Replay every operation in a registered offline acquisition stage.
 use super::{
-    acquisition_execution::{Operation, execute, open_parser, read_schedule},
+    acquisition,
+    acquisition_execution::{Operation, execute, open_parser},
+    frozen_pools::FrozenPools,
     read_bounded,
     transport::{EngineReplay, MAX_BUNDLE_BYTES, digest, is_digest},
 };
@@ -82,6 +84,7 @@ async fn replay_stage(
     index_pin: &str,
     operations: Vec<(Operation, Arc<EngineReplay>)>,
     parser: &AtomPool,
+    mut snapshots: Option<&mut FrozenPools>,
 ) -> Result<(Value, bool), String> {
     let pacing = schedule["query_pacing_microseconds"]
         .as_u64()
@@ -98,6 +101,9 @@ async fn replay_stage(
         let mut output = receipt.output;
         // Offline stage replay records the registered spacing without a real-time inter-query wait.
         output["scheduled_offset_microseconds"] = json!(offset as u64 * pacing);
+        if let Some(snapshots) = snapshots.as_deref_mut() {
+            snapshots.write_operation(&output)?;
+        }
         operations_output.push(output);
     }
     let complete = failures.is_empty();
@@ -128,13 +134,29 @@ pub(super) async fn cli(
     plan: &Path,
     index: &Path,
     index_pin: &str,
+    snapshot_directory: Option<&Path>,
 ) -> Result<(), String> {
-    let schedule = read_schedule(manifest, manifest_pin, plan)?;
+    let manifest = read_bounded(manifest, ssx_json::MAX_JSON_BYTES)?;
+    let plan = read_bounded(plan, ssx_json::MAX_JSON_BYTES)?;
+    let schedule = acquisition::prepare(&manifest, manifest_pin, &plan)?;
     let operations = prepare(&schedule, index, index_pin)?;
+    let mut snapshots = snapshot_directory
+        .map(|directory| FrozenPools::create(directory, &manifest, &plan))
+        .transpose()?;
     let parser = open_parser()?;
-    let result = replay_stage(&schedule, index_pin, operations, &parser).await;
+    let result = replay_stage(
+        &schedule,
+        index_pin,
+        operations,
+        &parser,
+        snapshots.as_mut(),
+    )
+    .await;
     parser.shutdown().await.map_err(|error| error.to_string())?;
-    let (output, complete) = result?;
+    let (mut output, complete) = result?;
+    if let Some(snapshots) = snapshots {
+        output["snapshot_index"] = snapshots.publish(&output)?;
+    }
     let mut stdout = std::io::stdout().lock();
     serde_json::to_writer(&mut stdout, &output).map_err(|error| error.to_string())?;
     stdout.write_all(b"\n").map_err(|error| error.to_string())?;
