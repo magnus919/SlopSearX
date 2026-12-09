@@ -78,6 +78,16 @@ impl Scratch {
         pin
     }
 
+    fn compile_coverage_request(&self, snapshots: &Path, pin: &str, operation: &str) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+            .arg("compile-coverage-request")
+            .arg(snapshots)
+            .arg(pin)
+            .arg(operation)
+            .output()
+            .unwrap()
+    }
+
     fn selector_inputs(&self, snapshots: &Path, pin: &str) -> Output {
         Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
             .arg("prepare-selector-inputs")
@@ -656,5 +666,40 @@ fn native_frozen_selector_inputs_reject_bad_pins_tampering_and_reordered_rows() 
     denied(
         scratch.selector_inputs(&snapshots, &digest(&bytes)),
         "frozen replay pool membership or filename mismatch",
+    );
+}
+
+#[test]
+fn native_coverage_request_compiles_only_verified_complete_research() {
+    let scratch = Scratch::new();
+    let (snapshots, pin) = selector_snapshot_fixture(&scratch);
+    let compiled = accepted(scratch.compile_coverage_request(&snapshots, &pin, "C-R01"));
+    assert_eq!(compiled["schema"], "slopsearx-coverage-research-request/1");
+    assert_eq!(compiled["operation_id"], "C-R01");
+    assert_eq!(compiled["snapshot_index_sha256"], pin);
+    assert_eq!(compiled["provider_requests"], 0);
+    assert_eq!(compiled["fresh_execution_authorized"], false);
+    assert_eq!(compiled["quality_credit"], false);
+    assert_eq!(compiled["question_count"], 4);
+
+    let body = compiled["request_json"].as_str().unwrap().as_bytes();
+    assert_eq!(compiled["request_sha256"], digest(body));
+    assert_eq!(compiled["request_bytes"], body.len());
+    let request: Value = serde_json::from_slice(body).unwrap();
+    assert_eq!(request["model"], ssx_application::rerank::MODEL);
+    assert_eq!(request["state"]["query"], "dependency updates");
+    assert_eq!(request["state"]["candidates"].as_array().unwrap().len(), 2);
+    assert_eq!(request["questions"]["score:c0"]["type"], "score");
+    assert_eq!(request["questions"]["profile:c1"]["type"], "choice");
+
+    for operation in ["C-R02", "C-N01"] {
+        denied(
+            scratch.compile_coverage_request(&snapshots, &pin, operation),
+            "coverage request requires a complete frozen research operation",
+        );
+    }
+    denied(
+        scratch.compile_coverage_request(&snapshots, &"0".repeat(64), "C-R01"),
+        "frozen replay digest mismatch",
     );
 }
