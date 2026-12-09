@@ -7,6 +7,7 @@ use super::{
     read_bounded,
     transport::{digest, is_digest},
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use ssx_application::{normalise_url, rerank};
 use std::{collections::BTreeSet, fs, io::Write, path::Path};
@@ -77,7 +78,16 @@ fn read_pool(
     Ok(pool)
 }
 
-fn project_cards(results: &[Value]) -> Result<Vec<Value>, String> {
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ProjectedCard {
+    pub(super) id: String,
+    pub(super) title: String,
+    pub(super) url: String,
+    pub(super) snippet: String,
+}
+
+fn project_cards(results: &[Value]) -> Result<Vec<ProjectedCard>, String> {
     results
         .iter()
         .enumerate()
@@ -89,12 +99,12 @@ fn project_cards(results: &[Value]) -> Result<Vec<Value>, String> {
             let content = result["content"]
                 .as_str()
                 .ok_or("missing native card content")?;
-            Ok(json!({
-                "id": format!("c{index}"),
-                "title": rerank::text(title, rerank::MAX_TITLE_BYTES),
-                "url": rerank::url(url),
-                "snippet": rerank::text(content, rerank::MAX_SNIPPET_BYTES),
-            }))
+            Ok(ProjectedCard {
+                id: format!("c{index}"),
+                title: rerank::text(title, rerank::MAX_TITLE_BYTES),
+                url: rerank::url(url),
+                snippet: rerank::text(content, rerank::MAX_SNIPPET_BYTES),
+            })
         })
         .collect()
 }

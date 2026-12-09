@@ -1,5 +1,9 @@
 //! Canonical offline request compilation for the coverage-study research selector.
-use super::{frozen_pools::document, selector_inputs, transport::digest};
+use super::{
+    frozen_pools::document,
+    selector_inputs::{self, ProjectedCard},
+    transport::digest,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use ssx_application::rerank;
@@ -31,7 +35,7 @@ struct Input {
     query: String,
     purpose: String,
     facets: Vec<Facet>,
-    candidates: Vec<Card>,
+    candidates: Vec<ProjectedCard>,
     incumbent_order: Vec<String>,
 }
 
@@ -40,15 +44,6 @@ struct Input {
 struct Facet {
     id: String,
     description: String,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct Card {
-    id: String,
-    title: String,
-    url: String,
-    snippet: String,
 }
 
 struct Request {

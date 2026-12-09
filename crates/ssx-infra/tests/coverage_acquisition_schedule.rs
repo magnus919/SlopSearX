@@ -78,6 +78,23 @@ impl Scratch {
         pin
     }
 
+    fn compile_w0_request(
+        &self,
+        snapshots: &Path,
+        pin: &str,
+        operation: &str,
+        variant: &str,
+    ) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+            .arg("compile-w0-request")
+            .arg(snapshots)
+            .arg(pin)
+            .arg(operation)
+            .arg(variant)
+            .output()
+            .unwrap()
+    }
+
     fn compile_coverage_request(&self, snapshots: &Path, pin: &str, operation: &str) -> Output {
         Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
             .arg("compile-coverage-request")
@@ -701,5 +718,100 @@ fn native_coverage_request_compiles_only_verified_complete_research() {
     denied(
         scratch.compile_coverage_request(&snapshots, &"0".repeat(64), "C-R01"),
         "frozen replay digest mismatch",
+    );
+}
+
+#[test]
+fn native_w0_request_compiles_frozen_base_repeat_rotate_navigation_and_neutral() {
+    let scratch = Scratch::new();
+    let mut index = confirmation_replay_index(&scratch);
+    let navigation = successful_scenario(
+        "github",
+        "https://api.github.com/search/repositories?q=docker+buildx&per_page=20&page=1",
+        &json!({"total_count": 2, "items": [
+            {"full_name":"docker/buildx", "html_url":"https://github.com/docker/buildx",
+                "description":"Synthetic official navigation card", "stargazers_count":7},
+            {"full_name":"other/second", "html_url":"https://github.com/other/second",
+                "description":"Synthetic alternative navigation card", "stargazers_count":1},
+        ]}),
+    );
+    index["operations"][8]["bundle_sha256"] = json!(scratch.bundle_pin(&[navigation]));
+    let snapshots = scratch.0.join("w0-snapshots");
+    let replay = scratch.replay_stage(&index, None, Some(&snapshots));
+    let receipt: Value = serde_json::from_slice(&replay.stdout).unwrap();
+    let pin = receipt["snapshot_index"]["sha256"].as_str().unwrap();
+    let compile =
+        |operation, variant| scratch.compile_w0_request(&snapshots, pin, operation, variant);
+
+    let base = accepted(compile("C-R01", "base"));
+    let repeat = accepted(compile("C-R01", "repeat"));
+    let rotate = accepted(compile("C-R01", "rotate"));
+    assert_eq!(base["schema"], "slopsearx-coverage-w0-request/1");
+    assert_eq!(base["operation_id"], "research-01-base-w0");
+    assert_eq!(repeat["operation_id"], "research-01-repeat-w0");
+    assert_eq!(rotate["operation_id"], "research-01-rotate-w0");
+    assert_eq!(base["acquisition_operation_id"], "C-R01");
+    assert_eq!(base["snapshot_index_sha256"], pin);
+    assert_eq!(base["provider_requests"], 0);
+    assert_eq!(base["fresh_execution_authorized"], false);
+    assert_eq!(base["quality_credit"], false);
+    assert_eq!(base["request_sha256"], repeat["request_sha256"]);
+    assert_eq!(
+        base["operation_input_sha256"],
+        repeat["operation_input_sha256"]
+    );
+    assert_ne!(base["request_sha256"], rotate["request_sha256"]);
+    assert_eq!(base["candidate_source_ids"], json!(["c0", "c1"]));
+    assert_eq!(rotate["candidate_source_ids"], json!(["c1", "c0"]));
+    let base_body = base["request_json"].as_str().unwrap();
+    let rotated_body = rotate["request_json"].as_str().unwrap();
+    assert_eq!(base["request_sha256"], digest(base_body.as_bytes()));
+    let base_request: Value = serde_json::from_str(base_body).unwrap();
+    let rotated_request: Value = serde_json::from_str(rotated_body).unwrap();
+    assert_eq!(rotated_request["state"]["candidates"][0]["id"], "c0");
+    assert_eq!(
+        rotated_request["state"]["candidates"][0]["url"],
+        base_request["state"]["candidates"][1]["url"]
+    );
+
+    let neutral = accepted(compile("neutral-w0-first40", "base"));
+    assert_eq!(neutral["operation_id"], "neutral-w0-first40");
+    assert!(neutral["snapshot_sha256"].is_null());
+    assert_eq!(
+        neutral["candidate_source_ids"].as_array().unwrap().len(),
+        40
+    );
+    assert_eq!(
+        neutral["request_sha256"],
+        "42c156cb53d96de6e6803223dd02869c5d0009a41acd8b61685e5dc53131a3ad"
+    );
+
+    denied(
+        compile("C-N02", "base"),
+        "W0 request requires at least two frozen cards",
+    );
+    denied(
+        compile("C-N01", "rotate"),
+        "W0 variant is not registered for this operation",
+    );
+    denied(
+        compile("C-R02", "base"),
+        "W0 request requires a complete frozen operation",
+    );
+    denied(
+        scratch.compile_w0_request(&snapshots, &"0".repeat(64), "C-R01", "base"),
+        "frozen replay digest mismatch",
+    );
+
+    let navigation = accepted(compile("C-N01", "base"));
+    assert_eq!(navigation["operation_id"], "navigation-01-w0");
+    let body: Value = serde_json::from_str(navigation["request_json"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        body["state"]["candidates"][0]["url"],
+        "https://github.com/docker/buildx"
+    );
+    assert_eq!(
+        body["state"]["candidates"][1]["url"],
+        "https://github.com/other/second"
     );
 }
