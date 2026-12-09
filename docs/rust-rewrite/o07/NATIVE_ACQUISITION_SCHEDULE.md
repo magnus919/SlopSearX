@@ -80,3 +80,16 @@ their source IDs, and a separate current strict JSON compatibility result.
 On fallback the effective IDs retain the compiled request order. Token counts
 are decimal strings when valid and the usage field is null otherwise. The
 command reads the archive without writing to it or contacting a provider.
+
+### Replay an archived coverage selector response
+
+Run `ssx-coverage-replay replay-coverage-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256`
+for a complete frozen research operation. Use `base` or a registered stability
+variant. The command recomputes the request and independently checks the
+archive slot for the matching selector operation.
+
+The replay checks the model, question inventory, score and profile
+probabilities, legends, confidence, and usage. It reserves qualified facet
+leads and ranks the remaining cards using the registered tie key. Invalid
+responses with verified archive bytes fall back to the incumbent order. The
+receipt includes the ranking audit and makes zero provider requests.
