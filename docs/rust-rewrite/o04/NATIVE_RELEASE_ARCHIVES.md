@@ -75,3 +75,12 @@ version as the archives. Their OCI configuration labels retain the source
 revision and version. The component workflows verify both labels before
 exporting an image bundle and record the version alongside the image ID,
 platform, and archive digest in `bundle.json`.
+
+The **O04 native image digest promotion rehearsal** accepts three successful
+component workflow run IDs from canonical `main`, with staging export
+enabled and all three runs at the same commit. It loads their verified image
+bundles into a disposable runner-local registry. It checks each registry
+manifest against the qualified image config, then assembles and reads back a
+versioned OCI index for each service. The evidence records the index, child
+manifest, image config, and staging archive digests. Production publication
+requires its own approval and repository destination.

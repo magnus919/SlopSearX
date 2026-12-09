@@ -2379,6 +2379,106 @@
       "state": "additive",
       "successor": "O04 non-root native MCP resource-server image, loopback OAuth enforcement, authenticated installed workflow and isolated Compose lifecycle qualification on hosted Linux AMD64 and ARM64. Optional dispatch exports the exact qualified image for combined staging."
     },
+    "rust-o04-native-image-promotion.yml:promotion": {
+      "source": {
+        "workflow": {
+          "name": "O04 native image digest promotion rehearsal",
+          "on": {
+            "pull_request": {
+              "branches": [
+                "main"
+              ],
+              "paths": [
+                ".github/workflows/rust-o04-native-image-promotion.yml",
+                "scripts/rust-o04-rehearse-image-promotion.sh",
+                "scripts/rust-o04-bundle-image.sh",
+                "scripts/rust-o04-image-release-identity.sh",
+                "Cargo.toml",
+                "crates/ssx-cli/Cargo.toml"
+              ]
+            },
+            "workflow_dispatch": {
+              "inputs": {
+                "server_run": {
+                  "description": "Successful native server workflow run with exported images",
+                  "type": "string",
+                  "required": true
+                },
+                "worker_run": {
+                  "description": "Successful native worker workflow run with exported images",
+                  "type": "string",
+                  "required": true
+                },
+                "mcp_run": {
+                  "description": "Successful native MCP workflow run with exported images",
+                  "type": "string",
+                  "required": true
+                }
+              }
+            }
+          },
+          "permissions": {
+            "contents": "read",
+            "actions": "read"
+          }
+        },
+        "job": {
+          "name": "Verify immutable promotion in a disposable registry",
+          "if": "${{ github.event_name == 'pull_request' || (github.repository == 'magnus919/SlopSearX' && github.ref == 'refs/heads/main') }}",
+          "runs-on": "ubuntu-24.04",
+          "timeout-minutes": 25,
+          "steps": [
+            {
+              "uses": "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+              "with": {
+                "persist-credentials": false
+              }
+            },
+            {
+              "name": "Download component bundles from the exact canonical runs",
+              "if": "github.event_name == 'workflow_dispatch'",
+              "shell": "bash",
+              "env": {
+                "GH_TOKEN": "${{ github.token }}",
+                "SERVER_RUN": "${{ inputs.server_run }}",
+                "WORKER_RUN": "${{ inputs.worker_run }}",
+                "MCP_RUN": "${{ inputs.mcp_run }}"
+              },
+              "run": "set -euo pipefail\ntest \"$(git rev-parse HEAD)\" = \"$GITHUB_SHA\"\ninput=\"$RUNNER_TEMP/native-promotion-input\"\ndownload_bundles() {\n  local service=$1 run=$2 arch\n  local workflow=\".github/workflows/rust-o04-$service-image.yml\"\n  [[ \"$run\" =~ ^[0-9]+$ ]]\n  gh api \"repos/$GITHUB_REPOSITORY/actions/runs/$run\" | jq -e \\\n    --arg sha \"$GITHUB_SHA\" --arg workflow \"$workflow\" --arg repo \"$GITHUB_REPOSITORY\" '\n    .status==\"completed\" and .conclusion==\"success\" and .event==\"workflow_dispatch\" and\n    .head_sha==$sha and .path==$workflow and .head_branch==\"main\" and .head_repository.full_name==$repo\n  ' >/dev/null\n  for arch in amd64 arm64; do\n    gh run download \"$run\" --repo \"$GITHUB_REPOSITORY\" \\\n      --name \"o04-$service-image-bundle-$arch-$GITHUB_SHA\" --dir \"$input/$service/$arch\"\n  done\n}\ndownload_bundles server \"$SERVER_RUN\"\ndownload_bundles worker \"$WORKER_RUN\"\ndownload_bundles mcp \"$MCP_RUN\"\n"
+            },
+            {
+              "name": "Create synthetic two-platform image bundles for the pull request",
+              "if": "github.event_name == 'pull_request'",
+              "shell": "bash",
+              "run": "set -euo pipefail\ntest \"$(git rev-parse HEAD)\" = \"$GITHUB_SHA\"\nfixture=\"$RUNNER_TEMP/native-promotion-fixture\"\ninput=\"$RUNNER_TEMP/native-promotion-input\"\nmkdir \"$fixture\"\nprintf 'FROM scratch\\nCOPY identity /identity\\n' > \"$fixture/Dockerfile\"\nversion=$(bash scripts/rust-o04-image-release-identity.sh version)\nfor service in server worker mcp; do\n  mkdir -p \"$input/$service\"\n  for arch in amd64 arm64; do\n    image=\"ssx-$service:$GITHUB_SHA\"\n    printf '%s\\n' \"$service $arch\" > \"$fixture/identity\"\n    docker build --platform \"linux/$arch\" --tag \"$image\" \\\n      --label \"org.opencontainers.image.revision=$GITHUB_SHA\" \\\n      --label \"org.opencontainers.image.version=$version\" \"$fixture\"\n    jq -n --arg source \"$GITHUB_SHA\" --arg arch \"$arch\" \\\n      --arg image \"$(docker image inspect --format '{{.Id}}' \"$image\")\" \\\n      '{source_sha:$source,architecture:$arch,image_id:$image}' > \"$fixture/source.json\"\n    bash scripts/rust-o04-bundle-image.sh \"$image\" \"$fixture/source.json\" \"$input/$service/$arch\"\n  done\ndone\n"
+            },
+            {
+              "name": "Promote qualified digests and read back each index",
+              "shell": "bash",
+              "run": "bash scripts/rust-o04-rehearse-image-promotion.sh \\\n  \"$RUNNER_TEMP/native-promotion-input\" \"$RUNNER_TEMP/native-promotion-evidence\"\n"
+            },
+            {
+              "name": "Retain digest rehearsal evidence",
+              "uses": "actions/upload-artifact@v7",
+              "with": {
+                "name": "o04-native-image-promotion-${{ github.event_name }}-${{ github.sha }}",
+                "path": "${{ runner.temp }}/native-promotion-evidence",
+                "if-no-files-found": "error"
+              }
+            },
+            {
+              "name": "Retire downloaded staging bundles and fixtures",
+              "if": "always()",
+              "shell": "bash",
+              "run": "rm -rf -- \"${RUNNER_TEMP:?}/native-promotion-input\" \\\n  \"$RUNNER_TEMP/native-promotion-fixture\" \"$RUNNER_TEMP/native-promotion-evidence\"\n"
+            }
+          ]
+        }
+      },
+      "owner": "operations owner",
+      "state": "additive",
+      "successor": "O04 disposable native OCI image promotion rehearsal verifies versioned indexes and qualified component image identities by digest."
+    },
     "rust-o04-native-topology.yml:topology": {
       "source": {
         "workflow": {

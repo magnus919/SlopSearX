@@ -1,0 +1,112 @@
+name: O04 native image digest promotion rehearsal
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/rust-o04-native-image-promotion.yml'
+      - 'scripts/rust-o04-rehearse-image-promotion.sh'
+      - 'scripts/rust-o04-bundle-image.sh'
+      - 'scripts/rust-o04-image-release-identity.sh'
+      - 'Cargo.toml'
+      - 'crates/ssx-cli/Cargo.toml'
+  workflow_dispatch:
+    inputs:
+      server_run:
+        description: Successful native server workflow run with exported images
+        type: string
+        required: true
+      worker_run:
+        description: Successful native worker workflow run with exported images
+        type: string
+        required: true
+      mcp_run:
+        description: Successful native MCP workflow run with exported images
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  promotion:
+    name: Verify immutable promotion in a disposable registry
+    if: ${{ github.event_name == 'pull_request' || (github.repository == 'magnus919/SlopSearX' && github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Download component bundles from the exact canonical runs
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SERVER_RUN: ${{ inputs.server_run }}
+          WORKER_RUN: ${{ inputs.worker_run }}
+          MCP_RUN: ${{ inputs.mcp_run }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          input="$RUNNER_TEMP/native-promotion-input"
+          download_bundles() {
+            local service=$1 run=$2 arch
+            local workflow=".github/workflows/rust-o04-$service-image.yml"
+            [[ "$run" =~ ^[0-9]+$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e \
+              --arg sha "$GITHUB_SHA" --arg workflow "$workflow" --arg repo "$GITHUB_REPOSITORY" '
+              .status=="completed" and .conclusion=="success" and .event=="workflow_dispatch" and
+              .head_sha==$sha and .path==$workflow and .head_branch=="main" and .head_repository.full_name==$repo
+            ' >/dev/null
+            for arch in amd64 arm64; do
+              gh run download "$run" --repo "$GITHUB_REPOSITORY" \
+                --name "o04-$service-image-bundle-$arch-$GITHUB_SHA" --dir "$input/$service/$arch"
+            done
+          }
+          download_bundles server "$SERVER_RUN"
+          download_bundles worker "$WORKER_RUN"
+          download_bundles mcp "$MCP_RUN"
+      - name: Create synthetic two-platform image bundles for the pull request
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          fixture="$RUNNER_TEMP/native-promotion-fixture"
+          input="$RUNNER_TEMP/native-promotion-input"
+          mkdir "$fixture"
+          printf 'FROM scratch\nCOPY identity /identity\n' > "$fixture/Dockerfile"
+          version=$(bash scripts/rust-o04-image-release-identity.sh version)
+          for service in server worker mcp; do
+            mkdir -p "$input/$service"
+            for arch in amd64 arm64; do
+              image="ssx-$service:$GITHUB_SHA"
+              printf '%s\n' "$service $arch" > "$fixture/identity"
+              docker build --platform "linux/$arch" --tag "$image" \
+                --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+                --label "org.opencontainers.image.version=$version" "$fixture"
+              jq -n --arg source "$GITHUB_SHA" --arg arch "$arch" \
+                --arg image "$(docker image inspect --format '{{.Id}}' "$image")" \
+                '{source_sha:$source,architecture:$arch,image_id:$image}' > "$fixture/source.json"
+              bash scripts/rust-o04-bundle-image.sh "$image" "$fixture/source.json" "$input/$service/$arch"
+            done
+          done
+      - name: Promote qualified digests and read back each index
+        shell: bash
+        run: |
+          bash scripts/rust-o04-rehearse-image-promotion.sh \
+            "$RUNNER_TEMP/native-promotion-input" "$RUNNER_TEMP/native-promotion-evidence"
+      - name: Retain digest rehearsal evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: o04-native-image-promotion-${{ github.event_name }}-${{ github.sha }}
+          path: ${{ runner.temp }}/native-promotion-evidence
+          if-no-files-found: error
+      - name: Retire downloaded staging bundles and fixtures
+        if: always()
+        shell: bash
+        run: |
+          rm -rf -- "${RUNNER_TEMP:?}/native-promotion-input" \
+            "$RUNNER_TEMP/native-promotion-fixture" "$RUNNER_TEMP/native-promotion-evidence"
