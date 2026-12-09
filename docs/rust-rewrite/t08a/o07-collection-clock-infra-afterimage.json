@@ -1,0 +1,19 @@
+{
+  "path": "crates/ssx-infra/Cargo.toml",
+  "current_bytes": 1362,
+  "current_sha256": "23d8b0974d86d41c20ec55c3ee3a804815ffa9f8df1ae79f1e0f1da80628d097",
+  "prior_bytes": 1343,
+  "prior_sha256": "f87f08bcdedd2ca561b93e7810334c0a2bb626ec47248cc7dd65672494e29484",
+  "spans": [
+    {
+      "at": 948,
+      "current": "time = { version = \"=0.3.55\", features = [\"large-dates\", \"local-offset\", \"parsing\"] }\n",
+      "prior": "time = { version = \"=0.3.55\", features = [\"large-dates\", \"local-offset\"] }\n"
+    },
+    {
+      "at": 1328,
+      "current": "features = [\"fs\", \"time\", \"user\"]\n",
+      "prior": "features = [\"fs\", \"user\"]\n"
+    }
+  ]
+}

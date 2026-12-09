@@ -79,6 +79,10 @@ const T09_T03_READER_SHA: &str = "e4113304ad4054a298f51cf2fabccd1749b2c423560c4e
 const O07_INFRA_SOURCE: &str = include_str!("o07-collection-lease-infra-afterimage.json");
 const O07_INFRA_SHA: &str = "9d66ff217e6b3b4ddd4c275c6ae7bfe80c209422b8272d36d4f34f7b1c31a6d6";
 
+const O07_CLOCK_INFRA_SOURCE: &str = include_str!("o07-collection-clock-infra-afterimage.json");
+const O07_CLOCK_INFRA_SHA: &str =
+    "2a63337a4ff87ae12c69d8fec57c68c20b6ee75ecf6e99223d69bbd0259a8a21";
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Capsule {
@@ -351,13 +355,22 @@ fn project_row(row: &Row, current: &[u8]) -> Result<Vec<u8>> {
         .transpose()?;
     let current = lock_prior.as_deref().unwrap_or(current);
     let preceding = match row.path.as_str() {
-        "crates/ssx-infra/Cargo.toml" => Some(source_afterimage::prior(
-            O07_INFRA_SOURCE,
-            O07_INFRA_SHA,
-            &row.path,
-            current,
-            0o644,
-        )?),
+        "crates/ssx-infra/Cargo.toml" => {
+            let lease_manifest = source_afterimage::prior(
+                O07_CLOCK_INFRA_SOURCE,
+                O07_CLOCK_INFRA_SHA,
+                &row.path,
+                current,
+                0o644,
+            )?;
+            Some(source_afterimage::prior(
+                O07_INFRA_SOURCE,
+                O07_INFRA_SHA,
+                &row.path,
+                &lease_manifest,
+                0o644,
+            )?)
+        }
         "crates/ssx-mcp/Cargo.toml" => {
             let gateway_manifest = source_afterimage::prior(
                 OAUTH_MCP_SOURCE,

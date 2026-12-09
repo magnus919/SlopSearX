@@ -1297,8 +1297,8 @@
       "unix_modes": [
         420
       ],
-      "bytes": 22996,
-      "sha256": "f1f15dcc4fcaf9306272776ae5ff786d0c08d12fe545556b442dfe8b4c73a319"
+      "bytes": 23482,
+      "sha256": "7d554a22209884b5f3dff3bdf1b938597a88af3a7816fd6e8c7eef4098545e61"
     },
     {
       "path": "docs/rust-rewrite/t08a/o07-collection-lease-infra-afterimage.json",
@@ -1308,6 +1308,15 @@
       ],
       "bytes": 533,
       "sha256": "9d66ff217e6b3b4ddd4c275c6ae7bfe80c209422b8272d36d4f34f7b1c31a6d6"
+    },
+    {
+      "path": "docs/rust-rewrite/t08a/o07-collection-clock-infra-afterimage.json",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ],
+      "bytes": 671,
+      "sha256": "2a63337a4ff87ae12c69d8fec57c68c20b6ee75ecf6e99223d69bbd0259a8a21"
     },
     {
       "path": "docs/rust-rewrite/t08a/legacy-input-successor-v2.json",
