@@ -25,6 +25,7 @@ const RESPONSE_HEADERS: &[&str] = &[
     "content-type",
     "etag",
     "last-modified",
+    "location",
 ];
 
 type BundleResult<T> = std::result::Result<T, &'static str>;
@@ -128,7 +129,7 @@ impl RequestKey {
     }
 }
 
-fn credential_name(name: &str) -> bool {
+pub(super) fn credential_name(name: &str) -> bool {
     name.split(['-', '_']).any(|word| {
         [
             "key",

@@ -111,3 +111,16 @@ reports the candidate ranking and the W0 order with the untouched incumbent
 tail appended. An absent response, unavailable input, or replay fallback
 makes the stage inconclusive. Every operation runs offline, including both
 pinned neutral requests.
+
+### Qualify physical request controls
+
+The native acquisition replay applies the registered HTTPS host and path,
+credential checks, and per-engine request reservation before entering its
+fixture transport. The request timeout includes the arXiv pacing wait.
+Responses over 2,000,000 bytes and redirects outside the registered arXiv
+endpoint are rejected after the dispatch is counted.
+
+The operation receipt reports `physical_controls` per engine. It records
+which attempts reached the transport, their outcome, and observed response
+bytes without persisting request headers or response bodies. The offline
+receipt still records zero provider requests and grants no collection authority.

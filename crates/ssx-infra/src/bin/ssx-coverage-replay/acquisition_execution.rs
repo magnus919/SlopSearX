@@ -1,6 +1,8 @@
 //! Execute a registered acquisition operation through the real offline search path.
 use super::{
-    acquisition, configured_adapter, read_bounded,
+    acquisition,
+    acquisition_guard::{Endpoint, GuardedTransport},
+    configured_adapter, read_bounded,
     transport::{Engine, EngineReplay, MAX_BUNDLE_BYTES},
 };
 use serde::Deserialize;
@@ -15,13 +17,12 @@ use ssx_application::{
 use ssx_domain::{SearchRequest, SearchResponse, storage};
 use ssx_infra::{
     adapters::arxiv_expat::AtomPool,
-    http::{Error, ExchangeFuture, Request, Transport},
     search::{EngineBinding, SearchConfig, SearchDependencies, SearchService, SystemSearchClock},
 };
 use std::{
     collections::BTreeMap, io::Write, num::NonZeroUsize, path::Path, sync::Arc, time::Duration,
 };
-use tokio::{sync::Mutex, time::Instant};
+use tokio::time::Instant;
 
 #[derive(Deserialize)]
 pub(super) struct Operation {
@@ -32,50 +33,6 @@ pub(super) struct Operation {
     band: Option<String>,
     target_url: Option<String>,
     engine_calls: BTreeMap<String, u8>,
-}
-
-#[derive(Default)]
-struct DispatchState {
-    admitted: u8,
-    denied: u8,
-    last_dispatch: Option<Instant>,
-}
-
-struct LimitedTransport {
-    inner: Arc<dyn Transport>,
-    max_requests: u8,
-    pacing: Duration,
-    state: Mutex<DispatchState>,
-}
-
-impl Transport for LimitedTransport {
-    fn exchange(&self, request: Request) -> ExchangeFuture<'_> {
-        Box::pin(async move {
-            let mut state = self.state.lock().await;
-            if state.admitted >= self.max_requests {
-                state.denied = state.denied.saturating_add(1);
-                return Err(Error::RequestLimit);
-            }
-            if let Some(previous) = state.last_dispatch
-                && !self.pacing.is_zero()
-            {
-                tokio::time::sleep_until(previous + self.pacing).await;
-            }
-            state.last_dispatch = Some(Instant::now());
-            state.admitted += 1;
-            self.inner.exchange(request).await
-        })
-    }
-}
-
-fn engine_source(name: &str) -> Result<(Engine, &'static str), String> {
-    Ok(match name {
-        "github" => (Engine::Github, "https://api.github.com"),
-        "arxiv" => (Engine::Arxiv, "https://export.arxiv.org/api/query"),
-        "openalex" => (Engine::Openalex, "https://api.openalex.org"),
-        "wikipedia" => (Engine::Wikipedia, "https://en.wikipedia.org/w/api.php"),
-        _ => return Err("unsupported registered acquisition engine".into()),
-    })
 }
 
 fn capability(name: &str) -> EngineCapability {
@@ -100,7 +57,7 @@ async fn search(
     schedule: &Value,
     replay: &Arc<EngineReplay>,
     parser: &AtomPool,
-) -> Result<(Option<SearchResponse>, Value, Vec<String>), String> {
+) -> Result<(Option<SearchResponse>, Value, Value, Vec<String>), String> {
     let request_timeout = schedule["request_timeout_seconds"]
         .as_u64()
         .ok_or("invalid scheduled request timeout")?;
@@ -110,21 +67,26 @@ async fn search(
     let pacing = schedule["arxiv_physical_pacing_microseconds"]
         .as_u64()
         .ok_or("invalid scheduled arXiv pacing")?;
+    let operation_deadline = Instant::now() + Duration::from_secs(logical_timeout);
     let mut bindings = BTreeMap::new();
     let mut owned_http = Vec::new();
     let mut limits = Vec::new();
     for name in &operation.engines {
-        let (engine, base_url) = engine_source(name)?;
-        let limit = Arc::new(LimitedTransport {
-            inner: replay.for_engine(engine),
-            max_requests: operation.engine_calls[name],
-            pacing: if engine == Engine::Arxiv {
+        let endpoint = Endpoint::registered(name)?;
+        let engine = endpoint.engine;
+        let base_url = endpoint.base_url;
+        let limit = Arc::new(GuardedTransport::new(
+            endpoint,
+            replay.for_engine(engine),
+            operation.engine_calls[name],
+            if engine == Engine::Arxiv {
                 Duration::from_micros(pacing)
             } else {
                 Duration::ZERO
             },
-            state: Mutex::new(DispatchState::default()),
-        });
+            Duration::from_secs(request_timeout),
+            operation_deadline,
+        ));
         let (adapter, http) = configured_adapter(
             engine,
             base_url.into(),
@@ -201,11 +163,7 @@ async fn search(
         generate_suggestions: false,
         ..Default::default()
     });
-    let result = tokio::time::timeout(
-        Duration::from_secs(logical_timeout),
-        service.search(proposal),
-    )
-    .await;
+    let result = tokio::time::timeout_at(operation_deadline, service.search(proposal)).await;
     service.shutdown().await;
 
     let mut reasons = Vec::new();
@@ -221,19 +179,24 @@ async fn search(
         }
     };
     let mut calls = BTreeMap::new();
+    let mut controls = BTreeMap::new();
     for (name, limit) in limits {
-        let state = limit.state.lock().await;
-        if state.denied != 0 {
+        let state = limit.state.lock().expect("acquisition state mutex");
+        if state.budget_denied != 0 {
             reasons.push(format!("engine_call_budget_exhausted:{name}"));
         }
+        if state.policy_denied != 0 {
+            reasons.push(format!("engine_transport_guard_rejected:{name}"));
+        }
+        controls.insert(name.to_owned(), json!(state.attempts));
         calls.insert(
             name,
             json!({
-                "maximum": limit.max_requests, "admitted": state.admitted, "denied": state.denied,
+                "maximum": limit.max_requests, "admitted": state.admitted, "denied": state.budget_denied.saturating_add(state.policy_denied),
             }),
         );
     }
-    Ok((response, json!(calls), reasons))
+    Ok((response, json!(calls), json!(controls), reasons))
 }
 
 fn disposition(
@@ -317,7 +280,8 @@ pub(super) async fn execute(
     replay: &Arc<EngineReplay>,
     parser: &AtomPool,
 ) -> Result<OperationReceipt, String> {
-    let (response, calls, mut reasons) = search(operation, schedule, replay, parser).await?;
+    let (response, calls, controls, mut reasons) =
+        search(operation, schedule, replay, parser).await?;
     let (band_valid, target_found) = disposition(operation, response.as_ref(), &mut reasons);
     let replay_receipt = replay.receipt();
     if replay_receipt.denied_requests != 0 {
@@ -358,6 +322,7 @@ pub(super) async fn execute(
         "band_valid": band_valid,
         "target_found_at_rank1": target_found,
         "engine_calls": calls,
+        "physical_controls": controls,
         "canonical_response": response,
         "failure_reasons": reasons,
         "provider_requests": 0,

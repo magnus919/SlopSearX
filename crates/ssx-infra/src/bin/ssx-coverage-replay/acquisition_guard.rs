@@ -1,0 +1,515 @@
+//! Physical request controls for the registered acquisition transport.
+use super::transport::{Engine, credential_name};
+use reqwest::{Method, header};
+use serde::Serialize;
+use ssx_infra::http::{Error, ExchangeFuture, Request, Response, Transport};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{sync::Mutex as AsyncMutex, time::Instant};
+use url::Url;
+
+const REQUEST_MATERIAL_LIMIT: usize = 64_000_000;
+const RESPONSE_LIMIT: usize = 2_000_000;
+
+pub(super) struct Endpoint {
+    pub(super) engine: Engine,
+    pub(super) base_url: &'static str,
+    host: &'static str,
+    path: &'static str,
+}
+
+impl Endpoint {
+    pub(super) fn registered(name: &str) -> Result<Self, String> {
+        let (engine, base_url, host, path) = match name {
+            "github" => (
+                Engine::Github,
+                "https://api.github.com",
+                "api.github.com",
+                "/search/repositories",
+            ),
+            "arxiv" => (
+                Engine::Arxiv,
+                "https://export.arxiv.org/api/query",
+                "export.arxiv.org",
+                "/api/query",
+            ),
+            "openalex" => (
+                Engine::Openalex,
+                "https://api.openalex.org",
+                "api.openalex.org",
+                "/works",
+            ),
+            "wikipedia" => (
+                Engine::Wikipedia,
+                "https://en.wikipedia.org/w/api.php",
+                "en.wikipedia.org",
+                "/w/api.php",
+            ),
+            _ => return Err("unsupported registered acquisition engine".into()),
+        };
+        Ok(Self {
+            engine,
+            base_url,
+            host,
+            path,
+        })
+    }
+
+    fn permits_url(&self, url: &Url) -> bool {
+        url.scheme() == "https"
+            && url.host_str() == Some(self.host)
+            && url.port_or_known_default() == Some(443)
+            && url.path() == self.path
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.fragment().is_none()
+            && !url.query_pairs().any(|(name, _)| credential_name(&name))
+    }
+
+    fn permits_redirect(&self, request_url: &Url, response: &Response) -> bool {
+        self.engine == Engine::Arxiv
+            && response
+                .headers
+                .get(header::LOCATION)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|location| request_url.join(location).ok())
+                .is_some_and(|target| self.permits_url(&target))
+    }
+}
+
+#[derive(Default)]
+pub(super) struct DispatchState {
+    pub(super) admitted: u8,
+    pub(super) budget_denied: u8,
+    pub(super) policy_denied: u8,
+    pub(super) attempts: Vec<Observation>,
+    last_dispatch: Option<Instant>,
+}
+
+#[derive(Serialize)]
+pub(super) struct Observation {
+    dispatched: bool,
+    outcome: &'static str,
+    response_bytes: usize,
+}
+
+struct Attempt<'a> {
+    owner: &'a GuardedTransport,
+    deadline: Instant,
+    index: usize,
+    dispatched: bool,
+    outcome: Option<&'static str>,
+    response_bytes: usize,
+}
+
+impl Drop for Attempt<'_> {
+    fn drop(&mut self) {
+        let outcome = self.outcome.unwrap_or_else(|| {
+            match (self.dispatched, Instant::now() >= self.deadline) {
+                (true, true) => "request_timeout",
+                (false, true) => "request_deadline_before_dispatch",
+                (true, false) => "cancelled_after_dispatch",
+                (false, false) => "cancelled_before_dispatch",
+            }
+        });
+        let mut state = self.owner.state.lock().expect("acquisition state mutex");
+        state.attempts[self.index] = Observation {
+            dispatched: self.dispatched,
+            outcome,
+            response_bytes: self.response_bytes,
+        };
+    }
+}
+
+pub(super) struct GuardedTransport {
+    pub(super) state: Mutex<DispatchState>,
+    pub(super) max_requests: u8,
+    endpoint: Endpoint,
+    inner: Arc<dyn Transport>,
+    pacing: Duration,
+    request_timeout: Duration,
+    operation_deadline: Instant,
+    serial: AsyncMutex<()>,
+}
+
+impl GuardedTransport {
+    pub(super) fn new(
+        endpoint: Endpoint,
+        inner: Arc<dyn Transport>,
+        max_requests: u8,
+        pacing: Duration,
+        request_timeout: Duration,
+        operation_deadline: Instant,
+    ) -> Self {
+        Self {
+            state: Mutex::default(),
+            max_requests,
+            endpoint,
+            inner,
+            pacing,
+            request_timeout,
+            operation_deadline,
+            serial: AsyncMutex::new(()),
+        }
+    }
+
+    fn request_rejection(&self, request: &Request) -> Option<(&'static str, Error)> {
+        if request.method != Method::GET {
+            return Some(("unexpected_method", Error::InvalidRequest));
+        }
+        if !self.endpoint.permits_url(&request.url) {
+            return Some(("unexpected_endpoint", Error::InvalidRequest));
+        }
+        if request.headers.keys().any(|name| {
+            credential_name(name.as_str()) || name == header::COOKIE || name == header::HOST
+        }) {
+            return Some(("credential_or_host_header_forbidden", Error::InvalidRequest));
+        }
+        // method, URL, direct headers and content, separated by three NUL bytes.
+        let header_bytes =
+            request
+                .headers
+                .iter()
+                .enumerate()
+                .fold(0_usize, |length, (i, (name, value))| {
+                    length
+                        .saturating_add(name.as_str().len())
+                        .saturating_add(value.as_bytes().len())
+                        .saturating_add(1 + usize::from(i > 0))
+                });
+        let size = request
+            .url
+            .as_str()
+            .len()
+            .saturating_add(header_bytes)
+            .saturating_add(request.body.len())
+            .saturating_add(6);
+        if size > REQUEST_MATERIAL_LIMIT {
+            return Some(("request_material_cap", Error::RequestBodyLimit));
+        }
+        if !request.body.is_empty() {
+            return Some(("request_body_forbidden", Error::InvalidRequest));
+        }
+        None
+    }
+}
+
+impl Transport for GuardedTransport {
+    fn exchange(&self, request: Request) -> ExchangeFuture<'_> {
+        Box::pin(async move {
+            let deadline = (Instant::now() + self.request_timeout).min(self.operation_deadline);
+            let index = {
+                let mut state = self.state.lock().expect("acquisition state mutex");
+                let index = state.attempts.len();
+                state.attempts.push(Observation {
+                    dispatched: false,
+                    outcome: "pending",
+                    response_bytes: 0,
+                });
+                index
+            };
+            let mut attempt = Attempt {
+                owner: self,
+                deadline,
+                index,
+                dispatched: false,
+                outcome: None,
+                response_bytes: 0,
+            };
+            if let Some((reason, error)) = self.request_rejection(&request) {
+                let mut state = self.state.lock().expect("acquisition state mutex");
+                state.policy_denied = state.policy_denied.saturating_add(1);
+                attempt.outcome = Some(reason);
+                return Err(error);
+            }
+            let _serial = tokio::time::timeout_at(deadline, self.serial.lock())
+                .await
+                .map_err(|_| Error::Deadline)?;
+            let earliest = {
+                let mut state = self.state.lock().expect("acquisition state mutex");
+                if state.admitted >= self.max_requests {
+                    state.budget_denied = state.budget_denied.saturating_add(1);
+                    attempt.outcome = Some("per_engine_request_cap");
+                    return Err(Error::RequestLimit);
+                }
+                state.last_dispatch.map(|previous| previous + self.pacing)
+            };
+            if let Some(at) = earliest.filter(|&at| at > Instant::now()) {
+                tokio::time::sleep_until(at.min(deadline)).await;
+            }
+            let at = Instant::now();
+            if at >= deadline {
+                attempt.outcome = Some("request_deadline_before_dispatch");
+                return Err(Error::Deadline);
+            }
+            {
+                let mut state = self.state.lock().expect("acquisition state mutex");
+                state.admitted += 1;
+                state.last_dispatch = Some(at);
+            }
+            attempt.dispatched = true;
+            let url = request.url.clone();
+            let response =
+                match tokio::time::timeout_at(deadline, self.inner.exchange(request)).await {
+                    Ok(Ok(response)) if Instant::now() < deadline => response,
+                    Ok(Err(Error::Deadline)) | Err(_) | Ok(Ok(_)) => {
+                        attempt.outcome = Some("request_timeout");
+                        return Err(Error::Deadline);
+                    }
+                    Ok(Err(error)) => {
+                        attempt.outcome = Some("transport_error");
+                        return Err(error);
+                    }
+                };
+            attempt.response_bytes = response.body.len();
+            if response.body.len() > RESPONSE_LIMIT {
+                attempt.outcome = Some("response_body_cap");
+                return Err(Error::WireBodyLimit);
+            }
+            if (300..400).contains(&response.status)
+                && !self.endpoint.permits_redirect(&url, &response)
+            {
+                attempt.outcome = Some("redirect_not_allowed");
+                return Err(Error::InvalidResponse);
+            }
+            attempt.outcome = Some("complete");
+            Ok(response)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Fixture {
+        calls: AtomicUsize,
+        status: u16,
+        location: Option<&'static str>,
+        body_bytes: usize,
+    }
+
+    impl Transport for Fixture {
+        fn exchange(&self, request: Request) -> ExchangeFuture<'_> {
+            Box::pin(async move {
+                self.calls.fetch_add(1, Ordering::Relaxed);
+                let mut headers = header::HeaderMap::new();
+                if let Some(location) = self.location {
+                    headers.insert(header::LOCATION, header::HeaderValue::from_static(location));
+                }
+                Ok(Response {
+                    url: request.url,
+                    status: self.status,
+                    headers,
+                    body: vec![0; self.body_bytes],
+                })
+            })
+        }
+    }
+
+    const ARXIV: &str = "https://export.arxiv.org/api/query?search_query=example";
+    const GITHUB: &str = "https://api.github.com/search/repositories?q=example";
+
+    fn fixture(status: u16, location: Option<&'static str>, body_bytes: usize) -> Arc<Fixture> {
+        Arc::new(Fixture {
+            calls: AtomicUsize::new(0),
+            status,
+            location,
+            body_bytes,
+        })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pacing_timeout_consumes_no_physical_request() {
+        let inner = fixture(200, None, 0);
+        let started = Instant::now();
+        let transport = GuardedTransport::new(
+            Endpoint::registered("arxiv").unwrap(),
+            inner.clone(),
+            2,
+            Duration::from_micros(3_000_001),
+            Duration::from_secs(1),
+            started + Duration::from_secs(10),
+        );
+        transport
+            .exchange(Request::get(ARXIV).unwrap())
+            .await
+            .unwrap();
+        let expired = transport
+            .exchange(Request::get(ARXIV).unwrap())
+            .await
+            .unwrap_err();
+        assert_eq!(expired, Error::Deadline);
+        assert_eq!(inner.calls.load(Ordering::Relaxed), 1);
+        let state = transport.state.lock().unwrap();
+        assert_eq!(state.admitted, 1);
+        assert_eq!(
+            state.attempts[1].outcome,
+            "request_deadline_before_dispatch"
+        );
+        assert!(!state.attempts[1].dispatched);
+        assert_eq!(Instant::now() - started, Duration::from_secs(1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn endpoint_and_credential_checks_run_before_dispatch() {
+        let inner = fixture(200, None, 0);
+        let transport = GuardedTransport::new(
+            Endpoint::registered("github").unwrap(),
+            inner.clone(),
+            1,
+            Duration::ZERO,
+            Duration::from_secs(10),
+            Instant::now() + Duration::from_secs(10),
+        );
+        for url in [
+            "https://example.invalid/search/repositories?q=example",
+            "https://api.github.com:8443/search/repositories?q=example",
+            "http://api.github.com/search/repositories?q=example",
+            "https://api.github.com/search/issues?q=example",
+            "https://api.github.com/search/repositories?token=fixture",
+        ] {
+            assert_eq!(
+                transport
+                    .exchange(Request::get(url).unwrap())
+                    .await
+                    .unwrap_err(),
+                Error::InvalidRequest
+            );
+        }
+        let mut credential = Request::get(GITHUB).unwrap();
+        credential.headers.insert(
+            header::AUTHORIZATION,
+            header::HeaderValue::from_static("fixture"),
+        );
+        assert_eq!(
+            transport.exchange(credential).await.unwrap_err(),
+            Error::InvalidRequest
+        );
+        assert_eq!(inner.calls.load(Ordering::Relaxed), 0);
+        transport
+            .exchange(Request::get(GITHUB).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            transport
+                .exchange(Request::get(GITHUB).unwrap())
+                .await
+                .unwrap_err(),
+            Error::RequestLimit
+        );
+        let state = transport.state.lock().unwrap();
+        assert_eq!(
+            (state.admitted, state.policy_denied, state.budget_denied),
+            (1, 6, 1)
+        );
+        assert_eq!(
+            state.attempts.last().unwrap().outcome,
+            "per_engine_request_cap"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn arxiv_redirects_are_bounded_and_paced() {
+        let inner = fixture(302, Some("/api/query?search_query=next"), 0);
+        let started = Instant::now();
+        let transport = GuardedTransport::new(
+            Endpoint::registered("arxiv").unwrap(),
+            inner.clone(),
+            2,
+            Duration::from_micros(3_000_001),
+            Duration::from_secs(10),
+            started + Duration::from_secs(10),
+        );
+        transport
+            .exchange(Request::get(ARXIV).unwrap())
+            .await
+            .unwrap();
+        transport
+            .exchange(Request::get("https://export.arxiv.org/api/query?search_query=next").unwrap())
+            .await
+            .unwrap();
+        assert!(Instant::now() - started >= Duration::from_micros(3_000_001));
+        assert_eq!(inner.calls.load(Ordering::Relaxed), 2);
+        assert_eq!(
+            transport
+                .exchange(Request::get(ARXIV).unwrap())
+                .await
+                .unwrap_err(),
+            Error::RequestLimit
+        );
+
+        for (status, location, bytes, error, outcome) in [
+            (
+                302,
+                Some("https://example.invalid/api/query"),
+                0,
+                Error::InvalidResponse,
+                "redirect_not_allowed",
+            ),
+            (
+                200,
+                None,
+                RESPONSE_LIMIT + 1,
+                Error::WireBodyLimit,
+                "response_body_cap",
+            ),
+        ] {
+            let transport = GuardedTransport::new(
+                Endpoint::registered("arxiv").unwrap(),
+                fixture(status, location, bytes),
+                1,
+                Duration::ZERO,
+                Duration::from_secs(10),
+                Instant::now() + Duration::from_secs(10),
+            );
+            assert_eq!(
+                transport
+                    .exchange(Request::get(ARXIV).unwrap())
+                    .await
+                    .unwrap_err(),
+                error
+            );
+            let state = transport.state.lock().unwrap();
+            assert!(state.attempts[0].dispatched);
+            assert_eq!(state.attempts[0].outcome, outcome);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancellation_retains_the_dispatched_attempt() {
+        struct Stalled(tokio::sync::Notify);
+        impl Transport for Stalled {
+            fn exchange(&self, _request: Request) -> ExchangeFuture<'_> {
+                Box::pin(async move {
+                    self.0.notify_one();
+                    std::future::pending().await
+                })
+            }
+        }
+        let inner = Arc::new(Stalled(tokio::sync::Notify::new()));
+        let transport = Arc::new(GuardedTransport::new(
+            Endpoint::registered("github").unwrap(),
+            inner.clone(),
+            1,
+            Duration::ZERO,
+            Duration::from_secs(10),
+            Instant::now() + Duration::from_secs(10),
+        ));
+        let task = tokio::spawn({
+            let transport = transport.clone();
+            async move { transport.exchange(Request::get(GITHUB).unwrap()).await }
+        });
+        inner.0.notified().await;
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        let state = transport.state.lock().unwrap();
+        assert_eq!(state.admitted, 1);
+        assert_eq!(state.attempts.len(), 1);
+        assert!(state.attempts[0].dispatched);
+        assert_eq!(state.attempts[0].outcome, "cancelled_after_dispatch");
+    }
+}

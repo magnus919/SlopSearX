@@ -1,6 +1,7 @@
 //! Native, offline execution of the frozen coverage-study replay format.
 mod acquisition;
 mod acquisition_execution;
+mod acquisition_guard;
 mod acquisition_stage;
 mod coverage_request;
 mod coverage_response;
