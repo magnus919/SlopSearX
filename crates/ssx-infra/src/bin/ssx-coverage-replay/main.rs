@@ -1,4 +1,5 @@
 //! Native, offline execution of the frozen coverage-study replay format.
+mod acquisition;
 mod transport;
 
 use serde::Deserialize;
@@ -29,7 +30,7 @@ use std::{
 };
 use transport::{Engine, EngineReplay, MAX_BUNDLE_BYTES};
 
-const USAGE: &str = "Usage: ssx-coverage-replay BUNDLE SHA256 PLAN.json";
+const USAGE: &str = "Usage: ssx-coverage-replay BUNDLE SHA256 PLAN.json\n       ssx-coverage-replay prepare-acquisition MANIFEST SHA256 ACQUISITION_PLAN";
 const MAX_PLAN_BYTES: usize = 64 * 1024;
 const MAX_DISPATCHES: usize = 32;
 const PLAN_DEADLINE: Duration = Duration::from_secs(30);
@@ -267,6 +268,15 @@ async fn main() -> Result<(), String> {
     if args.len() == 1 && args[0] == OsStr::new("--help") {
         println!("{USAGE}");
         return Ok(());
+    }
+    if let [command, manifest, pin, plan] = args.as_slice()
+        && command == OsStr::new("prepare-acquisition")
+    {
+        return acquisition::cli(
+            Path::new(manifest),
+            pin.to_str().ok_or("invalid SHA-256 pin")?,
+            Path::new(plan),
+        );
     }
     let [bundle, pin, plan] = args.as_slice() else {
         return Err(USAGE.into());
