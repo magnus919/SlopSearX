@@ -1,7 +1,7 @@
 //! Offline compilation of the study's original V1 rank-only control.
 use super::{
     frozen_pools::document,
-    selector_inputs::{self, ProjectedCard},
+    selector_inputs::{self, NEUTRAL_FIXTURE_SHA256, ProjectedCard, STABILITY_CASES},
     transport::digest,
 };
 use serde_json::{Value, json};
@@ -11,24 +11,12 @@ use ssx_json::{JsonProfile, canonical_json_text};
 use std::{io::Write, path::Path};
 
 const W0_CANDIDATES: usize = 40;
-const STABILITY_CASES: [usize; 4] = [1, 4, 7, 8];
 const FROZEN_V1_SHA256: &str = "93ea486848ccdc7778a0ce49973773402d84fbb2ca1b9a64eaabf5f37da6e078";
-const NEUTRAL_ID: &str = "neutral-w0-first40";
-const NEUTRAL_BYTES: &[u8] = include_bytes!(
-    "../../../../../docs/experiments/evidence/coverage-first-study/draft-v2/selector-readiness-inputs.json"
-);
-const NEUTRAL_SHA256: &str = "59e7622cdaf7381d4c0797d57e4bc00af6d5fea23153525e23e35351fa87f09f";
+pub(super) const NEUTRAL_ID: &str = "neutral-w0-first40";
 
 fn neutral_input() -> Result<Value, String> {
-    if digest(NEUTRAL_BYTES) != NEUTRAL_SHA256 {
-        return Err("W0 neutral fixture digest mismatch".into());
-    }
-    let mut fixture: Value =
-        serde_json::from_slice(NEUTRAL_BYTES).map_err(|_| "invalid W0 neutral fixture")?;
-    let input = fixture["inputs"][NEUTRAL_ID].take();
-    if input["schema"] != "coverage-jev-operation-input/1"
-        || input["candidates"].as_array().map(Vec::len) != Some(W0_CANDIDATES)
-    {
+    let input = selector_inputs::neutral_fixture(NEUTRAL_ID)?;
+    if input["candidates"].as_array().map(Vec::len) != Some(W0_CANDIDATES) {
         return Err("invalid W0 neutral operation".into());
     }
     Ok(input)
@@ -91,15 +79,29 @@ pub(super) fn cli(root: &Path, pin: &str, id: &str, variant: &str) -> Result<(),
 
 pub(super) fn prepare(root: &Path, pin: &str, id: &str, variant: &str) -> Result<Value, String> {
     let inputs = selector_inputs::prepare(root, pin)?;
+    prepare_inputs(&inputs, pin, id, variant)
+}
+
+pub(super) fn prepare_inputs(
+    inputs: &Value,
+    pin: &str,
+    id: &str,
+    variant: &str,
+) -> Result<Value, String> {
     let neutral;
     let (input, selector_id, snapshot_sha256, neutral_fixture_sha256) = if id == NEUTRAL_ID {
         if variant != "base" {
             return Err("W0 variant is not registered for the neutral operation".into());
         }
         neutral = neutral_input()?;
-        (&neutral, id.to_owned(), Value::Null, json!(NEUTRAL_SHA256))
+        (
+            &neutral,
+            id.to_owned(),
+            Value::Null,
+            json!(NEUTRAL_FIXTURE_SHA256),
+        )
     } else {
-        let (row, selector_id) = operation(&inputs, id, variant)?;
+        let (row, selector_id) = operation(inputs, id, variant)?;
         (
             &row["selector_input"],
             selector_id,

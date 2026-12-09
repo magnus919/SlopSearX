@@ -12,6 +12,26 @@ use serde_json::{Value, json};
 use ssx_application::{normalise_url, rerank};
 use std::{collections::BTreeSet, fs, io::Write, path::Path};
 
+pub(super) const STABILITY_CASES: [usize; 4] = [1, 4, 7, 8];
+pub(super) const NEUTRAL_FIXTURE_SHA256: &str =
+    "59e7622cdaf7381d4c0797d57e4bc00af6d5fea23153525e23e35351fa87f09f";
+const NEUTRAL_BYTES: &[u8] = include_bytes!(
+    "../../../../../docs/experiments/evidence/coverage-first-study/draft-v2/selector-readiness-inputs.json"
+);
+
+pub(super) fn neutral_fixture(id: &str) -> Result<Value, String> {
+    if digest(NEUTRAL_BYTES) != NEUTRAL_FIXTURE_SHA256 {
+        return Err("neutral selector fixture digest mismatch".into());
+    }
+    let mut fixture: Value =
+        serde_json::from_slice(NEUTRAL_BYTES).map_err(|_| "invalid neutral selector fixture")?;
+    let input = fixture["inputs"][id].take();
+    if input["schema"] != "coverage-jev-operation-input/1" {
+        return Err("invalid neutral selector operation".into());
+    }
+    Ok(input)
+}
+
 fn required_text<'a>(row: &'a Value, key: &str) -> Result<&'a str, String> {
     row[key]
         .as_str()
@@ -248,6 +268,10 @@ fn project_pool(
 }
 
 pub(super) fn prepare(root: &Path, pin: &str) -> Result<Value, String> {
+    prepare_with_manifest(root, pin).map(|(inputs, _)| inputs)
+}
+
+pub(super) fn prepare_with_manifest(root: &Path, pin: &str) -> Result<(Value, Value), String> {
     if !fs::symlink_metadata(root).is_ok_and(|info| info.is_dir()) {
         return Err("frozen replay source must be a non-symlink directory".into());
     }
@@ -320,7 +344,7 @@ pub(super) fn prepare(root: &Path, pin: &str) -> Result<Value, String> {
     if index["status"] != status || index["failed_operation_ids"] != json!(failed) {
         return Err("frozen replay stage outcome mismatch".into());
     }
-    Ok(json!({
+    let inputs = json!({
         "schema": "slopsearx-coverage-frozen-selector-inputs/1",
         "stage_uuid": schedule["stage_uuid"],
         "source_revision": schedule["source_revision"],
@@ -332,7 +356,8 @@ pub(super) fn prepare(root: &Path, pin: &str) -> Result<Value, String> {
         "provider_requests": 0,
         "fresh_execution_authorized": false,
         "quality_credit": false,
-    }))
+    });
+    Ok((inputs, manifest))
 }
 
 pub(super) fn cli(root: &Path, pin: &str) -> Result<(), String> {
