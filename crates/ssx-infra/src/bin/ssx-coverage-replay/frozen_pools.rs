@@ -148,7 +148,11 @@ impl FrozenPools {
         Ok(())
     }
 
-    pub(super) fn publish(self, stage: &Value) -> Result<Value, String> {
+    pub(super) fn publish(
+        self,
+        stage: &Value,
+        before_publish: impl FnOnce() -> Result<(), String>,
+    ) -> Result<Value, String> {
         if stage["operations"].as_array().map(Vec::len) != Some(self.rows.len()) {
             return Err("frozen replay operation inventory is incomplete".into());
         }
@@ -172,10 +176,50 @@ impl FrozenPools {
         let bytes = document(&index)?;
         let pending = self.root.join(INDEX_STAGING_NAME);
         write_once(&pending, &bytes)?;
+        before_publish()?;
         // A reader sees the final name only after the complete index is flushed.
         fs::hard_link(&pending, self.root.join(INDEX_NAME)).map_err(|error| error.to_string())?;
         fs::remove_file(pending).map_err(|error| error.to_string())?;
         sync_directory(&self.root).map_err(|error| error.to_string())?;
         Ok(json!({"file": INDEX_NAME, "sha256": digest(&bytes)}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn expired_evidence_window_cannot_publish_staged_index() {
+        struct Scratch(PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let root = std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = Scratch(root.join(format!(
+            "ssx-frozen-index-test-{}-{nonce}",
+            std::process::id()
+        )));
+        let pools = FrozenPools::create(&root.0, b"{}", b"{}").unwrap();
+        let stage = json!({"operations": []});
+        let result = pools.publish(&stage, || {
+            assert!(root.0.join(INDEX_STAGING_NAME).is_file());
+            assert!(!root.0.join(INDEX_NAME).exists());
+            Err("frozen collection stage clock expired or inconsistent".into())
+        });
+        assert_eq!(
+            result,
+            Err("frozen collection stage clock expired or inconsistent".into())
+        );
+        assert!(!root.0.join(INDEX_NAME).exists());
     }
 }

@@ -1,8 +1,12 @@
 //! Native, offline execution of the frozen coverage-study replay format.
 mod acquisition;
+mod acquisition_authority;
 mod acquisition_execution;
 mod acquisition_guard;
 mod acquisition_stage;
+#[cfg(target_os = "linux")]
+#[path = "../../coverage_collection.rs"]
+mod coverage_collection;
 mod coverage_request;
 mod coverage_response;
 mod frozen_pools;
@@ -41,7 +45,7 @@ use std::{
 };
 use transport::{Engine, EngineReplay, MAX_BUNDLE_BYTES};
 
-const USAGE: &str = "Usage: ssx-coverage-replay BUNDLE SHA256 PLAN.json\n       ssx-coverage-replay prepare-acquisition MANIFEST SHA256 ACQUISITION_PLAN\n       ssx-coverage-replay replay-acquisition-operation MANIFEST SHA256 ACQUISITION_PLAN OPERATION BUNDLE SHA256\n       ssx-coverage-replay replay-acquisition-stage MANIFEST SHA256 ACQUISITION_PLAN INDEX SHA256 [--snapshots DIRECTORY]\n       ssx-coverage-replay prepare-selector-inputs SNAPSHOTS SHA256\n       ssx-coverage-replay compile-coverage-request SNAPSHOTS SHA256 OPERATION\n       ssx-coverage-replay compile-w0-request SNAPSHOTS SHA256 OPERATION [base|repeat|rotate]\n       ssx-coverage-replay replay-w0-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-coverage-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-selector-stage SNAPSHOTS SHA256 REGISTRATION SHA256 ARCHIVE INDEX SHA256";
+const USAGE: &str = "Usage: ssx-coverage-replay BUNDLE SHA256 PLAN.json\n       ssx-coverage-replay prepare-acquisition MANIFEST SHA256 ACQUISITION_PLAN\n       ssx-coverage-replay replay-acquisition-operation MANIFEST SHA256 ACQUISITION_PLAN OPERATION BUNDLE SHA256\n       ssx-coverage-replay replay-acquisition-stage MANIFEST SHA256 ACQUISITION_PLAN INDEX SHA256 [--snapshots DIRECTORY] [--admission DESCRIPTOR SHA256 LEASE_DIRECTORY]\n       ssx-coverage-replay prepare-selector-inputs SNAPSHOTS SHA256\n       ssx-coverage-replay compile-coverage-request SNAPSHOTS SHA256 OPERATION\n       ssx-coverage-replay compile-w0-request SNAPSHOTS SHA256 OPERATION [base|repeat|rotate]\n       ssx-coverage-replay replay-w0-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-coverage-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-selector-stage SNAPSHOTS SHA256 REGISTRATION SHA256 ARCHIVE INDEX SHA256";
 const MAX_PLAN_BYTES: usize = 64 * 1024;
 const MAX_DISPATCHES: usize = 32;
 const PLAN_DEADLINE: Duration = Duration::from_secs(30);
@@ -343,9 +347,21 @@ async fn main() -> Result<(), String> {
     ] = args.as_slice()
         && command == OsStr::new("replay-acquisition-stage")
     {
-        let snapshots = match options {
+        let (snapshots, remaining) = match options {
+            [flag, directory, rest @ ..] if flag == OsStr::new("--snapshots") => {
+                (Some(Path::new(directory)), rest)
+            }
+            _ => (None, options),
+        };
+        let admission = match remaining {
             [] => None,
-            [flag, directory] if flag == OsStr::new("--snapshots") => Some(Path::new(directory)),
+            [flag, descriptor, pin, lease_root] if flag == OsStr::new("--admission") => {
+                Some(acquisition_authority::AdmissionFiles {
+                    descriptor: Path::new(descriptor),
+                    descriptor_pin: pin.to_str().ok_or("invalid admission descriptor pin")?,
+                    lease_root: Path::new(lease_root),
+                })
+            }
             _ => return Err(USAGE.into()),
         };
         return acquisition_stage::cli(
@@ -355,6 +371,7 @@ async fn main() -> Result<(), String> {
             Path::new(index),
             index_pin.to_str().ok_or("invalid index pin")?,
             snapshots,
+            admission,
         )
         .await;
     }

@@ -118,6 +118,17 @@ impl Scratch {
     }
 
     fn replay_stage(&self, index: &Value, pin: Option<&str>, snapshots: Option<&Path>) -> Output {
+        self.replay_stage_command(index, pin, snapshots)
+            .output()
+            .unwrap()
+    }
+
+    fn replay_stage_command(
+        &self,
+        index: &Value,
+        pin: Option<&str>,
+        snapshots: Option<&Path>,
+    ) -> Command {
         let manifest_path = self.0.join("manifest.json");
         let plan_path = self.0.join("acquisition-plan.json");
         let index_path = self.0.join("index.json");
@@ -136,7 +147,7 @@ impl Scratch {
         if let Some(directory) = snapshots {
             command.arg("--snapshots").arg(directory);
         }
-        command.output().unwrap()
+        command
     }
 }
 impl Drop for Scratch {

@@ -10,6 +10,8 @@ use std::{
 use tokio::{sync::Mutex as AsyncMutex, time::Instant};
 use url::Url;
 
+pub(super) type StageTimeBudget = Arc<dyn Fn() -> Result<Duration, &'static str> + Send + Sync>;
+
 const REQUEST_MATERIAL_LIMIT: usize = 64_000_000;
 const RESPONSE_LIMIT: usize = 2_000_000;
 
@@ -132,6 +134,7 @@ pub(super) struct GuardedTransport {
     request_timeout: Duration,
     operation_deadline: Instant,
     serial: AsyncMutex<()>,
+    stage_window: Option<StageTimeBudget>,
 }
 
 impl GuardedTransport {
@@ -152,7 +155,13 @@ impl GuardedTransport {
             request_timeout,
             operation_deadline,
             serial: AsyncMutex::new(()),
+            stage_window: None,
         }
+    }
+
+    pub(super) fn with_stage_window(mut self, window: Option<StageTimeBudget>) -> Self {
+        self.stage_window = window;
+        self
     }
 
     fn request_rejection(&self, request: &Request) -> Option<(&'static str, Error)> {
@@ -239,6 +248,21 @@ impl Transport for GuardedTransport {
             if let Some(at) = earliest.filter(|&at| at > Instant::now()) {
                 tokio::time::sleep_until(at.min(deadline)).await;
             }
+            let deadline = match self.stage_window.as_ref().map(|remaining| remaining()) {
+                Some(Ok(remaining)) => {
+                    let Some(stage_deadline) = Instant::now().checked_add(remaining) else {
+                        attempt.outcome = Some("stage_dispatch_window_closed");
+                        return Err(Error::Deadline);
+                    };
+                    deadline.min(stage_deadline)
+                }
+                Some(Err(_)) => {
+                    attempt.outcome = Some("stage_dispatch_window_closed");
+                    return Err(Error::Deadline);
+                }
+                None => deadline,
+            };
+            attempt.deadline = deadline;
             let at = Instant::now();
             if at >= deadline {
                 attempt.outcome = Some("request_deadline_before_dispatch");
@@ -352,6 +376,43 @@ mod tests {
         );
         assert!(!state.attempts[1].dispatched);
         assert_eq!(Instant::now() - started, Duration::from_secs(1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stage_cutoff_is_rechecked_after_physical_pacing() {
+        let inner = fixture(200, None, 0);
+        let started = Instant::now();
+        let cutoff = started + Duration::from_secs(2);
+        let transport = GuardedTransport::new(
+            Endpoint::registered("arxiv").unwrap(),
+            inner.clone(),
+            2,
+            Duration::from_secs(3),
+            Duration::from_secs(10),
+            started + Duration::from_secs(10),
+        )
+        .with_stage_window(Some(Arc::new(move || {
+            cutoff
+                .checked_duration_since(Instant::now())
+                .filter(|remaining| !remaining.is_zero())
+                .ok_or("dispatch window closed")
+        })));
+        transport
+            .exchange(Request::get(ARXIV).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            transport
+                .exchange(Request::get(ARXIV).unwrap())
+                .await
+                .unwrap_err(),
+            Error::Deadline,
+        );
+        assert_eq!(inner.calls.load(Ordering::Relaxed), 1);
+        let state = transport.state.lock().unwrap();
+        assert_eq!(state.admitted, 1);
+        assert_eq!(state.attempts[1].outcome, "stage_dispatch_window_closed");
+        assert!(!state.attempts[1].dispatched);
     }
 
     #[tokio::test(start_paused = true)]

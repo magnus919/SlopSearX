@@ -1,6 +1,7 @@
 //! Replay every operation in a registered offline acquisition stage.
 use super::{
     acquisition,
+    acquisition_authority::{AdmissionFiles, AdmittedReplay},
     acquisition_execution::{Operation, execute, open_parser},
     frozen_pools::FrozenPools,
     read_bounded,
@@ -85,6 +86,7 @@ async fn replay_stage(
     operations: Vec<(Operation, Arc<EngineReplay>)>,
     parser: &AtomPool,
     mut snapshots: Option<&mut FrozenPools>,
+    admission: Option<&AdmittedReplay>,
 ) -> Result<(Value, bool), String> {
     let pacing = schedule["query_pacing_microseconds"]
         .as_u64()
@@ -92,8 +94,9 @@ async fn replay_stage(
     let mut operations_output = Vec::with_capacity(operations.len());
     let mut failures = Vec::new();
     let mut admitted_requests = 0;
+    let window = admission.map(|approved| &approved.dispatch_window);
     for (offset, (operation, replay)) in operations.into_iter().enumerate() {
-        let receipt = execute(&operation, schedule, &replay, parser).await?;
+        let receipt = execute(&operation, schedule, &replay, parser, window).await?;
         if !receipt.complete {
             failures.push(operation.operation_id);
         }
@@ -102,7 +105,9 @@ async fn replay_stage(
         // Offline stage replay records the registered spacing without a real-time inter-query wait.
         output["scheduled_offset_microseconds"] = json!(offset as u64 * pacing);
         if let Some(snapshots) = snapshots.as_deref_mut() {
+            ensure_finalization(admission)?;
             snapshots.write_operation(&output)?;
+            ensure_finalization(admission)?;
         }
         operations_output.push(output);
     }
@@ -128,6 +133,13 @@ async fn replay_stage(
     Ok((output, complete))
 }
 
+fn ensure_finalization(admission: Option<&AdmittedReplay>) -> Result<(), String> {
+    if let Some(approved) = admission {
+        (approved.finalization_window)()?;
+    }
+    Ok(())
+}
+
 pub(super) async fn cli(
     manifest: &Path,
     manifest_pin: &str,
@@ -135,11 +147,15 @@ pub(super) async fn cli(
     index: &Path,
     index_pin: &str,
     snapshot_directory: Option<&Path>,
+    admission_files: Option<AdmissionFiles<'_>>,
 ) -> Result<(), String> {
     let manifest = read_bounded(manifest, ssx_json::MAX_JSON_BYTES)?;
     let plan = read_bounded(plan, ssx_json::MAX_JSON_BYTES)?;
     let schedule = acquisition::prepare(&manifest, manifest_pin, &plan)?;
     let operations = prepare(&schedule, index, index_pin)?;
+    let admitted = admission_files
+        .map(|files| files.admit(&manifest, manifest_pin, &schedule, index_pin))
+        .transpose()?;
     let mut snapshots = snapshot_directory
         .map(|directory| FrozenPools::create(directory, &manifest, &plan))
         .transpose()?;
@@ -150,13 +166,19 @@ pub(super) async fn cli(
         operations,
         &parser,
         snapshots.as_mut(),
+        admitted.as_ref(),
     )
     .await;
     parser.shutdown().await.map_err(|error| error.to_string())?;
     let (mut output, complete) = result?;
-    if let Some(snapshots) = snapshots {
-        output["snapshot_index"] = snapshots.publish(&output)?;
+    if let Some(admission) = &admitted {
+        output["offline_admission"] = admission.witness.clone();
     }
+    if let Some(snapshots) = snapshots {
+        output["snapshot_index"] =
+            snapshots.publish(&output, || ensure_finalization(admitted.as_ref()))?;
+    }
+    ensure_finalization(admitted.as_ref())?;
     let mut stdout = std::io::stdout().lock();
     serde_json::to_writer(&mut stdout, &output).map_err(|error| error.to_string())?;
     stdout.write_all(b"\n").map_err(|error| error.to_string())?;
