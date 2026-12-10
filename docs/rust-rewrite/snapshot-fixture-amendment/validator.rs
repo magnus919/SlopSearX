@@ -374,8 +374,8 @@ const O07_OPERATOR_TEST: SourceSuccessor = SourceSuccessor {
     old_blob: "8afea2673a7874b8848ce05486efb6d60a9593ec",
     old_sha: "df3f81a39e305851ad5c08941f54c77fb63ab3ec30af2c451871b2de7a794e50",
     old_size: 15835,
-    new_sha: "c11929e33eae08e1013f9835342d4743c78e8ba562f4bb804fcd3934fa236458",
-    new_size: 24056,
+    new_sha: "b0a90bd3c9fca55b74814c8d6c95e9f0b994a35677f4b6423210162951496d75",
+    new_size: 24324,
 };
 
 fn resource_test_prior(root: &Path, row: &Value) -> Result<Vec<u8>> {

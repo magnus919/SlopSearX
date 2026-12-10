@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import shutil
 import sys
 import tempfile
 import time
@@ -141,8 +142,12 @@ def test_native_capture_handoff_binds_inventory_context_and_qualification_pins()
 
 
 @unittest.skipUnless(sys.platform == "linux", "uses Linux procfs executable descriptors")
-def test_native_capture_child_bounds_output_and_checks_executed_binary():
-    executable = Path(sys.executable).resolve(strict=True)
+def test_native_capture_child_bounds_output_and_checks_executed_binary(tmp_path: Path):
+    # The hosted Python installation may be group-writable. Exercise the
+    # production permission checks with an operator-owned, private ELF file.
+    executable = tmp_path / "capture-fixture"
+    shutil.copyfile("/bin/sh", executable)
+    executable.chmod(0o700)
     authority = runtime.NativeCaptureAuthority(
         executable=executable,
         executable_sha256=runtime._sha(executable.read_bytes()),
@@ -157,28 +162,23 @@ def test_native_capture_child_bounds_output_and_checks_executed_binary():
         clock=b"",
         pins=runtime.coverage_resource_evidence.NativeCapturePins("1" * 64, "2" * 64, "3" * 64),
     )
-    arguments = (
-        "-I",
-        "-S",
-        "-c",
-        'from pathlib import Path; print(Path("/proc/self/cmdline").read_bytes().split(bytes(1), 1)[0].decode())',
-    )
+    arguments = ("-c", "printf '%s\\n' \"$0\"")
     assert asyncio.run(runtime._native_capture_child(time.monotonic() + 5, authority, arguments)) == (
         0,
         str(executable).encode() + b"\n",
     )
     with unittest.TestCase().assertRaisesRegex(runtime.RuntimeWiringError, "native-capture-summary-too-large"):
-        asyncio.run(
-            runtime._native_capture_child(
-                time.monotonic() + 5, authority, ("-I", "-S", "-c", 'print("x" * 4097, end="")')
-            )
-        )
+        asyncio.run(runtime._native_capture_child(time.monotonic() + 5, authority, ("-c", "printf '%04097d' 0")))
     with unittest.TestCase().assertRaisesRegex(runtime.RuntimeWiringError, "native-capture-executable-pin-mismatch"):
         asyncio.run(
             runtime._native_capture_child(
                 time.monotonic() + 5, replace(authority, executable_sha256="0" * 64), arguments
             )
         )
+
+    executable.chmod(0o720)
+    with unittest.TestCase().assertRaisesRegex(runtime.RuntimeWiringError, "native-capture-executable-unsafe"):
+        asyncio.run(runtime._native_capture_child(time.monotonic() + 5, authority, arguments))
 
 
 def _bindings(root: Path, *, acquisition_authority=None, capture_authority=None, answer_authority=None):
