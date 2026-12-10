@@ -315,6 +315,9 @@ def test_main_loads_real_scoped_artifact_bundle_and_dispatches_once(offline_issu
     )
     seen_scopes: list[str] = []
     real_loader = handoff.load_request_artifacts
+    bindings = _request_bindings(runner)
+    if scope == "protected-source-capture":
+        bindings["capture_module_sha256"] = sha((SOURCE / "scripts/coverage_source_capture.py").read_bytes())
 
     def observed_loader(**kwargs):
         seen_scopes.append(kwargs.get("scope"))
@@ -331,7 +334,7 @@ def test_main_loads_real_scoped_artifact_bundle_and_dispatches_once(offline_issu
                     stage_uuid=runner.plan.stage_uuid,
                     scope=scope,
                     request_id="permit",
-                    bindings=_request_bindings(runner),
+                    bindings=bindings,
                     deadline_monotonic=time.monotonic() + 30,
                     artifacts=_request_artifacts(scope, runner),
                 )

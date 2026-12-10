@@ -315,6 +315,15 @@ const O07_HANDOFF_SUCCESSOR: SourceSuccessor = SourceSuccessor {
     new_size: 105326,
 };
 
+const O07_ISSUER_TEST_SUCCESSOR: SourceSuccessor = SourceSuccessor {
+    path: "tests/test_coverage_external_issuer.py",
+    old_blob: "731bf6aca1cc5c4d48b3cc8f29152ad7b96e730b",
+    old_sha: "369ec13d141f25b9bf97a1e71f85d0cd40b63be21a3bc1ec83a2ee57d1878e2a",
+    old_size: 18204,
+    new_sha: "1cf2a95d7985f7bfef1815c56aa746a30dadb83a67e085bd1685596d8eaf8ae5",
+    new_size: 18382,
+};
+
 fn scholarly_successor(path: &str) -> Option<&'static SourceSuccessor> {
     SCHOLARLY_SUCCESSORS
         .iter()
@@ -366,6 +375,7 @@ pub(crate) fn scholarly_prior_blob(root: &Path, path: &str, blob: &str) -> Resul
 pub(crate) fn f01(root: &Path, path: &str, blob: &str) -> Result<Option<()>> {
     if let Some(source) = O07_AUTHORITY_SUCCESSORS
         .iter()
+        .chain([&O07_ISSUER_TEST_SUCCESSOR])
         .find(|source| source.path == path)
     {
         need(
@@ -396,6 +406,14 @@ pub(crate) fn w03(root: &Path, row: &Value) -> Result<Option<Vec<u8>>> {
     let Some(path) = row["path"].as_str() else {
         return Ok(None);
     };
+    let issuer_test = &O07_ISSUER_TEST_SUCCESSOR;
+    if path == issuer_test.path {
+        need(
+            *row == json!({"path": path, "sha256": issuer_test.old_sha}),
+            "O07 historical issuer test pin differs",
+        )?;
+        return verified_prior(root, issuer_test).map(Some);
+    }
     if scholarly_successor(path).is_some() {
         return scholarly_prior_sha(
             root,
@@ -445,7 +463,10 @@ mod tests {
     #[test]
     fn native_capture_authority_preserves_historical_source_operands() {
         let root = root();
-        for source in &O07_AUTHORITY_SUCCESSORS {
+        for source in O07_AUTHORITY_SUCCESSORS
+            .iter()
+            .chain([&O07_ISSUER_TEST_SUCCESSOR])
+        {
             assert_eq!(f01(&root, source.path, source.old_blob).unwrap(), Some(()));
             assert!(f01(&root, source.path, "wrong").is_err());
             let wrong_source = SourceSuccessor {
@@ -454,6 +475,13 @@ mod tests {
             };
             assert!(verified_prior(&root, &wrong_source).is_err());
         }
+        let issuer_test = &O07_ISSUER_TEST_SUCCESSOR;
+        let issuer_row = json!({"path": issuer_test.path,"sha256": issuer_test.old_sha});
+        assert_eq!(
+            digest(&w03(&root, &issuer_row).unwrap().unwrap()),
+            issuer_test.old_sha
+        );
+        assert!(w03(&root, &json!({"path": issuer_test.path,"sha256":"wrong"})).is_err());
         let capsule = load_for_source(&root, OPERATOR_HANDOFF_SOURCE)
             .unwrap()
             .unwrap();
