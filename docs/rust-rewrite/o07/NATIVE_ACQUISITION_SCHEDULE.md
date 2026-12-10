@@ -152,3 +152,25 @@ digest supplied independently by its issuer. This form checks the public-CA
 capture profile, whose receipt binds a null CA bundle digest. A verified
 permit adds a witness to the schedule without consuming a lease or authorizing
 the schedule itself to execute.
+
+### Replay source-capture response fixtures
+
+```sh
+ssx-coverage-replay replay-source-capture source-manifest.json "$manifest_sha256" \
+  protocol.json "$protocol_sha256" candidate-identity.json fixture.json "$fixture_sha256"
+```
+
+Use a `slopsearx-coverage-source-capture-fixture/1` object that binds the original
+`stage_uuid` and `manifest_sha256`. Supply one `health` exchange and a `scrapes`
+array with one exchange per eligible source, in schedule order. Each exchange
+binds `operation_id` and `request_body_sha256`. The result is either
+`{"kind":"response","status":200,"body":"..."}` with an exact UTF-8 response, or
+`{"kind":"transport-failure"}`. The health request has an empty body.
+
+The command validates every request binding before execution. It checks the
+health runtime, reports context digests and character bounds, and preserves
+the inventory order. HTTP or payload rejection for an individual source is
+recorded and replay continues. Malformed successful responses, transport
+failures, and byte-limit violations terminate replay and leave later rows
+unattempted. The counts describe fixture dispatches. Live capture and durable
+capture artifact publication require their own execution path.

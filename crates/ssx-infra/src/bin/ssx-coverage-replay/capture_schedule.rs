@@ -18,14 +18,14 @@ const MAX_HEALTH_CALLS: usize = 1;
 const MAX_OWNED_CALLS: usize = MAX_SOURCES + MAX_HEALTH_CALLS;
 const MAX_URL_BYTES: usize = 4_096;
 const MAX_TITLE_CHARS: usize = 4_096;
-const MAX_CONTEXT_CHARS: usize = 8_000;
+pub(super) const MAX_CONTEXT_CHARS: usize = 8_000;
 const MAX_SOURCE_CHUNK: usize = 20;
-const MAX_RESPONSE_BYTES: usize = 2_000_000;
+pub(super) const MAX_RESPONSE_BYTES: usize = 2_000_000;
 const REQUEST_TIMEOUT_SECONDS: usize = 30;
 const STAGE_WALL_SECONDS: usize = 28_800;
 // Allow all 640 rows at their registered size limits, including JSON escaping.
-const MAX_MANIFEST_BYTES: usize = 40 * 1024 * 1024;
-const MAX_PROTOCOL_BYTES: usize = 4 * 1024 * 1024;
+pub(super) const MAX_MANIFEST_BYTES: usize = 40 * 1024 * 1024;
+pub(super) const MAX_PROTOCOL_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -99,6 +99,12 @@ fn validate_protocol_json(raw: &RawValue, depth: usize) -> Result<(), String> {
         _ => {}
     }
     Ok(())
+}
+
+pub(super) fn strict_payload(body: &str) -> Result<Value, &'static str> {
+    let raw: &RawValue = serde_json::from_str(body).map_err(|_| "response-json-invalid")?;
+    validate_protocol_json(raw, 0).map_err(|_| "response-json-invalid")?;
+    serde_json::from_str(body).map_err(|_| "response-json-invalid")
 }
 
 fn protocol_cohorts(bytes: &[u8]) -> Result<String, String> {
@@ -236,7 +242,7 @@ fn operations(manifest: &Manifest) -> Result<(Vec<Value>, usize), String> {
     Ok((rows, urls.len()))
 }
 
-fn prepare(
+pub(super) fn prepare(
     manifest_bytes: &[u8],
     manifest_pin: &str,
     protocol_bytes: &[u8],
@@ -313,11 +319,9 @@ fn encoding(value: &Value) -> Result<Vec<u8>, String> {
         .map_err(|error| error.to_string())
 }
 
-fn verify_capture_permit(
+pub(super) fn verify_candidate_identity(
     schedule: &Value,
     identity: &[u8],
-    receipt: &[u8],
-    receipt_pin: &str,
 ) -> Result<Value, String> {
     if digest(identity)
         != schedule["candidate_identity_sha256"]
@@ -344,6 +348,16 @@ fn verify_capture_permit(
         return Err("capture candidate identity is not canonical".into());
     }
 
+    Ok(expected_identity)
+}
+
+fn verify_capture_permit(
+    schedule: &Value,
+    identity: &[u8],
+    receipt: &[u8],
+    receipt_pin: &str,
+) -> Result<Value, String> {
+    let identity = verify_candidate_identity(schedule, identity)?;
     if receipt.is_empty()
         || receipt.len() > MAX_AUTHORITY_BYTES
         || !is_digest(receipt_pin)
@@ -383,7 +397,7 @@ fn verify_capture_permit(
     Ok(json!({
         "scope": "source-capture",
         "receipt_sha256": receipt_pin,
-        "candidate_runtime_revision": revision,
+        "candidate_runtime_revision": identity["runtime"]["revision"],
     }))
 }
 
