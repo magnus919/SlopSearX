@@ -2,6 +2,7 @@
 
 use super::transport::{digest, is_digest};
 use nix::{
+    NixPath,
     dir::Dir,
     fcntl::{AtFlags, OFlag, openat},
     sys::stat::{FileStat, Mode, SFlag, fstat, fstatat},
@@ -9,13 +10,14 @@ use nix::{
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
-    ffi::CStr,
     fs::File,
     io::{Read, Write},
     path::Path,
 };
 
 const MAX_FILE_BYTES: u64 = 64_000_000;
+const MAX_PLAN_BYTES: u64 = 2_000_000;
+const PLAN_NAME: &str = "acquisition-plan.json";
 const DIRECTORY_FLAGS: OFlag = OFlag::O_RDONLY
     .union(OFlag::O_DIRECTORY)
     .union(OFlag::O_NOFOLLOW)
@@ -47,31 +49,34 @@ fn directory_stat(dir: &Dir) -> Result<FileStat, String> {
     Ok(info)
 }
 
-fn entry_stat(dir: &Dir, entry: &CStr) -> Result<FileStat, String> {
+fn entry_stat<P: NixPath + ?Sized>(dir: &Dir, entry: &P) -> Result<FileStat, String> {
     fstatat(dir, entry, AtFlags::AT_SYMLINK_NOFOLLOW).map_err(|error| error.to_string())
 }
 
-fn read_entry(
+fn read_private<P: NixPath + ?Sized>(
     dir: &Dir,
-    entry: &CStr,
-    name: String,
-    tree: &'static str,
+    entry: &P,
     expected: &FileStat,
-) -> Result<FileRow, String> {
+    limit: u64,
+    mut accept: impl FnMut(&[u8]),
+) -> Result<u64, String> {
     let expected_bytes =
         u64::try_from(expected.st_size).map_err(|_| "saved corpus file length is invalid")?;
-    if expected.st_mode & 0o7777 != 0o600 || expected_bytes > MAX_FILE_BYTES {
-        return Err("saved corpus file must be mode 0600 and within the byte limit".into());
+    if SFlag::from_bits_truncate(expected.st_mode) & SFlag::S_IFMT != SFlag::S_IFREG
+        || expected.st_mode & 0o7777 != 0o600
+        || expected_bytes > limit
+    {
+        return Err(
+            "saved corpus file must be regular, mode 0600 and within the byte limit".into(),
+        );
     }
     let fd = openat(dir, entry, FILE_FLAGS, Mode::empty()).map_err(|error| error.to_string())?;
     if !identity_matches(expected, &fstat(&fd).map_err(|error| error.to_string())?) {
         return Err("saved corpus file changed before reading".into());
     }
     let file = File::from(fd);
-    let mut limited = (&file).take(MAX_FILE_BYTES + 1);
+    let mut limited = (&file).take(limit + 1);
     let mut buffer = [0; 64 * 1024];
-    let mut sha = Sha256::new();
-    let mut bytes = 0u64;
     loop {
         let count = limited
             .read(&mut buffer)
@@ -79,25 +84,15 @@ fn read_entry(
         if count == 0 {
             break;
         }
-        sha.update(&buffer[..count]);
-        bytes += count as u64;
+        accept(&buffer[..count]);
     }
-    if bytes != expected_bytes
+    if limit + 1 - limited.limit() != expected_bytes
         || !identity_matches(expected, &fstat(&file).map_err(|error| error.to_string())?)
         || !identity_matches(expected, &entry_stat(dir, entry)?)
     {
         return Err("saved corpus file changed while reading".into());
     }
-    Ok(FileRow {
-        bytes,
-        name,
-        sha256: sha
-            .finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect(),
-        tree,
-    })
+    Ok(expected_bytes)
 }
 
 fn collect(
@@ -137,7 +132,21 @@ fn collect(
                     return Err("saved corpus directory changed while reading".into());
                 }
             }
-            SFlag::S_IFREG => rows.push(read_entry(dir, entry, relative, tree, &info)?),
+            SFlag::S_IFREG => {
+                let mut sha = Sha256::new();
+                let bytes =
+                    read_private(dir, entry, &info, MAX_FILE_BYTES, |chunk| sha.update(chunk))?;
+                rows.push(FileRow {
+                    bytes,
+                    name: relative,
+                    sha256: sha
+                        .finalize()
+                        .iter()
+                        .map(|byte| format!("{byte:02x}"))
+                        .collect(),
+                    tree,
+                });
+            }
             _ => return Err("saved corpus contains a symlink or non-regular file".into()),
         }
     }
@@ -173,12 +182,93 @@ fn verify(collection: &Path, capture: &Path, expected: &str) -> Result<Vec<FileR
     Ok(rows)
 }
 
-pub(super) fn cli(collection: &Path, capture: &Path, expected: &str) -> Result<(), String> {
+pub(super) struct PlanPin<'a> {
+    pub(super) sha256: &'a str,
+    pub(super) sidecar: Option<&'a Path>,
+}
+
+fn read_plan(parent: &Path, name: &std::ffi::OsStr) -> Result<Vec<u8>, String> {
+    let dir =
+        Dir::open(parent, DIRECTORY_FLAGS, Mode::empty()).map_err(|error| error.to_string())?;
+    let mut bytes = Vec::new();
+    read_private(
+        &dir,
+        name,
+        &entry_stat(&dir, name)?,
+        MAX_PLAN_BYTES,
+        |chunk| {
+            bytes.extend_from_slice(chunk);
+        },
+    )?;
+    Ok(bytes)
+}
+
+fn verify_plan(
+    collection: &Path,
+    capture: &Path,
+    rows: &[FileRow],
+    pin: PlanPin<'_>,
+) -> Result<serde_json::Value, String> {
+    if !is_digest(pin.sha256) {
+        return Err("invalid saved corpus acquisition plan SHA-256 pin".into());
+    }
+    let embedded = rows
+        .iter()
+        .find(|row| row.tree == "collection" && row.name == PLAN_NAME);
+    let (bytes, source) = if let Some(sidecar) = pin.sidecar {
+        if !sidecar.is_absolute() {
+            return Err("saved corpus plan sidecar must be an absolute file path".into());
+        }
+        let name = sidecar
+            .file_name()
+            .ok_or("saved corpus plan sidecar has no name")?;
+        let parent = sidecar
+            .parent()
+            .ok_or("saved corpus plan sidecar has no parent")?
+            .canonicalize()
+            .map_err(|error| error.to_string())?;
+        let normalized = parent.join(name);
+        for root in [collection, capture] {
+            if normalized.starts_with(root.canonicalize().map_err(|error| error.to_string())?) {
+                return Err("saved corpus plan sidecar must be outside both package trees".into());
+            }
+        }
+        let bytes = read_plan(&parent, name)?;
+        if embedded.is_some_and(|row| row.sha256 != digest(&bytes)) {
+            return Err(
+                "saved corpus plan sidecar conflicts with the verified embedded plan".into(),
+            );
+        }
+        (bytes, "sidecar")
+    } else {
+        let archived = embedded.ok_or("saved corpus has no embedded acquisition plan")?;
+        let bytes = read_plan(collection, std::ffi::OsStr::new(PLAN_NAME))?;
+        if archived.sha256 != digest(&bytes) {
+            return Err("saved corpus embedded plan changed after package verification".into());
+        }
+        (bytes, "embedded")
+    };
+    if digest(&bytes) != pin.sha256 {
+        return Err("saved corpus acquisition plan digest mismatch".into());
+    }
+    Ok(serde_json::json!({"sha256": pin.sha256, "bytes": bytes.len(), "source": source}))
+}
+
+pub(super) fn cli(
+    collection: &Path,
+    capture: &Path,
+    expected: &str,
+    plan: Option<PlanPin<'_>>,
+) -> Result<(), String> {
     let rows = verify(collection, capture, expected)?;
+    let verified_plan = plan
+        .map(|pin| verify_plan(collection, capture, &rows, pin))
+        .transpose()?;
     let receipt = serde_json::json!({
         "schema": "slopsearx-saved-corpus-package-verification/1",
         "package_sha256": expected,
         "files": rows,
+        "acquisition_plan": verified_plan,
         "current_search_calls": 0,
         "current_capture_calls": 0,
     });
@@ -194,6 +284,7 @@ mod tests {
         fs::{self, DirBuilder, OpenOptions},
         os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt, symlink},
         path::PathBuf,
+        sync::atomic::{AtomicUsize, Ordering},
         time::{SystemTime, UNIX_EPOCH},
     };
 
@@ -223,6 +314,7 @@ mod tests {
     }
 
     fn fixture() -> (Scratch, PathBuf, PathBuf) {
+        static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
         let temp = std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT")
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
@@ -230,7 +322,11 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = Scratch(temp.join(format!("ssx-saved-package-{}-{nonce}", std::process::id())));
+        let sequence = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
+        let root = Scratch(temp.join(format!(
+            "ssx-saved-package-{}-{nonce}-{sequence}",
+            std::process::id()
+        )));
         let collection = root.0.join("collection");
         let capture = root.0.join("capture");
         for dir in [&root.0, &collection, &capture, &collection.join("a")] {
@@ -294,5 +390,56 @@ mod tests {
         assert!(verify(&collection, &capture, PACKAGE).is_err());
         fs::remove_file(&oversize).unwrap();
         assert!(verify(&collection, &capture, PACKAGE).is_ok());
+    }
+
+    #[test]
+    fn saved_plan_requires_the_registered_bytes_and_explicit_sidecar_location() {
+        let (root, collection, capture) = fixture();
+        let rows = verify(&collection, &capture, PACKAGE).unwrap();
+        let contents = b"{\"registered\":true}\n";
+        let sha256 = digest(contents);
+        let sidecar = root.0.join("plan.json");
+        file(&sidecar, contents);
+        let pin = |location| PlanPin {
+            sha256: &sha256,
+            sidecar: location,
+        };
+
+        let accepted = verify_plan(&collection, &capture, &rows, pin(Some(&sidecar))).unwrap();
+        assert_eq!(accepted["source"], "sidecar");
+        assert_eq!(accepted["sha256"], sha256);
+        assert!(verify_plan(&collection, &capture, &rows, pin(None)).is_err());
+        assert!(
+            verify_plan(
+                &collection,
+                &capture,
+                &rows,
+                pin(Some(Path::new("plan.json")))
+            )
+            .is_err()
+        );
+
+        let inside = capture.join("inventory.json");
+        assert!(verify_plan(&collection, &capture, &rows, pin(Some(&inside))).is_err());
+        let link = root.0.join("link.json");
+        symlink(&sidecar, &link).unwrap();
+        assert!(verify_plan(&collection, &capture, &rows, pin(Some(&link))).is_err());
+
+        let embedded = collection.join(PLAN_NAME);
+        file(&embedded, contents);
+        let rows = tree_rows(&collection, "collection").unwrap();
+        let accepted = verify_plan(&collection, &capture, &rows, pin(None)).unwrap();
+        assert_eq!(accepted["source"], "embedded");
+        assert!(verify_plan(&collection, &capture, &rows, pin(Some(&sidecar))).is_ok());
+
+        fs::write(&sidecar, b"changed").unwrap();
+        assert_eq!(
+            verify_plan(&collection, &capture, &rows, pin(Some(&sidecar)))
+                .err()
+                .as_deref(),
+            Some("saved corpus plan sidecar conflicts with the verified embedded plan"),
+        );
+        fs::write(&embedded, b"changed").unwrap();
+        assert!(verify_plan(&collection, &capture, &rows, pin(None)).is_err());
     }
 }
