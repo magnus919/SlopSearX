@@ -342,6 +342,42 @@ const O07_RESOURCE_TEST_SUCCESSOR: SourceSuccessor = SourceSuccessor {
     new_size: 86661,
 };
 
+const O07_OPERATOR_SCRIPTS: [SourceSuccessor; 3] = [
+    SourceSuccessor {
+        path: "scripts/coverage_operator_runner.py",
+        old_blob: "c209c917a8682f79e53e22925e5ad0e47b292f0a",
+        old_sha: "e58431f31141afeda2b9e0622a869b2e4d7dd7c555bb6daae731ab36311349b9",
+        old_size: 105616,
+        new_sha: "5e93baca148dd88e15e8e3de47a166c17c9a06161f64ce998a65fd9f9b9a31f6",
+        new_size: 108905,
+    },
+    SourceSuccessor {
+        path: "scripts/coverage_stage_runtime.py",
+        old_blob: "69988f15e53ab87c114ff8fbb195849f9ad2c3b8",
+        old_sha: "fabf95a1a2a58c356cf03e0fad32d8c609c9c404972be17d8e05b84ad0a8dea8",
+        old_size: 24203,
+        new_sha: "2e00c86db990c7381d8452b419133f5ea1c827401d71cd3412f040650004d5ee",
+        new_size: 34870,
+    },
+    SourceSuccessor {
+        path: "scripts/coverage_stage_orchestration.py",
+        old_blob: "13997a6df6173dcf043ffc02d76319f4dfc2294e",
+        old_sha: "a0674ef1400fef78d6f2e92143b252c24c7d3999389d5ae1819895abdd54542d",
+        old_size: 109843,
+        new_sha: "607adcd78046f33f09b411fab37db743dca7d0c88f93b151165d2aa49030fe26",
+        new_size: 110044,
+    },
+];
+
+const O07_OPERATOR_TEST: SourceSuccessor = SourceSuccessor {
+    path: "tests/test_coverage_stage_runtime.py",
+    old_blob: "8afea2673a7874b8848ce05486efb6d60a9593ec",
+    old_sha: "df3f81a39e305851ad5c08941f54c77fb63ab3ec30af2c451871b2de7a794e50",
+    old_size: 15835,
+    new_sha: "b0a90bd3c9fca55b74814c8d6c95e9f0b994a35677f4b6423210162951496d75",
+    new_size: 24324,
+};
+
 fn resource_test_prior(root: &Path, row: &Value) -> Result<Vec<u8>> {
     let source = &O07_RESOURCE_TEST_SUCCESSOR;
     need(
@@ -403,6 +439,7 @@ pub(crate) fn o07_script_successor(root: &Path, path: &str, blob: &str) -> Resul
     if let Some(source) = O07_AUTHORITY_SUCCESSORS
         .iter()
         .chain([&O07_RESOURCE_READER_SUCCESSOR])
+        .chain(&O07_OPERATOR_SCRIPTS)
         .find(|source| source.path == path)
     {
         need(
@@ -419,9 +456,13 @@ pub(crate) fn f01(root: &Path, path: &str, blob: &str) -> Result<Option<()>> {
     if o07_script_successor(root, path, blob)? {
         return Ok(Some(()));
     }
-    if let Some(source) = [&O07_ISSUER_TEST_SUCCESSOR, &O07_RESOURCE_TEST_SUCCESSOR]
-        .into_iter()
-        .find(|source| source.path == path)
+    if let Some(source) = [
+        &O07_ISSUER_TEST_SUCCESSOR,
+        &O07_RESOURCE_TEST_SUCCESSOR,
+        &O07_OPERATOR_TEST,
+    ]
+    .into_iter()
+    .find(|source| source.path == path)
     {
         need(
             blob == source.old_blob,
@@ -454,13 +495,15 @@ pub(crate) fn w03(root: &Path, row: &Value) -> Result<Option<Vec<u8>>> {
     let Some(path) = row["path"].as_str() else {
         return Ok(None);
     };
-    let issuer_test = &O07_ISSUER_TEST_SUCCESSOR;
-    if path == issuer_test.path {
+    if let Some(source) = [&O07_ISSUER_TEST_SUCCESSOR, &O07_OPERATOR_TEST]
+        .into_iter()
+        .find(|source| source.path == path)
+    {
         need(
-            *row == json!({"path": path, "sha256": issuer_test.old_sha}),
-            "O07 historical issuer test pin differs",
+            *row == json!({"path": path, "sha256": source.old_sha}),
+            "O07 historical test source pin differs",
         )?;
-        return verified_prior(root, issuer_test).map(Some);
+        return verified_prior(root, source).map(Some);
     }
     if path == O07_RESOURCE_TEST_SUCCESSOR.path {
         return resource_test_prior(root, row).map(Some);
@@ -549,6 +592,21 @@ mod tests {
             .unwrap(),
             Some(())
         );
+    }
+
+    #[test]
+    fn native_capture_operator_preserves_frozen_source_operands() {
+        let root = root();
+        for source in &O07_OPERATOR_SCRIPTS {
+            assert!(o07_script_successor(&root, source.path, source.old_blob).unwrap());
+            assert!(o07_script_successor(&root, source.path, "wrong").is_err());
+            assert_eq!(f01(&root, source.path, source.old_blob).unwrap(), Some(()));
+        }
+        let source = &O07_OPERATOR_TEST;
+        let row = json!({"path": source.path, "sha256": source.old_sha});
+        assert_eq!(f01(&root, source.path, source.old_blob).unwrap(), Some(()));
+        assert_eq!(digest(&w03(&root, &row).unwrap().unwrap()), source.old_sha);
+        assert!(w03(&root, &json!({"path":source.path,"sha256":"wrong"})).is_err());
     }
 
     #[test]

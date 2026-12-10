@@ -240,6 +240,23 @@ protected qualification, health and scrape receipts, context files, and
 terminal inventory to the existing stage layout. The issuer compares the
 registered driver fingerprint to the exact Git source and accepts the native
 qualification only when the independently pinned proof already binds that
-driver. The existing Python operator runtime still uses its Python capture
-callback. Switching that callback and consuming the native resource-control
-attestation are separate handoffs.
+driver.
+
+To select this executor from the Linux operator runner, add a
+`native_capture` object to the externally pinned stage config:
+
+```json
+{
+  "executable": "/opt/slopsearx/bin/ssx-coverage-replay",
+  "executable_sha256": "<sha256 of the installed ELF executable>"
+}
+```
+
+The runner requests qualification for the source fingerprint derived from the
+configured Git revision. It verifies the installed executable against its
+separate digest, stages the pinned permit, qualification, and clock as private
+files, and passes the configured operator token file by path. The result joins
+the native inventory and context receipts to the existing stage phases.
+Resource accounting receives separate driver, transport, and qualification pins.
+This mode uses the default public CA roots. Configurations without
+`native_capture` continue to use the legacy capture executor.

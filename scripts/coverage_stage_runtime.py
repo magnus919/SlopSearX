@@ -8,11 +8,16 @@ implementations remain the execution and validation boundaries.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import inspect
 import json
 import os
+import signal
 import stat
+import sys
+import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Mapping
@@ -69,6 +74,245 @@ def _read_private(path: Path, *, maximum_bytes: int) -> bytes:
         os.close(descriptor)
 
 
+def _capture_context_artifacts(result: coverage_source_capture.SourceCaptureResult) -> dict[str, bytes]:
+    contexts = {}
+    for row in result.private_inventory:
+        name = row.get("context_artifact")
+        if name is None:
+            continue
+        if type(name) is not str or Path(name).name != name:
+            raise RuntimeWiringError("capture-context-artifact-name-invalid")
+        raw = _read_private(result.receipt_directory / name, maximum_bytes=1_000_000)
+        contexts[name] = raw
+    return contexts
+
+
+def read_native_capture_evidence(
+    plan: orchestration.StagePlan,
+    source_manifest_bytes: bytes,
+    receipt_root: Path,
+    summary_bytes: bytes,
+    pins: coverage_resource_evidence.NativeCapturePins,
+) -> orchestration.CaptureEvidence:
+    """Read the private artifacts named by one already-qualified native process."""
+    if type(summary_bytes) is not bytes or len(summary_bytes) > 4_096:
+        raise RuntimeWiringError("native-capture-summary-invalid")
+    read_json = coverage_resource_evidence._strict_json
+    summary = read_json(summary_bytes, "native-capture-summary")
+    if (
+        type(summary) is not dict
+        or set(summary) != {"stage_uuid", "status", "inventory_sha256", "owned_http_calls"}
+        or summary["stage_uuid"] != plan.stage_uuid
+        or type(summary["status"]) is not str
+        or summary["status"] not in {"complete", "complete-with-source-failures", "terminal-incomplete"}
+        or type(summary["owned_http_calls"]) is not int
+        or not 0 <= summary["owned_http_calls"] <= coverage_source_capture.MAX_OWNED_CALLS
+    ):
+        raise RuntimeWiringError("native-capture-summary-invalid")
+    directory = orchestration._private_root(receipt_root / plan.stage_uuid)
+    inventory_bytes = _read_private(directory / "inventory.json", maximum_bytes=4_000_000)
+    if _sha(inventory_bytes) != summary["inventory_sha256"]:
+        raise RuntimeWiringError("native-capture-inventory-pin-mismatch")
+    manifest = _read_private(directory / "source-manifest.json", maximum_bytes=2_000_000)
+    if manifest != source_manifest_bytes:
+        raise RuntimeWiringError("native-capture-manifest-binding")
+    protocol_pin = _sha(plan.protocol_bytes)
+    _, registered = coverage_source_capture._validate_manifest(manifest, protocol_pin)
+    inventory = read_json(inventory_bytes, "native-capture-inventory")
+    expected = {
+        "schema": "coverage-source-capture-inventory/1",
+        "stage_uuid": plan.stage_uuid,
+        "source_revision": plan.source_revision,
+        "source_manifest_sha256": _sha(manifest),
+        "protocol_sha256": protocol_pin,
+        "cohorts_sha256": _sha(plan.cohorts_bytes),
+        "candidate_identity_sha256": _sha(plan.candidate_identity_bytes),
+        "owned_http_calls": summary["owned_http_calls"],
+        "status": summary["status"],
+    }
+    if (
+        type(inventory) is not dict
+        or any(inventory.get(key) != value for key, value in expected.items())
+        or inventory.get("quality_credit") is not False
+    ):
+        raise RuntimeWiringError("native-capture-inventory-binding")
+    rows = inventory.get("sources")
+    if type(rows) is not list or len(rows) != len(registered):
+        raise RuntimeWiringError("native-capture-source-inventory-invalid")
+    captured = failures = unattempted = 0
+    for source, row in zip(registered, rows, strict=True):
+        if (
+            type(row) is not dict
+            or type(row.get("attempted")) is not bool
+            or type(row.get("status")) is not str
+            or any(row.get(key) != value for key, value in source.items())
+        ):
+            raise RuntimeWiringError("native-capture-source-binding")
+        captured += row["status"] == "captured"
+        failures += row["status"] in {"source_response_failure", "terminal_capture_failure"}
+        unattempted += not row["attempted"]
+    result = coverage_source_capture.SourceCaptureResult(
+        status=summary["status"],
+        stage_uuid=plan.stage_uuid,
+        source_count=len(rows),
+        captured_count=captured,
+        failed_count=failures,
+        unattempted_count=unattempted,
+        owned_http_calls=summary["owned_http_calls"],
+        receipt_directory=directory,
+        private_inventory=tuple(rows),
+    )
+    contexts = _capture_context_artifacts(result)
+    context_rows = 0
+    for row in rows:
+        name = row.get("context_artifact")
+        if (row["status"] == "captured") != (name is not None) or (
+            name is not None and _sha(contexts[name]) != row.get("context_artifact_sha256")
+        ):
+            raise RuntimeWiringError("native-capture-context-binding")
+        context_rows += name is not None
+    if len(contexts) != context_rows:
+        raise RuntimeWiringError("native-capture-context-binding")
+    return orchestration.CaptureEvidence(result, inventory_bytes, contexts, summary["inventory_sha256"], pins)
+
+
+@dataclass(frozen=True)
+class NativeCaptureAuthority:
+    executable: Path
+    executable_sha256: str
+    candidate_base_url: str
+    token_file: Path
+    lease_root: Path
+    receipt_root: Path
+    scratch_root: Path
+    permit: bytes
+    permit_sha256: str
+    qualification: bytes
+    clock: bytes
+    pins: coverage_resource_evidence.NativeCapturePins
+
+
+async def _run_native_capture(
+    plan: orchestration.StagePlan, manifest: bytes, authority: NativeCaptureAuthority
+) -> orchestration.CaptureEvidence:
+    if sys.platform != "linux":
+        raise RuntimeWiringError("native-capture-linux-required")
+    if (
+        _sha(authority.permit) != authority.permit_sha256
+        or _sha(authority.qualification) != authority.pins.qualification_sha256
+    ):
+        raise RuntimeWiringError("native-capture-authority-pin-mismatch")
+    scratch = orchestration._private_root(authority.scratch_root)
+    with tempfile.TemporaryDirectory(dir=scratch, prefix="native-capture-") as location:
+        directory = Path(location)
+        descriptor = _canonical(
+            {
+                "schema": "slopsearx-source-capture-admission/1",
+                "manifest_sha256": _sha(manifest),
+                "protocol_sha256": _sha(plan.protocol_bytes),
+                "permit_sha256": authority.permit_sha256,
+                "qualification_sha256": authority.pins.qualification_sha256,
+                "clock_sha256": _sha(authority.clock),
+            }
+        )
+        for name, raw in (
+            ("manifest.json", manifest),
+            ("protocol.json", plan.protocol_bytes),
+            ("identity.json", plan.candidate_identity_bytes),
+            ("admission.json", descriptor),
+            ("permit.json", authority.permit),
+            ("qualification.json", authority.qualification),
+            ("clock.json", authority.clock),
+        ):
+            orchestration._write_new(directory / name, raw)
+        arguments = (
+            "capture-sources",
+            str(directory / "manifest.json"),
+            _sha(manifest),
+            str(directory / "protocol.json"),
+            _sha(plan.protocol_bytes),
+            str(directory / "identity.json"),
+            str(directory / "admission.json"),
+            _sha(descriptor),
+            authority.candidate_base_url,
+            str(authority.lease_root),
+            str(authority.receipt_root),
+            "--token-file",
+            str(authority.token_file),
+        )
+        exit_code, summary = await _native_capture_child(plan.stage_deadline_monotonic, authority, arguments)
+    evidence = read_native_capture_evidence(plan, manifest, authority.receipt_root, summary, authority.pins)
+    expected_exit = 1 if evidence.result.status == "terminal-incomplete" else 0
+    if exit_code != expected_exit:
+        raise RuntimeWiringError("native-capture-result-exit-mismatch")
+    return evidence
+
+
+async def _native_capture_child(
+    deadline_monotonic: float, authority: NativeCaptureAuthority, arguments: tuple[str, ...]
+) -> tuple[int, bytes]:
+    # Use the still-open verified file descriptor so path replacement cannot
+    # change the executable between the hash check and exec.
+    try:
+        fd = os.open(authority.executable, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as exc:
+        raise RuntimeWiringError("native-capture-executable-unavailable") from exc
+    try:
+        info = os.fstat(fd)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid not in {0, os.geteuid()}
+            or info.st_mode & (stat.S_ISUID | stat.S_ISGID | 0o022)
+            or not info.st_mode & 0o111
+            or not 0 < info.st_size <= 128 * 1024 * 1024
+        ):
+            raise RuntimeWiringError("native-capture-executable-unsafe")
+        digest = hashlib.sha256()
+        remaining = info.st_size
+        while remaining:
+            chunk = os.read(fd, min(remaining, 1024 * 1024))
+            if not chunk or time.monotonic() >= deadline_monotonic:
+                raise RuntimeWiringError("native-capture-executable-read-failed")
+            if remaining == info.st_size and not chunk.startswith(b"\x7fELF"):
+                raise RuntimeWiringError("native-capture-executable-not-elf")
+            digest.update(chunk)
+            remaining -= len(chunk)
+        if os.read(fd, 1) or digest.hexdigest() != authority.executable_sha256:
+            raise RuntimeWiringError("native-capture-executable-pin-mismatch")
+        descriptor_path = f"/proc/self/fd/{fd}"
+        try:
+            async with asyncio.timeout(max(0.0, deadline_monotonic - time.monotonic())):
+                process = await asyncio.create_subprocess_exec(
+                    str(authority.executable),
+                    *arguments,
+                    executable=descriptor_path,
+                    pass_fds=(fd,),
+                    stdin=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.DEVNULL,
+                    stdout=asyncio.subprocess.PIPE,
+                    env={"LANG": "C.UTF-8"},
+                    start_new_session=True,
+                )
+                try:
+                    assert process.stdout is not None
+                    try:
+                        await process.stdout.readexactly(4_097)
+                    except asyncio.IncompleteReadError as exc:
+                        return await process.wait(), exc.partial
+                    raise RuntimeWiringError("native-capture-summary-too-large")
+                finally:
+                    if process.returncode is None:
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        await process.communicate()
+        except TimeoutError as exc:
+            raise RuntimeWiringError("native-capture-deadline-exceeded") from exc
+    finally:
+        os.close(fd)
+
+
 def _assessment_checkpoint_root(handoff: coverage_native_grader_handoff.NativeGraderHandoff) -> Path:
     """Create or validate the private checkpoint root beneath grader handoff storage."""
     root = Path(handoff.root) / "assessment-checkpoints"
@@ -104,7 +348,8 @@ class RuntimeBindings:
     acquisition_authority: Callable[[orchestration.StagePlan], Mapping[str, object] | Awaitable[Mapping[str, object]]]
     verify_acquisition: Callable[[orchestration.StagePlan, orchestration.AcquisitionEvidence], Awaitable[bool]]
     capture_authority: Callable[
-        [orchestration.StagePlan, Mapping[str, object]], Mapping[str, object] | Awaitable[Mapping[str, object]]
+        [orchestration.StagePlan, Mapping[str, object]],
+        Mapping[str, object] | NativeCaptureAuthority | Awaitable[Mapping[str, object] | NativeCaptureAuthority],
     ]
     prepare_after_acquisition: Callable[
         [orchestration.StagePlan, orchestration.AcquisitionEvidence, Mapping[str, object]],
@@ -294,8 +539,11 @@ def build_stage_executors(plan: orchestration.StagePlan, bindings: RuntimeBindin
     async def capture(
         plan: orchestration.StagePlan, pipeline_inputs: Mapping[str, object]
     ) -> orchestration.CaptureEvidence:
+        supplied = await _await(bindings.capture_authority(plan, pipeline_inputs))
+        if type(supplied) is NativeCaptureAuthority:
+            return await _run_native_capture(plan, pipeline_inputs["capture_manifest_bytes"], supplied)
         authority = _authority(
-            await _await(bindings.capture_authority(plan, pipeline_inputs)),
+            supplied,
             {
                 "candidate_base_url",
                 "operator_token",
@@ -336,19 +584,10 @@ def build_stage_executors(plan: orchestration.StagePlan, bindings: RuntimeBindin
         )
         inventory_path = result.receipt_directory / "inventory.json"
         inventory_bytes = _read_private(inventory_path, maximum_bytes=4_000_000)
-        contexts: dict[str, bytes] = {}
-        for row in result.private_inventory:
-            artifact_name = row.get("context_artifact")
-            if artifact_name is not None:
-                if type(artifact_name) is not str or Path(artifact_name).name != artifact_name:
-                    raise RuntimeWiringError("capture-context-artifact-name-invalid")
-                contexts[artifact_name] = _read_private(
-                    result.receipt_directory / artifact_name, maximum_bytes=1_000_000
-                )
         return orchestration.CaptureEvidence(
             result=result,
             inventory_bytes=inventory_bytes,
-            context_artifacts=contexts,
+            context_artifacts=_capture_context_artifacts(result),
             receipt_sha256=_sha(inventory_bytes),
         )
 
