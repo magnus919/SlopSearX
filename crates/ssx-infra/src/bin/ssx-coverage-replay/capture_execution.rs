@@ -1,9 +1,9 @@
 //! Drive a registered capture schedule with independently pinned response fixtures.
 
 use super::{
-    capture_artifacts::{ArchivedResponse, CaptureArchive},
+    capture_artifacts::{ArchivedResponse, CaptureArchive, CapturedContext},
     capture_schedule::{
-        MAX_CONTEXT_CHARS, MAX_MANIFEST_BYTES, MAX_PROTOCOL_BYTES, MAX_RESPONSE_BYTES, prepare,
+        MAX_MANIFEST_BYTES, MAX_PROTOCOL_BYTES, MAX_RESPONSE_BYTES, prepare,
         verify_candidate_identity,
     },
     read_bounded,
@@ -139,7 +139,10 @@ fn health_status(exchange: &Exchange, identity: &Value) -> &'static str {
     "healthy_runtime_match"
 }
 
-fn project_response(exchange: &Exchange, output: &mut Value) -> Result<bool, &'static str> {
+fn project_response(
+    exchange: &Exchange,
+    output: &mut Value,
+) -> Result<Option<CapturedContext>, &'static str> {
     let (status, body) = exchange.response()?;
     output["response_status"] = json!(status);
     output["response_body_bytes"] = json!(body.len());
@@ -150,18 +153,17 @@ fn project_response(exchange: &Exchange, output: &mut Value) -> Result<bool, &'s
         if payload["success"] == true
             && let Some(markdown) = data["markdown"].as_str().filter(|text| !text.is_empty())
         {
-            let mut chars = markdown.chars();
-            let context: String = chars.by_ref().take(MAX_CONTEXT_CHARS).collect();
+            let context = CapturedContext::from_markdown(markdown);
             output["status"] = json!("captured");
-            output["context_sha256"] = json!(digest(context.as_bytes()));
-            output["context_characters"] = json!(context.chars().count());
-            output["context_truncated"] = json!(chars.next().is_some());
-            return Ok(true);
+            output["context_sha256"] = json!(context.sha256);
+            output["context_characters"] = json!(context.characters);
+            output["context_truncated"] = json!(context.truncated);
+            return Ok(Some(context));
         }
     }
     output["status"] = json!("source_response_failure");
     output["failure_code"] = json!("http-or-payload-rejected");
-    Ok(false)
+    Ok(None)
 }
 
 fn replay(
@@ -187,7 +189,7 @@ fn replay(
     let mut captured = 0;
     let mut scrape_calls = 0;
 
-    for row in operations {
+    for (index, row) in operations.iter().enumerate() {
         let mut output = json!({
             "operation_id": row["operation_id"],
             "task_id": row["task_id"],
@@ -206,8 +208,15 @@ fn replay(
                 output["attempted"] = json!(true);
                 scrape_calls += 1;
                 match project_response(exchange, &mut output) {
-                    Ok(true) => captured += 1,
-                    Ok(false) => failed += 1,
+                    Ok(Some(context)) => {
+                        if let Some(writer) = &archive {
+                            let (path, checksum) = writer.write_context(index, &context)?;
+                            output["context_artifact"] = json!(path);
+                            output["context_artifact_sha256"] = json!(checksum);
+                        }
+                        captured += 1;
+                    }
+                    Ok(None) => failed += 1,
                     Err(failure) => {
                         terminal = true;
                         failed += 1;
@@ -299,6 +308,7 @@ pub(super) fn cli(inputs: Inputs<'_>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::capture_schedule::MAX_CONTEXT_CHARS;
 
     fn schedule() -> Value {
         json!({
@@ -436,7 +446,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let root = Scratch(parent.join(format!("capture-archive-{}-{unique}", std::process::id())));
-        let manifest = br#"{"registered":"fixture"}"#;
+        let manifest = br#"{"candidate_endpoint_sha256":"a","candidate_identity_sha256":"b","cohorts_sha256":"c","protocol_sha256":"d","schema":"coverage-source-capture-manifest/1","source_revision":"e","sources":[],"stage":"development","stage_uuid":"f611a79a-9eef-46f4-b211-3d4d394e9e21"}"#;
         let mut schedule = schedule();
         schedule["source_manifest_sha256"] = json!(digest(manifest));
         let mut fixture = fixture("malformed JSON", 200);

@@ -2,11 +2,12 @@
 
 use super::{
     acquisition::valid_uuid,
-    capture_schedule::MAX_RESPONSE_BYTES,
+    capture_schedule::{MAX_CONTEXT_CHARS, MAX_RESPONSE_BYTES, Source, archived_sources},
     frozen_pools::{document, sync_directory, write_once},
     transport::{digest, is_digest},
 };
-use serde_json::{Value, json};
+use serde::Serialize;
+use serde_json::{Value, json, value::RawValue};
 #[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
 use std::{
@@ -21,6 +22,7 @@ pub(super) struct CaptureArchive {
     stage: PathBuf,
     stage_uuid: String,
     revision: String,
+    sources: Vec<Source>,
 }
 
 pub(super) struct ArchivedResponse<'a> {
@@ -28,6 +30,44 @@ pub(super) struct ArchivedResponse<'a> {
     pub(super) status: &'static str,
     pub(super) http_status: Option<u16>,
     pub(super) body: &'a [u8],
+}
+
+pub(super) struct CapturedContext {
+    text: String,
+    pub(super) characters: usize,
+    pub(super) sha256: String,
+    pub(super) truncated: bool,
+}
+
+impl CapturedContext {
+    pub(super) fn from_markdown(markdown: &str) -> Self {
+        let mut characters = markdown.chars();
+        let text: String = characters.by_ref().take(MAX_CONTEXT_CHARS).collect();
+        Self {
+            sha256: digest(text.as_bytes()),
+            characters: text.chars().count(),
+            truncated: characters.next().is_some(),
+            text,
+        }
+    }
+}
+
+// Fields follow Python's sorted JSON order. RawValue retains an exact
+// registered result index even when it exceeds native integer widths.
+#[derive(Serialize)]
+struct ContextDocument<'a> {
+    context: &'a str,
+    context_characters: usize,
+    context_sha256: &'a str,
+    engine: &'a str,
+    relative_path: &'a str,
+    result_index: &'a RawValue,
+    schema: &'static str,
+    source_id: &'a str,
+    source_url: Option<&'a str>,
+    task_id: &'a str,
+    title: &'a str,
+    truncated: bool,
 }
 
 impl CaptureArchive {
@@ -52,6 +92,7 @@ impl CaptureArchive {
         if !fs::symlink_metadata(parent).is_ok_and(|entry| entry.is_dir()) {
             return Err("capture archive requires an existing non-symlink parent".into());
         }
+        let sources = archived_sources(manifest)?;
         new_directory(root)?;
         sync_directory(parent).map_err(|error| error.to_string())?;
         let stage = root.join(stage_uuid);
@@ -63,6 +104,7 @@ impl CaptureArchive {
             stage,
             stage_uuid: stage_uuid.into(),
             revision: revision.into(),
+            sources,
         })
     }
 
@@ -102,6 +144,37 @@ impl CaptureArchive {
         Ok(digest(&receipt))
     }
 
+    pub(super) fn write_context(
+        &self,
+        index: usize,
+        context: &CapturedContext,
+    ) -> Result<(String, String), String> {
+        let source = self
+            .sources
+            .get(index)
+            .ok_or("context source is outside the registered manifest")?;
+        let relative_path = format!("context-{:04}.json", index + 1);
+        let payload = ContextDocument {
+            context: &context.text,
+            context_characters: context.characters,
+            context_sha256: &context.sha256,
+            engine: &source.engine,
+            relative_path: &relative_path,
+            result_index: source.result_index.as_ref(),
+            schema: "coverage-source-context/1",
+            source_id: &source.source_id,
+            source_url: source.url.as_deref(),
+            task_id: &source.task_id,
+            title: &source.title,
+            truncated: context.truncated,
+        };
+        let mut bytes = serde_json::to_vec(&payload).map_err(|error| error.to_string())?;
+        bytes.push(b'\n');
+        write_once(&self.stage.join(&relative_path), &bytes)?;
+        sync_directory(&self.stage).map_err(|error| error.to_string())?;
+        Ok((relative_path, digest(&bytes)))
+    }
+
     pub(super) fn publish(self, report: &Value) -> Result<Value, String> {
         let raw = document(report)?;
         let pending = self.stage.join(PENDING_REPORT);
@@ -124,4 +197,64 @@ fn new_directory(path: &Path) -> Result<(), String> {
     builder
         .create(path)
         .map_err(|error| format!("cannot create fresh capture archive directory: {error}"))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::{
+        os::unix::fs::PermissionsExt,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    struct Scratch(PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn capture_archive_context_retains_registered_index_and_exact_bytes() {
+        let base = std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = Scratch(base.join(format!("capture-context-{}-{unique}", std::process::id())));
+        let stage_uuid = "f611a79a-9eef-46f4-b211-3d4d394e9e21";
+        let manifest = r#"{"candidate_endpoint_sha256":"a","candidate_identity_sha256":"b","cohorts_sha256":"c","protocol_sha256":"d","schema":"coverage-source-capture-manifest/1","source_revision":"e","sources":[{"engine":"wikipedia","result_index":170141183460469231731687303715884105728,"source_id":"one","task_id":"D01","title":"Café","url":"https://example.org/"}],"stage":"development","stage_uuid":"f611a79a-9eef-46f4-b211-3d4d394e9e21"}"#;
+        let schedule = json!({
+            "source_manifest_sha256": digest(manifest.as_bytes()),
+            "stage_uuid": stage_uuid,
+            "source_revision": "e".repeat(40),
+        });
+        let archive = CaptureArchive::create(&root.0, &schedule, manifest.as_bytes()).unwrap();
+        let context = CapturedContext::from_markdown("é🦀");
+        let (file, pin) = archive.write_context(0, &context).unwrap();
+        let file = root.0.join(stage_uuid).join(file);
+        let bytes = fs::read(&file).unwrap();
+        let expected = format!(
+            concat!(
+                "{{\"context\":\"é🦀\",\"context_characters\":2,\"context_sha256\":\"{}\",",
+                "\"engine\":\"wikipedia\",\"relative_path\":\"context-0001.json\",",
+                "\"result_index\":170141183460469231731687303715884105728,",
+                "\"schema\":\"coverage-source-context/1\",\"source_id\":\"one\",",
+                "\"source_url\":\"https://example.org/\",\"task_id\":\"D01\",",
+                "\"title\":\"Café\",\"truncated\":false}}\n"
+            ),
+            digest("é🦀".as_bytes())
+        );
+        assert_eq!(bytes, expected.as_bytes());
+        assert_eq!(pin, digest(&bytes));
+        assert_eq!(
+            fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(archive.write_context(0, &context).is_err());
+        assert!(archive.write_context(1, &context).is_err());
+        assert_eq!(fs::read(file).unwrap(), bytes);
+    }
 }

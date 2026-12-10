@@ -43,13 +43,13 @@ struct Manifest {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Source {
-    engine: String,
-    result_index: Box<RawValue>,
-    source_id: String,
-    task_id: String,
-    title: String,
-    url: Option<String>,
+pub(super) struct Source {
+    pub(super) engine: String,
+    pub(super) result_index: Box<RawValue>,
+    pub(super) source_id: String,
+    pub(super) task_id: String,
+    pub(super) title: String,
+    pub(super) url: Option<String>,
 }
 
 struct UniqueObject(BTreeMap<String, Box<RawValue>>);
@@ -99,6 +99,12 @@ fn validate_protocol_json(raw: &RawValue, depth: usize) -> Result<(), String> {
         _ => {}
     }
     Ok(())
+}
+
+pub(super) fn archived_sources(manifest: &[u8]) -> Result<Vec<Source>, String> {
+    serde_json::from_slice::<Manifest>(manifest)
+        .map(|document| document.sources)
+        .map_err(|_| "invalid verified source manifest".into())
 }
 
 pub(super) fn strict_payload(body: &str) -> Result<Value, &'static str> {
