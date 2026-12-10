@@ -155,7 +155,12 @@ pub(super) struct DispatchState {
     pub(super) stage_budget_denied: u8,
     pub(super) policy_denied: u8,
     pub(super) attempts: Vec<Observation>,
+    pub(super) first_rate_limit: Option<RateLimitedAttempt>,
     last_dispatch: Option<Instant>,
+}
+
+pub(super) struct RateLimitedAttempt {
+    pub(super) archive_slot: Option<usize>,
 }
 
 #[derive(Serialize)]
@@ -203,6 +208,12 @@ impl Drop for Attempt<'_> {
             );
         }
         let mut state = self.owner.state.lock().expect("acquisition state mutex");
+        if self.dispatched && self.response_status == Some(429) && state.first_rate_limit.is_none()
+        {
+            state.first_rate_limit = Some(RateLimitedAttempt {
+                archive_slot: self.archive_slot,
+            });
+        }
         state.attempts[self.index] = Observation {
             dispatched: self.dispatched,
             outcome,
@@ -741,6 +752,54 @@ mod tests {
             assert!(state.attempts[0].dispatched);
             assert_eq!(state.attempts[0].outcome, outcome);
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stage_cooldown_records_only_dispatched_http_429() {
+        use super::super::acquisition_cooldown::StageCooldown;
+        use ssx_application::rate::RateStore;
+        use ssx_domain::rate::{EngineKey, RateFailure, SharedCooldown};
+
+        let store = StageCooldown::default();
+        let github = EngineKey::new("github").unwrap();
+        let arxiv = EngineKey::new("arxiv").unwrap();
+        for status in [403, 429] {
+            let transport = GuardedTransport::new(
+                Endpoint::registered("github").unwrap(),
+                fixture(status, None, 0),
+                1,
+                Duration::ZERO,
+                Duration::from_secs(1),
+                Instant::now() + Duration::from_secs(5),
+            );
+            transport
+                .exchange(Request::get(GITHUB).unwrap())
+                .await
+                .unwrap();
+            let state = transport.state.lock().unwrap();
+            assert_eq!(state.first_rate_limit.is_some(), status == 429);
+            if let Some(observed) = &state.first_rate_limit {
+                store.record("github", "C-R01", observed.archive_slot);
+            }
+        }
+        assert_eq!(
+            store.cooldown(&github).await,
+            Ok(SharedCooldown::Active { seconds: 1 })
+        );
+        assert_eq!(
+            store.publish_cooldown(&arxiv, 300.0).await,
+            Err(RateFailure::InvalidInput)
+        );
+        assert_eq!(store.cooldown(&arxiv).await, Ok(SharedCooldown::Missing));
+        store.record("github", "C-R02", Some(10));
+        let first = serde_json::to_value(store.prior_observations(&["github".into()])).unwrap();
+        assert_eq!(first[0]["operation_id"], "C-R01");
+        assert_eq!(first[0]["observed_status"], 429);
+        assert!(first[0]["request_sequence"].is_null());
+        assert_eq!(
+            StageCooldown::default().cooldown(&github).await,
+            Ok(SharedCooldown::Missing)
+        );
     }
 
     #[tokio::test(start_paused = true)]

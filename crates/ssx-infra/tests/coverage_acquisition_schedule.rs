@@ -525,6 +525,48 @@ fn native_registered_stage_refuses_unverified_index_or_bundle_before_execution()
 }
 
 #[test]
+fn native_stage_skips_an_engine_after_its_observed_rate_limit() {
+    let scratch = Scratch::new();
+    let mut index = confirmation_replay_index(&scratch);
+    let previous = index["operations"][8]["bundle_sha256"].as_str().unwrap();
+    let bytes = fs::read(scratch.0.join(format!("{previous}.json"))).unwrap();
+    let mut bundle: Value = serde_json::from_slice(&bytes).unwrap();
+    bundle["scenarios"][0]["outcome"]["status_code"] = json!(429);
+    let scenarios = bundle["scenarios"].as_array().unwrap();
+    index["operations"][8]["bundle_sha256"] = json!(scratch.bundle_pin(scenarios));
+    index["operations"][9]["bundle_sha256"] = json!(scratch.bundle_pin(&[]));
+
+    let snapshots = scratch.0.join("cooldown-snapshots");
+    let output = scratch.replay_stage(&index, None, Some(&snapshots));
+    assert!(!output.status.success());
+    let stage: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(stage["provider_requests"], 0);
+    let origin = &stage["operations"][8];
+    let skipped = &stage["operations"][9];
+    assert_eq!(origin["operation_id"], "C-N01");
+    assert_eq!(origin["engine_calls"]["github"]["admitted"], 1);
+    assert_eq!(skipped["operation_id"], "C-N02");
+    assert_eq!(skipped["engine_calls"]["github"]["admitted"], 0);
+    assert_eq!(skipped["physical_controls"]["github"], json!([]));
+    assert_eq!(skipped["replay"]["denied_requests"], 0);
+    assert_eq!(skipped["replay"]["unused_scenario_ids"], json!([]));
+    assert_eq!(
+        skipped["canonical_response"]["engine_outcomes"][0]["status"],
+        "rate_limited"
+    );
+    let cooldown = &skipped["prior_engine_cooldowns"][0];
+    assert_eq!(cooldown["engine"], "github");
+    assert_eq!(cooldown["operation_id"], "C-N01");
+    assert_eq!(cooldown["observed_status"], 429);
+    let sequence = cooldown["request_sequence"].as_u64().unwrap();
+    let terminal =
+        fs::read(snapshots.join(format!("http-attempts/http-{sequence:04}-final.json"))).unwrap();
+    let terminal: Value = serde_json::from_slice(&terminal).unwrap();
+    assert_eq!(terminal["attempt"]["dispatched"], true);
+    assert_eq!(terminal["attempt"]["response_status"], 429);
+}
+
+#[test]
 fn native_frozen_replay_snapshots_preserve_order_and_bind_every_artifact() {
     let scratch = Scratch::new();
     let index = confirmation_replay_index(&scratch);

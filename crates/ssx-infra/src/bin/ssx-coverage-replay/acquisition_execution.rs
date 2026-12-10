@@ -2,6 +2,7 @@
 use super::{
     acquisition,
     acquisition_archive::AcquisitionArchive,
+    acquisition_cooldown::StageCooldown,
     acquisition_guard::{Endpoint, GuardedTransport, StageTimeBudget, StageTrafficBudget},
     configured_adapter, read_bounded,
     transport::{Engine, EngineReplay, MAX_BUNDLE_BYTES},
@@ -13,6 +14,7 @@ use ssx_application::{
     cache::RoutingIdentity,
     normalise_url,
     policy::{PolicyService, ScopeProposal, SearchPolicy},
+    rate::RateStore,
     scope::{CatalogSnapshot, EngineCapability, ScopeResolver},
 };
 use ssx_domain::{SearchRequest, SearchResponse, storage};
@@ -34,6 +36,14 @@ pub(super) struct Operation {
     band: Option<String>,
     target_url: Option<String>,
     engine_calls: BTreeMap<String, u8>,
+}
+
+#[derive(Default)]
+pub(super) struct ExecutionControls<'a> {
+    pub(super) window: Option<&'a StageTimeBudget>,
+    pub(super) traffic: Option<&'a Arc<StageTrafficBudget>>,
+    pub(super) archive: Option<&'a Arc<AcquisitionArchive>>,
+    pub(super) cooldowns: Option<&'a Arc<StageCooldown>>,
 }
 
 fn capability(name: &str) -> EngineCapability {
@@ -58,9 +68,7 @@ async fn search(
     schedule: &Value,
     replay: &Arc<EngineReplay>,
     parser: &AtomPool,
-    window: Option<&StageTimeBudget>,
-    stage_traffic: Option<&Arc<StageTrafficBudget>>,
-    archive: Option<&Arc<AcquisitionArchive>>,
+    execution: &ExecutionControls<'_>,
 ) -> Result<(Option<SearchResponse>, Value, Value, Vec<String>), String> {
     let request_timeout = schedule["request_timeout_seconds"]
         .as_u64()
@@ -73,7 +81,7 @@ async fn search(
         .ok_or("invalid scheduled arXiv pacing")?;
     let now = Instant::now();
     let mut operation_deadline = now + Duration::from_secs(logical_timeout);
-    if let Some(remaining) = window {
+    if let Some(remaining) = execution.window {
         operation_deadline = operation_deadline.min(
             now.checked_add(remaining()?)
                 .ok_or("invalid stage dispatch deadline")?,
@@ -99,9 +107,9 @@ async fn search(
                 Duration::from_secs(request_timeout),
                 operation_deadline,
             )
-            .with_stage_window(window.cloned())
-            .with_stage_traffic(stage_traffic.cloned())
-            .with_archive(archive, &operation.operation_id),
+            .with_stage_window(execution.window.cloned())
+            .with_stage_traffic(execution.traffic.cloned())
+            .with_archive(execution.archive, &operation.operation_id),
         );
         let (adapter, http) = configured_adapter(
             engine,
@@ -162,7 +170,10 @@ async fn search(
             metrics: Arc::new(NoopSink),
             supervisor: Arc::new(NoopSink),
             audit: Arc::new(NoopSink),
-            cooldowns: None,
+            cooldowns: execution
+                .cooldowns
+                .cloned()
+                .map(|store| store as Arc<dyn RateStore>),
             owned_http,
             owned_stores: vec![],
             clock: Arc::new(SystemSearchClock),
@@ -206,6 +217,11 @@ async fn search(
         }
         if state.policy_denied != 0 {
             reasons.push(format!("engine_transport_guard_rejected:{name}"));
+        }
+        if let Some(cooldowns) = execution.cooldowns
+            && let Some(observed) = &state.first_rate_limit
+        {
+            cooldowns.record(name, &operation.operation_id, observed.archive_slot);
         }
         controls.insert(name.to_owned(), json!(state.attempts));
         calls.insert(
@@ -297,20 +313,14 @@ pub(super) async fn execute(
     schedule: &Value,
     replay: &Arc<EngineReplay>,
     parser: &AtomPool,
-    window: Option<&StageTimeBudget>,
-    stage_traffic: Option<&Arc<StageTrafficBudget>>,
-    archive: Option<&Arc<AcquisitionArchive>>,
+    execution: &ExecutionControls<'_>,
 ) -> Result<OperationReceipt, String> {
-    let (response, calls, controls, mut reasons) = search(
-        operation,
-        schedule,
-        replay,
-        parser,
-        window,
-        stage_traffic,
-        archive,
-    )
-    .await?;
+    let prior_cooldowns = execution
+        .cooldowns
+        .map(|store| store.prior_observations(&operation.engines))
+        .unwrap_or_default();
+    let (response, calls, controls, mut reasons) =
+        search(operation, schedule, replay, parser, execution).await?;
     let (band_valid, target_found) = disposition(operation, response.as_ref(), &mut reasons);
     let replay_receipt = replay.receipt();
     if replay_receipt.denied_requests != 0 {
@@ -326,7 +336,7 @@ pub(super) async fn execute(
         .transpose()
         .map_err(|error| error.to_string())?;
     let complete = reasons.is_empty();
-    let output = json!({
+    let mut output = json!({
         "schema": "slopsearx-coverage-acquisition-operation-replay/1",
         "stage": schedule["stage"],
         "stage_uuid": schedule["stage_uuid"],
@@ -352,6 +362,9 @@ pub(super) async fn execute(
         "fresh_execution_authorized": false,
         "replay": replay_receipt,
     });
+    if !prior_cooldowns.is_empty() {
+        output["prior_engine_cooldowns"] = json!(prior_cooldowns);
+    }
     Ok(OperationReceipt { output, complete })
 }
 
@@ -379,7 +392,14 @@ pub(super) async fn cli(
         bundle_pin,
     )?);
     let parser = open_parser()?;
-    let result = execute(&operation, &schedule, &replay, &parser, None, None, None).await;
+    let result = execute(
+        &operation,
+        &schedule,
+        &replay,
+        &parser,
+        &ExecutionControls::default(),
+    )
+    .await;
     parser.shutdown().await.map_err(|error| error.to_string())?;
     let receipt = result?;
     let mut stdout = std::io::stdout().lock();

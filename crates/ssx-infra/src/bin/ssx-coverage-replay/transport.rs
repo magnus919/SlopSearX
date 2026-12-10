@@ -211,6 +211,14 @@ pub struct EngineReplay {
 
 impl EngineReplay {
     pub fn from_bytes(raw: &[u8], expected_sha256: &str) -> BundleResult<Self> {
+        Self::decode(raw, expected_sha256, false)
+    }
+
+    pub(super) fn from_stage_bytes(raw: &[u8], expected_sha256: &str) -> BundleResult<Self> {
+        Self::decode(raw, expected_sha256, true)
+    }
+
+    fn decode(raw: &[u8], expected_sha256: &str, allow_empty: bool) -> BundleResult<Self> {
         if raw.len() > MAX_BUNDLE_BYTES {
             return Err("bundle-byte-limit");
         }
@@ -228,7 +236,7 @@ impl EngineReplay {
         }
         let has_capture = document.get("capture").is_some();
         let bundle: Bundle = serde_json::from_slice(raw).map_err(|_| "bundle-shape-invalid")?;
-        if bundle.schema != SCHEMA || bundle.scenarios.is_empty() {
+        if bundle.schema != SCHEMA || (!allow_empty && bundle.scenarios.is_empty()) {
             return Err("bundle-version-or-scenarios-invalid");
         }
         match (bundle.mode, bundle.capture, has_capture) {
@@ -490,6 +498,25 @@ mod tests {
         assert!(receipt.unused_scenario_ids.is_empty());
         assert_eq!(receipt.denied_requests, 4);
         assert!(!receipt.quality_credit);
+    }
+
+    #[tokio::test]
+    async fn empty_stage_bundle_denies_any_exchange() {
+        let raw = bundle(Vec::new());
+        let pin = digest(&raw);
+        assert!(matches!(
+            EngineReplay::from_bytes(&raw, &pin),
+            Err("bundle-version-or-scenarios-invalid")
+        ));
+        let replay = Arc::new(EngineReplay::from_stage_bytes(&raw, &pin).unwrap());
+        assert!(matches!(
+            replay.for_engine(Engine::Github).exchange(request()).await,
+            Err(Error::InvalidRequest)
+        ));
+        let receipt = replay.receipt();
+        assert_eq!(receipt.denied_requests, 1);
+        assert!(receipt.unused_scenario_ids.is_empty());
+        assert!(receipt.consumed_scenario_ids.is_empty());
     }
 
     #[test]
