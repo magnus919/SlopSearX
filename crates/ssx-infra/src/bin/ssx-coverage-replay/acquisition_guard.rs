@@ -755,12 +755,13 @@ mod tests {
             assert_eq!(remaining.requests, super::super::acquisition::STAGE_CAP - 1);
             assert_eq!(remaining.bytes, 0);
         }
-        let state = transport.state.lock().unwrap();
-        assert_eq!(state.admitted, 1);
-        assert_eq!(state.attempts.len(), 1);
-        assert!(state.attempts[0].dispatched);
-        assert_eq!(state.attempts[0].outcome, "cancelled_after_dispatch");
-        drop(state);
+        {
+            let state = transport.state.lock().unwrap();
+            assert_eq!(state.admitted, 1);
+            assert_eq!(state.attempts.len(), 1);
+            assert!(state.attempts[0].dispatched);
+            assert_eq!(state.attempts[0].outcome, "cancelled_after_dispatch");
+        }
 
         assert_eq!(
             other
