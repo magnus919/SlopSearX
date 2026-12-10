@@ -124,3 +124,24 @@ The operation receipt reports `physical_controls` per engine. It records
 which attempts reached the transport, their outcome, and observed response
 bytes without persisting request headers or response bodies. The offline
 receipt still records zero provider requests and grants no collection authority.
+
+### Prepare a source-capture schedule
+
+Run the offline scheduling portion of `coverage_source_capture.capture_sources_once`
+against the registered source manifest and study protocol.
+
+```sh
+ssx-coverage-replay prepare-source-capture source-manifest.json "$manifest_sha256" \
+  protocol.json "$protocol_sha256"
+```
+
+Use independently recorded SHA-256 digests of both files. The schedule preserves
+manifest order, rejects conflicting source identities, and classifies unsupported
+and merger-equivalent duplicate URLs. Each eligible row carries the canonical
+scrape request bytes and their digest. The stage reserves one health request and
+at most 640 scrape requests, with the protocol's response and timeout bounds.
+
+The command writes a `slopsearx-coverage-source-capture-schedule/1` receipt to
+standard output. It reports zero provider requests and zero quality credit.
+Capture execution still requires its own authority and one-shot lease.
+`cargo xtask check O07` requires both scheduling regression cases.
