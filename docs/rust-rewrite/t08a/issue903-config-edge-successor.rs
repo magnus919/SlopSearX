@@ -83,6 +83,10 @@ const O07_CLOCK_INFRA_SOURCE: &str = include_str!("o07-collection-clock-infra-af
 const O07_CLOCK_INFRA_SHA: &str =
     "2a63337a4ff87ae12c69d8fec57c68c20b6ee75ecf6e99223d69bbd0259a8a21";
 
+const O07_SAVED_INFRA_SOURCE: &str = include_str!("o07-saved-package-infra-afterimage.json");
+const O07_SAVED_INFRA_SHA: &str =
+    "d2b35a53c4957d117e3b58b02b2ca4a02170fbb526a1d4d9b9beaa651238d43c";
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Capsule {
@@ -356,11 +360,18 @@ fn project_row(row: &Row, current: &[u8]) -> Result<Vec<u8>> {
     let current = lock_prior.as_deref().unwrap_or(current);
     let preceding = match row.path.as_str() {
         "crates/ssx-infra/Cargo.toml" => {
+            let clock_manifest = source_afterimage::prior(
+                O07_SAVED_INFRA_SOURCE,
+                O07_SAVED_INFRA_SHA,
+                &row.path,
+                current,
+                0o644,
+            )?;
             let lease_manifest = source_afterimage::prior(
                 O07_CLOCK_INFRA_SOURCE,
                 O07_CLOCK_INFRA_SHA,
                 &row.path,
-                current,
+                &clock_manifest,
                 0o644,
             )?;
             Some(source_afterimage::prior(
