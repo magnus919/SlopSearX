@@ -40,6 +40,15 @@ impl StageTrafficBudget {
         }
     }
 
+    pub(super) fn admitted_requests(&self) -> usize {
+        super::acquisition::STAGE_CAP
+            - self
+                .remaining
+                .lock()
+                .expect("acquisition traffic mutex")
+                .requests
+    }
+
     fn reserve(
         &self,
         request_bytes: usize,
@@ -483,6 +492,7 @@ mod tests {
             guard.exchange(request).await.unwrap_err(),
             Error::WireBodyLimit
         );
+        assert_eq!(traffic.admitted_requests(), 2);
         assert_eq!(inner.calls.load(Ordering::Relaxed), 2);
         let state = guard.state.lock().unwrap();
         assert_eq!(state.stage_budget_denied, 1);

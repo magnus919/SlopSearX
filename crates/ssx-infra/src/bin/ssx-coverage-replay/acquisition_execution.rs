@@ -287,7 +287,6 @@ pub(super) fn open_parser() -> Result<AtomPool, String> {
 pub(super) struct OperationReceipt {
     pub(super) output: Value,
     pub(super) complete: bool,
-    pub(super) admitted_requests: u64,
 }
 
 pub(super) async fn execute(
@@ -315,12 +314,6 @@ pub(super) async fn execute(
         .transpose()
         .map_err(|error| error.to_string())?;
     let complete = reasons.is_empty();
-    let admitted_requests = calls
-        .as_object()
-        .into_iter()
-        .flat_map(|engines| engines.values())
-        .filter_map(|engine| engine["admitted"].as_u64())
-        .sum();
     let output = json!({
         "schema": "slopsearx-coverage-acquisition-operation-replay/1",
         "stage": schedule["stage"],
@@ -347,11 +340,7 @@ pub(super) async fn execute(
         "fresh_execution_authorized": false,
         "replay": replay_receipt,
     });
-    Ok(OperationReceipt {
-        output,
-        complete,
-        admitted_requests,
-    })
+    Ok(OperationReceipt { output, complete })
 }
 
 pub(super) async fn cli(

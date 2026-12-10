@@ -94,7 +94,6 @@ async fn replay_stage(
         .ok_or("invalid acquisition query spacing")?;
     let mut operations_output = Vec::with_capacity(operations.len());
     let mut failures = Vec::new();
-    let mut admitted_requests = 0;
     let window = admission.map(|approved| &approved.dispatch_window);
     let traffic = Arc::new(StageTrafficBudget::registered());
     for (offset, (operation, replay)) in operations.into_iter().enumerate() {
@@ -110,7 +109,6 @@ async fn replay_stage(
         if !receipt.complete {
             failures.push(operation.operation_id);
         }
-        admitted_requests += receipt.admitted_requests;
         let mut output = receipt.output;
         // Offline stage replay records the registered spacing without a real-time inter-query wait.
         output["scheduled_offset_microseconds"] = json!(offset as u64 * pacing);
@@ -134,7 +132,7 @@ async fn replay_stage(
         "status": if complete { "complete" } else { "inconclusive" },
         "planned_requests": schedule["planned_requests"],
         "reserved_worst_case_requests": schedule["reserved_worst_case_requests"],
-        "admitted_replay_requests": admitted_requests,
+        "admitted_replay_requests": traffic.admitted_requests(),
         "failed_operation_ids": failures,
         "provider_requests": 0,
         "fresh_execution_authorized": false,
