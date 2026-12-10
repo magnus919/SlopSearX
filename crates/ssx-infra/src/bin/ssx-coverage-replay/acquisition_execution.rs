@@ -41,6 +41,7 @@ pub(super) struct Operation {
 #[derive(Default)]
 pub(super) struct ExecutionControls<'a> {
     pub(super) window: Option<&'a StageTimeBudget>,
+    pub(super) dispatch_deadline: Option<Instant>,
     pub(super) traffic: Option<&'a Arc<StageTrafficBudget>>,
     pub(super) archive: Option<&'a Arc<AcquisitionArchive>>,
     pub(super) cooldowns: Option<&'a Arc<StageCooldown>>,
@@ -81,11 +82,8 @@ async fn search(
         .ok_or("invalid scheduled arXiv pacing")?;
     let now = Instant::now();
     let mut operation_deadline = now + Duration::from_secs(logical_timeout);
-    if let Some(remaining) = execution.window {
-        operation_deadline = operation_deadline.min(
-            now.checked_add(remaining()?)
-                .ok_or("invalid stage dispatch deadline")?,
-        );
+    if let Some(dispatch_deadline) = execution.dispatch_deadline {
+        operation_deadline = operation_deadline.min(dispatch_deadline);
     }
     let mut bindings = BTreeMap::new();
     let mut owned_http = Vec::new();
@@ -308,6 +306,57 @@ pub(super) struct OperationReceipt {
     pub(super) complete: bool,
 }
 
+fn operation_binding(operation: &Operation, schedule: &Value) -> Value {
+    json!({
+        "schema": "slopsearx-coverage-acquisition-operation-replay/1",
+        "stage": schedule["stage"],
+        "stage_uuid": schedule["stage_uuid"],
+        "source_revision": schedule["source_revision"],
+        "manifest_sha256": schedule["manifest_sha256"],
+        "acquisition_plan_sha256": schedule["acquisition_plan_sha256"],
+        "execution_profile": schedule["execution_profile"],
+        "operation_id": operation.operation_id,
+        "kind": operation.kind,
+        "query": operation.query,
+        "engines": operation.engines,
+        "band": operation.band,
+        "target_url": operation.target_url,
+        "provider_requests": 0,
+        "fresh_execution_authorized": false,
+    })
+}
+
+pub(super) fn uninvoked_for_reserve(
+    operation: &Operation,
+    schedule: &Value,
+    replay: &EngineReplay,
+) -> OperationReceipt {
+    let mut output = operation_binding(operation, schedule);
+    let mut calls = BTreeMap::new();
+    let mut controls = BTreeMap::new();
+    for name in &operation.engines {
+        calls.insert(
+            name,
+            json!({"maximum": operation.engine_calls[name], "admitted": 0, "denied": 0}),
+        );
+        controls.insert(name, json!([]));
+    }
+    output["invocation"] = json!("not_invoked");
+    output["status"] = json!("inconclusive");
+    output["pool_count"] = Value::Null;
+    output["band_valid"] = Value::Null;
+    output["target_found_at_rank1"] = Value::Null;
+    output["canonical_response"] = Value::Null;
+    output["engine_calls"] = json!(calls);
+    output["physical_controls"] = json!(controls);
+    output["failure_reasons"] = json!(["stage_finalization_reserve_reached"]);
+    output["replay"] = json!(replay.receipt());
+    OperationReceipt {
+        output,
+        complete: false,
+    }
+}
+
 pub(super) async fn execute(
     operation: &Operation,
     schedule: &Value,
@@ -336,32 +385,16 @@ pub(super) async fn execute(
         .transpose()
         .map_err(|error| error.to_string())?;
     let complete = reasons.is_empty();
-    let mut output = json!({
-        "schema": "slopsearx-coverage-acquisition-operation-replay/1",
-        "stage": schedule["stage"],
-        "stage_uuid": schedule["stage_uuid"],
-        "source_revision": schedule["source_revision"],
-        "manifest_sha256": schedule["manifest_sha256"],
-        "acquisition_plan_sha256": schedule["acquisition_plan_sha256"],
-        "execution_profile": schedule["execution_profile"],
-        "operation_id": operation.operation_id,
-        "kind": operation.kind,
-        "query": operation.query,
-        "engines": operation.engines,
-        "band": operation.band,
-        "target_url": operation.target_url,
-        "pool_count": pool_count,
-        "status": if complete { "complete" } else { "inconclusive" },
-        "band_valid": band_valid,
-        "target_found_at_rank1": target_found,
-        "engine_calls": calls,
-        "physical_controls": controls,
-        "canonical_response": response,
-        "failure_reasons": reasons,
-        "provider_requests": 0,
-        "fresh_execution_authorized": false,
-        "replay": replay_receipt,
-    });
+    let mut output = operation_binding(operation, schedule);
+    output["pool_count"] = json!(pool_count);
+    output["status"] = json!(if complete { "complete" } else { "inconclusive" });
+    output["band_valid"] = json!(band_valid);
+    output["target_found_at_rank1"] = json!(target_found);
+    output["engine_calls"] = calls;
+    output["physical_controls"] = controls;
+    output["canonical_response"] = json!(response);
+    output["failure_reasons"] = json!(reasons);
+    output["replay"] = json!(replay_receipt);
     if !prior_cooldowns.is_empty() {
         output["prior_engine_cooldowns"] = json!(prior_cooldowns);
     }

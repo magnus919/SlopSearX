@@ -274,7 +274,7 @@ impl FrozenPools {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -316,7 +316,7 @@ mod tests {
         assert_eq!(pool_status(&operation), "inconclusive");
     }
 
-    struct Scratch(PathBuf);
+    pub(in super::super) struct Scratch(pub(in super::super) PathBuf);
 
     impl Drop for Scratch {
         fn drop(&mut self) {
@@ -324,7 +324,7 @@ mod tests {
         }
     }
 
-    fn scratch() -> Scratch {
+    pub(in super::super) fn scratch() -> Scratch {
         let root = std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT")
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
