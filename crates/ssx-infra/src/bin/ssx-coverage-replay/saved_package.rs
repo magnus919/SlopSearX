@@ -16,7 +16,7 @@ use std::{
 };
 
 const MAX_FILE_BYTES: u64 = 64_000_000;
-const MAX_PLAN_BYTES: u64 = 2_000_000;
+const MAX_SIDECAR_BYTES: u64 = 2_000_000;
 const PLAN_NAME: &str = "acquisition-plan.json";
 const DIRECTORY_FLAGS: OFlag = OFlag::O_RDONLY
     .union(OFlag::O_DIRECTORY)
@@ -187,7 +187,7 @@ pub(super) struct PlanPin<'a> {
     pub(super) sidecar: Option<&'a Path>,
 }
 
-fn read_plan(parent: &Path, name: &std::ffi::OsStr) -> Result<Vec<u8>, String> {
+fn read_material(parent: &Path, name: &std::ffi::OsStr) -> Result<Vec<u8>, String> {
     let dir =
         Dir::open(parent, DIRECTORY_FLAGS, Mode::empty()).map_err(|error| error.to_string())?;
     let mut bytes = Vec::new();
@@ -195,12 +195,53 @@ fn read_plan(parent: &Path, name: &std::ffi::OsStr) -> Result<Vec<u8>, String> {
         &dir,
         name,
         &entry_stat(&dir, name)?,
-        MAX_PLAN_BYTES,
+        MAX_SIDECAR_BYTES,
         |chunk| {
             bytes.extend_from_slice(chunk);
         },
     )?;
     Ok(bytes)
+}
+
+fn read_sidecar(collection: &Path, capture: &Path, sidecar: &Path) -> Result<Vec<u8>, String> {
+    if !sidecar.is_absolute() {
+        return Err("saved corpus sidecar must be an absolute file path".into());
+    }
+    let name = sidecar
+        .file_name()
+        .ok_or("saved corpus sidecar has no name")?;
+    let parent = sidecar
+        .parent()
+        .ok_or("saved corpus sidecar has no parent")?
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let normalized = parent.join(name);
+    for root in [collection, capture] {
+        if normalized.starts_with(root.canonicalize().map_err(|error| error.to_string())?) {
+            return Err("saved corpus sidecar must be outside both package trees".into());
+        }
+    }
+    read_material(&parent, name)
+}
+
+pub(super) struct RunnerSourcePin<'a> {
+    pub(super) sha256: &'a str,
+    pub(super) sidecar: &'a Path,
+}
+
+fn verify_runner_source(
+    collection: &Path,
+    capture: &Path,
+    pin: RunnerSourcePin<'_>,
+) -> Result<serde_json::Value, String> {
+    if !is_digest(pin.sha256) {
+        return Err("invalid saved corpus historical runner source SHA-256 pin".into());
+    }
+    let bytes = read_sidecar(collection, capture, pin.sidecar)?;
+    if digest(&bytes) != pin.sha256 {
+        return Err("saved corpus historical runner source digest mismatch".into());
+    }
+    Ok(serde_json::json!({"sha256": pin.sha256, "bytes": bytes.len(), "executed": false}))
 }
 
 fn verify_plan(
@@ -216,24 +257,7 @@ fn verify_plan(
         .iter()
         .find(|row| row.tree == "collection" && row.name == PLAN_NAME);
     let (bytes, source) = if let Some(sidecar) = pin.sidecar {
-        if !sidecar.is_absolute() {
-            return Err("saved corpus plan sidecar must be an absolute file path".into());
-        }
-        let name = sidecar
-            .file_name()
-            .ok_or("saved corpus plan sidecar has no name")?;
-        let parent = sidecar
-            .parent()
-            .ok_or("saved corpus plan sidecar has no parent")?
-            .canonicalize()
-            .map_err(|error| error.to_string())?;
-        let normalized = parent.join(name);
-        for root in [collection, capture] {
-            if normalized.starts_with(root.canonicalize().map_err(|error| error.to_string())?) {
-                return Err("saved corpus plan sidecar must be outside both package trees".into());
-            }
-        }
-        let bytes = read_plan(&parent, name)?;
+        let bytes = read_sidecar(collection, capture, sidecar)?;
         if embedded.is_some_and(|row| row.sha256 != digest(&bytes)) {
             return Err(
                 "saved corpus plan sidecar conflicts with the verified embedded plan".into(),
@@ -242,7 +266,7 @@ fn verify_plan(
         (bytes, "sidecar")
     } else {
         let archived = embedded.ok_or("saved corpus has no embedded acquisition plan")?;
-        let bytes = read_plan(collection, std::ffi::OsStr::new(PLAN_NAME))?;
+        let bytes = read_material(collection, std::ffi::OsStr::new(PLAN_NAME))?;
         if archived.sha256 != digest(&bytes) {
             return Err("saved corpus embedded plan changed after package verification".into());
         }
@@ -259,16 +283,21 @@ pub(super) fn cli(
     capture: &Path,
     expected: &str,
     plan: Option<PlanPin<'_>>,
+    runner_source: Option<RunnerSourcePin<'_>>,
 ) -> Result<(), String> {
     let rows = verify(collection, capture, expected)?;
     let verified_plan = plan
         .map(|pin| verify_plan(collection, capture, &rows, pin))
+        .transpose()?;
+    let verified_runner_source = runner_source
+        .map(|pin| verify_runner_source(collection, capture, pin))
         .transpose()?;
     let receipt = serde_json::json!({
         "schema": "slopsearx-saved-corpus-package-verification/1",
         "package_sha256": expected,
         "files": rows,
         "acquisition_plan": verified_plan,
+        "historical_runner_source": verified_runner_source,
         "current_search_calls": 0,
         "current_capture_calls": 0,
     });
@@ -441,5 +470,40 @@ mod tests {
         );
         fs::write(&embedded, b"changed").unwrap();
         assert!(verify_plan(&collection, &capture, &rows, pin(None)).is_err());
+    }
+
+    #[test]
+    fn saved_runner_source_must_be_explicitly_pinned_and_outside_the_package() {
+        let (root, collection, capture) = fixture();
+        let source = b"raise RuntimeError('historical source is receipt material')";
+        let sha256 = digest(source);
+        let path = root.0.join("historical-runner.py");
+        file(&path, source);
+        let pin = |sidecar| RunnerSourcePin {
+            sha256: &sha256,
+            sidecar,
+        };
+        let witness = verify_runner_source(&collection, &capture, pin(&path)).unwrap();
+        assert_eq!(
+            witness,
+            serde_json::json!({
+                "sha256": sha256, "bytes": source.len(), "executed": false,
+            })
+        );
+
+        let embedded = collection.join("embedded.py");
+        file(&embedded, source);
+        assert!(verify_runner_source(&collection, &capture, pin(&embedded)).is_err());
+        let link = root.0.join("linked-source.py");
+        symlink(&path, &link).unwrap();
+        assert!(verify_runner_source(&collection, &capture, pin(&link)).is_err());
+
+        fs::write(&path, b"changed source").unwrap();
+        assert_eq!(
+            verify_runner_source(&collection, &capture, pin(&path))
+                .err()
+                .as_deref(),
+            Some("saved corpus historical runner source digest mismatch"),
+        );
     }
 }
