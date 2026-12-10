@@ -145,3 +145,10 @@ The command writes a `slopsearx-coverage-source-capture-schedule/1` receipt to
 standard output. It reports zero provider requests and zero quality credit.
 Capture execution still requires its own authority and one-shot lease.
 `cargo xtask check O07` requires both scheduling regression cases.
+
+Add `--permit RECEIPT SHA256 CANDIDATE_IDENTITY` to check the operator receipt
+against the schedule and the registered runtime identity. Use the receipt
+digest supplied independently by its issuer. This form checks the public-CA
+capture profile, whose receipt binds a null CA bundle digest. A verified
+permit adds a witness to the schedule without consuming a lease or authorizing
+the schedule itself to execute.

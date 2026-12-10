@@ -130,64 +130,72 @@ impl<'a> VerifiedCollectionPermit<'a> {
     /// An interrupted claim remains spent and therefore fails closed on retry.
     #[cfg(unix)]
     pub fn consume(self, lease_root: &std::path::Path) -> Result<String, &'static str> {
-        use nix::{
-            errno::Errno,
-            fcntl::{OFlag, open, openat},
-            sys::stat::{Mode, fstat},
-            unistd::geteuid,
-        };
-        use std::{fs::File, io::Write};
-
-        let root = open(
-            lease_root,
-            OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
-            Mode::empty(),
-        )
-        .map_err(|_| "frozen collection lease root unavailable")?;
-        let metadata = fstat(&root).map_err(|_| "frozen collection lease root unavailable")?;
-        if metadata.st_mode & 0o7777 != 0o700 || metadata.st_uid != geteuid().as_raw() {
-            return Err("frozen collection lease root must be private and operator-owned");
-        }
-
-        // A reissued permit for the same collection cannot create another slot.
-        let identity = json!([SCOPE, self.stage_uuid, null]);
-        let name = format!("{}.lease.json", digest(identity.to_string().as_bytes()));
-        let lease = json!({
-            "operation_id": null,
-            "permit_sha256": self.receipt_sha256,
-            "request_sha256": null,
-            "schema": "coverage-local-one-shot-lease/1",
-            "scope": SCOPE,
-            "stage_uuid": self.stage_uuid,
-            "status": "consumed",
-        });
-        let bytes = ssx_json::canonical::canonical_json_text(
-            &lease.to_string(),
-            ssx_json::canonical::JsonProfile::Utf8Compact,
-        )
-        .map_err(|_| "cannot encode frozen collection lease receipt")?;
-        let mut file = File::from(
-            openat(
-                &root,
-                name.as_str(),
-                OFlag::O_WRONLY
-                    | OFlag::O_CREAT
-                    | OFlag::O_EXCL
-                    | OFlag::O_NOFOLLOW
-                    | OFlag::O_CLOEXEC,
-                Mode::S_IRUSR | Mode::S_IWUSR,
-            )
-            .map_err(|error| match error {
-                Errno::EEXIST => "frozen collection lease already consumed",
-                _ => "cannot create frozen collection lease",
-            })?,
-        );
-        file.write_all(&bytes)
-            .and_then(|()| file.sync_all())
-            .and_then(|()| File::from(root).sync_all())
-            .map_err(|_| "cannot persist frozen collection lease")?;
-        Ok(digest(&bytes))
+        consume_stage_lease(lease_root, SCOPE, self.stage_uuid, self.receipt_sha256)
     }
+}
+
+// Match the legacy runner's durable stage slot using a fixed scope and
+// already verified claims.
+#[cfg(unix)]
+fn consume_stage_lease(
+    lease_root: &std::path::Path,
+    scope: &str,
+    stage_uuid: &str,
+    receipt_sha256: &str,
+) -> Result<String, &'static str> {
+    use nix::{
+        errno::Errno,
+        fcntl::{OFlag, open, openat},
+        sys::stat::{Mode, fstat},
+        unistd::geteuid,
+    };
+    use std::{fs::File, io::Write};
+
+    let root = open(
+        lease_root,
+        OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|_| "frozen collection lease root unavailable")?;
+    let metadata = fstat(&root).map_err(|_| "frozen collection lease root unavailable")?;
+    if metadata.st_mode & 0o7777 != 0o700 || metadata.st_uid != geteuid().as_raw() {
+        return Err("frozen collection lease root must be private and operator-owned");
+    }
+
+    // A reissued permit for the same collection cannot create another slot.
+    let identity = json!([scope, stage_uuid, null]);
+    let name = format!("{}.lease.json", digest(identity.to_string().as_bytes()));
+    let lease = json!({
+        "operation_id": null,
+        "permit_sha256": receipt_sha256,
+        "request_sha256": null,
+        "schema": "coverage-local-one-shot-lease/1",
+        "scope": scope,
+        "stage_uuid": stage_uuid,
+        "status": "consumed",
+    });
+    let bytes = ssx_json::canonical::canonical_json_text(
+        &lease.to_string(),
+        ssx_json::canonical::JsonProfile::Utf8Compact,
+    )
+    .map_err(|_| "cannot encode frozen collection lease receipt")?;
+    let mut file = File::from(
+        openat(
+            &root,
+            name.as_str(),
+            OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            Mode::S_IRUSR | Mode::S_IWUSR,
+        )
+        .map_err(|error| match error {
+            Errno::EEXIST => "frozen collection lease already consumed",
+            _ => "cannot create frozen collection lease",
+        })?,
+    );
+    file.write_all(&bytes)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| File::from(root).sync_all())
+        .map_err(|_| "cannot persist frozen collection lease")?;
+    Ok(digest(&bytes))
 }
 
 /// The same-host collection window and consumed lease for the registered stage.

@@ -2,7 +2,7 @@ use crate::{Result, command, source_snapshot, write_evidence};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector inputs, and research and W0 request compilation, archived response replay, and registered selector stage replay. Frozen collection permit and lease compatibility and source-capture scheduling are tested offline. Authorized collection execution and qualification remain open";
+const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector inputs, and research and W0 request compilation, archived response replay, and registered selector stage replay. Frozen collection permit and lease compatibility and source-capture scheduling and permit verification are tested offline. Authorized collection execution and qualification remain open";
 
 const REQUIRED_TESTS: &[&str] = &[
     "native_replay_command_uses_pinned_responses_and_reports_each_dispatch",
@@ -10,6 +10,7 @@ const REQUIRED_TESTS: &[&str] = &[
     "native_acquisition_schedule_preserves_all_registered_operations_and_budgets",
     "native_acquisition_schedule_rejects_scope_digest_order_and_budget_drift",
     "capture_schedule::tests::capture_schedule_preserves_order_bodies_and_reserved_calls",
+    "capture_schedule::tests::capture_permit_requires_independent_pin_and_exact_registered_bindings",
     "capture_schedule::tests::capture_schedule_rejects_unpinned_or_unregistered_inputs",
     "native_registered_operation_replays_ranked_research_and_navigation",
     "native_registered_operation_preserves_inconclusive_replay",
