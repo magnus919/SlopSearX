@@ -2,7 +2,8 @@
 use super::{
     acquisition,
     acquisition_authority::{AdmissionFiles, AdmittedReplay},
-    acquisition_execution::{Operation, execute, open_parser},
+    acquisition_cooldown::StageCooldown,
+    acquisition_execution::{ExecutionControls, Operation, execute, open_parser},
     acquisition_guard::StageTrafficBudget,
     frozen_pools::FrozenPools,
     read_bounded,
@@ -74,7 +75,7 @@ fn prepare(
             let raw = read_bounded(&path, remaining_bytes)
                 .map_err(|error| format!("{}: {error}", pin.operation_id))?;
             remaining_bytes -= raw.len();
-            let replay = EngineReplay::from_bytes(&raw, &pin.bundle_sha256)
+            let replay = EngineReplay::from_stage_bytes(&raw, &pin.bundle_sha256)
                 .map_err(|error| format!("{}: {error}", pin.operation_id))?;
             Ok((operation, Arc::new(replay)))
         })
@@ -94,20 +95,18 @@ async fn replay_stage(
         .ok_or("invalid acquisition query spacing")?;
     let mut operations_output = Vec::with_capacity(operations.len());
     let mut failures = Vec::new();
-    let window = admission.map(|approved| &approved.dispatch_window);
     let traffic = Arc::new(StageTrafficBudget::registered());
     let archive = snapshots.as_deref().map(FrozenPools::archive);
+    let cooldowns = (schedule["continue_after_ordinary_failure"] == true)
+        .then(|| Arc::new(StageCooldown::default()));
+    let execution = ExecutionControls {
+        window: admission.map(|approved| &approved.dispatch_window),
+        traffic: Some(&traffic),
+        archive: archive.as_ref(),
+        cooldowns: cooldowns.as_ref(),
+    };
     for (offset, (operation, replay)) in operations.into_iter().enumerate() {
-        let receipt = execute(
-            &operation,
-            schedule,
-            &replay,
-            parser,
-            window,
-            Some(&traffic),
-            archive.as_ref(),
-        )
-        .await?;
+        let receipt = execute(&operation, schedule, &replay, parser, &execution).await?;
         if !receipt.complete {
             failures.push(operation.operation_id);
         }

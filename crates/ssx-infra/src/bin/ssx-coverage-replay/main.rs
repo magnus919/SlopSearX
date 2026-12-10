@@ -2,6 +2,7 @@
 mod acquisition;
 mod acquisition_archive;
 mod acquisition_authority;
+mod acquisition_cooldown;
 mod acquisition_execution;
 mod acquisition_guard;
 mod acquisition_stage;
