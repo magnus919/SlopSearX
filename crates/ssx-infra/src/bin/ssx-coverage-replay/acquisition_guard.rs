@@ -1,5 +1,8 @@
 //! Physical request controls for the registered acquisition transport.
-use super::transport::{Engine, credential_name};
+use super::{
+    acquisition_archive::{AcquisitionArchive, TerminalAttempt},
+    transport::{Engine, credential_name, digest},
+};
 use reqwest::{Method, header};
 use serde::Serialize;
 use ssx_infra::http::{Error, ExchangeFuture, Request, Response, Transport};
@@ -169,6 +172,9 @@ struct Attempt<'a> {
     dispatched: bool,
     outcome: Option<&'static str>,
     response_bytes: usize,
+    response_status: Option<u16>,
+    response_sha256: Option<String>,
+    archive_slot: Option<usize>,
 }
 
 impl Drop for Attempt<'_> {
@@ -181,6 +187,21 @@ impl Drop for Attempt<'_> {
                 (false, false) => "cancelled_before_dispatch",
             }
         });
+        if let Some(sequence) = self.archive_slot
+            && let Some((archive, _)) = &self.owner.archive
+        {
+            // An unwritten terminal slot keeps the stage index unpublished.
+            let _ = archive.finish(
+                sequence,
+                TerminalAttempt {
+                    dispatched: self.dispatched,
+                    outcome,
+                    response_status: self.response_status,
+                    response_bytes: self.response_bytes,
+                    response_sha256: self.response_sha256.take(),
+                },
+            );
+        }
         let mut state = self.owner.state.lock().expect("acquisition state mutex");
         state.attempts[self.index] = Observation {
             dispatched: self.dispatched,
@@ -201,6 +222,7 @@ pub(super) struct GuardedTransport {
     serial: AsyncMutex<()>,
     stage_window: Option<StageTimeBudget>,
     stage_traffic: Option<Arc<StageTrafficBudget>>,
+    archive: Option<(Arc<AcquisitionArchive>, String)>,
 }
 
 impl GuardedTransport {
@@ -223,6 +245,7 @@ impl GuardedTransport {
             serial: AsyncMutex::new(()),
             stage_window: None,
             stage_traffic: None,
+            archive: None,
         }
     }
 
@@ -233,6 +256,15 @@ impl GuardedTransport {
 
     pub(super) fn with_stage_traffic(mut self, traffic: Option<Arc<StageTrafficBudget>>) -> Self {
         self.stage_traffic = traffic;
+        self
+    }
+
+    pub(super) fn with_archive(
+        mut self,
+        archive: Option<&Arc<AcquisitionArchive>>,
+        operation: &str,
+    ) -> Self {
+        self.archive = archive.map(|archive| (archive.clone(), operation.to_owned()));
         self
     }
 
@@ -298,6 +330,9 @@ impl Transport for GuardedTransport {
                 dispatched: false,
                 outcome: None,
                 response_bytes: 0,
+                response_status: None,
+                response_sha256: None,
+                archive_slot: None,
             };
             let request_bytes = self.request_bytes(&request).map_err(|(reason, error)| {
                 let mut state = self.state.lock().expect("acquisition state mutex");
@@ -335,6 +370,16 @@ impl Transport for GuardedTransport {
                 None => deadline,
             };
             attempt.deadline = deadline;
+            if let Some((archive, operation)) = &self.archive {
+                attempt.archive_slot = Some(
+                    archive
+                        .start(operation, self.endpoint.engine, &request, request_bytes)
+                        .map_err(|_| {
+                            attempt.outcome = Some("archive_write_failed_before_dispatch");
+                            Error::InvalidRequest
+                        })?,
+                );
+            }
             let at = Instant::now();
             if at >= deadline {
                 attempt.outcome = Some("request_deadline_before_dispatch");
@@ -371,9 +416,13 @@ impl Transport for GuardedTransport {
                     }
                 };
             attempt.response_bytes = response.body.len();
+            attempt.response_status = Some(response.status);
             if response.body.len() > RESPONSE_LIMIT {
                 attempt.outcome = Some("response_body_cap");
                 return Err(Error::WireBodyLimit);
+            }
+            if attempt.archive_slot.is_some() {
+                attempt.response_sha256 = Some(digest(&response.body));
             }
             if let Some(reservation) = response_reservation {
                 reservation.complete(response.body.len());
@@ -705,6 +754,24 @@ mod tests {
                 })
             }
         }
+        use std::{fs, path::PathBuf};
+        struct Scratch(PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let root = std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let scratch = Scratch(root.join(format!("ssx-http-cancel-{}-{nonce}", std::process::id())));
+        let pools =
+            super::super::frozen_pools::FrozenPools::create(&scratch.0, b"{}", b"{}").unwrap();
+        let archive = pools.archive();
         let inner = Arc::new(Stalled(tokio::sync::Notify::new()));
         let traffic = Arc::new(StageTrafficBudget::registered());
         let transport = Arc::new(
@@ -716,7 +783,8 @@ mod tests {
                 Duration::from_secs(10),
                 Instant::now() + Duration::from_secs(10),
             )
-            .with_stage_traffic(Some(traffic.clone())),
+            .with_stage_traffic(Some(traffic.clone()))
+            .with_archive(Some(&archive), "C-R01"),
         );
         let request_bytes = transport
             .request_bytes(&Request::get(GITHUB).unwrap())
@@ -739,6 +807,16 @@ mod tests {
             async move { transport.exchange(Request::get(GITHUB).unwrap()).await }
         });
         inner.0.notified().await;
+        let attempts = scratch.0.join("http-attempts");
+        let start = fs::read(attempts.join("http-0001-start.json")).unwrap();
+        let final_path = attempts.join("http-0001-final.json");
+        let started: serde_json::Value = serde_json::from_slice(&start).unwrap();
+        assert_eq!(started["operation_id"], "C-R01");
+        assert_eq!(started["engine"], "github");
+        assert_eq!(started["request_bytes"], request_bytes);
+        assert!(!String::from_utf8_lossy(&start).contains(GITHUB));
+        assert!(!final_path.exists());
+        assert!(archive.inventory(1).is_err());
         assert_eq!(
             other
                 .exchange(Request::get(ARXIV).unwrap())
@@ -750,6 +828,30 @@ mod tests {
 
         task.abort();
         assert!(task.await.unwrap_err().is_cancelled());
+        let terminal = fs::read(final_path).unwrap();
+        let finished: serde_json::Value = serde_json::from_slice(&terminal).unwrap();
+        assert_eq!(finished["attempt"]["outcome"], "cancelled_after_dispatch");
+        assert_eq!(finished["attempt"]["dispatched"], true);
+        let inventory = archive.inventory(1).unwrap();
+        let row = &inventory["attempts"][0];
+        let digest = super::super::transport::digest;
+        assert_eq!(row["start_sha256"], digest(&start));
+        assert_eq!(row["final_sha256"], digest(&terminal));
+        assert_eq!(finished["start_sha256"], row["start_sha256"]);
+        let ops = serde_json::json!([{"operation_id": "C-R01"}]);
+        let index = serde_json::json!({
+            "http_attempt_archive": inventory,
+            "admitted_replay_requests": 1
+        });
+        let verify = super::super::acquisition_archive::verify_inventory;
+        assert!(verify(&scratch.0, &index, ops.as_array().unwrap()).is_ok());
+        let final_path = attempts.join("http-0001-final.json");
+        fs::write(final_path, b"{}").unwrap();
+        assert_eq!(
+            verify(&scratch.0, &index, ops.as_array().unwrap()),
+            Err("frozen replay HTTP receipt digest mismatch".into())
+        );
+
         {
             let remaining = traffic.remaining.lock().unwrap();
             assert_eq!(remaining.requests, super::super::acquisition::STAGE_CAP - 1);

@@ -1,5 +1,6 @@
 //! Native coverage-study replay and operator-qualified source capture.
 mod acquisition;
+mod acquisition_archive;
 mod acquisition_authority;
 mod acquisition_execution;
 mod acquisition_guard;

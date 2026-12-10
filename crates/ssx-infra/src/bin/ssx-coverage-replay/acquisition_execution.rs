@@ -1,6 +1,7 @@
 //! Execute a registered acquisition operation through the real offline search path.
 use super::{
     acquisition,
+    acquisition_archive::AcquisitionArchive,
     acquisition_guard::{Endpoint, GuardedTransport, StageTimeBudget, StageTrafficBudget},
     configured_adapter, read_bounded,
     transport::{Engine, EngineReplay, MAX_BUNDLE_BYTES},
@@ -59,6 +60,7 @@ async fn search(
     parser: &AtomPool,
     window: Option<&StageTimeBudget>,
     stage_traffic: Option<&Arc<StageTrafficBudget>>,
+    archive: Option<&Arc<AcquisitionArchive>>,
 ) -> Result<(Option<SearchResponse>, Value, Value, Vec<String>), String> {
     let request_timeout = schedule["request_timeout_seconds"]
         .as_u64()
@@ -98,7 +100,8 @@ async fn search(
                 operation_deadline,
             )
             .with_stage_window(window.cloned())
-            .with_stage_traffic(stage_traffic.cloned()),
+            .with_stage_traffic(stage_traffic.cloned())
+            .with_archive(archive, &operation.operation_id),
         );
         let (adapter, http) = configured_adapter(
             engine,
@@ -296,9 +299,18 @@ pub(super) async fn execute(
     parser: &AtomPool,
     window: Option<&StageTimeBudget>,
     stage_traffic: Option<&Arc<StageTrafficBudget>>,
+    archive: Option<&Arc<AcquisitionArchive>>,
 ) -> Result<OperationReceipt, String> {
-    let (response, calls, controls, mut reasons) =
-        search(operation, schedule, replay, parser, window, stage_traffic).await?;
+    let (response, calls, controls, mut reasons) = search(
+        operation,
+        schedule,
+        replay,
+        parser,
+        window,
+        stage_traffic,
+        archive,
+    )
+    .await?;
     let (band_valid, target_found) = disposition(operation, response.as_ref(), &mut reasons);
     let replay_receipt = replay.receipt();
     if replay_receipt.denied_requests != 0 {
@@ -367,7 +379,7 @@ pub(super) async fn cli(
         bundle_pin,
     )?);
     let parser = open_parser()?;
-    let result = execute(&operation, &schedule, &replay, &parser, None, None).await;
+    let result = execute(&operation, &schedule, &replay, &parser, None, None, None).await;
     parser.shutdown().await.map_err(|error| error.to_string())?;
     let receipt = result?;
     let mut stdout = std::io::stdout().lock();

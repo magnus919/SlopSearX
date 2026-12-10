@@ -1,5 +1,5 @@
 //! Durable, offline pool snapshots for a registered acquisition replay.
-use super::transport::digest;
+use super::{acquisition_archive::AcquisitionArchive, transport::digest};
 use serde_json::{Value, json};
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -7,6 +7,7 @@ use std::{
     fs::{self, DirBuilder, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 pub(super) const INDEX_NAME: &str = "frozen-replay-pool-index.json";
@@ -19,6 +20,7 @@ pub(super) struct FrozenPools {
     root: PathBuf,
     manifest: Value,
     rows: Vec<Value>,
+    archive: Arc<AcquisitionArchive>,
 }
 
 #[cfg(unix)]
@@ -83,7 +85,12 @@ impl FrozenPools {
             root: root.into(),
             manifest,
             rows: Vec::new(),
+            archive: Arc::new(AcquisitionArchive::create(root)?),
         })
+    }
+
+    pub(super) fn archive(&self) -> Arc<AcquisitionArchive> {
+        self.archive.clone()
     }
 
     pub(super) fn write_operation(&mut self, operation: &Value) -> Result<(), String> {
@@ -156,6 +163,10 @@ impl FrozenPools {
         if stage["operations"].as_array().map(Vec::len) != Some(self.rows.len()) {
             return Err("frozen replay operation inventory is incomplete".into());
         }
+        let admitted = stage["admitted_replay_requests"]
+            .as_u64()
+            .ok_or("invalid replay admission count")?;
+        let admitted = usize::try_from(admitted).map_err(|_| "invalid replay admission count")?;
         let index = json!({
             "schema": INDEX_SCHEMA,
             "stage": stage["stage"],
@@ -172,6 +183,7 @@ impl FrozenPools {
             "fresh_execution_authorized": false,
             "quality_credit": false,
             "operations": self.rows,
+            "http_attempt_archive": self.archive.inventory(admitted)?,
         });
         let bytes = document(&index)?;
         let pending = self.root.join(INDEX_STAGING_NAME);
@@ -190,14 +202,15 @@ mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    #[test]
-    fn expired_evidence_window_cannot_publish_staged_index() {
-        struct Scratch(PathBuf);
-        impl Drop for Scratch {
-            fn drop(&mut self) {
-                let _ = fs::remove_dir_all(&self.0);
-            }
+    struct Scratch(PathBuf);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    fn scratch() -> Scratch {
         let root = std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT")
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
@@ -205,12 +218,17 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = Scratch(root.join(format!(
+        Scratch(root.join(format!(
             "ssx-frozen-index-test-{}-{nonce}",
             std::process::id()
-        )));
+        )))
+    }
+
+    #[test]
+    fn expired_evidence_window_cannot_publish_staged_index() {
+        let root = scratch();
         let pools = FrozenPools::create(&root.0, b"{}", b"{}").unwrap();
-        let stage = json!({"operations": []});
+        let stage = json!({"operations": [], "admitted_replay_requests": 0});
         let result = pools.publish(&stage, || {
             assert!(root.0.join(INDEX_STAGING_NAME).is_file());
             assert!(!root.0.join(INDEX_NAME).exists());
@@ -220,6 +238,51 @@ mod tests {
             result,
             Err("frozen collection stage clock expired or inconsistent".into())
         );
+        assert!(!root.0.join(INDEX_NAME).exists());
+    }
+
+    #[test]
+    fn overflowed_attempt_archive_cannot_publish_frozen_index() {
+        use super::super::{
+            acquisition::STAGE_CAP, acquisition_archive::TerminalAttempt, transport::Engine,
+        };
+        use ssx_infra::http::Request;
+
+        let root = scratch();
+        let pools = FrozenPools::create(&root.0, b"{}", b"{}").unwrap();
+        let archive = pools.archive();
+        let request =
+            Request::get("https://api.github.com/search/repositories?q=receipt-fixture").unwrap();
+        for expected in 1..=STAGE_CAP {
+            let sequence = archive
+                .start("C-R01", Engine::Github, &request, 128)
+                .unwrap();
+            assert_eq!(sequence, expected);
+            archive
+                .finish(
+                    sequence,
+                    TerminalAttempt {
+                        dispatched: true,
+                        outcome: "timeout",
+                        response_status: None,
+                        response_bytes: 0,
+                        response_sha256: None,
+                    },
+                )
+                .unwrap();
+        }
+        assert!(archive.inventory(STAGE_CAP).is_ok());
+        assert_eq!(
+            archive.start("C-R01", Engine::Github, &request, 128),
+            Err("acquisition HTTP attempt archive limit exceeded".into())
+        );
+
+        let stage = json!({"operations": [], "admitted_replay_requests": STAGE_CAP});
+        assert_eq!(
+            pools.publish(&stage, || panic!("incomplete archive reached publication")),
+            Err("acquisition HTTP attempt archive is incomplete".into())
+        );
+        assert!(!root.0.join(INDEX_STAGING_NAME).exists());
         assert!(!root.0.join(INDEX_NAME).exists());
     }
 }

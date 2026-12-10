@@ -562,6 +562,39 @@ fn native_frozen_replay_snapshots_preserve_order_and_bind_every_artifact() {
         frozen["failed_operation_ids"],
         receipt["failed_operation_ids"]
     );
+    let archive = &frozen["http_attempt_archive"];
+    assert_eq!(archive["directory"], "http-attempts");
+    let directory = snapshots.join("http-attempts");
+    let attempts = archive["attempts"].as_array().unwrap();
+    assert!(!attempts.is_empty());
+    assert_eq!(directory.read_dir().unwrap().count(), 2 * attempts.len());
+    let mut dispatched = 0;
+    for (offset, row) in attempts.iter().enumerate() {
+        let seq = offset + 1;
+        assert_eq!(row["sequence"], seq);
+        let start = fs::read(directory.join(format!("http-{seq:04}-start.json"))).unwrap();
+        let terminal = fs::read(directory.join(format!("http-{seq:04}-final.json"))).unwrap();
+        assert_eq!(row["start_sha256"], digest(&start));
+        assert_eq!(row["final_sha256"], digest(&terminal));
+        let start: Value = serde_json::from_slice(&start).unwrap();
+        let terminal: Value = serde_json::from_slice(&terminal).unwrap();
+        assert_eq!(start["schema"], "slopsearx-coverage-replay-http-start/1");
+        assert_eq!(terminal["schema"], "slopsearx-coverage-replay-http-final/1");
+        assert_eq!(start["sequence"], seq);
+        assert_eq!(terminal["sequence"], seq);
+        assert_eq!(terminal["start_sha256"], row["start_sha256"]);
+        assert_eq!(start["fresh_execution_authorized"], false);
+        assert!(
+            frozen["operations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|operation| operation["operation_id"] == start["operation_id"])
+        );
+        dispatched += usize::from(terminal["attempt"]["dispatched"].as_bool().unwrap());
+    }
+    assert_eq!(frozen["admitted_replay_requests"], dispatched);
+    assert_eq!(receipt["admitted_replay_requests"], dispatched);
     let manifest: Value = serde_json::from_slice(MANIFEST).unwrap();
     let plans = manifest["research_cases"]
         .as_array()
@@ -676,6 +709,15 @@ fn native_frozen_selector_inputs_reject_bad_pins_tampering_and_reordered_rows() 
         scratch.selector_inputs(&snapshots, &"0".repeat(64)),
         "frozen replay digest mismatch",
     );
+
+    let first_receipt = snapshots.join("http-attempts/http-0001-final.json");
+    let receipt_bytes = fs::read(&first_receipt).unwrap();
+    fs::write(&first_receipt, b"{}").unwrap();
+    denied(
+        scratch.selector_inputs(&snapshots, &pin),
+        "frozen replay HTTP receipt digest mismatch",
+    );
+    fs::write(first_receipt, receipt_bytes).unwrap();
 
     let last_pool = snapshots.join("operation-13.json");
     let original = fs::read(&last_pool).unwrap();
