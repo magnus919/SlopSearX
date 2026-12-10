@@ -300,15 +300,109 @@ fn prepare(
     }))
 }
 
+const MAX_AUTHORITY_BYTES: usize = 16_384;
+
+pub(super) struct CapturePermitFiles<'a> {
+    pub(super) identity: &'a Path,
+    pub(super) receipt: &'a Path,
+    pub(super) receipt_pin: &'a str,
+}
+
+fn encoding(value: &Value) -> Result<Vec<u8>, String> {
+    ssx_json::canonical_json_text(&value.to_string(), ssx_json::JsonProfile::Utf8Compact)
+        .map_err(|error| error.to_string())
+}
+
+fn verify_capture_permit(
+    schedule: &Value,
+    identity: &[u8],
+    receipt: &[u8],
+    receipt_pin: &str,
+) -> Result<Value, String> {
+    if digest(identity)
+        != schedule["candidate_identity_sha256"]
+            .as_str()
+            .unwrap_or_default()
+    {
+        return Err("capture candidate identity digest mismatch".into());
+    }
+    let identity_document: Value =
+        serde_json::from_slice(identity).map_err(|_| "invalid capture candidate identity")?;
+    let revision = identity_document["runtime"]["revision"]
+        .as_str()
+        .filter(|revision| {
+            revision.len() == 40
+                && revision
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        })
+        .ok_or("invalid capture runtime revision")?;
+    let expected_identity = json!({"runtime": {"model": "free", "revision": revision}});
+    let mut identity_bytes = encoding(&expected_identity)?;
+    identity_bytes.push(b'\n');
+    if identity != identity_bytes {
+        return Err("capture candidate identity is not canonical".into());
+    }
+
+    if receipt.is_empty()
+        || receipt.len() > MAX_AUTHORITY_BYTES
+        || !is_digest(receipt_pin)
+        || digest(receipt) != receipt_pin
+    {
+        return Err("capture permit receipt pin invalid".into());
+    }
+    let source_count = schedule["operations"]
+        .as_array()
+        .ok_or("capture schedule has no source inventory")?
+        .len();
+    let expected = json!({
+        "schema": "coverage-operator-authority-receipt/1",
+        "decision": "allow",
+        "scope": "source-capture",
+        "bindings": {
+            "stage_uuid": schedule["stage_uuid"],
+            "manifest_sha256": schedule["source_manifest_sha256"],
+            "protocol_sha256": schedule["protocol_sha256"],
+            "source_revision": schedule["source_revision"],
+            "cohorts_sha256": schedule["cohorts_sha256"],
+            "candidate_identity_sha256": schedule["candidate_identity_sha256"],
+            "candidate_endpoint_sha256": schedule["candidate_endpoint_sha256"],
+            "source_count": source_count,
+            "max_owned_calls": MAX_OWNED_CALLS,
+            "max_health_calls": MAX_HEALTH_CALLS,
+            "max_scrape_calls": MAX_SOURCES,
+            "timeout_seconds": REQUEST_TIMEOUT_SECONDS,
+            "response_bytes": MAX_RESPONSE_BYTES,
+            "source_context_characters": MAX_CONTEXT_CHARS,
+            "ca_bundle_sha256": null,
+        },
+    });
+    if receipt != encoding(&expected)? {
+        return Err("capture permit does not bind this schedule".into());
+    }
+    Ok(json!({
+        "scope": "source-capture",
+        "receipt_sha256": receipt_pin,
+        "candidate_runtime_revision": revision,
+    }))
+}
+
 pub(super) fn cli(
     manifest: &Path,
     manifest_pin: &str,
     protocol: &Path,
     protocol_pin: &str,
+    permit: Option<CapturePermitFiles<'_>>,
 ) -> Result<(), String> {
     let manifest = read_bounded(manifest, MAX_MANIFEST_BYTES)?;
     let protocol = read_bounded(protocol, MAX_PROTOCOL_BYTES)?;
-    let schedule = prepare(&manifest, manifest_pin, &protocol, protocol_pin)?;
+    let mut schedule = prepare(&manifest, manifest_pin, &protocol, protocol_pin)?;
+    if let Some(permit) = permit {
+        let identity = read_bounded(permit.identity, MAX_AUTHORITY_BYTES)?;
+        let receipt = read_bounded(permit.receipt, MAX_AUTHORITY_BYTES)?;
+        schedule["verified_permit"] =
+            verify_capture_permit(&schedule, &identity, &receipt, permit.receipt_pin)?;
+    }
     let mut stdout = std::io::stdout().lock();
     serde_json::to_writer(&mut stdout, &schedule).map_err(|error| error.to_string())?;
     stdout.write_all(b"\n").map_err(|error| error.to_string())
@@ -357,6 +451,64 @@ mod tests {
     fn compile(value: &Value, protocol: &[u8]) -> Result<Value, String> {
         let bytes = canonical(value);
         prepare(&bytes, &digest(&bytes), protocol, &digest(protocol))
+    }
+
+    #[test]
+    fn capture_permit_requires_independent_pin_and_exact_registered_bindings() {
+        let identity = canonical(&json!({
+            "runtime": {"model": "free", "revision": "d".repeat(40)},
+        }));
+        let mut source_manifest = manifest(
+            PROTOCOL,
+            vec![row("D01", "public", Some("https://example.com"))],
+        );
+        source_manifest["candidate_identity_sha256"] = json!(digest(&identity));
+        let schedule = compile(&source_manifest, PROTOCOL).unwrap();
+        let mut permit = json!({
+            "schema": "coverage-operator-authority-receipt/1",
+            "decision": "allow",
+            "scope": "source-capture",
+            "bindings": {
+                "stage_uuid": source_manifest["stage_uuid"],
+                "manifest_sha256": digest(&canonical(&source_manifest)),
+                "protocol_sha256": source_manifest["protocol_sha256"],
+                "source_revision": source_manifest["source_revision"],
+                "cohorts_sha256": source_manifest["cohorts_sha256"],
+                "candidate_identity_sha256": digest(&identity),
+                "candidate_endpoint_sha256": source_manifest["candidate_endpoint_sha256"],
+                "source_count": 1,
+                "max_owned_calls": 641,
+                "max_health_calls": 1,
+                "max_scrape_calls": 640,
+                "timeout_seconds": 30,
+                "response_bytes": 2_000_000,
+                "source_context_characters": 8_000,
+                "ca_bundle_sha256": null,
+            },
+        });
+        let encode = |value: &Value| {
+            let mut bytes = canonical(value);
+            assert_eq!(bytes.pop(), Some(b'\n'));
+            bytes
+        };
+        let receipt = encode(&permit);
+        let pin = digest(&receipt);
+        let proof = verify_capture_permit(&schedule, &identity, &receipt, &pin).unwrap();
+        assert_eq!(proof["receipt_sha256"], pin);
+        assert_eq!(proof["candidate_runtime_revision"], "d".repeat(40));
+        assert_eq!(schedule["execution_authorized"], false);
+
+        assert!(verify_capture_permit(&schedule, &identity, &receipt, &"1".repeat(64)).is_err());
+        assert!(verify_capture_permit(&schedule, b"{}", &receipt, &pin).is_err());
+        let mut spaced = receipt.clone();
+        spaced.push(b' ');
+        assert!(verify_capture_permit(&schedule, &identity, &spaced, &digest(&spaced)).is_err());
+        permit["bindings"]["source_count"] = json!(2);
+        let wrong_count = encode(&permit);
+        assert!(
+            verify_capture_permit(&schedule, &identity, &wrong_count, &digest(&wrong_count))
+                .is_err()
+        );
     }
 
     #[test]
