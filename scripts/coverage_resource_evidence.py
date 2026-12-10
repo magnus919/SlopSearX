@@ -28,6 +28,7 @@ from typing import Mapping
 from scripts import coverage_answer_execution as answer_execution
 from scripts import coverage_execution_controls as execution_controls
 from scripts import coverage_live_acquire
+from scripts import coverage_local_authority as local_authority
 from scripts import coverage_source_capture as source_capture
 from scripts import coverage_study_acquire as offline_acquisition
 from scripts import intent_ranking_receipts as receipts
@@ -78,6 +79,15 @@ class ResourceEvidenceReport:
     observations: Mapping[str, object]
     configuration_provenance: Mapping[str, object]
     source_receipt_sha256: str
+
+
+@dataclass(frozen=True)
+class NativeCapturePins:
+    """Driver, transport, and qualification digests supplied by the operator."""
+
+    producer_sha256: str
+    transport_sha256: str
+    qualification_sha256: str
 
 
 @dataclass(frozen=True)
@@ -330,11 +340,25 @@ def _capture_observations(
     timeout_limit_seconds: int | float,
     response_bytes_limit: int,
     producer_source_sha256: str | None = None,
+    native_capture_pins: NativeCapturePins | None = None,
 ) -> dict[str, object]:
     if producer_source_sha256 is not None and (
         type(producer_source_sha256) is not str or not _SHA.fullmatch(producer_source_sha256)
     ):
         raise ResourceEvidenceError("capture-producer-source-pin-invalid")
+    if native_capture_pins is not None and (
+        type(native_capture_pins) is not NativeCapturePins
+        or producer_source_sha256 is not None
+        or any(
+            type(pin) is not str or not _SHA.fullmatch(pin)
+            for pin in (
+                native_capture_pins.producer_sha256,
+                native_capture_pins.transport_sha256,
+                native_capture_pins.qualification_sha256,
+            )
+        )
+    ):
+        raise ResourceEvidenceError("native-capture-pins-invalid")
     root = Path(capture_result.receipt_directory)
     _require_private_directory(root)
     try:
@@ -541,6 +565,8 @@ def _capture_observations(
     control_attestation = inventory.get("execution_control_attestation")
     protected_qualification = inventory.get("protected_capture_qualification")
     owned_capture_transport = protected_qualification is not None
+    if native_capture_pins is not None and (not owned_capture_transport or capture_result.ca_bundle_sha256 is not None):
+        raise ResourceEvidenceError("native-capture-qualification-required")
     if owned_capture_transport and control_attestation is None:
         raise ResourceEvidenceError("capture-qualification-without-control-attestation")
     capture_timeout_seconds = None
@@ -548,6 +574,14 @@ def _capture_observations(
     capture_response_limit_applied = None
     capture_concurrency_observed = None
     if control_attestation is not None:
+        if native_capture_pins is None:
+            producer_pin = producer_source_sha256 or execution_controls.module_source_sha256(source_capture.__file__)
+            transport_pin = execution_controls.module_source_sha256(execution_controls.__file__)
+            transport_policy = "httpx-owned-retries-zero" if owned_capture_transport else "unknown-injected-transport"
+        else:
+            producer_pin = native_capture_pins.producer_sha256
+            transport_pin = native_capture_pins.transport_sha256
+            transport_policy = "reqwest-owned-retries-zero"
         expected_control_bindings = {
             "schema": "coverage-capture-execution-controls/1",
             "stage_uuid": capture_result.stage_uuid,
@@ -555,16 +589,12 @@ def _capture_observations(
             "protocol_sha256": protocol_sha256,
             "cohorts_sha256": cohorts_sha256,
             "operation_plan_sha256": expected_manifest_sha256,
-            "producer_module_sha256": (
-                producer_source_sha256 or execution_controls.module_source_sha256(source_capture.__file__)
-            ),
-            "execution_controls_module_sha256": execution_controls.module_source_sha256(execution_controls.__file__),
+            "producer_module_sha256": producer_pin,
+            "execution_controls_module_sha256": transport_pin,
             "timeout_limit_seconds_configured": timeout_limit_seconds,
             "response_bytes_limit_applied": response_bytes_limit,
             "application_retry_policy": "one-dispatch-per-operation",
-            "transport_retry_policy": (
-                "httpx-owned-retries-zero" if owned_capture_transport else "unknown-injected-transport"
-            ),
+            "transport_retry_policy": transport_policy,
         }
         transport_configuration = (
             {
@@ -611,9 +641,7 @@ def _capture_observations(
                 "candidate_endpoint_sha256": candidate_endpoint_sha256,
                 "candidate_endpoint_scheme": capture_result.candidate_endpoint_scheme,
                 "candidate_runtime_revision": expected_identity["runtime"]["revision"],
-                "capture_module_sha256": (
-                    producer_source_sha256 or execution_controls.module_source_sha256(source_capture.__file__)
-                ),
+                "capture_module_sha256": producer_pin,
                 "ca_bundle_sha256": capture_result.ca_bundle_sha256,
             }
             qualification_bindings = (
@@ -662,6 +690,23 @@ def _capture_observations(
             qualification_bytes = _read_private(root / protected_qualification["receipt_file"], max_bytes=65_536)
             if _sha(qualification_bytes) != protected_qualification["receipt_sha256"]:
                 raise ResourceEvidenceError("capture-qualification-receipt-mismatch")
+            if native_capture_pins is not None:
+                try:
+                    verified = local_authority.PinnedReceiptAuthorities.protected_capture_qualification(
+                        qualification_bytes,
+                        native_capture_pins.qualification_sha256,
+                        source_capture.ProtectedCaptureQualificationBindings(**expected_qualification_bindings),
+                    )
+                except local_authority.LocalAuthorityError as exc:
+                    raise ResourceEvidenceError("native-capture-qualification-pin-mismatch") from exc
+                for field in (
+                    "grok_image_digest",
+                    "grok_config_sha256",
+                    "protected_profile_sha256",
+                    "full_boundary_evidence_sha256",
+                ):
+                    if protected_qualification[field] != getattr(verified, field):
+                        raise ResourceEvidenceError("capture-qualification-binding")
         elif inventory.get("protected_capture_qualification") is not None:
             raise ResourceEvidenceError("capture-qualification-shape")
         operation_controls = control_attestation.get("operations")
@@ -2048,7 +2093,8 @@ def collect_resource_evidence(**kwargs) -> ResourceEvidenceReport:
     expected_answer_terminal_sha256, expected_answer_operation_manifest_sha256,
     prepared_references, reference_submissions, reference_closure,
     prepared_answers, answer_submissions, answer_closure, and the three grade
-    closure pin hashes from their packet-preparation boundaries.
+    closure pin hashes from their packet-preparation boundaries. Native live
+    capture additionally requires native_capture_pins from the operator.
     """
     deadline = kwargs.get("deadline_monotonic")
     if deadline is not None and (type(deadline) not in {int, float} or not math.isfinite(deadline) or deadline <= 0):
@@ -2110,6 +2156,7 @@ def collect_resource_evidence(**kwargs) -> ResourceEvidenceReport:
                 candidate_endpoint_sha256=kwargs["candidate_endpoint_sha256"],
                 timeout_limit_seconds=protocol["capture"]["timeout_seconds"],
                 response_bytes_limit=protocol["capture"]["response_bytes"],
+                native_capture_pins=kwargs.get("native_capture_pins"),
             )
             saved_provenance = None
         answer = _answer_observations(

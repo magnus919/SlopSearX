@@ -4,6 +4,7 @@ import asyncio
 import gzip
 import hashlib
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
@@ -302,6 +303,94 @@ async def test_owned_capture_controls_require_archived_qualification_binding(tmp
             candidate_endpoint_sha256=manifest["candidate_endpoint_sha256"],
             timeout_limit_seconds=protocol["capture"]["timeout_seconds"],
             response_bytes_limit=protocol["capture"]["response_bytes"],
+        )
+
+
+@pytest.mark.asyncio
+async def test_native_capture_controls_require_independent_source_transport_and_qualification_pins(
+    tmp_path: Path, monkeypatch
+):
+    from scripts import coverage_source_capture as capture_module
+
+    def handler(request: httpx.Request):
+        if request.method == "GET":
+            return _healthy_response()
+        return httpx.Response(200, content=capture_response("Deterministic context."))
+
+    monkeypatch.setattr(capture_module, "_owned_httpx_transport", lambda ssl_context=None: httpx.MockTransport(handler))
+    legacy_proof = b"independently-verified-protected-profile"
+    result = await _capture(
+        tmp_path=tmp_path,
+        transport=None,
+        sources=[_source("D-R01", "source-a", 1, "https://docs.example/a")],
+        qualification_receipt_bytes=legacy_proof,
+        expected_qualification_receipt_sha256=_sha(legacy_proof),
+        qualification_verifier=_QualificationVerifier(),
+    )
+    # The fixture transport supplies the response and context slots shared by
+    # both drivers. Model the Rust driver's distinct qualification and controls.
+    root = result.receipt_directory
+    manifest_bytes = (root / "source-manifest.json").read_bytes()
+    manifest = json.loads(manifest_bytes)
+    inventory_path = root / "inventory.json"
+    inventory = json.loads(inventory_path.read_bytes())
+    qualification = inventory["protected_capture_qualification"]
+    producer_sha, transport_sha = _sha(b"native-driver-sources"), _sha(b"native-transport-source")
+    controls = inventory["execution_control_attestation"]
+    controls.update(
+        producer_module_sha256=producer_sha,
+        execution_controls_module_sha256=transport_sha,
+        transport_retry_policy="reqwest-owned-retries-zero",
+    )
+    qualification["bindings"]["capture_module_sha256"] = producer_sha
+    proof = resource_evidence._canonical(
+        {
+            "schema": "coverage-operator-authority-receipt/1",
+            "decision": "allow",
+            "scope": "protected-source-capture",
+            "bindings": qualification["bindings"],
+            "evidence": {
+                key: qualification[key]
+                for key in (
+                    "grok_image_digest",
+                    "grok_config_sha256",
+                    "protected_profile_sha256",
+                    "full_boundary_evidence_sha256",
+                )
+            },
+        }
+    )
+    qualification["receipt_sha256"] = _sha(proof)
+    (root / qualification["receipt_file"]).write_bytes(proof)
+    inventory_bytes = capture_module._canonical_json(inventory)
+    inventory_path.write_bytes(inventory_bytes)
+    bindings = {
+        "capture_result": result,
+        "expected_inventory_sha256": _sha(inventory_bytes),
+        "expected_manifest_sha256": _sha(manifest_bytes),
+        "protocol_sha256": manifest["protocol_sha256"],
+        "cohorts_sha256": manifest["cohorts_sha256"],
+        "source_revision": manifest["source_revision"],
+        "candidate_identity_bytes": _candidate_identity(),
+        "candidate_identity_sha256": manifest["candidate_identity_sha256"],
+        "candidate_endpoint_sha256": manifest["candidate_endpoint_sha256"],
+        "timeout_limit_seconds": capture_module.REQUEST_TIMEOUT_SECONDS,
+        "response_bytes_limit": capture_module.MAX_RESPONSE_BYTES,
+    }
+    pins = resource_evidence.NativeCapturePins(producer_sha, transport_sha, _sha(proof))
+    observations = resource_evidence._capture_observations(**bindings, native_capture_pins=pins)
+    assert observations["capture_owned_http_calls"] == 2
+    assert observations["capture_retries"] == 0
+    assert observations["capture_tls_verification"] == "system-default"
+    assert observations["capture_ca_bundle_sha256"] is None
+    assert observations["capture_internal_fanout"] is None
+
+    for invalid_pins in (None, replace(pins, producer_sha256="0" * 64), replace(pins, transport_sha256="0" * 64)):
+        with pytest.raises(resource_evidence.ResourceEvidenceError, match="capture-control-attestation-binding"):
+            resource_evidence._capture_observations(**bindings, native_capture_pins=invalid_pins)
+    with pytest.raises(resource_evidence.ResourceEvidenceError, match="native-capture-qualification-pin-mismatch"):
+        resource_evidence._capture_observations(
+            **bindings, native_capture_pins=replace(pins, qualification_sha256="0" * 64)
         )
 
 
