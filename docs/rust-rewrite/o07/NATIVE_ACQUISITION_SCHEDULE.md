@@ -183,3 +183,9 @@ unattempted operations have no response slot. The stage publishes
 command output. Use an existing non-symlink parent on a filesystem that
 supports hard links. A terminal replay retains the attempted slots and
 publishes the terminal inventory before returning a nonzero exit.
+
+Captured sources also retain private `context-NNNN.json` files in the
+`coverage-source-context/1` format. Each file preserves the registered source
+metadata and includes the bounded Unicode context. The corresponding report
+row carries the filename and exact file digest. Failed, skipped, and unattempted
+sources have no context file.
