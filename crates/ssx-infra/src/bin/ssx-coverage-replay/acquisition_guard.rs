@@ -14,6 +14,70 @@ pub(super) type StageTimeBudget = Arc<dyn Fn() -> Result<Duration, &'static str>
 
 const REQUEST_MATERIAL_LIMIT: usize = 64_000_000;
 const RESPONSE_LIMIT: usize = 2_000_000;
+const STAGE_TRANSFER_LIMIT: usize =
+    super::acquisition::STAGE_CAP * (REQUEST_MATERIAL_LIMIT + RESPONSE_LIMIT);
+
+pub(super) struct StageTrafficBudget {
+    remaining: Mutex<StageTrafficRemaining>,
+}
+
+struct StageTrafficRemaining {
+    requests: usize,
+    bytes: usize,
+}
+
+struct ResponseReservation<'a> {
+    budget: &'a StageTrafficBudget,
+}
+
+impl StageTrafficBudget {
+    pub(super) fn registered() -> Self {
+        Self {
+            remaining: Mutex::new(StageTrafficRemaining {
+                requests: super::acquisition::STAGE_CAP,
+                bytes: STAGE_TRANSFER_LIMIT,
+            }),
+        }
+    }
+
+    pub(super) fn admitted_requests(&self) -> usize {
+        super::acquisition::STAGE_CAP
+            - self
+                .remaining
+                .lock()
+                .expect("acquisition traffic mutex")
+                .requests
+    }
+
+    fn reserve(
+        &self,
+        request_bytes: usize,
+    ) -> Result<ResponseReservation<'_>, (&'static str, Error)> {
+        let mut remaining = self.remaining.lock().expect("acquisition traffic mutex");
+        if remaining.requests == 0 {
+            return Err(("stage_request_cap", Error::RequestLimit));
+        }
+        let required = request_bytes + RESPONSE_LIMIT;
+        if required > remaining.bytes {
+            return Err(("stage_transfer_cap", Error::WireBodyLimit));
+        }
+        remaining.requests -= 1;
+        remaining.bytes -= required;
+        Ok(ResponseReservation { budget: self })
+    }
+}
+
+impl ResponseReservation<'_> {
+    fn complete(self, response_bytes: usize) {
+        // A timeout or cancellation can hide bytes already received. Only
+        // return space when the bounded transport reports a complete body.
+        self.budget
+            .remaining
+            .lock()
+            .expect("acquisition traffic mutex")
+            .bytes += RESPONSE_LIMIT - response_bytes;
+    }
+}
 
 pub(super) struct Endpoint {
     pub(super) engine: Engine,
@@ -85,6 +149,7 @@ impl Endpoint {
 pub(super) struct DispatchState {
     pub(super) admitted: u8,
     pub(super) budget_denied: u8,
+    pub(super) stage_budget_denied: u8,
     pub(super) policy_denied: u8,
     pub(super) attempts: Vec<Observation>,
     last_dispatch: Option<Instant>,
@@ -135,6 +200,7 @@ pub(super) struct GuardedTransport {
     operation_deadline: Instant,
     serial: AsyncMutex<()>,
     stage_window: Option<StageTimeBudget>,
+    stage_traffic: Option<Arc<StageTrafficBudget>>,
 }
 
 impl GuardedTransport {
@@ -156,6 +222,7 @@ impl GuardedTransport {
             operation_deadline,
             serial: AsyncMutex::new(()),
             stage_window: None,
+            stage_traffic: None,
         }
     }
 
@@ -164,17 +231,22 @@ impl GuardedTransport {
         self
     }
 
-    fn request_rejection(&self, request: &Request) -> Option<(&'static str, Error)> {
+    pub(super) fn with_stage_traffic(mut self, traffic: Option<Arc<StageTrafficBudget>>) -> Self {
+        self.stage_traffic = traffic;
+        self
+    }
+
+    fn request_bytes(&self, request: &Request) -> Result<usize, (&'static str, Error)> {
         if request.method != Method::GET {
-            return Some(("unexpected_method", Error::InvalidRequest));
+            return Err(("unexpected_method", Error::InvalidRequest));
         }
         if !self.endpoint.permits_url(&request.url) {
-            return Some(("unexpected_endpoint", Error::InvalidRequest));
+            return Err(("unexpected_endpoint", Error::InvalidRequest));
         }
         if request.headers.keys().any(|name| {
             credential_name(name.as_str()) || name == header::COOKIE || name == header::HOST
         }) {
-            return Some(("credential_or_host_header_forbidden", Error::InvalidRequest));
+            return Err(("credential_or_host_header_forbidden", Error::InvalidRequest));
         }
         // method, URL, direct headers and content, separated by three NUL bytes.
         let header_bytes =
@@ -196,12 +268,12 @@ impl GuardedTransport {
             .saturating_add(request.body.len())
             .saturating_add(6);
         if size > REQUEST_MATERIAL_LIMIT {
-            return Some(("request_material_cap", Error::RequestBodyLimit));
+            return Err(("request_material_cap", Error::RequestBodyLimit));
         }
         if !request.body.is_empty() {
-            return Some(("request_body_forbidden", Error::InvalidRequest));
+            return Err(("request_body_forbidden", Error::InvalidRequest));
         }
-        None
+        Ok(size)
     }
 }
 
@@ -227,12 +299,12 @@ impl Transport for GuardedTransport {
                 outcome: None,
                 response_bytes: 0,
             };
-            if let Some((reason, error)) = self.request_rejection(&request) {
+            let request_bytes = self.request_bytes(&request).map_err(|(reason, error)| {
                 let mut state = self.state.lock().expect("acquisition state mutex");
                 state.policy_denied = state.policy_denied.saturating_add(1);
                 attempt.outcome = Some(reason);
-                return Err(error);
-            }
+                error
+            })?;
             let _serial = tokio::time::timeout_at(deadline, self.serial.lock())
                 .await
                 .map_err(|_| Error::Deadline)?;
@@ -268,6 +340,17 @@ impl Transport for GuardedTransport {
                 attempt.outcome = Some("request_deadline_before_dispatch");
                 return Err(Error::Deadline);
             }
+            let response_reservation = self
+                .stage_traffic
+                .as_deref()
+                .map(|traffic| traffic.reserve(request_bytes))
+                .transpose()
+                .map_err(|(reason, error)| {
+                    let mut state = self.state.lock().expect("acquisition state mutex");
+                    state.stage_budget_denied = state.stage_budget_denied.saturating_add(1);
+                    attempt.outcome = Some(reason);
+                    error
+                })?;
             {
                 let mut state = self.state.lock().expect("acquisition state mutex");
                 state.admitted += 1;
@@ -291,6 +374,9 @@ impl Transport for GuardedTransport {
             if response.body.len() > RESPONSE_LIMIT {
                 attempt.outcome = Some("response_body_cap");
                 return Err(Error::WireBodyLimit);
+            }
+            if let Some(reservation) = response_reservation {
+                reservation.complete(response.body.len());
             }
             if (300..400).contains(&response.status)
                 && !self.endpoint.permits_redirect(&url, &response)
@@ -344,6 +430,74 @@ mod tests {
             location,
             body_bytes,
         })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stage_request_cap_is_shared_across_engine_guards() {
+        let traffic = Arc::new(StageTrafficBudget::registered());
+        traffic.remaining.lock().unwrap().requests = 1;
+        let inner = fixture(200, None, 8);
+        let guard = |engine| {
+            GuardedTransport::new(
+                Endpoint::registered(engine).unwrap(),
+                inner.clone(),
+                1,
+                Duration::ZERO,
+                Duration::from_secs(1),
+                Instant::now() + Duration::from_secs(5),
+            )
+            .with_stage_traffic(Some(traffic.clone()))
+        };
+        let first = guard("github");
+        let second = guard("arxiv");
+        first.exchange(Request::get(GITHUB).unwrap()).await.unwrap();
+        assert_eq!(
+            second
+                .exchange(Request::get(ARXIV).unwrap())
+                .await
+                .unwrap_err(),
+            Error::RequestLimit,
+        );
+        assert_eq!(inner.calls.load(Ordering::Relaxed), 1);
+        let state = second.state.lock().unwrap();
+        assert_eq!(state.stage_budget_denied, 1);
+        assert_eq!(state.attempts[0].outcome, "stage_request_cap");
+        assert!(!state.attempts[0].dispatched);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stage_transfer_cap_keeps_only_reported_bytes_after_success() {
+        let traffic = Arc::new(StageTrafficBudget::registered());
+        let inner = fixture(200, None, 5);
+        let guard = GuardedTransport::new(
+            Endpoint::registered("github").unwrap(),
+            inner.clone(),
+            3,
+            Duration::ZERO,
+            Duration::from_secs(1),
+            Instant::now() + Duration::from_secs(5),
+        )
+        .with_stage_traffic(Some(traffic.clone()));
+        let request = Request::get(GITHUB).unwrap();
+        let request_bytes = guard.request_bytes(&request).unwrap();
+        traffic.remaining.lock().unwrap().bytes = RESPONSE_LIMIT + 2 * request_bytes + 5;
+        guard.exchange(request.clone()).await.unwrap();
+        assert_eq!(
+            traffic.remaining.lock().unwrap().bytes,
+            RESPONSE_LIMIT + request_bytes
+        );
+        guard.exchange(request.clone()).await.unwrap();
+        assert_eq!(traffic.remaining.lock().unwrap().bytes, RESPONSE_LIMIT - 5);
+        assert_eq!(
+            guard.exchange(request).await.unwrap_err(),
+            Error::WireBodyLimit
+        );
+        assert_eq!(traffic.admitted_requests(), 2);
+        assert_eq!(inner.calls.load(Ordering::Relaxed), 2);
+        let state = guard.state.lock().unwrap();
+        assert_eq!(state.stage_budget_denied, 1);
+        assert_eq!(state.attempts[2].outcome, "stage_transfer_cap");
+        assert!(!state.attempts[2].dispatched);
     }
 
     #[tokio::test(start_paused = true)]
@@ -552,25 +706,71 @@ mod tests {
             }
         }
         let inner = Arc::new(Stalled(tokio::sync::Notify::new()));
-        let transport = Arc::new(GuardedTransport::new(
-            Endpoint::registered("github").unwrap(),
-            inner.clone(),
+        let traffic = Arc::new(StageTrafficBudget::registered());
+        let transport = Arc::new(
+            GuardedTransport::new(
+                Endpoint::registered("github").unwrap(),
+                inner.clone(),
+                1,
+                Duration::ZERO,
+                Duration::from_secs(10),
+                Instant::now() + Duration::from_secs(10),
+            )
+            .with_stage_traffic(Some(traffic.clone())),
+        );
+        let request_bytes = transport
+            .request_bytes(&Request::get(GITHUB).unwrap())
+            .unwrap();
+
+        traffic.remaining.lock().unwrap().bytes = request_bytes + RESPONSE_LIMIT;
+        let other_inner = fixture(200, None, 0);
+        let other = GuardedTransport::new(
+            Endpoint::registered("arxiv").unwrap(),
+            other_inner.clone(),
             1,
             Duration::ZERO,
             Duration::from_secs(10),
             Instant::now() + Duration::from_secs(10),
-        ));
+        )
+        .with_stage_traffic(Some(traffic.clone()));
+
         let task = tokio::spawn({
             let transport = transport.clone();
             async move { transport.exchange(Request::get(GITHUB).unwrap()).await }
         });
         inner.0.notified().await;
+        assert_eq!(
+            other
+                .exchange(Request::get(ARXIV).unwrap())
+                .await
+                .unwrap_err(),
+            Error::WireBodyLimit
+        );
+        assert_eq!(other_inner.calls.load(Ordering::Relaxed), 0);
+
         task.abort();
         assert!(task.await.unwrap_err().is_cancelled());
-        let state = transport.state.lock().unwrap();
-        assert_eq!(state.admitted, 1);
-        assert_eq!(state.attempts.len(), 1);
-        assert!(state.attempts[0].dispatched);
-        assert_eq!(state.attempts[0].outcome, "cancelled_after_dispatch");
+        {
+            let remaining = traffic.remaining.lock().unwrap();
+            assert_eq!(remaining.requests, super::super::acquisition::STAGE_CAP - 1);
+            assert_eq!(remaining.bytes, 0);
+        }
+        {
+            let state = transport.state.lock().unwrap();
+            assert_eq!(state.admitted, 1);
+            assert_eq!(state.attempts.len(), 1);
+            assert!(state.attempts[0].dispatched);
+            assert_eq!(state.attempts[0].outcome, "cancelled_after_dispatch");
+        }
+
+        assert_eq!(
+            other
+                .exchange(Request::get(ARXIV).unwrap())
+                .await
+                .unwrap_err(),
+            Error::WireBodyLimit
+        );
+        assert_eq!(other_inner.calls.load(Ordering::Relaxed), 0);
+        assert_eq!(traffic.admitted_requests(), 1);
     }
 }

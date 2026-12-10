@@ -1,7 +1,7 @@
 //! Execute a registered acquisition operation through the real offline search path.
 use super::{
     acquisition,
-    acquisition_guard::{Endpoint, GuardedTransport, StageTimeBudget},
+    acquisition_guard::{Endpoint, GuardedTransport, StageTimeBudget, StageTrafficBudget},
     configured_adapter, read_bounded,
     transport::{Engine, EngineReplay, MAX_BUNDLE_BYTES},
 };
@@ -58,6 +58,7 @@ async fn search(
     replay: &Arc<EngineReplay>,
     parser: &AtomPool,
     window: Option<&StageTimeBudget>,
+    stage_traffic: Option<&Arc<StageTrafficBudget>>,
 ) -> Result<(Option<SearchResponse>, Value, Value, Vec<String>), String> {
     let request_timeout = schedule["request_timeout_seconds"]
         .as_u64()
@@ -96,7 +97,8 @@ async fn search(
                 Duration::from_secs(request_timeout),
                 operation_deadline,
             )
-            .with_stage_window(window.cloned()),
+            .with_stage_window(window.cloned())
+            .with_stage_traffic(stage_traffic.cloned()),
         );
         let (adapter, http) = configured_adapter(
             engine,
@@ -196,6 +198,9 @@ async fn search(
         if state.budget_denied != 0 {
             reasons.push(format!("engine_call_budget_exhausted:{name}"));
         }
+        if state.stage_budget_denied != 0 {
+            reasons.push(format!("stage_transport_budget_exhausted:{name}"));
+        }
         if state.policy_denied != 0 {
             reasons.push(format!("engine_transport_guard_rejected:{name}"));
         }
@@ -203,7 +208,7 @@ async fn search(
         calls.insert(
             name,
             json!({
-                "maximum": limit.max_requests, "admitted": state.admitted, "denied": state.budget_denied.saturating_add(state.policy_denied),
+                "maximum": limit.max_requests, "admitted": state.admitted, "denied": state.budget_denied.saturating_add(state.stage_budget_denied).saturating_add(state.policy_denied),
             }),
         );
     }
@@ -282,7 +287,6 @@ pub(super) fn open_parser() -> Result<AtomPool, String> {
 pub(super) struct OperationReceipt {
     pub(super) output: Value,
     pub(super) complete: bool,
-    pub(super) admitted_requests: u64,
 }
 
 pub(super) async fn execute(
@@ -291,9 +295,10 @@ pub(super) async fn execute(
     replay: &Arc<EngineReplay>,
     parser: &AtomPool,
     window: Option<&StageTimeBudget>,
+    stage_traffic: Option<&Arc<StageTrafficBudget>>,
 ) -> Result<OperationReceipt, String> {
     let (response, calls, controls, mut reasons) =
-        search(operation, schedule, replay, parser, window).await?;
+        search(operation, schedule, replay, parser, window, stage_traffic).await?;
     let (band_valid, target_found) = disposition(operation, response.as_ref(), &mut reasons);
     let replay_receipt = replay.receipt();
     if replay_receipt.denied_requests != 0 {
@@ -309,12 +314,6 @@ pub(super) async fn execute(
         .transpose()
         .map_err(|error| error.to_string())?;
     let complete = reasons.is_empty();
-    let admitted_requests = calls
-        .as_object()
-        .into_iter()
-        .flat_map(|engines| engines.values())
-        .filter_map(|engine| engine["admitted"].as_u64())
-        .sum();
     let output = json!({
         "schema": "slopsearx-coverage-acquisition-operation-replay/1",
         "stage": schedule["stage"],
@@ -341,11 +340,7 @@ pub(super) async fn execute(
         "fresh_execution_authorized": false,
         "replay": replay_receipt,
     });
-    Ok(OperationReceipt {
-        output,
-        complete,
-        admitted_requests,
-    })
+    Ok(OperationReceipt { output, complete })
 }
 
 pub(super) async fn cli(
@@ -372,7 +367,7 @@ pub(super) async fn cli(
         bundle_pin,
     )?);
     let parser = open_parser()?;
-    let result = execute(&operation, &schedule, &replay, &parser, None).await;
+    let result = execute(&operation, &schedule, &replay, &parser, None, None).await;
     parser.shutdown().await.map_err(|error| error.to_string())?;
     let receipt = result?;
     let mut stdout = std::io::stdout().lock();
