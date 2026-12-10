@@ -69,6 +69,108 @@ def _read_private(path: Path, *, maximum_bytes: int) -> bytes:
         os.close(descriptor)
 
 
+def _capture_context_artifacts(result: coverage_source_capture.SourceCaptureResult) -> dict[str, bytes]:
+    contexts = {}
+    for row in result.private_inventory:
+        name = row.get("context_artifact")
+        if name is None:
+            continue
+        if type(name) is not str or Path(name).name != name:
+            raise RuntimeWiringError("capture-context-artifact-name-invalid")
+        raw = _read_private(result.receipt_directory / name, maximum_bytes=1_000_000)
+        contexts[name] = raw
+    return contexts
+
+
+def read_native_capture_evidence(
+    plan: orchestration.StagePlan,
+    source_manifest_bytes: bytes,
+    receipt_root: Path,
+    summary_bytes: bytes,
+    pins: coverage_resource_evidence.NativeCapturePins,
+) -> orchestration.CaptureEvidence:
+    """Read the private artifacts named by one already-qualified native process."""
+    if type(summary_bytes) is not bytes or len(summary_bytes) > 4_096:
+        raise RuntimeWiringError("native-capture-summary-invalid")
+    read_json = coverage_resource_evidence._strict_json
+    summary = read_json(summary_bytes, "native-capture-summary")
+    if (
+        type(summary) is not dict
+        or set(summary) != {"stage_uuid", "status", "inventory_sha256", "owned_http_calls"}
+        or summary["stage_uuid"] != plan.stage_uuid
+        or type(summary["status"]) is not str
+        or summary["status"] not in {"complete", "complete-with-source-failures", "terminal-incomplete"}
+        or type(summary["owned_http_calls"]) is not int
+        or not 0 <= summary["owned_http_calls"] <= coverage_source_capture.MAX_OWNED_CALLS
+    ):
+        raise RuntimeWiringError("native-capture-summary-invalid")
+    directory = orchestration._private_root(receipt_root / plan.stage_uuid)
+    inventory_bytes = _read_private(directory / "inventory.json", maximum_bytes=4_000_000)
+    if _sha(inventory_bytes) != summary["inventory_sha256"]:
+        raise RuntimeWiringError("native-capture-inventory-pin-mismatch")
+    manifest = _read_private(directory / "source-manifest.json", maximum_bytes=2_000_000)
+    if manifest != source_manifest_bytes:
+        raise RuntimeWiringError("native-capture-manifest-binding")
+    protocol_pin = _sha(plan.protocol_bytes)
+    _, registered = coverage_source_capture._validate_manifest(manifest, protocol_pin)
+    inventory = read_json(inventory_bytes, "native-capture-inventory")
+    expected = {
+        "schema": "coverage-source-capture-inventory/1",
+        "stage_uuid": plan.stage_uuid,
+        "source_revision": plan.source_revision,
+        "source_manifest_sha256": _sha(manifest),
+        "protocol_sha256": protocol_pin,
+        "cohorts_sha256": _sha(plan.cohorts_bytes),
+        "candidate_identity_sha256": _sha(plan.candidate_identity_bytes),
+        "owned_http_calls": summary["owned_http_calls"],
+        "status": summary["status"],
+    }
+    if (
+        type(inventory) is not dict
+        or any(inventory.get(key) != value for key, value in expected.items())
+        or inventory.get("quality_credit") is not False
+    ):
+        raise RuntimeWiringError("native-capture-inventory-binding")
+    rows = inventory.get("sources")
+    if type(rows) is not list or len(rows) != len(registered):
+        raise RuntimeWiringError("native-capture-source-inventory-invalid")
+    captured = failures = unattempted = 0
+    for source, row in zip(registered, rows, strict=True):
+        if (
+            type(row) is not dict
+            or type(row.get("attempted")) is not bool
+            or type(row.get("status")) is not str
+            or any(row.get(key) != value for key, value in source.items())
+        ):
+            raise RuntimeWiringError("native-capture-source-binding")
+        captured += row["status"] == "captured"
+        failures += row["status"] in {"source_response_failure", "terminal_capture_failure"}
+        unattempted += not row["attempted"]
+    result = coverage_source_capture.SourceCaptureResult(
+        status=summary["status"],
+        stage_uuid=plan.stage_uuid,
+        source_count=len(rows),
+        captured_count=captured,
+        failed_count=failures,
+        unattempted_count=unattempted,
+        owned_http_calls=summary["owned_http_calls"],
+        receipt_directory=directory,
+        private_inventory=tuple(rows),
+    )
+    contexts = _capture_context_artifacts(result)
+    context_rows = 0
+    for row in rows:
+        name = row.get("context_artifact")
+        if (row["status"] == "captured") != (name is not None) or (
+            name is not None and _sha(contexts[name]) != row.get("context_artifact_sha256")
+        ):
+            raise RuntimeWiringError("native-capture-context-binding")
+        context_rows += name is not None
+    if len(contexts) != context_rows:
+        raise RuntimeWiringError("native-capture-context-binding")
+    return orchestration.CaptureEvidence(result, inventory_bytes, contexts, summary["inventory_sha256"], pins)
+
+
 def _assessment_checkpoint_root(handoff: coverage_native_grader_handoff.NativeGraderHandoff) -> Path:
     """Create or validate the private checkpoint root beneath grader handoff storage."""
     root = Path(handoff.root) / "assessment-checkpoints"
@@ -336,19 +438,10 @@ def build_stage_executors(plan: orchestration.StagePlan, bindings: RuntimeBindin
         )
         inventory_path = result.receipt_directory / "inventory.json"
         inventory_bytes = _read_private(inventory_path, maximum_bytes=4_000_000)
-        contexts: dict[str, bytes] = {}
-        for row in result.private_inventory:
-            artifact_name = row.get("context_artifact")
-            if artifact_name is not None:
-                if type(artifact_name) is not str or Path(artifact_name).name != artifact_name:
-                    raise RuntimeWiringError("capture-context-artifact-name-invalid")
-                contexts[artifact_name] = _read_private(
-                    result.receipt_directory / artifact_name, maximum_bytes=1_000_000
-                )
         return orchestration.CaptureEvidence(
             result=result,
             inventory_bytes=inventory_bytes,
-            context_artifacts=contexts,
+            context_artifacts=_capture_context_artifacts(result),
             receipt_sha256=_sha(inventory_bytes),
         )
 

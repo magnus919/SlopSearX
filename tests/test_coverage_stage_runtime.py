@@ -15,7 +15,79 @@ from scripts import coverage_stage_runtime as runtime
 from scripts.coverage_native_grader_handoff import NativeGraderHandoff
 from tests.test_coverage_answer_execution import _tasks
 from tests.test_coverage_assessment_packets import _fixture as prepared_assessment_fixture
+from tests.test_coverage_source_capture import _manifest, _source
 from tests.test_coverage_stage_orchestration import plan_fixture
+
+
+def test_native_capture_handoff_binds_inventory_context_and_qualification_pins():
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        plan = plan_fixture()
+        sha = runtime._sha
+        canonical = runtime.coverage_source_capture._canonical_json
+        source = _source("D01", "source-a", 1, "https://docs.example/a")
+        manifest = json.loads(
+            _manifest(
+                plan.protocol_bytes,
+                [source],
+                candidate_identity_bytes=plan.candidate_identity_bytes,
+                cohorts_sha256=sha(plan.cohorts_bytes),
+            )
+        )
+        manifest.update(stage_uuid=plan.stage_uuid, source_revision=plan.source_revision)
+        manifest_bytes = canonical(manifest)
+        directory = root / plan.stage_uuid
+        directory.mkdir(mode=0o700)
+        context = canonical({"context": "An offline fixture."})
+        row = {
+            **source,
+            "attempted": True,
+            "status": "captured",
+            "context_artifact": "context-0001.json",
+            "context_artifact_sha256": sha(context),
+        }
+        data = canonical(
+            {
+                "schema": "coverage-source-capture-inventory/1",
+                "stage_uuid": plan.stage_uuid,
+                "status": "complete",
+                "owned_http_calls": 2,
+                "quality_credit": False,
+                "source_revision": plan.source_revision,
+                "source_manifest_sha256": sha(manifest_bytes),
+                "protocol_sha256": sha(plan.protocol_bytes),
+                "cohorts_sha256": sha(plan.cohorts_bytes),
+                "candidate_identity_sha256": sha(plan.candidate_identity_bytes),
+                "sources": [row],
+            }
+        )
+        for name, raw in (
+            ("source-manifest.json", manifest_bytes),
+            ("inventory.json", data),
+            ("context-0001.json", context),
+        ):
+            path = directory / name
+            path.write_bytes(raw)
+            path.chmod(0o600)
+        summary = {
+            "stage_uuid": plan.stage_uuid,
+            "status": "complete",
+            "owned_http_calls": 2,
+            "inventory_sha256": sha(data),
+        }
+        pins = runtime.coverage_resource_evidence.NativeCapturePins("1" * 64, "2" * 64, "3" * 64)
+        evidence = runtime.read_native_capture_evidence(plan, manifest_bytes, root, canonical(summary), pins)
+        assert evidence.native_capture_pins == pins
+        assert evidence.result.captured_count == 1
+        assert evidence.context_artifacts == {"context-0001.json": context}
+        assert evidence.receipt_sha256 == sha(data)
+        with unittest.TestCase().assertRaisesRegex(runtime.RuntimeWiringError, "native-capture-inventory-pin-mismatch"):
+            runtime.read_native_capture_evidence(
+                plan, manifest_bytes, root, canonical({**summary, "inventory_sha256": "0" * 64}), pins
+            )
+        (directory / "context-0001.json").write_bytes(b"changed context")
+        with unittest.TestCase().assertRaisesRegex(runtime.RuntimeWiringError, "native-capture-context-binding"):
+            runtime.read_native_capture_evidence(plan, manifest_bytes, root, canonical(summary), pins)
 
 
 def _bindings(root: Path, *, acquisition_authority=None, capture_authority=None, answer_authority=None):
