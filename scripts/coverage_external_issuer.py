@@ -18,6 +18,32 @@ def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
+def native_capture_source_sha256(source: pathlib.Path, revision: str) -> str:
+    """Derive the native driver pin from the independently verified Git revision."""
+    if len(revision) != 40 or any(char not in "0123456789abcdef" for char in revision):
+        raise ValueError("native-capture-source-revision-invalid")
+    base = "crates/ssx-infra/src/"
+    modules = {
+        name: base + "bin/ssx-coverage-replay/" + name
+        for name in (
+            "capture_artifacts.rs",
+            "capture_authority.rs",
+            "capture_body.rs",
+            "capture_execution.rs",
+            "capture_http.rs",
+            "capture_live.rs",
+            "capture_schedule.rs",
+        )
+    }
+    for name in ("coverage_collection.rs", "coverage_collection/frozen_clock.rs"):
+        modules[name] = base + name
+    digests = {
+        name: sha(subprocess.check_output(["git", "-C", str(source), "cat-file", "blob", f"{revision}:{path}"]))
+        for name, path in modules.items()
+    }
+    return sha(json.dumps(digests, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+
+
 def _require_confirmation_receipt(plan):
     if (
         type(getattr(plan, "development_receipt_bytes", None)) is not bytes
@@ -229,6 +255,15 @@ def main():
                 _, _, endpoint_sha = capture._candidate_endpoints(endpoint)
                 ca_path = runner.private_paths.get("capture_ca_bundle")
                 ca_sha = sha(read(pathlib.Path(ca_path), 262144)) if ca_path else None
+                if type(request_bindings) is not dict:
+                    raise ValueError("capture-qualification-request-bindings-invalid")
+                registered_producer = request_bindings.get("capture_module_sha256")
+                legacy_producer = sha(pathlib.Path(capture.__file__).read_bytes())
+                native_producer = None
+                if registered_producer != legacy_producer:
+                    native_producer = native_capture_source_sha256(source, a.source_revision)
+                    if registered_producer != native_producer or ca_sha is not None:
+                        raise ValueError("native-capture-qualification-producer-mismatch")
                 expected = dataclasses.asdict(
                     capture.ProtectedCaptureQualificationBindings(
                         stage_uuid=stage,
@@ -238,7 +273,7 @@ def main():
                         candidate_endpoint_sha256=endpoint_sha,
                         candidate_endpoint_scheme="https",
                         candidate_runtime_revision=runner.candidate_identity["runtime"]["revision"],
-                        capture_module_sha256=sha(pathlib.Path(capture.__file__).read_bytes()),
+                        capture_module_sha256=native_producer or legacy_producer,
                         ca_bundle_sha256=ca_sha,
                     )
                 )
@@ -251,12 +286,19 @@ def main():
                         "evidence": evidence,
                     }
                 )
+                # The native qualification must already cover this exact driver
+                # and endpoint. The issuer must not transfer legacy proof to it.
+                if native_producer is not None and proof != qualified:
+                    raise ValueError("native-capture-qualification-proof-binding-mismatch")
                 receipt = issuer.protected_capture_qualification(
                     **common,
                     candidate_base_url=endpoint,
                     ca_bundle_sha256=ca_sha,
                     qualification_receipt_bytes=qualified,
-                    expected_qualification_receipt_sha256=sha(qualified),
+                    expected_qualification_receipt_sha256=(
+                        a.qualification_evidence_sha256 if native_producer is not None else sha(qualified)
+                    ),
+                    native_capture_source_sha256=native_producer,
                     plan=plan,
                 )
             else:

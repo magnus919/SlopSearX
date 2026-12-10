@@ -189,3 +189,57 @@ Captured sources also retain private `context-NNNN.json` files in the
 metadata and includes the bounded Unicode context. The corresponding report
 row carries the filename and exact file digest. Failed, skipped, and unattempted
 sources have no context file.
+
+### Execute an independently qualified source capture
+
+The Linux coordinator uses the same host clock and persistent one-shot lease
+directory as the registered operator run. Source capture has a distinct lease
+slot from frozen-pool collection. Reissuing a permit for the same stage cannot
+make another capture slot.
+
+The issuer must independently qualify the selected scraper's protected fetch
+boundary. Use `ssx-coverage-replay source-capture-source-sha256` to record the
+capture implementation's fingerprint at the qualified revision. The protected
+qualification receipt uses that fingerprint as its `capture_module_sha256` and
+binds the exact registered candidate URL, HTTPS scheme, runtime, protocol and
+stage. Keep the issuer-supplied receipt pins independent of the receipt bytes
+received by the executor.
+
+Write a pinned `slopsearx-source-capture-admission/1` descriptor with
+`manifest_sha256`, `protocol_sha256`, `permit_sha256`,
+`qualification_sha256` and `clock_sha256`. Place `permit.json`,
+`qualification.json` and `clock.json` beside it. Run:
+
+```sh
+ssx-coverage-replay capture-sources source-manifest.json "$manifest_sha256" \
+  protocol.json "$protocol_sha256" candidate-identity.json \
+  admission.json "$admission_sha256" "$candidate_https_url" \
+  "$lease_directory" "$private_receipt_directory"
+```
+
+Use only an approved endpoint. Both state directories are persistent and
+operator-owned with mode `0700`. When the candidate requires authorization,
+supply `--token-file PATH` with a private, operator-owned file of mode `0600`.
+The command uses the system public CA roots. The coordinator rechecks the
+clock before every dispatch and reserves the existing finalization window.
+
+The stage first checks the registered runtime through its health route, then
+sends the existing canonical scrape requests in manifest order. The client
+uses one request at a time with redirects, retries and environment proxies
+disabled. It preserves encoded wire bytes for the response receipts, bounds
+both encoded and decoded content, and suppresses reflected credentials before
+archiving. The stage updates `inventory.json` atomically and leaves
+unattempted rows visible when it terminates. An interrupted or failed stage
+keeps its spent lease. Data returned by the candidate gives no direct count of
+the candidate's internal fetches.
+
+The command replaces the request and archive execution performed by
+`scripts/coverage_source_capture.py:capture_sources_once`. It consumes the
+same stage-specific `source-capture` lease and writes the source manifest,
+protected qualification, health and scrape receipts, context files, and
+terminal inventory to the existing stage layout. The issuer compares the
+registered driver fingerprint to the exact Git source and accepts the native
+qualification only when the independently pinned proof already binds that
+driver. The existing Python operator runtime still uses its Python capture
+callback. Switching that callback and consuming the native resource-control
+attestation are separate handoffs.

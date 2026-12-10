@@ -9,7 +9,7 @@
 #[path = "coverage_collection/frozen_clock.rs"]
 mod frozen_clock;
 #[cfg(target_os = "linux")]
-use frozen_clock::FrozenStageClock;
+pub(super) use frozen_clock::FrozenStageClock;
 
 use serde::Serialize;
 use serde_json::json;
@@ -36,15 +36,7 @@ pub struct CollectionBindings<'a> {
 
 impl CollectionBindings<'_> {
     fn valid(&self) -> bool {
-        let stage = self.stage_uuid.as_bytes();
-        stage.len() == 36
-            && stage.iter().enumerate().all(|(index, byte)| {
-                if matches!(index, 8 | 13 | 18 | 23) {
-                    *byte == b'-'
-                } else {
-                    lower_hex(*byte)
-                }
-            })
+        valid_stage_uuid(self.stage_uuid)
             && !self.stage_kind.is_empty()
             && self.source_revision.len() == 40
             && self.source_revision.bytes().all(lower_hex)
@@ -62,6 +54,17 @@ impl CollectionBindings<'_> {
             .iter()
             .all(|digest| valid_digest(digest))
     }
+}
+
+fn valid_stage_uuid(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                lower_hex(byte)
+            }
+        })
 }
 
 fn lower_hex(byte: u8) -> bool {
@@ -132,6 +135,25 @@ impl<'a> VerifiedCollectionPermit<'a> {
     pub fn consume(self, lease_root: &std::path::Path) -> Result<String, &'static str> {
         consume_stage_lease(lease_root, SCOPE, self.stage_uuid, self.receipt_sha256)
     }
+}
+
+/// Consume the legacy source-capture slot after the operator permit has been
+/// verified. This is separate from the frozen-pool lease for the same stage.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+pub(super) fn consume_source_capture_lease(
+    lease_root: &std::path::Path,
+    stage_uuid: &str,
+    verified_permit_sha256: &str,
+) -> Result<String, &'static str> {
+    if !valid_stage_uuid(stage_uuid) || !valid_digest(verified_permit_sha256) {
+        return Err("source capture lease bindings invalid");
+    }
+    consume_stage_lease(
+        lease_root,
+        "source-capture",
+        stage_uuid,
+        verified_permit_sha256,
+    )
 }
 
 // Match the legacy runner's durable stage slot using a fixed scope and
@@ -233,5 +255,55 @@ impl CollectionAdmission {
 
     pub fn finalization_remaining(&self) -> Result<std::time::Duration, &'static str> {
         self.clock.finalization_remaining()
+    }
+}
+
+#[cfg(all(unix, test))]
+mod source_capture_tests {
+    use super::*;
+    use std::{fs, os::unix::fs::DirBuilderExt, path::PathBuf};
+
+    struct LeaseDirectory(PathBuf);
+
+    impl Drop for LeaseDirectory {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn source_capture_lease_has_a_distinct_legacy_slot_and_cannot_be_reissued() {
+        let path =
+            std::env::temp_dir().join(format!("ssx-source-capture-lease-{}", std::process::id()));
+        fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+        let root = LeaseDirectory(path);
+        let stage_uuid = "12345678-1234-1234-1234-123456789abc";
+        let permit = "1".repeat(64);
+        let slot = format!(
+            "{}.lease.json",
+            digest(format!(r#"["source-capture","{stage_uuid}",null]"#).as_bytes())
+        );
+        assert!(consume_source_capture_lease(&root.0, stage_uuid, "bad-pin").is_err());
+        assert!(!root.0.join(&slot).exists());
+        let receipt = consume_source_capture_lease(&root.0, stage_uuid, &permit).unwrap();
+        let bytes = fs::read(root.0.join(&slot)).unwrap();
+        assert_eq!(digest(&bytes), receipt);
+        let document: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            document,
+            json!({
+                "operation_id": null,
+                "permit_sha256": permit,
+                "request_sha256": null,
+                "schema": "coverage-local-one-shot-lease/1",
+                "scope": "source-capture",
+                "stage_uuid": stage_uuid,
+                "status": "consumed",
+            }),
+        );
+        assert!(consume_source_capture_lease(&root.0, stage_uuid, &"2".repeat(64)).is_err());
+        assert_eq!(fs::read(root.0.join(slot)).unwrap(), bytes);
+        assert!(consume_stage_lease(&root.0, SCOPE, stage_uuid, &permit).is_ok());
+        assert_eq!(fs::read_dir(&root.0).unwrap().count(), 2);
     }
 }

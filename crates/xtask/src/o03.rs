@@ -302,6 +302,9 @@ fn source_hash_matches(root: &Path, path: &str, expected: &str, actual: &str) ->
     if actual == expected {
         return Ok(true);
     }
+    if crate::snapshot_fixture_amendment::o07_script_successor(root, path, expected)? {
+        return Ok(true);
+    }
     crate::o02_health_retirement::successor(root, path, expected)
 }
 
@@ -1494,6 +1497,30 @@ mod tests {
         assert!(source_hash_matches(&root, current, prior, &exact).unwrap());
         assert!(!source_hash_matches(&root, "scripts/other.py", prior, "different").unwrap());
         assert!(source_hash_matches(&root, current, "wrong", &exact).is_err());
+    }
+    #[test]
+    fn native_capture_issuer_inventory_authenticates_both_reviewed_scripts() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let inventory: Value = serde_json::from_slice(
+            &fs::read(root.join("docs/rust-rewrite/inventory/o03-active-tooling.json")).unwrap(),
+        )
+        .unwrap();
+        for path in [
+            "scripts/coverage_external_issuer.py",
+            "scripts/coverage_local_authority.py",
+        ] {
+            let row = inventory["scripts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["path"] == path)
+                .unwrap();
+            let expected = row["source_blob"].as_str().unwrap();
+            let actual = command(&root, "git", &["hash-object", "--", path], &mut vec![]).unwrap();
+            assert_ne!(actual.trim(), expected);
+            assert!(source_hash_matches(&root, path, expected, actual.trim()).unwrap());
+            assert!(source_hash_matches(&root, path, "wrong", actual.trim()).is_err());
+        }
     }
     fn valid() -> Value {
         serde_json::json!({"schema_version":"1.0.0","inventory_kind":"active_scripts_directory_exact_set","scripts":[{"path":"scripts/a.py","source_blob":"a".repeat(40),"current_entrypoint":"python scripts/a.py","entrypoint_kind":"cli","entrypoint_functions":["main"],"api_signatures":[{"name":"main","arguments":[],"async":false,"return_annotation":"int"}],"cli_options":["--fixture"],"source_summary":"runs a bounded acquisition","inputs":["fixture"],"outputs":["receipt"],"internal_imports":[],"direct_backend_imports":[],"consumed_by":["b"],"native_successor":"ssx experiment acquire --plan <id> --input <path> --output <path>","boundary":"native CLI; no Python backend imports","disposition":"backend_coupled","owner":"O07","stage":"acquisition","handoff_validation":"offline fixtures and bounds"},{"path":"scripts/b.py","source_blob":"b".repeat(40),"current_entrypoint":"programmatic API: scripts.b","entrypoint_kind":"programmatic_module","entrypoint_functions":["verify"],"api_signatures":[{"name":"verify","arguments":["path"],"async":false,"return_annotation":"bool"}],"cli_options":[],"source_summary":"verifies receipts","inputs":["receipt"],"outputs":["result"],"internal_imports":["a"],"direct_backend_imports":["slopsearx.service"],"consumed_by":[],"native_successor":"ssx evidence verify --input <path> --output <path>","boundary":"native CLI; no Python backend imports","disposition":"backend_coupled","owner":"O08","stage":"verification","handoff_validation":"offline fixtures and negative cases"}]})

@@ -357,7 +357,7 @@ pub(super) fn verify_candidate_identity(
     Ok(expected_identity)
 }
 
-fn verify_capture_permit(
+pub(super) fn verify_capture_permit(
     schedule: &Value,
     identity: &[u8],
     receipt: &[u8],

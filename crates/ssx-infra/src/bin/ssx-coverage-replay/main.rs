@@ -1,11 +1,19 @@
-//! Native, offline execution of the frozen coverage-study replay format.
+//! Native coverage-study replay and operator-qualified source capture.
 mod acquisition;
 mod acquisition_authority;
 mod acquisition_execution;
 mod acquisition_guard;
 mod acquisition_stage;
 mod capture_artifacts;
+#[cfg(target_os = "linux")]
+mod capture_authority;
+#[cfg(target_os = "linux")]
+mod capture_body;
 mod capture_execution;
+#[cfg(target_os = "linux")]
+mod capture_http;
+#[cfg(target_os = "linux")]
+mod capture_live;
 mod capture_schedule;
 #[cfg(target_os = "linux")]
 #[path = "../../coverage_collection.rs"]
@@ -50,7 +58,7 @@ use std::{
 };
 use transport::{Engine, EngineReplay, MAX_BUNDLE_BYTES};
 
-const USAGE: &str = "Usage: ssx-coverage-replay BUNDLE SHA256 PLAN.json\n       ssx-coverage-replay prepare-acquisition MANIFEST SHA256 ACQUISITION_PLAN\n       ssx-coverage-replay prepare-source-capture MANIFEST SHA256 PROTOCOL SHA256 [--permit RECEIPT SHA256 CANDIDATE_IDENTITY]\n       ssx-coverage-replay replay-source-capture MANIFEST SHA256 PROTOCOL SHA256 CANDIDATE_IDENTITY FIXTURE SHA256 [--archive DIRECTORY]\n       ssx-coverage-replay replay-acquisition-operation MANIFEST SHA256 ACQUISITION_PLAN OPERATION BUNDLE SHA256\n       ssx-coverage-replay replay-acquisition-stage MANIFEST SHA256 ACQUISITION_PLAN INDEX SHA256 [--snapshots DIRECTORY] [--admission DESCRIPTOR SHA256 LEASE_DIRECTORY]\n       ssx-coverage-replay prepare-selector-inputs SNAPSHOTS SHA256\n       ssx-coverage-replay compile-coverage-request SNAPSHOTS SHA256 OPERATION\n       ssx-coverage-replay compile-w0-request SNAPSHOTS SHA256 OPERATION [base|repeat|rotate]\n       ssx-coverage-replay replay-w0-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-coverage-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-selector-stage SNAPSHOTS SHA256 REGISTRATION SHA256 ARCHIVE INDEX SHA256\n       ssx-coverage-replay verify-saved-package COLLECTION CAPTURE SHA256 [--plan SHA256 [SIDECAR]] [--runner-source SHA256 SIDECAR] (Unix)";
+const USAGE: &str = "Usage: ssx-coverage-replay BUNDLE SHA256 PLAN.json\n       ssx-coverage-replay prepare-acquisition MANIFEST SHA256 ACQUISITION_PLAN\n       ssx-coverage-replay prepare-source-capture MANIFEST SHA256 PROTOCOL SHA256 [--permit RECEIPT SHA256 CANDIDATE_IDENTITY]\n       ssx-coverage-replay replay-source-capture MANIFEST SHA256 PROTOCOL SHA256 CANDIDATE_IDENTITY FIXTURE SHA256 [--archive DIRECTORY]\n       ssx-coverage-replay source-capture-source-sha256 (Linux)\n       ssx-coverage-replay capture-sources MANIFEST SHA256 PROTOCOL SHA256 CANDIDATE_IDENTITY ADMISSION SHA256 CANDIDATE_HTTPS_URL LEASE_DIRECTORY RECEIPT_DIRECTORY [--token-file PATH] (Linux)\n       ssx-coverage-replay replay-acquisition-operation MANIFEST SHA256 ACQUISITION_PLAN OPERATION BUNDLE SHA256\n       ssx-coverage-replay replay-acquisition-stage MANIFEST SHA256 ACQUISITION_PLAN INDEX SHA256 [--snapshots DIRECTORY] [--admission DESCRIPTOR SHA256 LEASE_DIRECTORY]\n       ssx-coverage-replay prepare-selector-inputs SNAPSHOTS SHA256\n       ssx-coverage-replay compile-coverage-request SNAPSHOTS SHA256 OPERATION\n       ssx-coverage-replay compile-w0-request SNAPSHOTS SHA256 OPERATION [base|repeat|rotate]\n       ssx-coverage-replay replay-w0-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-coverage-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-selector-stage SNAPSHOTS SHA256 REGISTRATION SHA256 ARCHIVE INDEX SHA256\n       ssx-coverage-replay verify-saved-package COLLECTION CAPTURE SHA256 [--plan SHA256 [SIDECAR]] [--runner-source SHA256 SIDECAR] (Unix)";
 const MAX_PLAN_BYTES: usize = 64 * 1024;
 const MAX_DISPATCHES: usize = 32;
 const PLAN_DEADLINE: Duration = Duration::from_secs(30);
@@ -353,6 +361,62 @@ async fn main() -> Result<(), String> {
             permit,
         );
     }
+    #[cfg(target_os = "linux")]
+    if args.len() == 1 && args[0] == OsStr::new("source-capture-source-sha256") {
+        println!("{}", capture_live::source_sha256()?);
+        return Ok(());
+    }
+    #[cfg(target_os = "linux")]
+    if let [
+        command,
+        manifest,
+        manifest_pin,
+        protocol,
+        protocol_pin,
+        identity,
+        descriptor,
+        descriptor_pin,
+        candidate,
+        lease_root,
+        receipt_root,
+        options @ ..,
+    ] = args.as_slice()
+        && command == OsStr::new("capture-sources")
+    {
+        let token_file = match options {
+            [] => None,
+            [flag, file] if flag == OsStr::new("--token-file") => Some(Path::new(file)),
+            _ => return Err(USAGE.into()),
+        };
+        return capture_live::cli(capture_live::Inputs {
+            manifest: Path::new(manifest),
+            manifest_pin: manifest_pin
+                .to_str()
+                .ok_or("invalid capture manifest pin")?,
+            protocol: Path::new(protocol),
+            protocol_pin: protocol_pin
+                .to_str()
+                .ok_or("invalid capture protocol pin")?,
+            identity: Path::new(identity),
+            descriptor: Path::new(descriptor),
+            descriptor_pin: descriptor_pin
+                .to_str()
+                .ok_or("invalid capture admission pin")?,
+            candidate_base_url: candidate.to_str().ok_or("invalid capture endpoint")?,
+            lease_root: Path::new(lease_root),
+            receipt_root: Path::new(receipt_root),
+            token_file,
+        })
+        .await;
+    }
+    #[cfg(not(target_os = "linux"))]
+    if args.first().is_some_and(|command| {
+        command == OsStr::new("capture-sources")
+            || command == OsStr::new("source-capture-source-sha256")
+    }) {
+        return Err("native source capture requires the Linux coordinator clock".into());
+    }
+
     if let [
         command,
         manifest,

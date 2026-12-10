@@ -120,8 +120,11 @@ fn successful(status: u16) -> bool {
     (200..300).contains(&status)
 }
 
-fn health_status(exchange: &Exchange, identity: &Value) -> &'static str {
-    let Ok((status, body)) = exchange.response() else {
+pub(super) fn health_status(
+    response: Result<(u16, &str), &'static str>,
+    identity: &Value,
+) -> &'static str {
+    let Ok((status, body)) = response else {
         return "terminal_transport_failure";
     };
     if !successful(status) {
@@ -139,11 +142,11 @@ fn health_status(exchange: &Exchange, identity: &Value) -> &'static str {
     "healthy_runtime_match"
 }
 
-fn project_response(
-    exchange: &Exchange,
+pub(super) fn project_response(
+    response: Result<(u16, &str), &'static str>,
     output: &mut Value,
 ) -> Result<Option<CapturedContext>, &'static str> {
-    let (status, body) = exchange.response()?;
+    let (status, body) = response?;
     output["response_status"] = json!(status);
     output["response_body_bytes"] = json!(body.len());
     output["response_sha256"] = json!(digest(body.as_bytes()));
@@ -181,7 +184,7 @@ fn replay(
     } else {
         None
     };
-    let health = health_status(&fixture.health, identity);
+    let health = health_status(fixture.health.response(), identity);
     let mut terminal = health != "healthy_runtime_match";
     let mut scrapes = fixture.scrapes.iter();
     let mut rows = Vec::with_capacity(operations.len());
@@ -207,7 +210,7 @@ fn replay(
                 }
                 output["attempted"] = json!(true);
                 scrape_calls += 1;
-                match project_response(exchange, &mut output) {
+                match project_response(exchange.response(), &mut output) {
                     Ok(Some(context)) => {
                         if let Some(writer) = &archive {
                             let (path, checksum) = writer.write_context(index, &context)?;
