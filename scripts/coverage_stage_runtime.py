@@ -283,8 +283,9 @@ async def _native_capture_child(
         try:
             async with asyncio.timeout(max(0.0, deadline_monotonic - time.monotonic())):
                 process = await asyncio.create_subprocess_exec(
-                    descriptor_path,
+                    str(authority.executable),
                     *arguments,
+                    executable=descriptor_path,
                     pass_fds=(fd,),
                     stdin=asyncio.subprocess.DEVNULL,
                     stderr=asyncio.subprocess.DEVNULL,

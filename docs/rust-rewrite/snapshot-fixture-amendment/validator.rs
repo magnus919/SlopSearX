@@ -356,8 +356,8 @@ const O07_OPERATOR_SCRIPTS: [SourceSuccessor; 3] = [
         old_blob: "69988f15e53ab87c114ff8fbb195849f9ad2c3b8",
         old_sha: "fabf95a1a2a58c356cf03e0fad32d8c609c9c404972be17d8e05b84ad0a8dea8",
         old_size: 24203,
-        new_sha: "0f406488e358949a3e8714107082f89eebc02b61f3ba8fa5fb5b83e0168b91bf",
-        new_size: 34812,
+        new_sha: "2e00c86db990c7381d8452b419133f5ea1c827401d71cd3412f040650004d5ee",
+        new_size: 34870,
     },
     SourceSuccessor {
         path: "scripts/coverage_stage_orchestration.py",
@@ -374,8 +374,8 @@ const O07_OPERATOR_TEST: SourceSuccessor = SourceSuccessor {
     old_blob: "8afea2673a7874b8848ce05486efb6d60a9593ec",
     old_sha: "df3f81a39e305851ad5c08941f54c77fb63ab3ec30af2c451871b2de7a794e50",
     old_size: 15835,
-    new_sha: "792b0540b1ebc6e520d45ea8f1ee21da1ae3dac60fa37e04b0f260d07d0eb276",
-    new_size: 23773,
+    new_sha: "c11929e33eae08e1013f9835342d4743c78e8ba562f4bb804fcd3934fa236458",
+    new_size: 24056,
 };
 
 fn resource_test_prior(root: &Path, row: &Value) -> Result<Vec<u8>> {

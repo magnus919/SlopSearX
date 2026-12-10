@@ -142,7 +142,7 @@ def test_native_capture_handoff_binds_inventory_context_and_qualification_pins()
 
 @unittest.skipUnless(sys.platform == "linux", "uses Linux procfs executable descriptors")
 def test_native_capture_child_bounds_output_and_checks_executed_binary():
-    executable = Path("/bin/echo").resolve(strict=True)
+    executable = Path(sys.executable).resolve(strict=True)
     authority = runtime.NativeCaptureAuthority(
         executable=executable,
         executable_sha256=runtime._sha(executable.read_bytes()),
@@ -157,16 +157,26 @@ def test_native_capture_child_bounds_output_and_checks_executed_binary():
         clock=b"",
         pins=runtime.coverage_resource_evidence.NativeCapturePins("1" * 64, "2" * 64, "3" * 64),
     )
-    assert asyncio.run(runtime._native_capture_child(time.monotonic() + 5, authority, ("fixture",))) == (
+    arguments = (
+        "-I",
+        "-S",
+        "-c",
+        'from pathlib import Path; print(Path("/proc/self/cmdline").read_bytes().split(bytes(1), 1)[0].decode())',
+    )
+    assert asyncio.run(runtime._native_capture_child(time.monotonic() + 5, authority, arguments)) == (
         0,
-        b"fixture\n",
+        str(executable).encode() + b"\n",
     )
     with unittest.TestCase().assertRaisesRegex(runtime.RuntimeWiringError, "native-capture-summary-too-large"):
-        asyncio.run(runtime._native_capture_child(time.monotonic() + 5, authority, ("x" * 4_097,)))
+        asyncio.run(
+            runtime._native_capture_child(
+                time.monotonic() + 5, authority, ("-I", "-S", "-c", 'print("x" * 4097, end="")')
+            )
+        )
     with unittest.TestCase().assertRaisesRegex(runtime.RuntimeWiringError, "native-capture-executable-pin-mismatch"):
         asyncio.run(
             runtime._native_capture_child(
-                time.monotonic() + 5, replace(authority, executable_sha256="0" * 64), ("fixture",)
+                time.monotonic() + 5, replace(authority, executable_sha256="0" * 64), arguments
             )
         )
 
