@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+import sys
 import tempfile
+import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
 from scripts import coverage_answer_execution as answer_execution
+from scripts import coverage_external_issuer
 from scripts import coverage_operator_runner as operator_runner
 from scripts import coverage_stage_orchestration as orchestration
 from scripts import coverage_stage_runtime as runtime
@@ -85,9 +89,86 @@ def test_native_capture_handoff_binds_inventory_context_and_qualification_pins()
             runtime.read_native_capture_evidence(
                 plan, manifest_bytes, root, canonical({**summary, "inventory_sha256": "0" * 64}), pins
             )
+
+        runner = object.__new__(operator_runner.OperatorStageRunner)
+        runner.config = {
+            "candidate_base_url": "https://capture.example",
+            "native_capture": {"executable": str(root / "pinned-elf"), "executable_sha256": "4" * 64},
+        }
+        runner.private_paths = {"candidate_operator_token": str(root / "operator-token")}
+        runner.directories = {"capture_receipts": root, "lease_root": root / "leases", "stage_inventory": root}
+        runner.candidate_identity = json.loads(plan.candidate_identity_bytes)
+        runner._frozen_stage_clock_bytes = b"pinned-clock"
+        permit, qualification, transport = b"pinned-permit", b"pinned-qualification", b"native-transport-source"
+        runner._request = mock.AsyncMock(side_effect=[(qualification, sha(qualification)), (permit, sha(permit))])
+        issued_pins = runtime.coverage_resource_evidence.NativeCapturePins("1" * 64, sha(transport), sha(qualification))
+
+        async def capture_child(deadline, authority, arguments):
+            assert deadline == plan.stage_deadline_monotonic and authority.pins == issued_pins
+            assert arguments[0] == "capture-sources"
+            assert arguments[-2:] == ("--token-file", str(root / "operator-token"))
+            staged = Path(arguments[1]).parent
+            assert staged.parent == root
+            assert Path(arguments[1]).read_bytes() == manifest_bytes
+            assert Path(arguments[3]).read_bytes() == plan.protocol_bytes
+            assert Path(arguments[5]).read_bytes() == plan.candidate_identity_bytes
+            descriptor = Path(arguments[6]).read_bytes()
+            assert sha(descriptor) == arguments[7]
+            assert json.loads(descriptor)["qualification_sha256"] == sha(qualification)
+            assert (staged / "clock.json").read_bytes() == runner._frozen_stage_clock_bytes
+            assert (staged / "permit.json").read_bytes() == permit
+            assert (staged / "qualification.json").read_bytes() == qualification
+            return 0, canonical(summary)
+
+        executors = runtime.build_stage_executors(plan, _bindings(root, capture_authority=runner._capture_authority))
+        with (
+            mock.patch.object(runtime.sys, "platform", "linux"),
+            mock.patch.object(coverage_external_issuer, "native_capture_source_sha256", return_value="1" * 64),
+            mock.patch.object(operator_runner.subprocess, "check_output", return_value=transport),
+            mock.patch.object(runtime, "_native_capture_child", side_effect=capture_child),
+        ):
+            adopted = asyncio.run(executors.capture(plan, {"capture_manifest_bytes": manifest_bytes}))
+        assert adopted.native_capture_pins == issued_pins
+        first_request, second_request = runner._request.await_args_list
+        assert first_request.args[0] == "protected-source-capture"
+        assert first_request.args[2]["capture_module_sha256"] == issued_pins.producer_sha256
+        assert second_request.args[0] == "source-capture"
+        assert not list(root.glob("native-capture-*"))
+
         (directory / "context-0001.json").write_bytes(b"changed context")
         with unittest.TestCase().assertRaisesRegex(runtime.RuntimeWiringError, "native-capture-context-binding"):
             runtime.read_native_capture_evidence(plan, manifest_bytes, root, canonical(summary), pins)
+
+
+@unittest.skipUnless(sys.platform == "linux", "uses Linux procfs executable descriptors")
+def test_native_capture_child_bounds_output_and_checks_executed_binary():
+    executable = Path("/bin/echo").resolve(strict=True)
+    authority = runtime.NativeCaptureAuthority(
+        executable=executable,
+        executable_sha256=runtime._sha(executable.read_bytes()),
+        candidate_base_url="https://candidate.invalid",
+        token_file=Path("/unused-token"),
+        lease_root=Path("/unused-leases"),
+        receipt_root=Path("/unused-receipts"),
+        scratch_root=Path("/unused-scratch"),
+        permit=b"",
+        permit_sha256="0" * 64,
+        qualification=b"",
+        clock=b"",
+        pins=runtime.coverage_resource_evidence.NativeCapturePins("1" * 64, "2" * 64, "3" * 64),
+    )
+    assert asyncio.run(runtime._native_capture_child(time.monotonic() + 5, authority, ("fixture",))) == (
+        0,
+        b"fixture\n",
+    )
+    with unittest.TestCase().assertRaisesRegex(runtime.RuntimeWiringError, "native-capture-summary-too-large"):
+        asyncio.run(runtime._native_capture_child(time.monotonic() + 5, authority, ("x" * 4_097,)))
+    with unittest.TestCase().assertRaisesRegex(runtime.RuntimeWiringError, "native-capture-executable-pin-mismatch"):
+        asyncio.run(
+            runtime._native_capture_child(
+                time.monotonic() + 5, replace(authority, executable_sha256="0" * 64), ("fixture",)
+            )
+        )
 
 
 def _bindings(root: Path, *, acquisition_authority=None, capture_authority=None, answer_authority=None):

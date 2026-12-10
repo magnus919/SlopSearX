@@ -73,6 +73,7 @@ _OPTIONAL_CONFIG_KEYS = {
     "saved_origin",
     "development_receipt_sha256",
     "development_stage_uuid",
+    "native_capture",
 }
 _PATH_KEYS = {
     "cohorts",
@@ -499,6 +500,18 @@ def _load_config(path: str | os.PathLike[str], expected_sha256: str) -> dict[str
         raise OperatorRunnerError("config-path-inventory-invalid")
     if "allow_trusted_private_http" in value and type(value["allow_trusted_private_http"]) is not bool:
         raise OperatorRunnerError("config-private-http-option-invalid")
+    if "native_capture" in value:
+        native = value["native_capture"]
+        if (
+            type(native) is not dict
+            or set(native) != {"executable", "executable_sha256"}
+            or type(native["executable"]) is not str
+            or not Path(native["executable"]).is_absolute()
+            or type(native["executable_sha256"]) is not str
+            or not _SHA.fullmatch(native["executable_sha256"])
+            or "capture_ca_bundle" in value["private_paths"]
+        ):
+            raise OperatorRunnerError("config-native-capture-invalid")
     receipt_fields_present = (
         "development_pass_receipt" in value["private_paths"],
         "development_receipt_sha256" in value,
@@ -1541,6 +1554,28 @@ class OperatorStageRunner:
         endpoint = self.config["candidate_base_url"]
         _health, _scrape, endpoint_sha = capture._candidate_endpoints(endpoint)
         candidate = self.candidate_identity["runtime"]["revision"]
+        native = self.config.get("native_capture")
+        if native is not None:
+            if sys.platform != "linux":
+                raise OperatorRunnerError("native-capture-linux-required")
+            from scripts.coverage_external_issuer import native_capture_source_sha256
+
+            try:
+                driver_pin = native_capture_source_sha256(_REPOSITORY_ROOT, plan.source_revision)
+                transport_blob = subprocess.check_output(
+                    [
+                        "git",
+                        "cat-file",
+                        "blob",
+                        f"{plan.source_revision}:crates/ssx-infra/src/bin/ssx-coverage-replay/capture_http.rs",
+                    ],
+                    cwd=_REPOSITORY_ROOT,
+                    timeout=5,
+                )
+            except (OSError, subprocess.SubprocessError, ValueError) as exc:
+                raise OperatorRunnerError("native-capture-source-identity-unavailable") from exc
+        else:
+            driver_pin = _sha(Path(capture.__file__).read_bytes())
         ca_bundle_bytes = None
         ca_bundle_sha256 = None
         ca_bundle_path = self.private_paths.get("capture_ca_bundle")
@@ -1555,7 +1590,7 @@ class OperatorStageRunner:
             candidate_endpoint_sha256=endpoint_sha,
             candidate_endpoint_scheme="https",
             candidate_runtime_revision=candidate,
-            capture_module_sha256=hashlib.sha256(Path(capture.__file__).read_bytes()).hexdigest(),
+            capture_module_sha256=driver_pin,
             ca_bundle_sha256=ca_bundle_sha256,
         )
         qual_receipt, qual_pin = await self._request(
@@ -1587,6 +1622,35 @@ class OperatorStageRunner:
             capture_bindings,
             artifacts={"capture-manifest": manifest_bytes},
         )
+        if native is not None:
+            from scripts import coverage_frozen_pool_collect
+
+            clock = self._frozen_stage_clock_bytes
+            if clock is None:
+                stage_clock = coverage_frozen_pool_collect.FrozenCollectionStageClock(
+                    stage_started_monotonic=plan.stage_started_monotonic,
+                    stage_deadline_monotonic=plan.stage_deadline_monotonic,
+                    stage_started_utc=self.started_utc.isoformat().replace("+00:00", "Z"),
+                    stage_deadline_utc=self.deadline_utc.isoformat().replace("+00:00", "Z"),
+                    clock_origin_sha256=coverage_frozen_pool_collect._local_clock_origin_sha256(),
+                )
+                clock = coverage_frozen_pool_collect._canonical(
+                    coverage_frozen_pool_collect._validate_clock(stage_clock, test_mode=False, test_pacer=None)
+                )
+            return runtime.NativeCaptureAuthority(
+                executable=Path(native["executable"]),
+                executable_sha256=native["executable_sha256"],
+                candidate_base_url=endpoint,
+                token_file=Path(self.private_paths["candidate_operator_token"]),
+                lease_root=Path(self.directories["lease_root"]),
+                receipt_root=Path(self.directories["capture_receipts"]),
+                scratch_root=Path(self.directories["stage_inventory"]),
+                permit=permit,
+                permit_sha256=permit_pin,
+                qualification=qual_receipt,
+                clock=clock,
+                pins=runtime.coverage_resource_evidence.NativeCapturePins(driver_pin, _sha(transport_blob), qual_pin),
+            )
         return {
             "candidate_base_url": endpoint,
             "operator_token": _secret(self.private_paths["candidate_operator_token"]),
