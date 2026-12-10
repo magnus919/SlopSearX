@@ -1,9 +1,8 @@
 //! Replay every operation in a registered offline acquisition stage.
 use super::{
     acquisition,
-    acquisition_authority::AdmissionFiles,
+    acquisition_authority::{AdmissionFiles, AdmittedReplay},
     acquisition_execution::{Operation, execute, open_parser},
-    acquisition_guard::StageTimeBudget,
     frozen_pools::FrozenPools,
     read_bounded,
     transport::{EngineReplay, MAX_BUNDLE_BYTES, digest, is_digest},
