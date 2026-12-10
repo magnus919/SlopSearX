@@ -19,7 +19,7 @@ const ENGINES: [(&str, u8); 4] = [
     ("wikipedia", 2),
 ];
 const MAX_RESULTS: u64 = 20;
-const STAGE_CAP: usize = 53;
+pub(super) const STAGE_CAP: usize = 53;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

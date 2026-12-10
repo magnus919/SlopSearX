@@ -3,6 +3,7 @@ use super::{
     acquisition,
     acquisition_authority::{AdmissionFiles, AdmittedReplay},
     acquisition_execution::{Operation, execute, open_parser},
+    acquisition_guard::StageTrafficBudget,
     frozen_pools::FrozenPools,
     read_bounded,
     transport::{EngineReplay, MAX_BUNDLE_BYTES, digest, is_digest},
@@ -95,8 +96,17 @@ async fn replay_stage(
     let mut failures = Vec::new();
     let mut admitted_requests = 0;
     let window = admission.map(|approved| &approved.dispatch_window);
+    let traffic = Arc::new(StageTrafficBudget::registered());
     for (offset, (operation, replay)) in operations.into_iter().enumerate() {
-        let receipt = execute(&operation, schedule, &replay, parser, window).await?;
+        let receipt = execute(
+            &operation,
+            schedule,
+            &replay,
+            parser,
+            window,
+            Some(&traffic),
+        )
+        .await?;
         if !receipt.complete {
             failures.push(operation.operation_id);
         }
