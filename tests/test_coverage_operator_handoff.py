@@ -1607,6 +1607,32 @@ class OperatorReceiptHandoffTests(unittest.TestCase):
                 expected_qualification_receipt_sha256=digest(qualification_receipt),
                 **qualification_args,
             )
+            native_pin = "e" * 64
+            native_request = json.loads(qualification_request)
+            native_request["bindings"]["capture_module_sha256"] = native_pin
+            native_request["request_sha256"] = digest(canonical(native_request["bindings"]))
+            native_document = json.loads(qualification_receipt)
+            native_document["bindings"]["capture_module_sha256"] = native_pin
+            native_receipt = canonical(native_document)
+            with self.assertRaises(authority.LocalAuthorityError):
+                authority.PhaseArtifactReceiptIssuer.protected_capture_qualification(
+                    request_bytes=canonical(native_request),
+                    qualification_receipt_bytes=qualification_receipt,
+                    expected_qualification_receipt_sha256=digest(qualification_receipt),
+                    native_capture_source_sha256=native_pin,
+                    **qualification_args,
+                )
+            self.assertEqual(
+                authority.PhaseArtifactReceiptIssuer.protected_capture_qualification(
+                    request_bytes=canonical(native_request),
+                    qualification_receipt_bytes=native_receipt,
+                    expected_qualification_receipt_sha256=digest(native_receipt),
+                    native_capture_source_sha256=native_pin,
+                    **qualification_args,
+                ),
+                native_receipt,
+            )
+
             qualification_scope = handoff_root / plan.stage_uuid / "protected-source-capture"
             qualification_response = qualification_scope / "responses" / "permit.receipt"
             qualification_pin = qualification_scope / "pins" / "permit.sha256"

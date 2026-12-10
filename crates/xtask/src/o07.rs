@@ -18,6 +18,8 @@ const REQUIRED_TESTS: &[&str] = &[
     "capture_execution::tests::capture_replay_archives_only_invoked_slots_and_publishes_report_last",
     #[cfg(unix)]
     "capture_artifacts::tests::capture_archive_context_retains_registered_index_and_exact_bytes",
+    #[cfg(target_os = "linux")]
+    "capture_live::tests::native_capture_admits_one_stage_and_preserves_terminal_inventory",
     "capture_execution::tests::capture_replay_rejects_reordered_or_mutated_fixture_bindings",
     "native_registered_operation_replays_ranked_research_and_navigation",
     "native_registered_operation_preserves_inconclusive_replay",

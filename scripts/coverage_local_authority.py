@@ -2028,8 +2028,15 @@ class PhaseArtifactReceiptIssuer:
         qualification_receipt_bytes: bytes,
         expected_qualification_receipt_sha256: str,
         plan: object | None = None,
+        native_capture_source_sha256: str | None = None,
     ) -> bytes:
         """Validate the protected-profile receipt against the registered capture request."""
+        if native_capture_source_sha256 is not None and (
+            type(native_capture_source_sha256) is not str
+            or not _SHA.fullmatch(native_capture_source_sha256)
+            or ca_bundle_sha256 is not None
+        ):
+            raise LocalAuthorityError("native-capture-qualification-producer-invalid")
         envelope = _strict_json(request_bytes)
         if (
             type(envelope) is not dict
@@ -2090,7 +2097,7 @@ class PhaseArtifactReceiptIssuer:
             candidate_endpoint_sha256=endpoint_sha,
             candidate_endpoint_scheme="https",
             candidate_runtime_revision=identity["runtime"]["revision"],
-            capture_module_sha256=_sha(Path(capture.__file__).read_bytes()),
+            capture_module_sha256=native_capture_source_sha256 or _sha(Path(capture.__file__).read_bytes()),
             ca_bundle_sha256=ca_bundle_sha256,
         )
         _phase_request_context_bindings(

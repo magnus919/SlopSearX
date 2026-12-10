@@ -70,6 +70,28 @@ struct ContextDocument<'a> {
     truncated: bool,
 }
 
+#[cfg(any(target_os = "linux", all(test, unix)))]
+#[derive(Serialize)]
+struct InventoryRow<'a> {
+    task_id: &'a str,
+    source_id: &'a str,
+    result_index: &'a RawValue,
+    url: Option<&'a str>,
+    title: &'a str,
+    engine: &'a str,
+    #[serde(flatten)]
+    receipt: &'a Value,
+}
+
+#[cfg(any(target_os = "linux", all(test, unix)))]
+#[derive(Serialize)]
+struct Inventory<'a> {
+    schema: &'static str,
+    #[serde(flatten)]
+    stage: &'a Value,
+    sources: Vec<InventoryRow<'a>>,
+}
+
 impl CaptureArchive {
     pub(super) fn create(root: &Path, schedule: &Value, manifest: &[u8]) -> Result<Self, String> {
         if !cfg!(unix) {
@@ -95,6 +117,57 @@ impl CaptureArchive {
         let sources = archived_sources(manifest)?;
         new_directory(root)?;
         sync_directory(parent).map_err(|error| error.to_string())?;
+        Self::create_stage(root, stage_uuid, revision, manifest, sources)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn require_private_root(root: &Path) -> Result<(), String> {
+        use std::os::unix::fs::MetadataExt;
+        let info = fs::symlink_metadata(root).map_err(|_| "capture receipt root unavailable")?;
+        if !info.is_dir()
+            || info.mode() & 0o7777 != 0o700
+            || info.uid() != nix::unistd::geteuid().as_raw()
+        {
+            return Err("capture receipt root must be private and operator-owned".into());
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn create_live(
+        root: &Path,
+        schedule: &Value,
+        manifest: &[u8],
+        qualification: &[u8],
+    ) -> Result<Self, String> {
+        Self::require_private_root(root)?;
+        let stage_uuid = schedule["stage_uuid"]
+            .as_str()
+            .filter(|stage| valid_uuid(stage))
+            .ok_or("capture archive requires a valid stage identity")?;
+        let revision = schedule["source_revision"]
+            .as_str()
+            .ok_or("capture archive requires a source revision")?;
+        if schedule["source_manifest_sha256"] != digest(manifest) {
+            return Err("capture archive manifest identity mismatch".into());
+        }
+        let sources = archived_sources(manifest)?;
+        let archive = Self::create_stage(root, stage_uuid, revision, manifest, sources)?;
+        write_once(
+            &archive.stage.join("protected-capture-qualification.json"),
+            qualification,
+        )?;
+        sync_directory(&archive.stage).map_err(|error| error.to_string())?;
+        Ok(archive)
+    }
+
+    fn create_stage(
+        root: &Path,
+        stage_uuid: &str,
+        revision: &str,
+        manifest: &[u8],
+        sources: Vec<Source>,
+    ) -> Result<Self, String> {
         let stage = root.join(stage_uuid);
         new_directory(&stage)?;
         sync_directory(root).map_err(|error| error.to_string())?;
@@ -173,6 +246,45 @@ impl CaptureArchive {
         write_once(&self.stage.join(&relative_path), &bytes)?;
         sync_directory(&self.stage).map_err(|error| error.to_string())?;
         Ok((relative_path, digest(&bytes)))
+    }
+
+    #[cfg(any(target_os = "linux", all(test, unix)))]
+    pub(super) fn write_inventory(
+        &self,
+        state: &Value,
+        receipts: &[Value],
+    ) -> Result<String, String> {
+        if receipts.len() != self.sources.len() {
+            return Err("capture inventory does not cover the registered source manifest".into());
+        }
+        let inventory = Inventory {
+            schema: "coverage-source-capture-inventory/1",
+            stage: state,
+            sources: self
+                .sources
+                .iter()
+                .zip(receipts)
+                .map(|(source, receipt)| InventoryRow {
+                    task_id: &source.task_id,
+                    source_id: &source.source_id,
+                    result_index: &source.result_index,
+                    url: source.url.as_deref(),
+                    title: &source.title,
+                    engine: &source.engine,
+                    receipt,
+                })
+                .collect(),
+        };
+        let encoded = serde_json::to_string(&inventory).map_err(|error| error.to_string())?;
+        let mut raw = ssx_json::canonical_json_text(&encoded, ssx_json::JsonProfile::Utf8Compact)
+            .map_err(|_| "cannot encode capture inventory")?;
+        raw.push(b'\n');
+        let pending = self.stage.join("inventory.json.tmp");
+        write_once(&pending, &raw)?;
+        fs::rename(&pending, self.stage.join("inventory.json"))
+            .map_err(|error| error.to_string())?;
+        sync_directory(&self.stage).map_err(|error| error.to_string())?;
+        Ok(digest(&raw))
     }
 
     pub(super) fn publish(self, report: &Value) -> Result<Value, String> {
@@ -256,5 +368,35 @@ mod tests {
         assert!(archive.write_context(0, &context).is_err());
         assert!(archive.write_context(1, &context).is_err());
         assert_eq!(fs::read(file).unwrap(), bytes);
+
+        let receipt_rows = [json!({"attempted": true, "status": "captured"})];
+        let partial = archive
+            .write_inventory(&json!({"status": "partial"}), &receipt_rows)
+            .unwrap();
+        let complete = archive
+            .write_inventory(&json!({"status": "complete"}), &receipt_rows)
+            .unwrap();
+        assert_ne!(partial, complete);
+        let inventory_path = root.0.join(stage_uuid).join("inventory.json");
+        assert!(!root.0.join(stage_uuid).join("inventory.json.tmp").exists());
+        let expected = concat!(
+            r#"{"schema":"coverage-source-capture-inventory/1","sources":[{"attempted":true,"#,
+            r#""engine":"wikipedia","result_index":170141183460469231731687303715884105728,"#,
+            r#""source_id":"one","status":"captured","task_id":"D01","title":"Café","url":"https://example.org/"}],"#,
+            r#""status":"complete"}"#,
+            "\n"
+        );
+        assert_eq!(fs::read(&inventory_path).unwrap(), expected.as_bytes());
+        assert_eq!(complete, digest(expected.as_bytes()));
+        assert_eq!(
+            fs::metadata(&inventory_path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(
+            archive
+                .write_inventory(&json!({"status": "partial"}), &[])
+                .is_err()
+        );
+        assert_eq!(fs::read(inventory_path).unwrap(), expected.as_bytes());
     }
 }
