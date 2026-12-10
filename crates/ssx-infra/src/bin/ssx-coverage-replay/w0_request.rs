@@ -34,7 +34,7 @@ fn operation<'a>(
         .iter()
         .find(|row| row["operation_id"] == id)
         .ok_or("unknown frozen W0 request operation")?;
-    if row["status"] != "complete" {
+    if !selector_inputs::complete_pool(row) {
         return Err("W0 request requires a complete frozen operation".into());
     }
     let kind = &row["kind"];

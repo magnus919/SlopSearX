@@ -1,9 +1,11 @@
 //! Durable, offline pool snapshots for a registered acquisition replay.
 use super::{acquisition_archive::AcquisitionArchive, transport::digest};
 use serde_json::{Value, json};
+use ssx_application::normalise_url;
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::{
+    collections::BTreeSet,
     fs::{self, DirBuilder, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
@@ -54,6 +56,79 @@ pub(super) fn document(value: &Value) -> Result<Vec<u8>, String> {
 
 pub(super) fn operation_filename(index: usize) -> String {
     format!("operation-{:02}.json", index + 1)
+}
+
+pub(super) fn pool_status(operation: &Value) -> &'static str {
+    if pool_eligible(operation) {
+        "complete"
+    } else {
+        "inconclusive"
+    }
+}
+
+fn pool_eligible(operation: &Value) -> bool {
+    let response = &operation["canonical_response"];
+    if response["query"] != operation["query"]
+        || response["scope"]["selected_engines"] != operation["engines"]
+        || response["ranking_explanation"] != "tier_then_cross_engine_presence"
+        || response["deadline_exceeded"] != false
+        || operation["replay"]["denied_requests"] != 0
+        || !operation["replay"]["unused_scenario_ids"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+    {
+        return false;
+    }
+    let (Some(engines), Some(outcomes), Some(reasons), Some(results)) = (
+        operation["engines"].as_array(),
+        response["engine_outcomes"].as_array(),
+        operation["failure_reasons"].as_array(),
+        response["results"].as_array(),
+    ) else {
+        return false;
+    };
+    let mut seen = BTreeSet::new();
+    let mut expected_reasons = Vec::new();
+    for outcome in outcomes {
+        let (Some(engine), Some(status)) = (outcome["engine"].as_str(), outcome["status"].as_str())
+        else {
+            return false;
+        };
+        if !seen.insert(engine) {
+            return false;
+        }
+        match status {
+            "ok" => {}
+            "rate_limited" | "timeout" | "unavailable" => {
+                expected_reasons.push(json!(format!("engine_failure:{engine}:{status}")));
+            }
+            _ => return false,
+        }
+    }
+    if seen.len() != engines.len()
+        || !seen
+            .iter()
+            .all(|engine| engines.iter().any(|selected| selected == *engine))
+        || reasons.len() != expected_reasons.len()
+        || !expected_reasons
+            .iter()
+            .all(|reason| reasons.contains(reason))
+    {
+        return false;
+    }
+    match operation["kind"].as_str() {
+        Some("research") if operation["band_valid"] == true => match operation["band"].as_str() {
+            Some("research_le_40") => (1..=40).contains(&results.len()),
+            Some("research_41_80") => (41..=80).contains(&results.len()),
+            _ => false,
+        },
+        Some("navigation") if operation["target_found_at_rank1"] == true => results
+            .first()
+            .and_then(|result| result["url"].as_str())
+            .zip(operation["target_url"].as_str())
+            .is_some_and(|(url, target)| normalise_url(url) == normalise_url(target)),
+        _ => false,
+    }
 }
 
 impl FrozenPools {
@@ -146,6 +221,7 @@ impl FrozenPools {
             "operation_id": id,
             "kind": operation["kind"],
             "acquisition_status": operation["status"],
+            "pool_status": pool_status(operation),
             "card_count": operation["pool_count"],
             "bundle_sha256": operation["replay"]["bundle_sha256"],
             "file": filename,
@@ -201,6 +277,44 @@ impl FrozenPools {
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn eligibility_checks_partial_outcomes_and_replay_integrity_independently() {
+        let mut operation = json!({
+            "kind": "research",
+            "query": "dependency updates",
+            "engines": ["github", "openalex"],
+            "band": "research_le_40",
+            "band_valid": true,
+            "status": "inconclusive",
+            "failure_reasons": ["engine_failure:openalex:rate_limited"],
+            "replay": {"denied_requests": 0, "unused_scenario_ids": []},
+            "canonical_response": {
+                "query": "dependency updates",
+                "scope": {"selected_engines": ["github", "openalex"]},
+                "ranking_explanation": "tier_then_cross_engine_presence",
+                "deadline_exceeded": false,
+                "engine_outcomes": [
+                    {"engine": "github", "status": "ok"},
+                    {"engine": "openalex", "status": "rate_limited"}
+                ],
+                "results": [{"url": "https://github.com/sample/project"}]
+            }
+        });
+        assert_eq!(pool_status(&operation), "complete");
+        let mut invalid = operation.clone();
+        invalid["replay"]["denied_requests"] = json!(1);
+        assert_eq!(pool_status(&invalid), "inconclusive");
+        invalid = operation.clone();
+        invalid["canonical_response"]["engine_outcomes"][1]["engine"] = json!("github");
+        assert_eq!(pool_status(&invalid), "inconclusive");
+        invalid = operation.clone();
+        invalid["canonical_response"]["results"] = json!([]);
+        assert_eq!(pool_status(&invalid), "inconclusive");
+        operation["canonical_response"]["engine_outcomes"][1]["status"] = json!("blocked");
+        operation["failure_reasons"] = json!(["engine_failure:openalex:blocked"]);
+        assert_eq!(pool_status(&operation), "inconclusive");
+    }
 
     struct Scratch(PathBuf);
 

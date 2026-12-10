@@ -3,6 +3,7 @@ use super::{
     acquisition, acquisition_archive,
     frozen_pools::{
         INDEX_NAME, INDEX_SCHEMA, MAX_SNAPSHOT_BYTES, POOL_SCHEMA, document, operation_filename,
+        pool_status,
     },
     read_bounded,
     transport::{digest, is_digest},
@@ -216,12 +217,24 @@ fn project_pool(
     let reasons = operation["failure_reasons"]
         .as_array()
         .ok_or("frozen replay operation missing its disposition")?;
-    if operation["status"] == "inconclusive" && !reasons.is_empty() {
+    let acquired = match (operation["status"].as_str(), reasons.is_empty()) {
+        (Some("complete"), true) => true,
+        (Some("inconclusive"), false) => false,
+        _ => return Err("frozen replay operation has an invalid disposition".into()),
+    };
+    let eligible = if let Some(recorded) = row.get("pool_status") {
+        let expected = pool_status(operation);
+        if recorded != expected || (acquired && expected != "complete") {
+            return Err("frozen replay pool eligibility mismatch".into());
+        }
+        expected == "complete"
+    } else {
+        acquired
+    };
+    if !eligible {
         return Ok(Value::Null);
     }
-    if operation["status"] != "complete"
-        || !reasons.is_empty()
-        || operation["replay"]["denied_requests"] != 0
+    if operation["replay"]["denied_requests"] != 0
         || !operation["replay"]["unused_scenario_ids"]
             .as_array()
             .is_some_and(Vec::is_empty)
@@ -265,6 +278,10 @@ fn project_pool(
         _ => return Err("invalid frozen replay operation kind".into()),
     }
     Ok(input)
+}
+
+pub(super) fn complete_pool(row: &Value) -> bool {
+    row.get("pool_status").unwrap_or(&row["status"]) == "complete"
 }
 
 pub(super) fn prepare(root: &Path, pin: &str) -> Result<Value, String> {
@@ -326,16 +343,20 @@ pub(super) fn prepare_with_manifest(root: &Path, pin: &str) -> Result<(Value, Va
     {
         let pool = read_pool(root, number, row, scheduled, plan, &manifest)?;
         let input = project_pool(&pool, row, scheduled, &schedule)?;
-        if input.is_null() {
+        if row["acquisition_status"] != "complete" {
             failed.push(&row["operation_id"]);
         }
-        outputs.push(json!({
+        let mut output = json!({
             "operation_id": row["operation_id"],
             "kind": row["kind"],
             "snapshot_sha256": row["sha256"],
             "status": row["acquisition_status"],
             "selector_input": input,
-        }));
+        });
+        if let Some(status) = row.get("pool_status") {
+            output["pool_status"] = status.clone();
+        }
+        outputs.push(output);
     }
     let status = if failed.is_empty() {
         "complete"
