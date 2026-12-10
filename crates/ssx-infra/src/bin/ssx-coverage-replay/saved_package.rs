@@ -4,6 +4,7 @@ use super::transport::{digest, is_digest};
 use nix::{
     NixPath,
     dir::Dir,
+    errno::Errno,
     fcntl::{AtFlags, OFlag, openat},
     sys::stat::{FileStat, Mode, SFlag, fstat, fstatat},
 };
@@ -187,20 +188,19 @@ pub(super) struct PlanPin<'a> {
     pub(super) sidecar: Option<&'a Path>,
 }
 
-fn read_material(parent: &Path, name: &std::ffi::OsStr) -> Result<Vec<u8>, String> {
+fn read_material(parent: &Path, name: &std::ffi::OsStr) -> Result<Option<Vec<u8>>, String> {
     let dir =
         Dir::open(parent, DIRECTORY_FLAGS, Mode::empty()).map_err(|error| error.to_string())?;
+    let entry = match fstatat(&dir, name, AtFlags::AT_SYMLINK_NOFOLLOW) {
+        Ok(entry) => entry,
+        Err(Errno::ENOENT) => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
     let mut bytes = Vec::new();
-    read_private(
-        &dir,
-        name,
-        &entry_stat(&dir, name)?,
-        MAX_SIDECAR_BYTES,
-        |chunk| {
-            bytes.extend_from_slice(chunk);
-        },
-    )?;
-    Ok(bytes)
+    read_private(&dir, name, &entry, MAX_SIDECAR_BYTES, |chunk| {
+        bytes.extend_from_slice(chunk);
+    })?;
+    Ok(Some(bytes))
 }
 
 fn read_sidecar(collection: &Path, capture: &Path, sidecar: &Path) -> Result<Vec<u8>, String> {
@@ -221,7 +221,7 @@ fn read_sidecar(collection: &Path, capture: &Path, sidecar: &Path) -> Result<Vec
             return Err("saved corpus sidecar must be outside both package trees".into());
         }
     }
-    read_material(&parent, name)
+    read_material(&parent, name)?.ok_or_else(|| "saved corpus sidecar file unavailable".into())
 }
 
 pub(super) struct RunnerSourcePin<'a> {
@@ -253,23 +253,25 @@ fn verify_plan(
     if !is_digest(pin.sha256) {
         return Err("invalid saved corpus acquisition plan SHA-256 pin".into());
     }
-    let embedded = rows
+    let archived = rows
         .iter()
         .find(|row| row.tree == "collection" && row.name == PLAN_NAME);
+    let embedded = read_material(collection, std::ffi::OsStr::new(PLAN_NAME))?;
+    match (archived, embedded.as_deref()) {
+        (None, None) => {}
+        (Some(row), Some(bytes)) if row.sha256 == digest(bytes) => {}
+        _ => return Err("saved corpus embedded plan changed after package verification".into()),
+    }
     let (bytes, source) = if let Some(sidecar) = pin.sidecar {
         let bytes = read_sidecar(collection, capture, sidecar)?;
-        if embedded.is_some_and(|row| row.sha256 != digest(&bytes)) {
+        if embedded.as_ref().is_some_and(|plan| *plan != bytes) {
             return Err(
                 "saved corpus plan sidecar conflicts with the verified embedded plan".into(),
             );
         }
         (bytes, "sidecar")
     } else {
-        let archived = embedded.ok_or("saved corpus has no embedded acquisition plan")?;
-        let bytes = read_material(collection, std::ffi::OsStr::new(PLAN_NAME))?;
-        if archived.sha256 != digest(&bytes) {
-            return Err("saved corpus embedded plan changed after package verification".into());
-        }
+        let bytes = embedded.ok_or("saved corpus has no embedded acquisition plan")?;
         (bytes, "embedded")
     };
     if digest(&bytes) != pin.sha256 {
@@ -455,7 +457,20 @@ mod tests {
         assert!(verify_plan(&collection, &capture, &rows, pin(Some(&link))).is_err());
 
         let embedded = collection.join(PLAN_NAME);
+        create_directory(&embedded);
+        let rows_with_directory = verify(&collection, &capture, PACKAGE).unwrap();
+        assert!(
+            verify_plan(
+                &collection,
+                &capture,
+                &rows_with_directory,
+                pin(Some(&sidecar))
+            )
+            .is_err()
+        );
+        fs::remove_dir(&embedded).unwrap();
         file(&embedded, contents);
+        assert!(verify_plan(&collection, &capture, &rows, pin(Some(&sidecar))).is_err());
         let rows = tree_rows(&collection, "collection").unwrap();
         let accepted = verify_plan(&collection, &capture, &rows, pin(None)).unwrap();
         assert_eq!(accepted["source"], "embedded");
@@ -470,6 +485,8 @@ mod tests {
         );
         fs::write(&embedded, b"changed").unwrap();
         assert!(verify_plan(&collection, &capture, &rows, pin(None)).is_err());
+        fs::write(&sidecar, contents).unwrap();
+        assert!(verify_plan(&collection, &capture, &rows, pin(Some(&sidecar))).is_err());
     }
 
     #[test]
