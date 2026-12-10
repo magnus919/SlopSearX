@@ -4,6 +4,7 @@ mod acquisition_authority;
 mod acquisition_execution;
 mod acquisition_guard;
 mod acquisition_stage;
+mod capture_schedule;
 #[cfg(target_os = "linux")]
 #[path = "../../coverage_collection.rs"]
 mod coverage_collection;
@@ -47,7 +48,7 @@ use std::{
 };
 use transport::{Engine, EngineReplay, MAX_BUNDLE_BYTES};
 
-const USAGE: &str = "Usage: ssx-coverage-replay BUNDLE SHA256 PLAN.json\n       ssx-coverage-replay prepare-acquisition MANIFEST SHA256 ACQUISITION_PLAN\n       ssx-coverage-replay replay-acquisition-operation MANIFEST SHA256 ACQUISITION_PLAN OPERATION BUNDLE SHA256\n       ssx-coverage-replay replay-acquisition-stage MANIFEST SHA256 ACQUISITION_PLAN INDEX SHA256 [--snapshots DIRECTORY] [--admission DESCRIPTOR SHA256 LEASE_DIRECTORY]\n       ssx-coverage-replay prepare-selector-inputs SNAPSHOTS SHA256\n       ssx-coverage-replay compile-coverage-request SNAPSHOTS SHA256 OPERATION\n       ssx-coverage-replay compile-w0-request SNAPSHOTS SHA256 OPERATION [base|repeat|rotate]\n       ssx-coverage-replay replay-w0-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-coverage-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-selector-stage SNAPSHOTS SHA256 REGISTRATION SHA256 ARCHIVE INDEX SHA256\n       ssx-coverage-replay verify-saved-package COLLECTION CAPTURE SHA256 [--plan SHA256 [SIDECAR]] [--runner-source SHA256 SIDECAR] (Unix)";
+const USAGE: &str = "Usage: ssx-coverage-replay BUNDLE SHA256 PLAN.json\n       ssx-coverage-replay prepare-acquisition MANIFEST SHA256 ACQUISITION_PLAN\n       ssx-coverage-replay prepare-source-capture MANIFEST SHA256 PROTOCOL SHA256\n       ssx-coverage-replay replay-acquisition-operation MANIFEST SHA256 ACQUISITION_PLAN OPERATION BUNDLE SHA256\n       ssx-coverage-replay replay-acquisition-stage MANIFEST SHA256 ACQUISITION_PLAN INDEX SHA256 [--snapshots DIRECTORY] [--admission DESCRIPTOR SHA256 LEASE_DIRECTORY]\n       ssx-coverage-replay prepare-selector-inputs SNAPSHOTS SHA256\n       ssx-coverage-replay compile-coverage-request SNAPSHOTS SHA256 OPERATION\n       ssx-coverage-replay compile-w0-request SNAPSHOTS SHA256 OPERATION [base|repeat|rotate]\n       ssx-coverage-replay replay-w0-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-coverage-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-selector-stage SNAPSHOTS SHA256 REGISTRATION SHA256 ARCHIVE INDEX SHA256\n       ssx-coverage-replay verify-saved-package COLLECTION CAPTURE SHA256 [--plan SHA256 [SIDECAR]] [--runner-source SHA256 SIDECAR] (Unix)";
 const MAX_PLAN_BYTES: usize = 64 * 1024;
 const MAX_DISPATCHES: usize = 32;
 const PLAN_DEADLINE: Duration = Duration::from_secs(30);
@@ -315,6 +316,20 @@ async fn main() -> Result<(), String> {
             Path::new(manifest),
             pin.to_str().ok_or("invalid SHA-256 pin")?,
             Path::new(plan),
+        );
+    }
+    if let [command, manifest, manifest_pin, protocol, protocol_pin] = args.as_slice()
+        && command == OsStr::new("prepare-source-capture")
+    {
+        return capture_schedule::cli(
+            Path::new(manifest),
+            manifest_pin
+                .to_str()
+                .ok_or("invalid capture manifest pin")?,
+            Path::new(protocol),
+            protocol_pin
+                .to_str()
+                .ok_or("invalid capture protocol pin")?,
         );
     }
     if let [
