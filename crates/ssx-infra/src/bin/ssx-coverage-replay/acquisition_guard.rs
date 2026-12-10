@@ -722,25 +722,54 @@ mod tests {
             .request_bytes(&Request::get(GITHUB).unwrap())
             .unwrap();
 
+        traffic.remaining.lock().unwrap().bytes = request_bytes + RESPONSE_LIMIT;
+        let other_inner = fixture(200, None, 0);
+        let other = GuardedTransport::new(
+            Endpoint::registered("arxiv").unwrap(),
+            other_inner.clone(),
+            1,
+            Duration::ZERO,
+            Duration::from_secs(10),
+            Instant::now() + Duration::from_secs(10),
+        )
+        .with_stage_traffic(Some(traffic.clone()));
+
         let task = tokio::spawn({
             let transport = transport.clone();
             async move { transport.exchange(Request::get(GITHUB).unwrap()).await }
         });
         inner.0.notified().await;
+        assert_eq!(
+            other
+                .exchange(Request::get(ARXIV).unwrap())
+                .await
+                .unwrap_err(),
+            Error::WireBodyLimit
+        );
+        assert_eq!(other_inner.calls.load(Ordering::Relaxed), 0);
+
         task.abort();
         assert!(task.await.unwrap_err().is_cancelled());
         {
             let remaining = traffic.remaining.lock().unwrap();
             assert_eq!(remaining.requests, super::super::acquisition::STAGE_CAP - 1);
-            assert_eq!(
-                remaining.bytes,
-                STAGE_TRANSFER_LIMIT - request_bytes - RESPONSE_LIMIT
-            );
+            assert_eq!(remaining.bytes, 0);
         }
         let state = transport.state.lock().unwrap();
         assert_eq!(state.admitted, 1);
         assert_eq!(state.attempts.len(), 1);
         assert!(state.attempts[0].dispatched);
         assert_eq!(state.attempts[0].outcome, "cancelled_after_dispatch");
+        drop(state);
+
+        assert_eq!(
+            other
+                .exchange(Request::get(ARXIV).unwrap())
+                .await
+                .unwrap_err(),
+            Error::WireBodyLimit
+        );
+        assert_eq!(other_inner.calls.load(Ordering::Relaxed), 0);
+        assert_eq!(traffic.admitted_requests(), 1);
     }
 }
