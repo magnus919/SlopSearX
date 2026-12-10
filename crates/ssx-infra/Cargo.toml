@@ -47,4 +47,4 @@ time = "=0.3.55"
 
 [target.'cfg(unix)'.dependencies.nix]
 version = "=0.31.3"
-features = ["fs", "time", "user"]
+features = ["dir", "fs", "time", "user"]

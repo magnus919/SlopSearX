@@ -1,0 +1,298 @@
+//! Verify the exact byte inventory of a legacy saved collection and capture package.
+
+use super::transport::{digest, is_digest};
+use nix::{
+    dir::Dir,
+    fcntl::{AtFlags, OFlag, openat},
+    sys::stat::{FileStat, Mode, SFlag, fstat, fstatat},
+};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::{
+    ffi::CStr,
+    fs::File,
+    io::{Read, Write},
+    path::Path,
+};
+
+const MAX_FILE_BYTES: u64 = 64_000_000;
+const DIRECTORY_FLAGS: OFlag = OFlag::O_RDONLY
+    .union(OFlag::O_DIRECTORY)
+    .union(OFlag::O_NOFOLLOW)
+    .union(OFlag::O_CLOEXEC);
+const FILE_FLAGS: OFlag = OFlag::O_RDONLY
+    .union(OFlag::O_NOFOLLOW)
+    .union(OFlag::O_NONBLOCK)
+    .union(OFlag::O_CLOEXEC);
+
+// Field order is part of the Python package digest, which uses sorted JSON keys.
+#[derive(Serialize)]
+struct FileRow {
+    bytes: u64,
+    name: String,
+    sha256: String,
+    tree: &'static str,
+}
+
+fn identity_matches(first: &FileStat, second: &FileStat) -> bool {
+    (first.st_dev, first.st_ino, first.st_mode, first.st_size)
+        == (second.st_dev, second.st_ino, second.st_mode, second.st_size)
+}
+
+fn directory_stat(dir: &Dir) -> Result<FileStat, String> {
+    let info = fstat(dir).map_err(|error| error.to_string())?;
+    if info.st_mode & 0o7777 != 0o700 {
+        return Err("saved corpus directory must have mode 0700".into());
+    }
+    Ok(info)
+}
+
+fn entry_stat(dir: &Dir, entry: &CStr) -> Result<FileStat, String> {
+    fstatat(dir, entry, AtFlags::AT_SYMLINK_NOFOLLOW).map_err(|error| error.to_string())
+}
+
+fn read_entry(
+    dir: &Dir,
+    entry: &CStr,
+    name: String,
+    tree: &'static str,
+    expected: &FileStat,
+) -> Result<FileRow, String> {
+    let expected_bytes =
+        u64::try_from(expected.st_size).map_err(|_| "saved corpus file length is invalid")?;
+    if expected.st_mode & 0o7777 != 0o600 || expected_bytes > MAX_FILE_BYTES {
+        return Err("saved corpus file must be mode 0600 and within the byte limit".into());
+    }
+    let fd = openat(dir, entry, FILE_FLAGS, Mode::empty()).map_err(|error| error.to_string())?;
+    if !identity_matches(expected, &fstat(&fd).map_err(|error| error.to_string())?) {
+        return Err("saved corpus file changed before reading".into());
+    }
+    let file = File::from(fd);
+    let mut limited = (&file).take(MAX_FILE_BYTES + 1);
+    let mut buffer = [0; 64 * 1024];
+    let mut sha = Sha256::new();
+    let mut bytes = 0u64;
+    loop {
+        let count = limited
+            .read(&mut buffer)
+            .map_err(|error| error.to_string())?;
+        if count == 0 {
+            break;
+        }
+        sha.update(&buffer[..count]);
+        bytes += count as u64;
+    }
+    if bytes != expected_bytes
+        || !identity_matches(expected, &fstat(&file).map_err(|error| error.to_string())?)
+        || !identity_matches(expected, &entry_stat(dir, entry)?)
+    {
+        return Err("saved corpus file changed while reading".into());
+    }
+    Ok(FileRow {
+        bytes,
+        name,
+        sha256: sha
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+        tree,
+    })
+}
+
+fn collect(
+    dir: &mut Dir,
+    prefix: &str,
+    tree: &'static str,
+    rows: &mut Vec<FileRow>,
+) -> Result<(), String> {
+    let entries = dir
+        .iter()
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    for entry in entries {
+        let entry = entry.file_name();
+        let name = entry
+            .to_str()
+            .map_err(|_| "saved corpus entry name is not UTF-8")?;
+        if name == "." || name == ".." {
+            continue;
+        }
+        let relative = if prefix.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{prefix}/{name}")
+        };
+        let info = entry_stat(dir, entry)?;
+        match SFlag::from_bits_truncate(info.st_mode) & SFlag::S_IFMT {
+            SFlag::S_IFDIR => {
+                let mut child = Dir::openat(&*dir, entry, DIRECTORY_FLAGS, Mode::empty())
+                    .map_err(|error| error.to_string())?;
+                let opened = directory_stat(&child)?;
+                if !identity_matches(&info, &opened) {
+                    return Err("saved corpus directory changed before reading".into());
+                }
+                collect(&mut child, &relative, tree, rows)?;
+                if !identity_matches(&opened, &entry_stat(dir, entry)?) {
+                    return Err("saved corpus directory changed while reading".into());
+                }
+            }
+            SFlag::S_IFREG => rows.push(read_entry(dir, entry, relative, tree, &info)?),
+            _ => return Err("saved corpus contains a symlink or non-regular file".into()),
+        }
+    }
+    Ok(())
+}
+
+fn tree_rows(path: &Path, tree: &'static str) -> Result<Vec<FileRow>, String> {
+    let mut root =
+        Dir::open(path, DIRECTORY_FLAGS, Mode::empty()).map_err(|error| error.to_string())?;
+    let opened = directory_stat(&root)?;
+    let mut rows = Vec::new();
+    collect(&mut root, "", tree, &mut rows)?;
+    let current =
+        Dir::open(path, DIRECTORY_FLAGS, Mode::empty()).map_err(|error| error.to_string())?;
+    if !identity_matches(&opened, &directory_stat(&current)?) {
+        return Err("saved corpus package root changed while reading".into());
+    }
+    rows.sort_unstable_by(|left, right| left.name.cmp(&right.name));
+    Ok(rows)
+}
+
+fn verify(collection: &Path, capture: &Path, expected: &str) -> Result<Vec<FileRow>, String> {
+    if !is_digest(expected) {
+        return Err("invalid saved corpus package SHA-256 pin".into());
+    }
+    let mut rows = tree_rows(collection, "collection")?;
+    rows.extend(tree_rows(capture, "capture")?);
+    let mut encoded = serde_json::to_vec(&rows).map_err(|error| error.to_string())?;
+    encoded.push(b'\n');
+    if digest(&encoded) != expected {
+        return Err("saved corpus package digest mismatch".into());
+    }
+    Ok(rows)
+}
+
+pub(super) fn cli(collection: &Path, capture: &Path, expected: &str) -> Result<(), String> {
+    let rows = verify(collection, capture, expected)?;
+    let receipt = serde_json::json!({
+        "schema": "slopsearx-saved-corpus-package-verification/1",
+        "package_sha256": expected,
+        "files": rows,
+        "current_search_calls": 0,
+        "current_capture_calls": 0,
+    });
+    let mut stdout = std::io::stdout().lock();
+    serde_json::to_writer(&mut stdout, &receipt).map_err(|error| error.to_string())?;
+    stdout.write_all(b"\n").map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        fs::{self, DirBuilder, OpenOptions},
+        os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt, symlink},
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    const PACKAGE: &str = "8a04a2947da3301e38281cb4e34a692e8c33a5577bba80d3495f4c9bb8ec6268";
+
+    struct Scratch(PathBuf);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn create_directory(path: &Path) {
+        DirBuilder::new().mode(0o700).create(path).unwrap();
+    }
+
+    fn file(path: &Path, contents: &[u8]) -> File {
+        let mut output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+            .unwrap();
+        output.write_all(contents).unwrap();
+        output
+    }
+
+    fn fixture() -> (Scratch, PathBuf, PathBuf) {
+        let temp = std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = Scratch(temp.join(format!("ssx-saved-package-{}-{nonce}", std::process::id())));
+        let collection = root.0.join("collection");
+        let capture = root.0.join("capture");
+        for dir in [&root.0, &collection, &capture, &collection.join("a")] {
+            create_directory(dir);
+        }
+        file(&collection.join("a/first"), b"evidence");
+        file(&collection.join("é\t.json"), b"");
+        file(&collection.join("a.json"), b"pool\n");
+        file(&capture.join("inventory.json"), b"{}\n");
+        (root, collection, capture)
+    }
+
+    #[test]
+    fn saved_package_matches_legacy_digest_and_rejects_altered_bytes() {
+        let (_root, collection, capture) = fixture();
+        let rows = verify(&collection, &capture, PACKAGE).unwrap();
+        let names: Vec<_> = rows
+            .iter()
+            .map(|row| (row.tree, row.name.as_str()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("collection", "a.json"),
+                ("collection", "a/first"),
+                ("collection", "é\t.json"),
+                ("capture", "inventory.json"),
+            ]
+        );
+        let path = collection.join("a/first");
+        fs::write(&path, b"modified").unwrap();
+        assert_eq!(
+            verify(&collection, &capture, PACKAGE).err().as_deref(),
+            Some("saved corpus package digest mismatch"),
+        );
+        assert_eq!(fs::read(path).unwrap(), b"modified");
+    }
+
+    #[test]
+    fn saved_package_rejects_links_nonprivate_files_and_oversized_entries() {
+        let (root, collection, capture) = fixture();
+        let outside = root.0.join("outside");
+        file(&outside, b"outside");
+        let link = collection.join("link");
+        symlink(&outside, &link).unwrap();
+        assert_eq!(
+            verify(&collection, &capture, PACKAGE).err().as_deref(),
+            Some("saved corpus contains a symlink or non-regular file"),
+        );
+        fs::remove_file(&link).unwrap();
+        let linked_root = root.0.join("linked-root");
+        symlink(&collection, &linked_root).unwrap();
+        assert!(verify(&linked_root, &capture, PACKAGE).is_err());
+
+        let path = capture.join("inventory.json");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(verify(&collection, &capture, PACKAGE).is_err());
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let oversize = collection.join("oversize");
+        file(&oversize, b"").set_len(MAX_FILE_BYTES + 1).unwrap();
+        assert!(verify(&collection, &capture, PACKAGE).is_err());
+        fs::remove_file(&oversize).unwrap();
+        assert!(verify(&collection, &capture, PACKAGE).is_ok());
+    }
+}
