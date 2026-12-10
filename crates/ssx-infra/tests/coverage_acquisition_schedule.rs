@@ -1,4 +1,7 @@
 //! Run the shipped CLI against the registered confirmation schedule.
+#[path = "coverage_acquisition_schedule/collection.rs"]
+mod collection;
+
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

@@ -1297,8 +1297,17 @@
       "unix_modes": [
         420
       ],
-      "bytes": 22603,
-      "sha256": "c2985a7723327f16708c8f83e3d985290094e2288a9f4e1ae7f2cd50e65bd2ec"
+      "bytes": 22996,
+      "sha256": "f1f15dcc4fcaf9306272776ae5ff786d0c08d12fe545556b442dfe8b4c73a319"
+    },
+    {
+      "path": "docs/rust-rewrite/t08a/o07-collection-lease-infra-afterimage.json",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ],
+      "bytes": 533,
+      "sha256": "9d66ff217e6b3b4ddd4c275c6ae7bfe80c209422b8272d36d4f34f7b1c31a6d6"
     },
     {
       "path": "docs/rust-rewrite/t08a/legacy-input-successor-v2.json",
