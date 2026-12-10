@@ -372,15 +372,30 @@ pub(crate) fn scholarly_prior_blob(root: &Path, path: &str, blob: &str) -> Resul
     verified_prior(root, source).map(Some)
 }
 
-pub(crate) fn f01(root: &Path, path: &str, blob: &str) -> Result<Option<()>> {
+pub(crate) fn o07_script_successor(root: &Path, path: &str, blob: &str) -> Result<bool> {
     if let Some(source) = O07_AUTHORITY_SUCCESSORS
         .iter()
-        .chain([&O07_ISSUER_TEST_SUCCESSOR])
         .find(|source| source.path == path)
     {
         need(
             blob == source.old_blob,
             "O07 historical authority Git blob differs",
+        )?;
+        verified_prior(root, source)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+pub(crate) fn f01(root: &Path, path: &str, blob: &str) -> Result<Option<()>> {
+    if o07_script_successor(root, path, blob)? {
+        return Ok(Some(()));
+    }
+    if path == O07_ISSUER_TEST_SUCCESSOR.path {
+        let source = &O07_ISSUER_TEST_SUCCESSOR;
+        need(
+            blob == source.old_blob,
+            "O07 historical issuer test Git blob differs",
         )?;
         verified_prior(root, source)?;
         return Ok(Some(()));
