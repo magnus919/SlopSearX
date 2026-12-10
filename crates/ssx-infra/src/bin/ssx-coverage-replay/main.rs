@@ -11,6 +11,8 @@ mod coverage_request;
 mod coverage_response;
 mod frozen_pools;
 mod response_archive;
+#[cfg(unix)]
+mod saved_package;
 mod selector_inputs;
 mod selector_stage;
 mod transport;
@@ -45,7 +47,7 @@ use std::{
 };
 use transport::{Engine, EngineReplay, MAX_BUNDLE_BYTES};
 
-const USAGE: &str = "Usage: ssx-coverage-replay BUNDLE SHA256 PLAN.json\n       ssx-coverage-replay prepare-acquisition MANIFEST SHA256 ACQUISITION_PLAN\n       ssx-coverage-replay replay-acquisition-operation MANIFEST SHA256 ACQUISITION_PLAN OPERATION BUNDLE SHA256\n       ssx-coverage-replay replay-acquisition-stage MANIFEST SHA256 ACQUISITION_PLAN INDEX SHA256 [--snapshots DIRECTORY] [--admission DESCRIPTOR SHA256 LEASE_DIRECTORY]\n       ssx-coverage-replay prepare-selector-inputs SNAPSHOTS SHA256\n       ssx-coverage-replay compile-coverage-request SNAPSHOTS SHA256 OPERATION\n       ssx-coverage-replay compile-w0-request SNAPSHOTS SHA256 OPERATION [base|repeat|rotate]\n       ssx-coverage-replay replay-w0-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-coverage-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-selector-stage SNAPSHOTS SHA256 REGISTRATION SHA256 ARCHIVE INDEX SHA256";
+const USAGE: &str = "Usage: ssx-coverage-replay BUNDLE SHA256 PLAN.json\n       ssx-coverage-replay prepare-acquisition MANIFEST SHA256 ACQUISITION_PLAN\n       ssx-coverage-replay replay-acquisition-operation MANIFEST SHA256 ACQUISITION_PLAN OPERATION BUNDLE SHA256\n       ssx-coverage-replay replay-acquisition-stage MANIFEST SHA256 ACQUISITION_PLAN INDEX SHA256 [--snapshots DIRECTORY] [--admission DESCRIPTOR SHA256 LEASE_DIRECTORY]\n       ssx-coverage-replay prepare-selector-inputs SNAPSHOTS SHA256\n       ssx-coverage-replay compile-coverage-request SNAPSHOTS SHA256 OPERATION\n       ssx-coverage-replay compile-w0-request SNAPSHOTS SHA256 OPERATION [base|repeat|rotate]\n       ssx-coverage-replay replay-w0-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-coverage-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-selector-stage SNAPSHOTS SHA256 REGISTRATION SHA256 ARCHIVE INDEX SHA256\n       ssx-coverage-replay verify-saved-package COLLECTION CAPTURE SHA256 [--plan SHA256 [SIDECAR]] [--runner-source SHA256 SIDECAR] (Unix)";
 const MAX_PLAN_BYTES: usize = 64 * 1024;
 const MAX_DISPATCHES: usize = 32;
 const PLAN_DEADLINE: Duration = Duration::from_secs(30);
@@ -374,6 +376,46 @@ async fn main() -> Result<(), String> {
             admission,
         )
         .await;
+    }
+    #[cfg(unix)]
+    if let [command, collection, capture, pin, options @ ..] = args.as_slice()
+        && command == OsStr::new("verify-saved-package")
+    {
+        let (plan, remaining) = match options {
+            [flag, sha, rest @ ..] if flag == OsStr::new("--plan") => {
+                let (sidecar, remaining) = match rest {
+                    [path, tail @ ..] if path != OsStr::new("--runner-source") => {
+                        (Some(Path::new(path)), tail)
+                    }
+                    _ => (None, rest),
+                };
+                (
+                    Some(saved_package::PlanPin {
+                        sha256: sha.to_str().ok_or("invalid saved acquisition plan pin")?,
+                        sidecar,
+                    }),
+                    remaining,
+                )
+            }
+            _ => (None, options),
+        };
+        let runner_source = match remaining {
+            [] => None,
+            [flag, sha, path] if flag == OsStr::new("--runner-source") => {
+                Some(saved_package::RunnerSourcePin {
+                    sha256: sha.to_str().ok_or("invalid saved runner source pin")?,
+                    sidecar: Path::new(path),
+                })
+            }
+            _ => return Err(USAGE.into()),
+        };
+        return saved_package::cli(
+            Path::new(collection),
+            Path::new(capture),
+            pin.to_str().ok_or("invalid saved package pin")?,
+            plan,
+            runner_source,
+        );
     }
     if let [command, snapshots, pin] = args.as_slice()
         && command == OsStr::new("prepare-selector-inputs")
