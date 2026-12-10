@@ -231,9 +231,12 @@ fn native_collection_admission_verifies_current_host_before_claiming_lease() {
     let pin = digest(&local_permit);
     let claim = || CollectionAdmission::claim(&bindings, &local_clock, &local_permit, &pin, &root);
     let admitted = claim().unwrap();
-    let remaining = admitted.dispatch_remaining().unwrap();
-    assert!(remaining.as_secs() <= 28_500);
-    assert!(!remaining.is_zero());
+    let finalization_remaining = admitted.finalization_remaining().unwrap();
+    let dispatch_remaining = admitted.dispatch_remaining().unwrap();
+    assert!(finalization_remaining.as_secs() <= 28_800);
+    assert!(dispatch_remaining.as_secs() <= 28_500);
+    assert!(finalization_remaining > dispatch_remaining);
+    assert!(!dispatch_remaining.is_zero());
     assert_eq!(admitted.lease_sha256.len(), 64);
     assert!(matches!(
         claim(),
