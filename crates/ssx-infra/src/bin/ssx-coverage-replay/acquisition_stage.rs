@@ -96,6 +96,7 @@ async fn replay_stage(
     let mut failures = Vec::new();
     let window = admission.map(|approved| &approved.dispatch_window);
     let traffic = Arc::new(StageTrafficBudget::registered());
+    let archive = snapshots.as_deref().map(FrozenPools::archive);
     for (offset, (operation, replay)) in operations.into_iter().enumerate() {
         let receipt = execute(
             &operation,
@@ -104,6 +105,7 @@ async fn replay_stage(
             parser,
             window,
             Some(&traffic),
+            archive.as_ref(),
         )
         .await?;
         if !receipt.complete {

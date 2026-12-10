@@ -1,6 +1,6 @@
 //! Verify a frozen offline replay and project its ranked selector cards.
 use super::{
-    acquisition,
+    acquisition, acquisition_archive,
     frozen_pools::{
         INDEX_NAME, INDEX_SCHEMA, MAX_SNAPSHOT_BYTES, POOL_SCHEMA, document, operation_filename,
     },
@@ -315,6 +315,7 @@ pub(super) fn prepare_with_manifest(root: &Path, pin: &str) -> Result<(Value, Va
     if research.len() + navigation.len() != scheduled.len() {
         return Err("frozen replay task inventory mismatch".into());
     }
+    acquisition_archive::verify_inventory(root, &index, scheduled)?;
     let mut outputs = Vec::with_capacity(rows.len());
     let mut failed = Vec::new();
     for (number, ((row, scheduled), plan)) in rows
