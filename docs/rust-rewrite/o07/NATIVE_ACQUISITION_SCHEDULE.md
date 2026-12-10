@@ -172,5 +172,14 @@ health runtime, reports context digests and character bounds, and preserves
 the inventory order. HTTP or payload rejection for an individual source is
 recorded and replay continues. Malformed successful responses, transport
 failures, and byte-limit violations terminate replay and leave later rows
-unattempted. The counts describe fixture dispatches. Live capture and durable
-capture artifact publication require their own execution path.
+unattempted. The counts describe fixture dispatches. Live capture and publication of the full legacy inventory require
+their own execution path.
+
+On Unix, add `--archive DIRECTORY` to retain the exact source manifest and
+legacy-compatible response slots in a fresh private directory. Each invoked
+operation writes its raw response and a digest-bound receipt. Skipped and
+unattempted operations have no response slot. The stage publishes
+`replay-report.json` after flushing the slots. Its digest appears in the
+command output. Use an existing non-symlink parent on a filesystem that
+supports hard links. A terminal replay retains the attempted slots and
+publishes the terminal inventory before returning a nonzero exit.

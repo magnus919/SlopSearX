@@ -1,6 +1,7 @@
 //! Drive a registered capture schedule with independently pinned response fixtures.
 
 use super::{
+    capture_artifacts::{ArchivedResponse, CaptureArchive},
     capture_schedule::{
         MAX_CONTEXT_CHARS, MAX_MANIFEST_BYTES, MAX_PROTOCOL_BYTES, MAX_RESPONSE_BYTES, prepare,
         verify_candidate_identity,
@@ -54,6 +55,32 @@ impl Exchange {
             ExchangeResult::Response { .. } => Err("response-bytes-limit"),
             ExchangeResult::TransportFailure => Err("transport-failure"),
         }
+    }
+    fn archive(&self, archive: &mut CaptureArchive) -> Result<String, String> {
+        let result = match &self.result {
+            ExchangeResult::Response { status, body } if (100..=599).contains(status) => {
+                let body = body.as_bytes();
+                let complete = body.len() <= MAX_RESPONSE_BYTES;
+                let archive_status = match (complete, successful(*status)) {
+                    (false, _) => "response-byte-cap",
+                    (true, true) => "complete",
+                    (true, false) => "http-failure",
+                };
+                ArchivedResponse {
+                    complete,
+                    status: archive_status,
+                    http_status: Some(*status),
+                    body: &body[..body.len().min(MAX_RESPONSE_BYTES)],
+                }
+            }
+            _ => ArchivedResponse {
+                complete: false,
+                status: "transport-failure",
+                http_status: None,
+                body: b"",
+            },
+        };
+        archive.write_response(&self.operation_id, &self.request_body_sha256, result)
     }
 }
 
@@ -142,10 +169,16 @@ fn replay(
     identity: &Value,
     fixture: &Fixture,
     fixture_pin: &str,
+    mut archive: Option<&mut CaptureArchive>,
 ) -> Result<(Value, bool), String> {
     let operations = schedule["operations"]
         .as_array()
         .ok_or("capture schedule is missing its source inventory")?;
+    let health_receipt = if let Some(writer) = &mut archive {
+        Some(fixture.health.archive(writer)?)
+    } else {
+        None
+    };
     let health = health_status(&fixture.health, identity);
     let mut terminal = health != "healthy_runtime_match";
     let mut scrapes = fixture.scrapes.iter();
@@ -167,6 +200,9 @@ fn replay(
                 output["status"] = json!("not_attempted_terminal_failure");
             } else {
                 let exchange = scrapes.next().ok_or("missing prepared capture response")?;
+                if let Some(writer) = &mut archive {
+                    output["receipt_sha256"] = json!(exchange.archive(writer)?);
+                }
                 output["attempted"] = json!(true);
                 scrape_calls += 1;
                 match project_response(exchange, &mut output) {
@@ -188,27 +224,28 @@ fn replay(
         (false, 0) => "complete",
         (false, _) => "complete-with-source-failures",
     };
-    Ok((
-        json!({
-            "schema": "slopsearx-coverage-source-capture-replay/1",
-            "stage_uuid": schedule["stage_uuid"],
-            "source_revision": schedule["source_revision"],
-            "source_manifest_sha256": schedule["source_manifest_sha256"],
-            "fixture_sha256": fixture_pin,
-            "status": stage_status,
-            "health_status": health,
-            "health_calls": 1,
-            "scrape_calls": scrape_calls,
-            "owned_http_calls": 1 + scrape_calls,
-            "captured_count": captured,
-            "failed_count": failed,
-            "unattempted_count": operations.len() - scrape_calls,
-            "provider_requests": 0,
-            "quality_credit": false,
-            "sources": rows,
-        }),
-        !terminal,
-    ))
+    let mut report = json!({
+        "schema": "slopsearx-coverage-source-capture-replay/1",
+        "stage_uuid": schedule["stage_uuid"],
+        "source_revision": schedule["source_revision"],
+        "source_manifest_sha256": schedule["source_manifest_sha256"],
+        "fixture_sha256": fixture_pin,
+        "status": stage_status,
+        "health_status": health,
+        "health_calls": 1,
+        "scrape_calls": scrape_calls,
+        "owned_http_calls": 1 + scrape_calls,
+        "captured_count": captured,
+        "failed_count": failed,
+        "unattempted_count": operations.len() - scrape_calls,
+        "provider_requests": 0,
+        "quality_credit": false,
+        "sources": rows,
+    });
+    if let Some(receipt) = health_receipt {
+        report["health_receipt_sha256"] = json!(receipt);
+    }
+    Ok((report, !terminal))
 }
 
 pub(super) struct Inputs<'a> {
@@ -219,6 +256,7 @@ pub(super) struct Inputs<'a> {
     pub(super) identity: &'a Path,
     pub(super) fixture: &'a Path,
     pub(super) fixture_pin: &'a str,
+    pub(super) archive: Option<&'a Path>,
 }
 
 pub(super) fn cli(inputs: Inputs<'_>) -> Result<(), String> {
@@ -234,7 +272,20 @@ pub(super) fn cli(inputs: Inputs<'_>) -> Result<(), String> {
     let identity = verify_candidate_identity(&schedule, &identity)?;
     let fixture_raw = read_bounded(inputs.fixture, MAX_FIXTURE_BYTES)?;
     let fixture = read_fixture(&fixture_raw, inputs.fixture_pin, &schedule)?;
-    let (report, complete) = replay(&schedule, &identity, &fixture, inputs.fixture_pin)?;
+    let mut archive = inputs
+        .archive
+        .map(|path| CaptureArchive::create(path, &schedule, &manifest))
+        .transpose()?;
+    let (mut report, complete) = replay(
+        &schedule,
+        &identity,
+        &fixture,
+        inputs.fixture_pin,
+        archive.as_mut(),
+    )?;
+    if let Some(writer) = archive {
+        report["archive"] = writer.publish(&report)?;
+    }
     let mut stdout = std::io::stdout().lock();
     serde_json::to_writer(&mut stdout, &report).map_err(|error| error.to_string())?;
     stdout.write_all(b"\n").map_err(|error| error.to_string())?;
@@ -298,7 +349,7 @@ mod tests {
         let raw = serde_json::to_vec(document).unwrap();
         let pin = digest(&raw);
         let verified = read_fixture(&raw, &pin, &schedule()).unwrap();
-        replay(&schedule(), candidate, &verified, &pin).unwrap()
+        replay(&schedule(), candidate, &verified, &pin, None).unwrap()
     }
 
     #[test]
@@ -358,6 +409,83 @@ mod tests {
             "not_attempted_terminal_failure"
         );
         assert_eq!(receipt["sources"][2]["attempted"], false);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn capture_replay_archives_only_invoked_slots_and_publishes_report_last() {
+        use std::{
+            fs,
+            os::unix::fs::PermissionsExt,
+            path::PathBuf,
+            time::{SystemTime, UNIX_EPOCH},
+        };
+
+        struct Scratch(PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let parent = std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = Scratch(parent.join(format!("capture-archive-{}-{unique}", std::process::id())));
+        let manifest = br#"{"registered":"fixture"}"#;
+        let mut schedule = schedule();
+        schedule["source_manifest_sha256"] = json!(digest(manifest));
+        let mut fixture = fixture("malformed JSON", 200);
+        fixture["manifest_sha256"] = schedule["source_manifest_sha256"].clone();
+        let raw = serde_json::to_vec(&fixture).unwrap();
+        let pin = digest(&raw);
+        let fixture = read_fixture(&raw, &pin, &schedule).unwrap();
+
+        let mut archive = CaptureArchive::create(&root.0, &schedule, manifest).unwrap();
+        let (report, complete) =
+            replay(&schedule, &identity(), &fixture, &pin, Some(&mut archive)).unwrap();
+        assert!(!complete);
+        let stage = root.0.join(schedule["stage_uuid"].as_str().unwrap());
+        assert!(!stage.join("replay-report.json").exists());
+        assert_eq!(
+            fs::read(stage.join("source-manifest.json")).unwrap(),
+            manifest
+        );
+        assert!(!stage.join("source-0002").exists());
+        assert!(!stage.join("source-0003").exists());
+        let response = stage.join("source-0001/response.bin");
+        let receipt_file = stage.join("source-0001/receipt.json");
+        assert_eq!(fs::read(&response).unwrap(), b"malformed JSON");
+        let raw = fs::read(&receipt_file).unwrap();
+        let receipt: Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(receipt["schema"], "intent-ranking-response-archive/1");
+        assert_eq!(receipt["complete"], true);
+        assert_eq!(receipt["status"], "complete");
+        assert_eq!(receipt["request_body_sha256"], "1".repeat(64));
+        assert_eq!(report["sources"][0]["receipt_sha256"], digest(&raw));
+        for private in [&root.0, &stage, &stage.join("source-0001")] {
+            assert_eq!(
+                fs::metadata(private).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+        }
+        for private in [&response, &receipt_file] {
+            assert_eq!(
+                fs::metadata(private).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        let publication = archive.publish(&report).unwrap();
+        let published = fs::read(stage.join("replay-report.json")).unwrap();
+        assert_eq!(publication["sha256"], digest(&published));
+        assert_eq!(serde_json::from_slice::<Value>(&published).unwrap(), report);
+        assert!(!stage.join(".replay-report.pending").exists());
+        assert!(CaptureArchive::create(&root.0, &schedule, manifest).is_err());
+        assert_eq!(fs::read(&receipt_file).unwrap(), raw);
     }
 
     #[test]
