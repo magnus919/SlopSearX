@@ -247,12 +247,17 @@ fn prove(root: &Path, doc: &Value, kind: &str, claimed: &Value) -> Result<Vec<u8
     let path = source["current"]["path"]
         .as_str()
         .ok_or("snapshot fixture source path absent")?;
-    source_payload(root, source, &regular(root, path)?, "0644")
+    let current = if path == OPERATOR_HANDOFF_SOURCE {
+        verified_prior(root, &O07_HANDOFF_SUCCESSOR)?
+    } else {
+        regular(root, path)?
+    };
+    source_payload(root, source, &current, "0644")
 }
 // EXP-124 changes two tracked Python files while these migration checks still
 // consume the historical versions. The current file must match the reviewed
 // successor before any historical bytes can be returned.
-struct ScholarlySuccessor {
+struct SourceSuccessor {
     path: &'static str,
     old_blob: &'static str,
     old_sha: &'static str,
@@ -261,8 +266,8 @@ struct ScholarlySuccessor {
     new_size: usize,
 }
 
-const SCHOLARLY_SUCCESSORS: [ScholarlySuccessor; 2] = [
-    ScholarlySuccessor {
+const SCHOLARLY_SUCCESSORS: [SourceSuccessor; 2] = [
+    SourceSuccessor {
         path: "slopsearx/mcp/result_serialization.py",
         old_blob: "d4b3b42b9a08caafd09d946dcae05fba59374ec1",
         old_sha: "170d358b3d0b7da2b5aa61c18736ca424b3764f82c8d81d8e0d54329066fe669",
@@ -270,7 +275,7 @@ const SCHOLARLY_SUCCESSORS: [ScholarlySuccessor; 2] = [
         new_sha: "347336f96e3ccfeab9dac48651a002b454c57061f9d0a5e99f76c2dd713f67b0",
         new_size: 11523,
     },
-    ScholarlySuccessor {
+    SourceSuccessor {
         path: "tests/test_mcp_tools.py",
         old_blob: "9804b31ace1575fc1253dd82549d4f3a17bcebda",
         old_sha: "f503f109d706f7808132baf9a1cdd5975f27202604524937953b5aa212d89549",
@@ -280,17 +285,47 @@ const SCHOLARLY_SUCCESSORS: [ScholarlySuccessor; 2] = [
     },
 ];
 
-fn scholarly_successor(path: &str) -> Option<&'static ScholarlySuccessor> {
+const O07_AUTHORITY_SUCCESSORS: [SourceSuccessor; 2] = [
+    SourceSuccessor {
+        path: "scripts/coverage_external_issuer.py",
+        old_blob: "5224746f3ff83f9ef46ec590710df3c193f08f5e",
+        old_sha: "cc4a92fcf97cd3f45f6b7ebc09230ded9a5e3b73bc9348ec4dbf9f7f8f4e9470",
+        old_size: 16982,
+        new_sha: "b95603d604d6570b0c2a57f18ed836c9f3f976d169fe51bfde589b1d38a2023a",
+        new_size: 19258,
+    },
+    SourceSuccessor {
+        path: "scripts/coverage_local_authority.py",
+        old_blob: "742b7b88f21a196de1a72457f41c34a004dd01d9",
+        old_sha: "388e240e7042c03e46f9df97f12d03ab693501a78036ac8f0d0083c9f0d59f91",
+        old_size: 130844,
+        new_sha: "a0f263b5b714a23eb55145acb51ffd788ca5bd8d3a30c40c964c6df120ff6497",
+        new_size: 131255,
+    },
+];
+
+// The existing handoff capsule authenticates this immediate predecessor, then
+// reconstructs the original F01 and W03 operand.
+const O07_HANDOFF_SUCCESSOR: SourceSuccessor = SourceSuccessor {
+    path: OPERATOR_HANDOFF_SOURCE,
+    old_blob: "255bd85e537f940810a8d8b1c3a79bf62734a068",
+    old_sha: "de7874beabf83fdad2857be78b5d6c6d692ec48d00c77152d3dc1ace6751fada",
+    old_size: 103874,
+    new_sha: "c32a19ca8a3c5c148b8d6e8440d4ab83039ae6256c74ee145bd2454227e12ed5",
+    new_size: 105326,
+};
+
+fn scholarly_successor(path: &str) -> Option<&'static SourceSuccessor> {
     SCHOLARLY_SUCCESSORS
         .iter()
         .find(|source| source.path == path)
 }
 
-fn scholarly_prior(root: &Path, source: &ScholarlySuccessor) -> Result<Vec<u8>> {
+fn verified_prior(root: &Path, source: &SourceSuccessor) -> Result<Vec<u8>> {
     let current = regular_with_bound(root, source.path, source.new_size)?;
     need(
         current.len() == source.new_size && digest(&current) == source.new_sha,
-        "EXP-124 current source differs from its reviewed successor",
+        "current source differs from its reviewed successor",
     )?;
     let old = Command::new("git")
         .args(["cat-file", "blob", source.old_blob])
@@ -301,7 +336,7 @@ fn scholarly_prior(root: &Path, source: &ScholarlySuccessor) -> Result<Vec<u8>> 
         old.status.success()
             && old.stdout.len() == source.old_size
             && digest(&old.stdout) == source.old_sha,
-        "EXP-124 historical Git object differs from its pinned source",
+        "historical Git object differs from its pinned source",
     )?;
     Ok(old.stdout)
 }
@@ -314,7 +349,7 @@ pub(crate) fn scholarly_prior_sha(root: &Path, path: &str, sha: &str) -> Result<
         sha == source.old_sha,
         "EXP-124 historical source SHA differs",
     )?;
-    scholarly_prior(root, source).map(Some)
+    verified_prior(root, source).map(Some)
 }
 
 pub(crate) fn scholarly_prior_blob(root: &Path, path: &str, blob: &str) -> Result<Option<Vec<u8>>> {
@@ -325,10 +360,21 @@ pub(crate) fn scholarly_prior_blob(root: &Path, path: &str, blob: &str) -> Resul
         blob == source.old_blob,
         "EXP-124 historical Git blob differs",
     )?;
-    scholarly_prior(root, source).map(Some)
+    verified_prior(root, source).map(Some)
 }
 
 pub(crate) fn f01(root: &Path, path: &str, blob: &str) -> Result<Option<()>> {
+    if let Some(source) = O07_AUTHORITY_SUCCESSORS
+        .iter()
+        .find(|source| source.path == path)
+    {
+        need(
+            blob == source.old_blob,
+            "O07 historical authority Git blob differs",
+        )?;
+        verified_prior(root, source)?;
+        return Ok(Some(()));
+    }
     if scholarly_prior_blob(root, path, blob)?.is_some() {
         return Ok(Some(()));
     }
@@ -380,19 +426,49 @@ mod tests {
             assert_eq!(git_blob(&root, &prior).unwrap(), source.old_blob);
             assert!(scholarly_prior_sha(&root, source.path, "wrong").is_err());
             assert!(scholarly_prior_blob(&root, source.path, "wrong").is_err());
-            let mut invalid_successor = ScholarlySuccessor {
+            let mut invalid_successor = SourceSuccessor {
                 new_sha: source.old_sha,
                 ..*source
             };
-            assert!(scholarly_prior(&root, &invalid_successor).is_err());
+            assert!(verified_prior(&root, &invalid_successor).is_err());
             invalid_successor.new_sha = source.new_sha;
             invalid_successor.new_size -= 1;
-            assert!(scholarly_prior(&root, &invalid_successor).is_err());
+            assert!(verified_prior(&root, &invalid_successor).is_err());
         }
         assert!(
             scholarly_prior_blob(&root, "unlisted.py", "wrong")
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn native_capture_authority_preserves_historical_source_operands() {
+        let root = root();
+        for source in &O07_AUTHORITY_SUCCESSORS {
+            assert_eq!(f01(&root, source.path, source.old_blob).unwrap(), Some(()));
+            assert!(f01(&root, source.path, "wrong").is_err());
+            let wrong_source = SourceSuccessor {
+                new_sha: "wrong",
+                ..*source
+            };
+            assert!(verified_prior(&root, &wrong_source).is_err());
+        }
+        let capsule = load_for_source(&root, OPERATOR_HANDOFF_SOURCE)
+            .unwrap()
+            .unwrap();
+        let f01_row = &binding(&capsule, "F01").unwrap()["row"];
+        let w03_row = &binding(&capsule, "W03").unwrap()["row"];
+        let prior = w03(&root, w03_row).unwrap().unwrap();
+        assert_eq!(digest(&prior), w03_row["sha256"]);
+        assert_eq!(
+            f01(
+                &root,
+                OPERATOR_HANDOFF_SOURCE,
+                f01_row["git_blob"].as_str().unwrap()
+            )
+            .unwrap(),
+            Some(())
         );
     }
 
