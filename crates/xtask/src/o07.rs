@@ -2,7 +2,7 @@ use crate::{Result, command, source_snapshot, write_evidence};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector inputs, and research and W0 request compilation, archived response replay, and registered selector stage replay. Frozen collection permit and lease compatibility and source-capture scheduling and permit verification are tested offline. Authorized collection execution and qualification remain open";
+const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector inputs, and research and W0 request compilation, archived response replay, and registered selector stage replay. Frozen collection permit and lease compatibility and source-capture scheduling, permit verification, and fixture execution are tested offline. Authorized collection execution and qualification remain open";
 
 const REQUIRED_TESTS: &[&str] = &[
     "native_replay_command_uses_pinned_responses_and_reports_each_dispatch",
@@ -12,6 +12,9 @@ const REQUIRED_TESTS: &[&str] = &[
     "capture_schedule::tests::capture_schedule_preserves_order_bodies_and_reserved_calls",
     "capture_schedule::tests::capture_permit_requires_independent_pin_and_exact_registered_bindings",
     "capture_schedule::tests::capture_schedule_rejects_unpinned_or_unregistered_inputs",
+    "capture_execution::tests::capture_replay_preserves_classified_failures_and_unicode_context_bound",
+    "capture_execution::tests::capture_replay_stops_after_health_or_terminal_failure",
+    "capture_execution::tests::capture_replay_rejects_reordered_or_mutated_fixture_bindings",
     "native_registered_operation_replays_ranked_research_and_navigation",
     "native_registered_operation_preserves_inconclusive_replay",
     "native_registered_stage_replays_in_order_after_fixture_failures",
