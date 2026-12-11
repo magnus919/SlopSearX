@@ -45,6 +45,10 @@ const REQUIRED_TESTS: &[&str] = &[
     "frozen_request_ledger::tests::authenticates_incomplete_response_bytes",
     #[cfg(unix)]
     "frozen_collection_receipts::tests::frozen_terminal_clock_preserves_python_fractional_spelling",
+    #[cfg(unix)]
+    "frozen_collection_receipts::tests::frozen_terminal_publication_checks_window_and_never_replaces_evidence",
+    #[cfg(target_os = "linux")]
+    "frozen_collection_receipts::tests::frozen_terminal_publication_uses_the_real_host_clock",
     "native_frozen_selector_inputs_verify_membership_and_project_ranked_cards",
     "native_frozen_selector_inputs_reject_bad_pins_tampering_and_reordered_rows",
     "native_coverage_request_compiles_only_verified_complete_research",
