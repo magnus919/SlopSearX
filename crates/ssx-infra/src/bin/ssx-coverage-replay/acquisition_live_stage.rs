@@ -444,10 +444,7 @@ impl PreparedLiveStage {
 #[cfg(target_os = "linux")]
 fn verify_running_executable(expected: &str) -> Result<(), String> {
     use sha2::{Digest, Sha256};
-    use std::{
-        fs::File,
-        io::{self, Read},
-    };
+    use std::{fs::File, io::Read};
 
     // The locked Linux Foundation build includes debug symbols.
     const LIMIT: u64 = 256 * 1024 * 1024;
@@ -458,8 +455,23 @@ fn verify_running_executable(expected: &str) -> Result<(), String> {
     }
     let mut reader = file.take(LIMIT + 1);
     let mut hasher = Sha256::new();
-    let count = io::copy(&mut reader, &mut hasher).map_err(|error| error.to_string())?;
-    if count != metadata.len() || format!("{:x}", hasher.finalize()) != expected {
+    let mut buffer = [0; 16 * 1024];
+    loop {
+        let read = reader
+            .read(&mut buffer)
+            .map_err(|error| error.to_string())?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let count = LIMIT + 1 - reader.limit();
+    let executable_pin: String = hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    if count != metadata.len() || executable_pin != expected {
         return Err("native acquisition producer executable pin mismatch".into());
     }
     Ok(())

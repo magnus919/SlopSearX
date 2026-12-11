@@ -413,7 +413,7 @@ fn native_frozen_collection_cli_rejects_foreign_clock_without_claiming_lease() {
     use super::{MANIFEST, MANIFEST_SHA, PLAN, PLAN_SHA, denied};
     use sha2::{Digest, Sha256};
     use std::{
-        io::{self, Write},
+        io::{Read, Write},
         os::unix::fs::{DirBuilderExt, OpenOptionsExt},
         process::Command,
     };
@@ -449,8 +449,20 @@ fn native_frozen_collection_cli_rejects_foreign_clock_without_claiming_lease() {
     let permit = canonical(&receipt(&bindings));
     let executable = env!("CARGO_BIN_EXE_ssx-coverage-replay");
     let mut hasher = Sha256::new();
-    io::copy(&mut fs::File::open(executable).unwrap(), &mut hasher).unwrap();
-    let executable_pin = format!("{:x}", hasher.finalize());
+    let mut executable_file = fs::File::open(executable).unwrap();
+    let mut buffer = [0; 16 * 1024];
+    loop {
+        let read = executable_file.read(&mut buffer).unwrap();
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let executable_pin: String = hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
     let mut descriptor = canonical(&json!({
         "schema": "coverage-native-frozen-acquisition-admission/1",
         "stage_manifest_sha256": MANIFEST_SHA,
