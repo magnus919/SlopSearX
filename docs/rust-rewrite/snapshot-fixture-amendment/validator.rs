@@ -291,8 +291,8 @@ const O07_AUTHORITY_SUCCESSORS: [SourceSuccessor; 2] = [
         old_blob: "5224746f3ff83f9ef46ec590710df3c193f08f5e",
         old_sha: "cc4a92fcf97cd3f45f6b7ebc09230ded9a5e3b73bc9348ec4dbf9f7f8f4e9470",
         old_size: 16982,
-        new_sha: "b95603d604d6570b0c2a57f18ed836c9f3f976d169fe51bfde589b1d38a2023a",
-        new_size: 19258,
+        new_sha: "3d7f86c86863321f738c09490368a37c35069c36c5ca2d4a2d6ebfadfd8988f4",
+        new_size: 19611,
     },
     SourceSuccessor {
         path: "scripts/coverage_local_authority.py",
