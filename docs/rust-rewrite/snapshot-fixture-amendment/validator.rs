@@ -474,13 +474,10 @@ pub(crate) fn f01(root: &Path, path: &str, blob: &str) -> Result<Option<()>> {
     if o07_script_successor(root, path, blob)? {
         return Ok(Some(()));
     }
-    if let Some(source) = [
-        &O07_ISSUER_TEST_SUCCESSOR,
-        &O07_RESOURCE_TEST_SUCCESSOR,
-    ]
-    .into_iter()
-    .chain(&O07_OPERATOR_TESTS)
-    .find(|source| source.path == path)
+    if let Some(source) = [&O07_ISSUER_TEST_SUCCESSOR, &O07_RESOURCE_TEST_SUCCESSOR]
+        .into_iter()
+        .chain(&O07_OPERATOR_TESTS)
+        .find(|source| source.path == path)
     {
         need(
             blob == source.old_blob,
