@@ -31,6 +31,7 @@ mod o02_health_retirement;
 mod o02_upstream_contracts;
 mod o03;
 mod o06;
+mod o07;
 mod replay;
 #[path = "../../../docs/rust-rewrite/snapshot-fixture-amendment/validator.rs"]
 mod snapshot_fixture_amendment;
