@@ -3,7 +3,9 @@ use super::{
     acquisition,
     acquisition_authority::{AdmissionFiles, AdmittedReplay},
     acquisition_cooldown::StageCooldown,
-    acquisition_execution::{ExecutionControls, Operation, execute, open_parser},
+    acquisition_execution::{
+        ExecutionControls, Operation, execute, open_parser, uninvoked_for_reserve,
+    },
     acquisition_guard::StageTrafficBudget,
     frozen_pools::FrozenPools,
     read_bounded,
@@ -13,6 +15,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use ssx_infra::adapters::arxiv_expat::AtomPool;
 use std::{io::Write, path::Path, sync::Arc};
+use tokio::time::Instant;
 
 const INDEX_SCHEMA: &str = "slopsearx-coverage-acquisition-replay-index/1";
 const MAX_INDEX_BYTES: usize = 16 * 1024;
@@ -99,14 +102,36 @@ async fn replay_stage(
     let archive = snapshots.as_deref().map(FrozenPools::archive);
     let cooldowns = (schedule["continue_after_ordinary_failure"] == true)
         .then(|| Arc::new(StageCooldown::default()));
-    let execution = ExecutionControls {
+    let mut execution = ExecutionControls {
         window: admission.map(|approved| &approved.dispatch_window),
+        dispatch_deadline: None,
         traffic: Some(&traffic),
         archive: archive.as_ref(),
         cooldowns: cooldowns.as_ref(),
     };
+    let mut reserve_reached = false;
     for (offset, (operation, replay)) in operations.into_iter().enumerate() {
-        let receipt = execute(&operation, schedule, &replay, parser, &execution).await?;
+        if !reserve_reached && let Some(window) = execution.window {
+            let sampled_at = Instant::now();
+            match window() {
+                Ok(remaining) if !remaining.is_zero() => {
+                    execution.dispatch_deadline = Some(
+                        sampled_at
+                            .checked_add(remaining)
+                            .ok_or("invalid stage dispatch deadline")?,
+                    );
+                }
+                Ok(_) | Err("frozen collection dispatch window closed") => {
+                    reserve_reached = true;
+                }
+                Err(reason) => return Err(reason.into()),
+            }
+        }
+        let receipt = if reserve_reached {
+            uninvoked_for_reserve(&operation, schedule, &replay)
+        } else {
+            execute(&operation, schedule, &replay, parser, &execution).await?
+        };
         if !receipt.complete {
             failures.push(operation.operation_id);
         }
@@ -195,5 +220,106 @@ pub(super) async fn cli(
         Ok(())
     } else {
         Err("acquisition stage replay inconclusive".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frozen_pools::tests::scratch;
+    use std::{fs, num::NonZeroUsize, time::Duration};
+
+    #[tokio::test]
+    async fn expired_dispatch_reserve_retains_all_uninvoked_slots_in_order() {
+        let manifest = include_bytes!(
+            "../../../../../docs/experiments/evidence/coverage-first-study/registered-2026-10-12-acquisition-v2/confirmation/acquisition-manifest-v2-preview.json"
+        );
+        let plan = include_bytes!(
+            "../../../../../docs/experiments/evidence/coverage-first-study/registered-2026-10-12-acquisition-v2/confirmation/acquisition-plan.json"
+        );
+        let schedule = acquisition::prepare(manifest, &digest(manifest), plan).unwrap();
+        let bundle = serde_json::to_vec(&json!({
+            "schema": "slopsearx-coverage-engine-replay/1",
+            "mode": "synthetic-scenario",
+            "scenarios": []
+        }))
+        .unwrap();
+        let pin = digest(&bundle);
+        let operations = schedule["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                (
+                    serde_json::from_value(row.clone()).unwrap(),
+                    Arc::new(EngineReplay::from_stage_bytes(&bundle, &pin).unwrap()),
+                )
+            })
+            .collect();
+
+        let sampled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let admission = AdmittedReplay {
+            dispatch_window: {
+                let sampled = Arc::clone(&sampled);
+                Arc::new(move || {
+                    assert!(!sampled.swap(true, std::sync::atomic::Ordering::Relaxed));
+                    Err("frozen collection dispatch window closed")
+                })
+            },
+            finalization_window: Arc::new(|| Ok(Duration::from_secs(300))),
+            witness: Value::Null,
+        };
+        let parser = AtomPool::new("unused-parser".into(), NonZeroUsize::MIN).unwrap();
+        let root = scratch();
+        let mut pools = FrozenPools::create(&root.0, manifest, plan).unwrap();
+        let (output, complete) = replay_stage(
+            &schedule,
+            &pin,
+            operations,
+            &parser,
+            Some(&mut pools),
+            Some(&admission),
+        )
+        .await
+        .unwrap();
+        parser.shutdown().await.unwrap();
+
+        assert!(!complete);
+        assert_eq!(output["admitted_replay_requests"], 0);
+        let published = pools
+            .publish(&output, || ensure_finalization(Some(&admission)))
+            .unwrap();
+        let index_bytes = fs::read(root.0.join(published["file"].as_str().unwrap())).unwrap();
+        assert_eq!(published["sha256"], digest(&index_bytes));
+        let index: Value = serde_json::from_slice(&index_bytes).unwrap();
+        assert_eq!(index["status"], "inconclusive");
+        let indexed = index["operations"].as_array().unwrap();
+        let expected = schedule["operations"].as_array().unwrap();
+        let failed_ids: Vec<_> = expected.iter().map(|row| &row["operation_id"]).collect();
+        assert_eq!(index["failed_operation_ids"], json!(failed_ids));
+        let rows = output["operations"].as_array().unwrap();
+        assert_eq!(rows.len(), 13);
+        assert_eq!(rows.len(), expected.len());
+        assert_eq!(indexed.len(), rows.len());
+        for ((row, scheduled), entry) in rows.iter().zip(expected).zip(indexed) {
+            assert_eq!(row["operation_id"], scheduled["operation_id"]);
+            assert_eq!(entry["operation_id"], row["operation_id"]);
+            assert_eq!(entry["pool_status"], "inconclusive");
+            let bytes = fs::read(root.0.join(entry["file"].as_str().unwrap())).unwrap();
+            assert_eq!(entry["sha256"], digest(&bytes));
+            let saved: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(saved["operation"], *row);
+            assert_eq!(row["invocation"], "not_invoked");
+            assert_eq!(row["status"], "inconclusive");
+            assert_eq!(
+                row["failure_reasons"],
+                json!(["stage_finalization_reserve_reached"])
+            );
+            assert_eq!(row["replay"]["denied_requests"], 0);
+            assert!(row["canonical_response"].is_null());
+            for calls in row["engine_calls"].as_object().unwrap().values() {
+                assert_eq!(calls["admitted"], 0);
+            }
+        }
     }
 }
