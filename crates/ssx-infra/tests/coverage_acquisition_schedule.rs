@@ -778,7 +778,39 @@ fn native_frozen_research_projects_a_valid_pool_after_an_engine_rate_limit() {
     );
 
     let path = snapshots.join("frozen-replay-pool-index.json");
-    let mut frozen: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let original = fs::read(&path).unwrap();
+    let mut frozen: Value = serde_json::from_slice(&original).unwrap();
+    let availability_path = snapshots.join("engine-availability.json");
+    let original_availability = fs::read(&availability_path).unwrap();
+    assert_eq!(
+        frozen["availability_sha256"],
+        digest(&original_availability)
+    );
+    let mut availability: Value = serde_json::from_slice(&original_availability).unwrap();
+    assert_eq!(availability["schema"], "coverage-engine-availability/1");
+    assert_eq!(availability["stage_uuid"], receipt["stage_uuid"]);
+    assert_eq!(availability["operations"].as_array().unwrap().len(), 13);
+    let engines = availability["operations"][0]["engines"].as_array().unwrap();
+    assert!(engines.contains(&json!({"engine":"github","status":"ok","result_count":1})));
+    assert!(
+        engines.contains(&json!({"engine":"openalex","status":"rate_limited","result_count":0}))
+    );
+    availability["operations"][0]["engines"][0]["result_count"] = json!(42);
+    let tampered = canonical(&availability);
+    fs::write(&availability_path, &tampered).unwrap();
+    denied(
+        scratch.selector_inputs(&snapshots, pin),
+        "frozen replay digest mismatch",
+    );
+    let mut rebound = frozen.clone();
+    rebound["availability_sha256"] = json!(digest(&tampered));
+    let rebound = canonical(&rebound);
+    fs::write(&path, &rebound).unwrap();
+    denied(
+        scratch.selector_inputs(&snapshots, &digest(&rebound)),
+        "frozen replay engine availability does not match snapshots",
+    );
+    fs::write(availability_path, original_availability).unwrap();
     frozen["operations"][0]["pool_status"] = json!("inconclusive");
     let raw = canonical(&frozen);
     fs::write(&path, &raw).unwrap();
@@ -790,6 +822,10 @@ fn native_frozen_research_projects_a_valid_pool_after_an_engine_rate_limit() {
     for row in frozen["operations"].as_array_mut().unwrap() {
         row.as_object_mut().unwrap().remove("pool_status");
     }
+    frozen
+        .as_object_mut()
+        .unwrap()
+        .remove("availability_sha256");
     let legacy = canonical(&frozen);
     fs::write(&path, &legacy).unwrap();
     let prepared = accepted(scratch.selector_inputs(&snapshots, &digest(&legacy)));
