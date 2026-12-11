@@ -38,6 +38,8 @@ const REQUIRED_TESTS: &[&str] = &[
     "frozen_request_ledger::tests::records_a_before_dispatch_rejection_as_empty_and_incomplete",
     #[cfg(unix)]
     "frozen_request_ledger::tests::rejects_wrong_operation_and_missing_artifacts",
+    #[cfg(unix)]
+    "frozen_collection_receipts::tests::frozen_terminal_clock_preserves_python_fractional_spelling",
     "native_frozen_selector_inputs_verify_membership_and_project_ranked_cards",
     "native_frozen_selector_inputs_reject_bad_pins_tampering_and_reordered_rows",
     "native_coverage_request_compiles_only_verified_complete_research",
