@@ -132,8 +132,8 @@ async fn replay_stage(
         } else {
             execute(&operation, schedule, &replay, parser, &execution).await?
         };
-        if admission.is_some() && receipt.authentication_failed {
-            stop_reason = Some("provider-authentication-failure");
+        if admission.is_some() && receipt.stage_stop_reason.is_some() {
+            stop_reason = receipt.stage_stop_reason;
         }
         if !receipt.complete {
             failures.push(operation.operation_id);
@@ -346,6 +346,26 @@ mod tests {
     }
     #[tokio::test]
     async fn admitted_stage_stops_after_a_dispatched_401() {
+        assert_admitted_stage_stop(401, 200, "provider-authentication-failure", "complete").await;
+    }
+
+    #[tokio::test]
+    async fn admitted_stage_stops_after_a_transport_guard_rejection() {
+        assert_admitted_stage_stop(
+            302,
+            401,
+            "transport-integrity-or-budget-failure",
+            "redirect_not_allowed",
+        )
+        .await;
+    }
+
+    async fn assert_admitted_stage_stop(
+        github_status: u16,
+        openalex_status: u16,
+        stop_reason: &str,
+        github_outcome: &str,
+    ) {
         use base64::{Engine as _, engine::general_purpose::STANDARD};
 
         let schedule = test_schedule();
@@ -367,13 +387,13 @@ mod tests {
             scenario(
                 "github",
                 "https://api.github.com/search/repositories?q=dependency+updates&per_page=20&page=1",
-                401,
+                github_status,
                 b"{}",
             ),
             scenario(
                 "openalex",
                 "https://api.openalex.org/works?search=dependency%20updates&per_page=20",
-                200,
+                openalex_status,
                 br#"{"results":[]}"#,
             ),
         ]);
@@ -410,6 +430,10 @@ mod tests {
         assert_eq!(rows.len(), scheduled.len());
         assert_eq!(rows[0]["engine_calls"]["github"]["admitted"], 1);
         assert_eq!(rows[0]["replay"]["denied_requests"], 0);
+        assert_eq!(
+            rows[0]["physical_controls"]["github"][0]["outcome"],
+            github_outcome
+        );
         assert!(
             rows[0]["replay"]["consumed_scenario_ids"]
                 .as_array()
@@ -419,10 +443,7 @@ mod tests {
         for (row, planned) in rows[1..].iter().zip(&scheduled[1..]) {
             assert_eq!(row["operation_id"], planned["operation_id"]);
             assert_eq!(row["invocation"], "not_invoked");
-            assert_eq!(
-                row["failure_reasons"],
-                json!(["provider-authentication-failure"])
-            );
+            assert_eq!(row["failure_reasons"], json!([stop_reason]));
         }
         assert_eq!(remaining.receipt().denied_requests, 0);
     }
