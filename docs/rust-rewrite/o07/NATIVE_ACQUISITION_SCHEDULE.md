@@ -174,6 +174,14 @@ stage clock bytes pinned by the admission. The command verifies the local boot
 identity and finalization deadline, then publishes the receipt before the evidence
 through write-once links. A previous terminal file causes the command to fail.
 
+The operator stage config accepts `native_frozen_publication` with the
+absolute `executable` path and its independently pinned `executable_sha256`.
+The coordinator validates the Linux executable before consuming the lease
+or dispatching a provider request, then invokes that same open executable
+after closing the collection components. A native publication failure ends
+the collection. Configurations without this setting keep the current
+Python publication path during the migration.
+
 ```sh
 ssx-coverage-replay publish-frozen-collection-receipts "$collection_directory" \
   "$collection_manifest_sha256" "$collection_admission_sha256" "$stage_clock"

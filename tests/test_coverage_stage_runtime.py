@@ -141,6 +141,39 @@ def test_native_capture_handoff_binds_inventory_context_and_qualification_pins()
             runtime.read_native_capture_evidence(plan, manifest_bytes, root, canonical(summary), pins)
 
 
+def test_native_terminal_publication_passes_pins_and_removes_private_clock(tmp_path):
+    async def publish(fd, executable, arguments, deadline, label):
+        assert fd == 17
+        assert executable == Path("/fixture/ssx-coverage-replay")
+        assert deadline == 42.5
+        assert label == "native-frozen-publication"
+        assert arguments[:4] == (
+            "publish-frozen-collection-receipts",
+            str(tmp_path),
+            "1" * 64,
+            "2" * 64,
+        )
+        clock_path = Path(arguments[4])
+        assert clock_path.parent.parent == tmp_path
+        assert clock_path.read_bytes() == b"registered clock"
+        return 1, b""
+
+    with mock.patch.object(runtime, "_run_pinned_native_child", side_effect=publish):
+        with unittest.TestCase().assertRaisesRegex(runtime.RuntimeWiringError, "native-frozen-publication-failed"):
+            asyncio.run(
+                runtime._publish_native_terminal(
+                    tmp_path,
+                    "1" * 64,
+                    "2" * 64,
+                    b"registered clock",
+                    fd=17,
+                    executable=Path("/fixture/ssx-coverage-replay"),
+                    deadline_monotonic=42.5,
+                )
+            )
+    assert list(tmp_path.iterdir()) == []
+
+
 @unittest.skipUnless(sys.platform == "linux", "uses Linux procfs executable descriptors")
 def test_native_capture_child_bounds_output_and_checks_executed_binary(tmp_path: Path):
     # The hosted Python installation may be group-writable. Exercise the

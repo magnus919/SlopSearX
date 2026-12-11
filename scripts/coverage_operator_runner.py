@@ -74,6 +74,7 @@ _OPTIONAL_CONFIG_KEYS = {
     "development_receipt_sha256",
     "development_stage_uuid",
     "native_capture",
+    "native_frozen_publication",
 }
 _PATH_KEYS = {
     "cohorts",
@@ -500,8 +501,10 @@ def _load_config(path: str | os.PathLike[str], expected_sha256: str) -> dict[str
         raise OperatorRunnerError("config-path-inventory-invalid")
     if "allow_trusted_private_http" in value and type(value["allow_trusted_private_http"]) is not bool:
         raise OperatorRunnerError("config-private-http-option-invalid")
-    if "native_capture" in value:
-        native = value["native_capture"]
+    for option in ("native_capture", "native_frozen_publication"):
+        if option not in value:
+            continue
+        native = value[option]
         if (
             type(native) is not dict
             or set(native) != {"executable", "executable_sha256"}
@@ -509,9 +512,9 @@ def _load_config(path: str | os.PathLike[str], expected_sha256: str) -> dict[str
             or not Path(native["executable"]).is_absolute()
             or type(native["executable_sha256"]) is not str
             or not _SHA.fullmatch(native["executable_sha256"])
-            or "capture_ca_bundle" in value["private_paths"]
+            or (option == "native_capture" and "capture_ca_bundle" in value["private_paths"])
         ):
-            raise OperatorRunnerError("config-native-capture-invalid")
+            raise OperatorRunnerError(f"config-{option.replace('_', '-')}-invalid")
     receipt_fields_present = (
         "development_pass_receipt" in value["private_paths"],
         "development_receipt_sha256" in value,
@@ -1527,7 +1530,7 @@ class OperatorStageRunner:
             bindings,
             artifacts={"stage-clock": coverage_frozen_pool_collect._canonical(clock_doc)},
         )
-        return {
+        authority = {
             "stage_clock": stage_clock,
             "candidate_identity_sha256": candidate_identity_sha256,
             "candidate_endpoint_sha256": plan.candidate_endpoint_sha256,
@@ -1544,6 +1547,12 @@ class OperatorStageRunner:
             ),
             "stage_inventory_directory": str(Path(self.directories["stage_inventory"]) / plan.stage_uuid),
         }
+        if native := self.config.get("native_frozen_publication"):
+            authority["native_terminal_publisher"] = runtime.NativeTerminalPublisher(
+                executable=Path(native["executable"]),
+                executable_sha256=native["executable_sha256"],
+            )
+        return authority
 
     async def _verify_acquisition(self, _plan, evidence):
         return evidence.source_bound_receipt_status == "externally-verified"

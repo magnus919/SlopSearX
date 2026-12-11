@@ -16,7 +16,7 @@ import os
 import re
 import stat
 import time
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -454,6 +454,7 @@ async def collect_frozen_pool_stage(
     stage_inventory_directory: str | os.PathLike[str],
     test_transport: httpx.MockTransport | None = None,
     pacer: live.Pacer | None = None,
+    publish_terminal: Callable[[Path, str, str, bytes], Awaitable[None]] | None = None,
 ) -> FrozenCollectionResult:
     """Collect the exact preregistered 8+5 sequence once and seal its receipts."""
     manifest, validated = _validate_stage_manifest(stage_manifest_bytes, acquisition_plan_bytes)
@@ -577,7 +578,7 @@ async def collect_frozen_pool_stage(
         "permit_sha256": permit.receipt_sha256,
         "lease_sha256": lease_sha,
     }
-    sink.write_once("admission.json", admission)
+    admission_sha = sink.write_once("admission.json", admission)
     sink.write_once("acquisition-manifest.json", full_manifest)
     try:
         os.chmod(collection_dir / "acquisition-manifest.json", 0o600)
@@ -984,59 +985,82 @@ async def collect_frozen_pool_stage(
             {"schema": REQUEST_LEDGER_SCHEMA, "stage_uuid": manifest["stage_uuid"], "entries": ledger_entries},
         )
 
-        evidence_doc = {
-            "schema": "coverage-frozen-pool-evidence/1",
-            "stage_uuid": manifest["stage_uuid"],
-            "stage_kind": manifest["stage"],
-            "source_revision": manifest["source_revision"],
-            "source_closure_sha256": manifest["source_closure_sha256"],
-            "protocol_sha256": manifest["protocol_sha256"],
-            "cohorts_sha256": manifest["cohorts_sha256"],
-            "candidate_identity_sha256": candidate_identity_sha256,
-            "candidate_endpoint_sha256": candidate_endpoint_sha256,
-            "acquisition_plan_sha256": manifest["acquisition_plan_sha256"],
-            "pool_manifest_sha256": pool_manifest_sha,
-            "pool_snapshot_index_sha256": pool_index_sha,
-            "availability_sha256": availability_sha,
-            "stage_deadline_monotonic": deadline_mono,
-            "collector_receipt_sha256": "0" * 64,
-            "collection_started_monotonic": stage_start_mono,
-            "collection_completed_monotonic": end_mono,
-            "collection_started_utc": start_utc_text,
-            "collection_completed_utc": end_utc.isoformat().replace("+00:00", "Z"),
-            "quality_credit": False,
-        }
-        # Receipt binds the component files and the frozen corpus; evidence then pins receipt bytes.
-        receipt_doc = {
-            "schema": COLLECTOR_RECEIPT_SCHEMA,
-            "scope": "registered-frozen-pool-collection",
-            "status": "complete" if all_eligible else "inconclusive",
-            "stage_uuid": manifest["stage_uuid"],
-            "stage_kind": manifest["stage"],
-            "source_revision": manifest["source_revision"],
-            "source_closure_sha256": manifest["source_closure_sha256"],
-            "protocol_sha256": manifest["protocol_sha256"],
-            "cohorts_sha256": manifest["cohorts_sha256"],
-            "candidate_identity_sha256": candidate_identity_sha256,
-            "candidate_endpoint_sha256": candidate_endpoint_sha256,
-            "acquisition_plan_sha256": manifest["acquisition_plan_sha256"],
-            "pool_manifest_sha256": pool_manifest_sha,
-            "pool_snapshot_index_sha256": pool_index_sha,
-            "availability_sha256": availability_sha,
-            "stage_deadline_monotonic": deadline_mono,
-            "admission_sha256": _sha(_read_bytes(collection_dir / "admission.json")),
-            "transport_control_sha256": control_sha,
-            "request_ledger_index_sha256": ledger_sha,
-            "collection_summary_sha256": summary_sha,
-            "collection_started_monotonic": stage_start_mono,
-            "collection_completed_monotonic": end_mono,
-            "collection_started_utc": start_utc_text,
-            "collection_completed_utc": end_utc.isoformat().replace("+00:00", "Z"),
-        }
-        receipt_raw = _canonical(receipt_doc)
-        receipt_sha = sink.write_once("collector-receipt.json", receipt_doc)
-        evidence_doc["collector_receipt_sha256"] = receipt_sha
-        evidence_sha = sink.write_once("frozen-pool-evidence.json", evidence_doc)
+        if publish_terminal is None:
+            evidence_doc = {
+                "schema": "coverage-frozen-pool-evidence/1",
+                "stage_uuid": manifest["stage_uuid"],
+                "stage_kind": manifest["stage"],
+                "source_revision": manifest["source_revision"],
+                "source_closure_sha256": manifest["source_closure_sha256"],
+                "protocol_sha256": manifest["protocol_sha256"],
+                "cohorts_sha256": manifest["cohorts_sha256"],
+                "candidate_identity_sha256": candidate_identity_sha256,
+                "candidate_endpoint_sha256": candidate_endpoint_sha256,
+                "acquisition_plan_sha256": manifest["acquisition_plan_sha256"],
+                "pool_manifest_sha256": pool_manifest_sha,
+                "pool_snapshot_index_sha256": pool_index_sha,
+                "availability_sha256": availability_sha,
+                "stage_deadline_monotonic": deadline_mono,
+                "collector_receipt_sha256": "0" * 64,
+                "collection_started_monotonic": stage_start_mono,
+                "collection_completed_monotonic": end_mono,
+                "collection_started_utc": start_utc_text,
+                "collection_completed_utc": end_utc.isoformat().replace("+00:00", "Z"),
+                "quality_credit": False,
+            }
+            # Receipt binds the component files and the frozen corpus; evidence then pins receipt bytes.
+            receipt_doc = {
+                "schema": COLLECTOR_RECEIPT_SCHEMA,
+                "scope": "registered-frozen-pool-collection",
+                "status": "complete" if all_eligible else "inconclusive",
+                "stage_uuid": manifest["stage_uuid"],
+                "stage_kind": manifest["stage"],
+                "source_revision": manifest["source_revision"],
+                "source_closure_sha256": manifest["source_closure_sha256"],
+                "protocol_sha256": manifest["protocol_sha256"],
+                "cohorts_sha256": manifest["cohorts_sha256"],
+                "candidate_identity_sha256": candidate_identity_sha256,
+                "candidate_endpoint_sha256": candidate_endpoint_sha256,
+                "acquisition_plan_sha256": manifest["acquisition_plan_sha256"],
+                "pool_manifest_sha256": pool_manifest_sha,
+                "pool_snapshot_index_sha256": pool_index_sha,
+                "availability_sha256": availability_sha,
+                "stage_deadline_monotonic": deadline_mono,
+                "admission_sha256": admission_sha,
+                "transport_control_sha256": control_sha,
+                "request_ledger_index_sha256": ledger_sha,
+                "collection_summary_sha256": summary_sha,
+                "collection_started_monotonic": stage_start_mono,
+                "collection_completed_monotonic": end_mono,
+                "collection_started_utc": start_utc_text,
+                "collection_completed_utc": end_utc.isoformat().replace("+00:00", "Z"),
+            }
+            receipt_raw = _canonical(receipt_doc)
+            receipt_sha = sink.write_once("collector-receipt.json", receipt_doc)
+            evidence_doc["collector_receipt_sha256"] = receipt_sha
+            evidence_sha = sink.write_once("frozen-pool-evidence.json", evidence_doc)
+        else:
+            check_deadline()
+            await publish_terminal(collection_dir, stage_sha, admission_sha, _canonical(clock_doc))
+            receipt_raw = _read_bytes(collection_dir / "collector-receipt.json")
+            evidence_raw = _read_bytes(collection_dir / "frozen-pool-evidence.json")
+            receipt_sha = _sha(receipt_raw)
+            evidence_sha = _sha(evidence_raw)
+            receipt = core._strict_json(receipt_raw, "native-collector-receipt")
+            evidence_doc = core._strict_json(evidence_raw, "native-frozen-pool-evidence")
+            if (
+                type(receipt) is not dict
+                or type(evidence_doc) is not dict
+                or receipt.get("schema") != COLLECTOR_RECEIPT_SCHEMA
+                or receipt.get("stage_uuid") != manifest["stage_uuid"]
+                or receipt.get("status") != summary_doc["status"]
+                or receipt.get("admission_sha256") != admission_sha
+                or evidence_doc.get("schema") != "coverage-frozen-pool-evidence/1"
+                or evidence_doc.get("stage_uuid") != manifest["stage_uuid"]
+                or evidence_doc.get("collector_receipt_sha256") != receipt_sha
+            ):
+                raise FrozenCollectionError("native-terminal-publication-binding-mismatch")
+            check_deadline()
         # Verify complete frozen corpus bytes before returning an eligible
         # result. Task projection is a separate coordinator phase: it receives
         # the source-pinned full cohort rows, while this producer deliberately
