@@ -1401,6 +1401,7 @@ def collect_acquisition_observations(
     verified_pool_source: object | None = None,
     verified_historical_operation_runner_module: object | None = None,
     verified_saved_origin: object | None = None,
+    expected_native_acquisition_sha256: str | None = None,
 ) -> dict[str, object]:
     if _sha(acquisition_manifest_bytes) != expected_manifest_sha256:
         raise ResourceEvidenceError("acquisition-manifest-pin-mismatch")
@@ -1414,6 +1415,16 @@ def collect_acquisition_observations(
     if profile.identifier != expected_execution_profile:
         raise ResourceEvidenceError("acquisition-profile-protocol-mismatch")
     frozen_mode = verified_pool_source is not None
+    native_requested = expected_native_acquisition_sha256 is not None
+    if native_requested and (
+        type(expected_native_acquisition_sha256) is not str
+        or not _SHA.fullmatch(expected_native_acquisition_sha256)
+        or not frozen_mode
+        or profile is not offline_acquisition.CONTINUE_ACQUISITION_PROFILE
+        or verified_historical_operation_runner_module is not None
+        or verified_saved_origin is not None
+    ):
+        raise ResourceEvidenceError("native-acquisition-producer-pin-invalid")
     operation_runner_module_sha256 = execution_controls.module_source_sha256(offline_acquisition.__file__)
     if verified_historical_operation_runner_module is not None or verified_saved_origin is not None:
         from scripts import coverage_saved_corpus
@@ -1858,6 +1869,8 @@ def collect_acquisition_observations(
     if summary_valid:
         raise ResourceEvidenceError("acquisition-stage-summary-binding")
     controls = inventory.get("transport-control.json") if frozen_mode else summary.get("execution_control_attestation")
+    if native_requested and controls is None:
+        raise ResourceEvidenceError("native-acquisition-control-attestation-missing")
     acquisition_retries = acquisition_pacing = arxiv_pacing = None
     query_min_gap_us = arxiv_min_gap_us = None
     if controls is not None:
@@ -1871,14 +1884,19 @@ def collect_acquisition_observations(
             "input_manifest_sha256": manifest.get("input_manifest_sha256"),
             "acquisition_plan_sha256": acquisition_plan_sha256,
             "stage_manifest_sha256": expected_manifest_sha256,
-            "producer_module_sha256": execution_controls.module_source_sha256(coverage_live_acquire.__file__),
-            "operation_runner_module_sha256": operation_runner_module_sha256,
             "control_identity": "coverage-acquisition-one-shot/1",
             "query_pacing_seconds_enforced": coverage_live_acquire.QUERY_PACING_SECONDS,
             "arxiv_physical_pacing_seconds_enforced": coverage_live_acquire.ARXIV_PHYSICAL_PACING_SECONDS,
             "offset_quantization_guard_seconds": coverage_live_acquire.OFFSET_QUANTIZATION_GUARD_SECONDS,
             "application_retry_policy": "one-search-invocation-per-planned-operation",
         }
+        if native_requested:
+            expected_control_bindings["producer_executable_sha256"] = expected_native_acquisition_sha256
+        else:
+            expected_control_bindings["producer_module_sha256"] = execution_controls.module_source_sha256(
+                coverage_live_acquire.__file__
+            )
+            expected_control_bindings["operation_runner_module_sha256"] = operation_runner_module_sha256
         if profile is offline_acquisition.CONTINUE_ACQUISITION_PROFILE:
             expected_control_bindings.update(
                 {
@@ -1912,9 +1930,19 @@ def collect_acquisition_observations(
         transport_identity = controls.get("transport_identity")
         retry_policy = controls.get("transport_retry_policy")
         retry_config = controls.get("transport_retries_configured")
-        if pacer_identity not in {"owned-asyncio-sleep", "injected-mock-only"}:
+        if native_requested:
+            if (
+                transport_identity != "owned-rust-reqwest"
+                or pacer_identity != "owned-tokio-sleep"
+                or retry_policy != "configured-zero-owned-rust-reqwest"
+                or type(retry_config) is not int
+                or retry_config != 0
+            ):
+                raise ResourceEvidenceError("native-acquisition-control-transport-binding")
+            production_transport = True
+        elif pacer_identity not in {"owned-asyncio-sleep", "injected-mock-only"}:
             raise ResourceEvidenceError("acquisition-control-pacer-invalid")
-        if transport_identity == "owned-httpx":
+        elif transport_identity == "owned-httpx":
             if (
                 pacer_identity != "owned-asyncio-sleep"
                 or retry_policy != "configured-zero-owned-httpx-transport"
@@ -2143,6 +2171,7 @@ def collect_resource_evidence(**kwargs) -> ResourceEvidenceReport:
                 configured_arxiv_pacing_seconds=protocol["acquisition"]["arxiv_physical_pacing_seconds"],
                 deadline_monotonic=deadline,
                 verified_pool_source=kwargs.get("verified_pool_source"),
+                expected_native_acquisition_sha256=kwargs.get("expected_native_acquisition_sha256"),
             )
             capture = _capture_observations(
                 capture_result=kwargs["capture_result"],
