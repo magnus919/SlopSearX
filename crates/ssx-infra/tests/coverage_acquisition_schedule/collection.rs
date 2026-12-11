@@ -375,7 +375,12 @@ fn native_admitted_stage_replays_only_once_and_without_provider_requests() {
         "permit_sha256": permit_pin,
         "lease_sha256": digest(&fs::read(lease_path).unwrap()),
     });
-    assert_eq!(admission, canonical(&expected));
+    let snapshot_document = |value: &Value| {
+        let mut bytes = canonical(value);
+        bytes.push(b'\n');
+        bytes
+    };
+    assert_eq!(admission, snapshot_document(&expected));
     let index_path = snapshots.join("frozen-replay-pool-index.json");
     let index_bytes = fs::read(&index_path).unwrap();
     let mut index_document: Value = serde_json::from_slice(&index_bytes).unwrap();
@@ -383,14 +388,14 @@ fn native_admitted_stage_replays_only_once_and_without_provider_requests() {
     assert_eq!(index_document["admission_sha256"], digest(&admission));
     accepted(scratch.selector_inputs(&snapshots, index_pin));
     expected["stage_uuid"] = json!("00000000-0000-0000-0000-000000000000");
-    let tampered = canonical(&expected);
+    let tampered = snapshot_document(&expected);
     fs::write(document_path, &tampered).unwrap();
     denied(
         scratch.selector_inputs(&snapshots, index_pin),
         "frozen replay digest mismatch",
     );
     index_document["admission_sha256"] = json!(digest(&tampered));
-    let repinned = canonical(&index_document);
+    let repinned = snapshot_document(&index_document);
     fs::write(index_path, &repinned).unwrap();
     denied(
         scratch.selector_inputs(&snapshots, &digest(&repinned)),
