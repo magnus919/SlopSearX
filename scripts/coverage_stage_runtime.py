@@ -18,6 +18,7 @@ import stat
 import sys
 import tempfile
 import time
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Mapping
@@ -248,15 +249,19 @@ async def _run_native_capture(
     return evidence
 
 
-async def _native_capture_child(
-    deadline_monotonic: float, authority: NativeCaptureAuthority, arguments: tuple[str, ...]
-) -> tuple[int, bytes]:
-    # Use the still-open verified file descriptor so path replacement cannot
-    # change the executable between the hash check and exec.
+@dataclass(frozen=True)
+class NativeTerminalPublisher:
+    executable: Path
+    executable_sha256: str
+
+
+@contextmanager
+def _pinned_native_executable(executable: Path, executable_sha256: str, deadline_monotonic: float, label: str):
+    # Retain the verified descriptor through exec even if the path is replaced.
     try:
-        fd = os.open(authority.executable, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = os.open(executable, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError as exc:
-        raise RuntimeWiringError("native-capture-executable-unavailable") from exc
+        raise RuntimeWiringError(f"{label}-executable-unavailable") from exc
     try:
         info = os.fstat(fd)
         if (
@@ -266,51 +271,91 @@ async def _native_capture_child(
             or not info.st_mode & 0o111
             or not 0 < info.st_size <= 128 * 1024 * 1024
         ):
-            raise RuntimeWiringError("native-capture-executable-unsafe")
+            raise RuntimeWiringError(f"{label}-executable-unsafe")
         digest = hashlib.sha256()
         remaining = info.st_size
         while remaining:
             chunk = os.read(fd, min(remaining, 1024 * 1024))
             if not chunk or time.monotonic() >= deadline_monotonic:
-                raise RuntimeWiringError("native-capture-executable-read-failed")
+                raise RuntimeWiringError(f"{label}-executable-read-failed")
             if remaining == info.st_size and not chunk.startswith(b"\x7fELF"):
-                raise RuntimeWiringError("native-capture-executable-not-elf")
+                raise RuntimeWiringError(f"{label}-executable-not-elf")
             digest.update(chunk)
             remaining -= len(chunk)
-        if os.read(fd, 1) or digest.hexdigest() != authority.executable_sha256:
-            raise RuntimeWiringError("native-capture-executable-pin-mismatch")
-        descriptor_path = f"/proc/self/fd/{fd}"
-        try:
-            async with asyncio.timeout(max(0.0, deadline_monotonic - time.monotonic())):
-                process = await asyncio.create_subprocess_exec(
-                    str(authority.executable),
-                    *arguments,
-                    executable=descriptor_path,
-                    pass_fds=(fd,),
-                    stdin=asyncio.subprocess.DEVNULL,
-                    stderr=asyncio.subprocess.DEVNULL,
-                    stdout=asyncio.subprocess.PIPE,
-                    env={"LANG": "C.UTF-8"},
-                    start_new_session=True,
-                )
-                try:
-                    assert process.stdout is not None
-                    try:
-                        await process.stdout.readexactly(4_097)
-                    except asyncio.IncompleteReadError as exc:
-                        return await process.wait(), exc.partial
-                    raise RuntimeWiringError("native-capture-summary-too-large")
-                finally:
-                    if process.returncode is None:
-                        try:
-                            os.killpg(process.pid, signal.SIGKILL)
-                        except ProcessLookupError:
-                            pass
-                        await process.communicate()
-        except TimeoutError as exc:
-            raise RuntimeWiringError("native-capture-deadline-exceeded") from exc
+        if os.read(fd, 1) or digest.hexdigest() != executable_sha256:
+            raise RuntimeWiringError(f"{label}-executable-pin-mismatch")
+        yield fd
     finally:
         os.close(fd)
+
+
+async def _run_pinned_native_child(
+    fd: int, executable: Path, arguments: tuple[str, ...], deadline_monotonic: float, label: str
+) -> tuple[int, bytes]:
+    try:
+        async with asyncio.timeout(max(0.0, deadline_monotonic - time.monotonic())):
+            process = await asyncio.create_subprocess_exec(
+                str(executable),
+                *arguments,
+                executable=f"/proc/self/fd/{fd}",
+                pass_fds=(fd,),
+                stdin=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                env={"LANG": "C.UTF-8"},
+                start_new_session=True,
+            )
+            try:
+                assert process.stdout is not None
+                try:
+                    await process.stdout.readexactly(4_097)
+                except asyncio.IncompleteReadError as exc:
+                    return await process.wait(), exc.partial
+                raise RuntimeWiringError(f"{label}-summary-too-large")
+            finally:
+                if process.returncode is None:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    await process.communicate()
+    except TimeoutError as exc:
+        raise RuntimeWiringError(f"{label}-deadline-exceeded") from exc
+
+
+async def _native_capture_child(
+    deadline_monotonic: float, authority: NativeCaptureAuthority, arguments: tuple[str, ...]
+) -> tuple[int, bytes]:
+    label = "native-capture"
+    with _pinned_native_executable(authority.executable, authority.executable_sha256, deadline_monotonic, label) as fd:
+        return await _run_pinned_native_child(fd, authority.executable, arguments, deadline_monotonic, label)
+
+
+async def _publish_native_terminal(
+    root: Path,
+    manifest_sha256: str,
+    admission_sha256: str,
+    clock: bytes,
+    *,
+    fd: int,
+    executable: Path,
+    deadline_monotonic: float,
+) -> None:
+    with tempfile.TemporaryDirectory(dir=root, prefix=".receipt-clock-") as location:
+        clock_path = Path(location) / "clock.json"
+        orchestration._write_new(clock_path, clock)
+        arguments = (
+            "publish-frozen-collection-receipts",
+            str(root),
+            manifest_sha256,
+            admission_sha256,
+            str(clock_path),
+        )
+        exit_code, output = await _run_pinned_native_child(
+            fd, executable, arguments, deadline_monotonic, "native-frozen-publication"
+        )
+    if exit_code != 0 or output:
+        raise RuntimeWiringError("native-frozen-publication-failed")
 
 
 def _assessment_checkpoint_root(handoff: coverage_native_grader_handoff.NativeGraderHandoff) -> Path:
@@ -458,21 +503,46 @@ def build_stage_executors(plan: orchestration.StagePlan, bindings: RuntimeBindin
                 "one_shot_lease",
                 "stage_inventory_directory",
             },
-            set(),
+            {"native_terminal_publisher"},
             "frozen-pool-collection",
         )
-        result = await coverage_frozen_pool_collect.collect_frozen_pool_stage(
-            stage_manifest_bytes=plan.acquisition_manifest_bytes,
-            acquisition_plan_bytes=plan.acquisition_plan_bytes,
-            stage_clock=authority["stage_clock"],
-            candidate_identity_sha256=authority["candidate_identity_sha256"],
-            candidate_endpoint_sha256=authority["candidate_endpoint_sha256"],
-            permit_receipt_bytes=authority["permit_receipt_bytes"],
-            expected_permit_receipt_sha256=authority["expected_permit_receipt_sha256"],
-            permit_verifier=authority["permit_verifier"],
-            one_shot_lease=authority["one_shot_lease"],
-            stage_inventory_directory=authority["stage_inventory_directory"],
-        )
+        publisher = authority.get("native_terminal_publisher")
+        executable_owner = nullcontext()
+        if publisher is not None:
+            if sys.platform != "linux" or type(publisher) is not NativeTerminalPublisher:
+                raise RuntimeWiringError("native-frozen-publication-authority-invalid")
+            executable_owner = _pinned_native_executable(
+                publisher.executable,
+                publisher.executable_sha256,
+                plan.stage_deadline_monotonic,
+                "native-frozen-publication",
+            )
+        with executable_owner as fd:
+
+            async def publish_terminal(root, manifest_pin, admission_pin, clock):
+                await _publish_native_terminal(
+                    root,
+                    manifest_pin,
+                    admission_pin,
+                    clock,
+                    fd=fd,
+                    executable=publisher.executable,
+                    deadline_monotonic=plan.stage_deadline_monotonic,
+                )
+
+            result = await coverage_frozen_pool_collect.collect_frozen_pool_stage(
+                stage_manifest_bytes=plan.acquisition_manifest_bytes,
+                acquisition_plan_bytes=plan.acquisition_plan_bytes,
+                stage_clock=authority["stage_clock"],
+                candidate_identity_sha256=authority["candidate_identity_sha256"],
+                candidate_endpoint_sha256=authority["candidate_endpoint_sha256"],
+                permit_receipt_bytes=authority["permit_receipt_bytes"],
+                expected_permit_receipt_sha256=authority["expected_permit_receipt_sha256"],
+                permit_verifier=authority["permit_verifier"],
+                one_shot_lease=authority["one_shot_lease"],
+                stage_inventory_directory=authority["stage_inventory_directory"],
+                publish_terminal=publish_terminal if publisher is not None else None,
+            )
         if type(result) is not coverage_frozen_pool_collect.FrozenCollectionResult:
             raise RuntimeWiringError("frozen-pool-collector-result-invalid")
         root = Path(result.collection_directory)

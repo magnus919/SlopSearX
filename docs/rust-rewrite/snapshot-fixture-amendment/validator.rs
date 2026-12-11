@@ -342,22 +342,30 @@ const O07_RESOURCE_TEST_SUCCESSOR: SourceSuccessor = SourceSuccessor {
     new_size: 86661,
 };
 
-const O07_OPERATOR_SCRIPTS: [SourceSuccessor; 3] = [
+const O07_OPERATOR_SCRIPTS: [SourceSuccessor; 4] = [
+    SourceSuccessor {
+        path: "scripts/coverage_frozen_pool_collect.py",
+        old_blob: "4edb4b618d2d2b3abcaedd88e694a5db4ad3254a",
+        old_sha: "5bdaeaaacda96f4870baba56abb4163bcb22cbe2e4ac37dd651c3a05a2c47d60",
+        old_size: 48589,
+        new_sha: "75bcdfc4b74e6e65d8111238ee56b3d9392ef6257cf5b792ebc562d65529aa5a",
+        new_size: 50251,
+    },
     SourceSuccessor {
         path: "scripts/coverage_operator_runner.py",
         old_blob: "c209c917a8682f79e53e22925e5ad0e47b292f0a",
         old_sha: "e58431f31141afeda2b9e0622a869b2e4d7dd7c555bb6daae731ab36311349b9",
         old_size: 105616,
-        new_sha: "5e93baca148dd88e15e8e3de47a166c17c9a06161f64ce998a65fd9f9b9a31f6",
-        new_size: 108905,
+        new_sha: "86a5e19714af4dcfc93302d0a8de975501b95249d9d98a0a801b156327642513",
+        new_size: 109375,
     },
     SourceSuccessor {
         path: "scripts/coverage_stage_runtime.py",
         old_blob: "69988f15e53ab87c114ff8fbb195849f9ad2c3b8",
         old_sha: "fabf95a1a2a58c356cf03e0fad32d8c609c9c404972be17d8e05b84ad0a8dea8",
         old_size: 24203,
-        new_sha: "2e00c86db990c7381d8452b419133f5ea1c827401d71cd3412f040650004d5ee",
-        new_size: 34870,
+        new_sha: "86499f01b50462bb18d9343d99aab4dbaf039333303ea162c323386e07c9ee0c",
+        new_size: 37333,
     },
     SourceSuccessor {
         path: "scripts/coverage_stage_orchestration.py",
@@ -369,20 +377,31 @@ const O07_OPERATOR_SCRIPTS: [SourceSuccessor; 3] = [
     },
 ];
 
-const O07_OPERATOR_TEST: SourceSuccessor = SourceSuccessor {
-    path: "tests/test_coverage_stage_runtime.py",
-    old_blob: "8afea2673a7874b8848ce05486efb6d60a9593ec",
-    old_sha: "df3f81a39e305851ad5c08941f54c77fb63ab3ec30af2c451871b2de7a794e50",
-    old_size: 15835,
-    new_sha: "b0a90bd3c9fca55b74814c8d6c95e9f0b994a35677f4b6423210162951496d75",
-    new_size: 24324,
+const O07_FROZEN_POOL_TEST_SUCCESSOR: SourceSuccessor = SourceSuccessor {
+    path: "tests/test_coverage_frozen_pool_collect.py",
+    old_blob: "48770286e9763150534101b20d62554b6f86ed5b",
+    old_sha: "561f8b6870f552a95bd77be07a2b3fd5cf824c37fb39a8269d55e1d48ff492f5",
+    old_size: 15481,
+    new_sha: "9e412ec9e0e26c7d14de2e0b8475c92dec3cd4bafbcfe01c25a8d9886eb37a9f",
+    new_size: 17827,
 };
 
-fn resource_test_prior(root: &Path, row: &Value) -> Result<Vec<u8>> {
-    let source = &O07_RESOURCE_TEST_SUCCESSOR;
+const O07_OPERATOR_TESTS: [SourceSuccessor; 2] = [
+    O07_FROZEN_POOL_TEST_SUCCESSOR,
+    SourceSuccessor {
+        path: "tests/test_coverage_stage_runtime.py",
+        old_blob: "8afea2673a7874b8848ce05486efb6d60a9593ec",
+        old_sha: "df3f81a39e305851ad5c08941f54c77fb63ab3ec30af2c451871b2de7a794e50",
+        old_size: 15835,
+        new_sha: "1264755a0dcf54adb1115e5da6917d11628ba54c25ac3ddf2d66f45b1ea4a0d6",
+        new_size: 25618,
+    },
+];
+
+fn operator_test_prior(root: &Path, row: &Value, source: &SourceSuccessor) -> Result<Vec<u8>> {
     need(
         *row == json!({"path": source.path, "sha256": source.old_sha}),
-        "O07 historical resource test pin differs",
+        "O07 historical test source pin differs",
     )?;
     verified_prior(root, source)
 }
@@ -456,13 +475,10 @@ pub(crate) fn f01(root: &Path, path: &str, blob: &str) -> Result<Option<()>> {
     if o07_script_successor(root, path, blob)? {
         return Ok(Some(()));
     }
-    if let Some(source) = [
-        &O07_ISSUER_TEST_SUCCESSOR,
-        &O07_RESOURCE_TEST_SUCCESSOR,
-        &O07_OPERATOR_TEST,
-    ]
-    .into_iter()
-    .find(|source| source.path == path)
+    if let Some(source) = [&O07_ISSUER_TEST_SUCCESSOR, &O07_RESOURCE_TEST_SUCCESSOR]
+        .into_iter()
+        .chain(&O07_OPERATOR_TESTS)
+        .find(|source| source.path == path)
     {
         need(
             blob == source.old_blob,
@@ -481,8 +497,14 @@ pub(crate) fn f01(root: &Path, path: &str, blob: &str) -> Result<Option<()>> {
     Ok(Some(()))
 }
 pub(crate) fn a06(root: &Path, row: &Value) -> Result<Option<()>> {
-    if row["path"] == O07_RESOURCE_TEST_SUCCESSOR.path {
-        return resource_test_prior(root, row).map(|_| Some(()));
+    if let Some(source) = [
+        &O07_RESOURCE_TEST_SUCCESSOR,
+        &O07_FROZEN_POOL_TEST_SUCCESSOR,
+    ]
+    .into_iter()
+    .find(|source| row["path"] == source.path)
+    {
+        return operator_test_prior(root, row, source).map(|_| Some(()));
     }
     if row["path"] != SOURCE {
         return Ok(None);
@@ -495,18 +517,15 @@ pub(crate) fn w03(root: &Path, row: &Value) -> Result<Option<Vec<u8>>> {
     let Some(path) = row["path"].as_str() else {
         return Ok(None);
     };
-    if let Some(source) = [&O07_ISSUER_TEST_SUCCESSOR, &O07_OPERATOR_TEST]
+    if let Some(source) = [&O07_ISSUER_TEST_SUCCESSOR]
         .into_iter()
+        .chain(&O07_OPERATOR_TESTS)
         .find(|source| source.path == path)
     {
-        need(
-            *row == json!({"path": path, "sha256": source.old_sha}),
-            "O07 historical test source pin differs",
-        )?;
-        return verified_prior(root, source).map(Some);
+        return operator_test_prior(root, row, source).map(Some);
     }
     if path == O07_RESOURCE_TEST_SUCCESSOR.path {
-        return resource_test_prior(root, row).map(Some);
+        return operator_test_prior(root, row, &O07_RESOURCE_TEST_SUCCESSOR).map(Some);
     }
     if scholarly_successor(path).is_some() {
         return scholarly_prior_sha(
@@ -602,11 +621,17 @@ mod tests {
             assert!(o07_script_successor(&root, source.path, "wrong").is_err());
             assert_eq!(f01(&root, source.path, source.old_blob).unwrap(), Some(()));
         }
-        let source = &O07_OPERATOR_TEST;
+        for source in &O07_OPERATOR_TESTS {
+            let row = json!({"path": source.path, "sha256": source.old_sha});
+            assert_eq!(f01(&root, source.path, source.old_blob).unwrap(), Some(()));
+            assert_eq!(digest(&w03(&root, &row).unwrap().unwrap()), source.old_sha);
+            assert!(w03(&root, &json!({"path":source.path,"sha256":"wrong"})).is_err());
+        }
+        let source = &O07_FROZEN_POOL_TEST_SUCCESSOR;
         let row = json!({"path": source.path, "sha256": source.old_sha});
-        assert_eq!(f01(&root, source.path, source.old_blob).unwrap(), Some(()));
-        assert_eq!(digest(&w03(&root, &row).unwrap().unwrap()), source.old_sha);
-        assert!(w03(&root, &json!({"path":source.path,"sha256":"wrong"})).is_err());
+        assert_eq!(a06(&root, &row).unwrap(), Some(()));
+        let wrong = json!({"path": source.path, "sha256": source.new_sha});
+        assert!(a06(&root, &wrong).is_err());
     }
 
     #[test]

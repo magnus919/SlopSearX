@@ -250,6 +250,7 @@ async def _collect(
     elapsed=0.0,
     permit_verifier=None,
     transport_handler=None,
+    publish_terminal=None,
 ):
     manifest, plan = _manifest()
     stage_bytes = _canonical(manifest)
@@ -273,6 +274,7 @@ async def _collect(
         stage_inventory_directory=root,
         test_transport=transport,
         pacer=pacer,
+        publish_terminal=publish_terminal,
     )
     return result, calls, pacer
 
@@ -285,6 +287,59 @@ async def test_finalization_reserve_seals_all_uninvoked_slots_without_dispatch(t
     summary = json.loads((result.collection_directory / "collection-summary.json").read_bytes())
     assert len(summary["fatal_uninvoked_slots"]) == 13
     assert all(row["status"] == "not_invoked_after_fatal_failure" for row in summary["operation_statuses"])
+
+
+@pytest.mark.asyncio
+async def test_terminal_publication_receives_actual_admission_and_never_falls_back(tmp_path):
+    attempts = []
+
+    async def refuse(root, manifest_pin, admission_pin, clock):
+        attempts.append(root)
+        assert manifest_pin == _sha((root / "acquisition-manifest.json").read_bytes())
+        admission = (root / "admission.json").read_bytes()
+        assert admission_pin == _sha(admission)
+        assert json.loads(admission)["stage_clock_sha256"] == _sha(clock)
+        assert (root / "request-ledger-index.json").is_file()
+        assert (root / "collection-summary.json").is_file()
+        raise collector.FrozenCollectionError("native-publication-fixture-refusal")
+
+    with pytest.raises(collector.FrozenCollectionError, match="native-publication-fixture-refusal"):
+        await _collect(tmp_path, elapsed=28_500.0, publish_terminal=refuse)
+
+    (root,) = attempts
+    assert not (root / "collector-receipt.json").exists()
+    assert not (root / "frozen-pool-evidence.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_terminal_publication_adopts_the_native_files(tmp_path):
+    published = []
+
+    async def publish(root, _manifest_pin, admission_pin, _clock):
+        admission = json.loads((root / "admission.json").read_bytes())
+        receipt = _canonical(
+            {
+                "schema": collector.COLLECTOR_RECEIPT_SCHEMA,
+                "stage_uuid": admission["stage_uuid"],
+                "status": "inconclusive",
+                "admission_sha256": admission_pin,
+            }
+        )
+        evidence = _canonical(
+            {
+                "schema": "coverage-frozen-pool-evidence/1",
+                "stage_uuid": admission["stage_uuid"],
+                "collector_receipt_sha256": _sha(receipt),
+            }
+        )
+        collector._write_private_bytes_once(root / "collector-receipt.json", receipt)
+        collector._write_private_bytes_once(root / "frozen-pool-evidence.json", evidence)
+        published.append((_sha(receipt), _sha(evidence)))
+
+    result, calls, _ = await _collect(tmp_path, elapsed=28_500.0, publish_terminal=publish)
+    assert calls == []
+    assert result.status == "inconclusive"
+    assert published == [(result.collector_receipt_sha256, result.evidence_sha256)]
 
 
 @pytest.mark.asyncio
