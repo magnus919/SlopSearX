@@ -12,6 +12,7 @@ use std::{
     sync::Arc,
 };
 
+pub(super) const AVAILABILITY_NAME: &str = "engine-availability.json";
 pub(super) const INDEX_NAME: &str = "frozen-replay-pool-index.json";
 const INDEX_STAGING_NAME: &str = ".frozen-replay-pool-index.pending";
 pub(super) const MAX_SNAPSHOT_BYTES: usize = 64_000_000;
@@ -131,6 +132,36 @@ fn pool_eligible(operation: &Value) -> bool {
     }
 }
 
+pub(super) fn availability_row(operation: &Value) -> Result<Value, String> {
+    let response = &operation["canonical_response"];
+    let mut engines = Vec::new();
+    if !response.is_null() {
+        let outcomes = response["engine_outcomes"]
+            .as_array()
+            .ok_or("frozen replay response missing engine outcomes")?;
+        engines.reserve(outcomes.len());
+        for outcome in outcomes {
+            let (Some(engine), Some(status), Some(result_count)) = (
+                outcome["engine"].as_str(),
+                outcome["status"].as_str(),
+                outcome["result_count"].as_u64(),
+            ) else {
+                return Err("invalid frozen replay engine outcome".into());
+            };
+            engines.push(json!({"engine": engine, "status": status, "result_count": result_count}));
+        }
+    }
+    Ok(json!({"operation_id": operation["operation_id"], "engines": engines}))
+}
+
+pub(super) fn availability_document(stage_uuid: &Value, operations: Vec<Value>) -> Value {
+    json!({
+        "schema": "coverage-engine-availability/1",
+        "stage_uuid": stage_uuid,
+        "operations": operations,
+    })
+}
+
 impl FrozenPools {
     pub(super) fn create(
         root: &Path,
@@ -236,13 +267,20 @@ impl FrozenPools {
         stage: &Value,
         before_publish: impl FnOnce() -> Result<(), String>,
     ) -> Result<Value, String> {
-        if stage["operations"].as_array().map(Vec::len) != Some(self.rows.len()) {
-            return Err("frozen replay operation inventory is incomplete".into());
-        }
+        let operations = stage["operations"]
+            .as_array()
+            .filter(|operations| operations.len() == self.rows.len())
+            .ok_or("frozen replay operation inventory is incomplete")?;
         let admitted = stage["admitted_replay_requests"]
             .as_u64()
             .ok_or("invalid replay admission count")?;
         let admitted = usize::try_from(admitted).map_err(|_| "invalid replay admission count")?;
+        let attempts = self.archive.inventory(admitted)?;
+        let availability = operations
+            .iter()
+            .map(availability_row)
+            .collect::<Result<_, _>>()?;
+        let availability = document(&availability_document(&stage["stage_uuid"], availability))?;
         let index = json!({
             "schema": INDEX_SCHEMA,
             "stage": stage["stage"],
@@ -259,9 +297,11 @@ impl FrozenPools {
             "fresh_execution_authorized": false,
             "quality_credit": false,
             "operations": self.rows,
-            "http_attempt_archive": self.archive.inventory(admitted)?,
+            "http_attempt_archive": attempts,
+            "availability_sha256": digest(&availability),
         });
         let bytes = document(&index)?;
+        write_once(&self.root.join(AVAILABILITY_NAME), &availability)?;
         let pending = self.root.join(INDEX_STAGING_NAME);
         write_once(&pending, &bytes)?;
         before_publish()?;
@@ -295,13 +335,29 @@ pub(super) mod tests {
                 "ranking_explanation": "tier_then_cross_engine_presence",
                 "deadline_exceeded": false,
                 "engine_outcomes": [
-                    {"engine": "github", "status": "ok"},
-                    {"engine": "openalex", "status": "rate_limited"}
+                    {"engine": "github", "status": "ok", "result_count": 1, "latency_ms": 4},
+                    {"engine": "openalex", "status": "rate_limited", "result_count": 0}
                 ],
                 "results": [{"url": "https://github.com/sample/project"}]
             }
         });
         assert_eq!(pool_status(&operation), "complete");
+        operation["operation_id"] = json!("C-R01");
+        assert_eq!(
+            availability_row(&operation).unwrap(),
+            json!({
+                "operation_id": "C-R01",
+                "engines": [
+                    {"engine": "github", "status": "ok", "result_count": 1},
+                    {"engine": "openalex", "status": "rate_limited", "result_count": 0}
+                ]
+            })
+        );
+        assert_eq!(
+            availability_row(&json!({"operation_id": "C-R02", "canonical_response": null}))
+                .unwrap(),
+            json!({"operation_id": "C-R02", "engines": []})
+        );
         let mut invalid = operation.clone();
         invalid["replay"]["denied_requests"] = json!(1);
         assert_eq!(pool_status(&invalid), "inconclusive");

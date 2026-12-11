@@ -2,8 +2,8 @@
 use super::{
     acquisition, acquisition_archive,
     frozen_pools::{
-        INDEX_NAME, INDEX_SCHEMA, MAX_SNAPSHOT_BYTES, POOL_SCHEMA, document, operation_filename,
-        pool_status,
+        AVAILABILITY_NAME, INDEX_NAME, INDEX_SCHEMA, MAX_SNAPSHOT_BYTES, POOL_SCHEMA,
+        availability_document, availability_row, document, operation_filename, pool_status,
     },
     read_bounded,
     transport::{digest, is_digest},
@@ -333,6 +333,19 @@ pub(super) fn prepare_with_manifest(root: &Path, pin: &str) -> Result<(Value, Va
         return Err("frozen replay task inventory mismatch".into());
     }
     acquisition_archive::verify_inventory(root, &index, scheduled)?;
+    let availability = index
+        .get("availability_sha256")
+        .map(|pin| {
+            let pin = pin
+                .as_str()
+                .ok_or("invalid frozen replay availability digest")?;
+            read_verified(
+                &read_file(root, AVAILABILITY_NAME, MAX_SNAPSHOT_BYTES)?,
+                pin,
+            )
+        })
+        .transpose()?;
+    let mut observed = Vec::new();
     let mut outputs = Vec::with_capacity(rows.len());
     let mut failed = Vec::new();
     for (number, ((row, scheduled), plan)) in rows
@@ -343,6 +356,9 @@ pub(super) fn prepare_with_manifest(root: &Path, pin: &str) -> Result<(Value, Va
     {
         let pool = read_pool(root, number, row, scheduled, plan, &manifest)?;
         let input = project_pool(&pool, row, scheduled, &schedule)?;
+        if availability.is_some() {
+            observed.push(availability_row(&pool["operation"])?);
+        }
         if row["acquisition_status"] != "complete" {
             failed.push(&row["operation_id"]);
         }
@@ -357,6 +373,11 @@ pub(super) fn prepare_with_manifest(root: &Path, pin: &str) -> Result<(Value, Va
             output["pool_status"] = status.clone();
         }
         outputs.push(output);
+    }
+    if let Some(availability) = availability
+        && availability != availability_document(&schedule["stage_uuid"], observed)
+    {
+        return Err("frozen replay engine availability does not match snapshots".into());
     }
     let status = if failed.is_empty() {
         "complete"
