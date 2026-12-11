@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from scripts import coverage_answer_execution as answer_execution
-from scripts import coverage_external_issuer
+from scripts import coverage_external_issuer, coverage_frozen_pool_collect
 from scripts import coverage_operator_runner as operator_runner
 from scripts import coverage_stage_orchestration as orchestration
 from scripts import coverage_stage_runtime as runtime
@@ -174,6 +174,92 @@ def test_native_terminal_publication_passes_pins_and_removes_private_clock(tmp_p
     assert list(tmp_path.iterdir()) == []
 
 
+def test_native_frozen_collection_binds_descriptor_and_terminal_producer(tmp_path):
+    plan = plan_fixture()
+    base = tmp_path / plan.stage_uuid
+    base.mkdir(mode=0o700)
+    native = runtime.NativeFrozenCollector(tmp_path / "collector", "7" * 64, tmp_path / "leases")
+    canonical = coverage_frozen_pool_collect._canonical
+    sha = runtime._sha
+    authority = {
+        "stage_inventory_directory": base,
+        "stage_clock": object(),
+        "permit_receipt_bytes": b"external permission receipt",
+        "expected_permit_receipt_sha256": sha(b"external permission receipt"),
+        "candidate_identity_sha256": sha(plan.candidate_identity_bytes),
+        "candidate_endpoint_sha256": plan.candidate_endpoint_sha256,
+    }
+    clock = {"clock_origin_sha256": "8" * 64}
+
+    async def child(fd, executable, args, deadline, label):
+        command, input_dir, descriptor_pin, collection, lease_root = args
+        assert (fd, executable, deadline, label) == (
+            17,
+            native.executable,
+            plan.stage_deadline_monotonic,
+            "native-frozen-collection",
+        )
+        assert command == "collect-frozen-pools"
+        assert Path(lease_root) == native.lease_root
+        assert Path(collection) == base / "collection"
+        root = Path(input_dir)
+        descriptor_raw = (root / "descriptor.json").read_bytes()
+        assert sha(descriptor_raw) == descriptor_pin
+        assert json.loads(descriptor_raw) == {
+            "schema": "coverage-native-frozen-acquisition-admission/1",
+            "stage_manifest_sha256": sha(plan.acquisition_manifest_bytes),
+            "acquisition_plan_sha256": sha(plan.acquisition_plan_bytes),
+            "stage_clock_sha256": sha(canonical(clock)),
+            "permit_sha256": authority["expected_permit_receipt_sha256"],
+            "candidate_identity_sha256": authority["candidate_identity_sha256"],
+            "candidate_endpoint_sha256": authority["candidate_endpoint_sha256"],
+            "producer_executable_sha256": native.executable_sha256,
+        }
+        assert (root / "permit.json").read_bytes() == authority["permit_receipt_bytes"]
+        assert (root / "clock.json").read_bytes() == canonical(clock)
+        controls = canonical({"producer_executable_sha256": native.executable_sha256})
+        receipt = canonical(
+            {
+                "schema": "coverage-frozen-pool-collection-receipt/1",
+                "stage_uuid": plan.stage_uuid,
+                "status": "complete",
+                "pool_manifest_sha256": sha(plan.acquisition_manifest_bytes),
+                "pool_snapshot_index_sha256": "1" * 64,
+                "availability_sha256": "2" * 64,
+                "transport_control_sha256": sha(controls),
+            }
+        )
+        for name, payload in (
+            ("collector-receipt.json", receipt),
+            ("frozen-pool-evidence.json", canonical({"collector_receipt_sha256": sha(receipt)})),
+            ("transport-control.json", controls),
+        ):
+            orchestration._write_new(Path(collection) / name, payload)
+        return 0, b""
+
+    with (
+        mock.patch.object(runtime.sys, "platform", "linux"),
+        mock.patch.object(coverage_frozen_pool_collect, "_validate_clock", return_value=clock),
+        mock.patch.object(runtime, "_pinned_native_executable") as executable,
+        mock.patch.object(runtime, "_run_pinned_native_child", side_effect=child) as launched,
+    ):
+        executable.return_value.__enter__.return_value = 17
+        result = asyncio.run(runtime._collect_native_frozen_pool(plan, authority, native))
+
+    launched.assert_awaited_once()
+    executable.assert_called_once_with(
+        native.executable,
+        native.executable_sha256,
+        plan.stage_deadline_monotonic,
+        "native-frozen-collection",
+        maximum_bytes=256 * 1024 * 1024,
+    )
+    assert result.stage_manifest_sha256 == sha(plan.acquisition_manifest_bytes)
+    assert result.pool_index_sha256 == "1" * 64
+    assert result.status == "complete"
+    assert list(base.iterdir()) == [base / "collection"]
+
+
 @unittest.skipUnless(sys.platform == "linux", "uses Linux procfs executable descriptors")
 def test_native_capture_child_bounds_output_and_checks_executed_binary(tmp_path: Path):
     # The hosted Python installation may be group-writable. Exercise the
@@ -252,6 +338,52 @@ def _bindings(root: Path, *, acquisition_authority=None, capture_authority=None,
 
 
 class StageRuntimeWiringTests(unittest.IsolatedAsyncioTestCase):
+    async def test_failed_native_frozen_collector_preserves_partial_evidence_without_python_fallback(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            plan = plan_fixture(pool_input_mode="frozen-pool/1")
+            stage = root / plan.stage_uuid
+            stage.mkdir(mode=0o700)
+            native = runtime.NativeFrozenCollector(root / "collector", "7" * 64, root / "leases")
+            binding = replace(
+                _bindings(root),
+                frozen_pool_collection_authority=lambda _plan: {
+                    "stage_inventory_directory": stage,
+                    "stage_clock": object(),
+                    "permit_receipt_bytes": b"external permit receipt",
+                    "expected_permit_receipt_sha256": runtime._sha(b"external permit receipt"),
+                    "candidate_identity_sha256": runtime._sha(plan.candidate_identity_bytes),
+                    "candidate_endpoint_sha256": plan.candidate_endpoint_sha256,
+                    "permit_verifier": object(),
+                    "one_shot_lease": object(),
+                    "native_collector": native,
+                },
+                prepare_after_frozen_pool=mock.AsyncMock(),
+            )
+            executors = runtime.build_stage_executors(plan, binding)
+            partial = stage / "collection" / "admission.json"
+
+            async def failed_child(_fd, _executable, args, _deadline, _label):
+                assert Path(args[3]) == partial.parent
+                orchestration._write_new(partial, b"admission receipt retained")
+                return 1, b""
+
+            assert executors.collect_frozen_pool is not None
+            with (
+                mock.patch.object(runtime.sys, "platform", "linux"),
+                mock.patch.object(coverage_frozen_pool_collect, "_validate_clock", return_value={}),
+                mock.patch.object(runtime, "_pinned_native_executable"),
+                mock.patch.object(runtime, "_run_pinned_native_child", side_effect=failed_child) as launched,
+                mock.patch.object(coverage_frozen_pool_collect, "collect_frozen_pool_stage") as python_collector,
+            ):
+                with self.assertRaisesRegex(runtime.RuntimeWiringError, "native-frozen-collection-failed"):
+                    await executors.collect_frozen_pool(plan)
+
+            launched.assert_awaited_once()
+            python_collector.assert_not_called()
+            assert partial.read_bytes() == b"admission receipt retained"
+            assert list(stage.iterdir()) == [partial.parent]
+
     async def test_production_runtime_rejects_metadata_only_handoff(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

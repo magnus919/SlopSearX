@@ -356,24 +356,24 @@ const O07_OPERATOR_SCRIPTS: [SourceSuccessor; 4] = [
         old_blob: "c209c917a8682f79e53e22925e5ad0e47b292f0a",
         old_sha: "e58431f31141afeda2b9e0622a869b2e4d7dd7c555bb6daae731ab36311349b9",
         old_size: 105616,
-        new_sha: "86a5e19714af4dcfc93302d0a8de975501b95249d9d98a0a801b156327642513",
-        new_size: 109375,
+        new_sha: "b8c88005ea5498dab197c0130d4be091bb6100cfb377a7fb59a58c7eaeb3fb84",
+        new_size: 109935,
     },
     SourceSuccessor {
         path: "scripts/coverage_stage_runtime.py",
         old_blob: "69988f15e53ab87c114ff8fbb195849f9ad2c3b8",
         old_sha: "fabf95a1a2a58c356cf03e0fad32d8c609c9c404972be17d8e05b84ad0a8dea8",
         old_size: 24203,
-        new_sha: "86499f01b50462bb18d9343d99aab4dbaf039333303ea162c323386e07c9ee0c",
-        new_size: 37333,
+        new_sha: "b89dd4373f2c8460e500e51c968bcdf89c745040c962374095939ab9a3239289",
+        new_size: 42576,
     },
     SourceSuccessor {
         path: "scripts/coverage_stage_orchestration.py",
         old_blob: "13997a6df6173dcf043ffc02d76319f4dfc2294e",
         old_sha: "a0674ef1400fef78d6f2e92143b252c24c7d3999389d5ae1819895abdd54542d",
         old_size: 109843,
-        new_sha: "607adcd78046f33f09b411fab37db743dca7d0c88f93b151165d2aa49030fe26",
-        new_size: 110044,
+        new_sha: "2ed9cd347b10772a57115e5d345adc17a2465bd5806831232300b485e0ea575a",
+        new_size: 110270,
     },
 ];
 
@@ -393,8 +393,8 @@ const O07_OPERATOR_TESTS: [SourceSuccessor; 2] = [
         old_blob: "8afea2673a7874b8848ce05486efb6d60a9593ec",
         old_sha: "df3f81a39e305851ad5c08941f54c77fb63ab3ec30af2c451871b2de7a794e50",
         old_size: 15835,
-        new_sha: "1264755a0dcf54adb1115e5da6917d11628ba54c25ac3ddf2d66f45b1ea4a0d6",
-        new_size: 25618,
+        new_sha: "036db63a0dfda2108986a77eb79cff1cb56a730c05edd688e5f45a8fc6eef07e",
+        new_size: 32323,
     },
 ];
 

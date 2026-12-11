@@ -189,27 +189,30 @@ ssx-coverage-replay publish-frozen-collection-receipts "$collection_directory" \
 
 ### Run the native frozen-pool collector
 
-On Linux, build the collector and its parser from the same verified
-revision with `cargo build --locked -p ssx-infra --bin ssx-coverage-replay
---bin ssx-atom-parser`. Keep both binaries in the same directory.
+On Linux, set `native_frozen_collection` in the operator stage config to
+the absolute `executable` path and its independently recorded
+`executable_sha256`. Use the collector and `ssx-atom-parser` built together
+from the verified revision in the same directory. Select one of
+`native_frozen_collection` and `native_frozen_publication` for a frozen-pool stage.
 
-The private input directory contains `acquisition-manifest.json`,
-`acquisition-plan.json`, `clock.json`, `permit.json`, and
-`descriptor.json`. The descriptor binds those inputs, the candidate
-identity and endpoint, and the collector executable digest. Supply the
-descriptor digest from the coordinating authority. The command requires
-an empty private collection directory and the existing one-shot lease
-directory.
+The operator verifies the executable and invokes it through its open file
+descriptor. It writes the registered acquisition manifest, acquisition plan,
+coordinator clock, external permit, and digest descriptor to a private
+input directory. The command requires an empty private collection directory
+and the existing shared one-shot lease directory.
 
 ```sh
 ssx-coverage-replay collect-frozen-pools "$input_directory" \
   "$descriptor_sha256" "$collection_directory" "$lease_directory"
 ```
 
-The collector verifies its executable digest and the coordinator clock
-before consuming the lease. It writes physical request receipts, the
-pool and availability indexes, transport controls, and terminal evidence
-under the stage deadline. A spent lease still applies to that stage UUID.
+The collector checks its running executable digest, consumes the registered
+lease, and dispatches through the guarded Rust transport. It writes the
+physical request receipts, pool and availability index, transport controls,
+and terminal collection documents under the stage deadline. The resource
+reader checks the producer digest against the operator's configured pin.
+If native collection fails, the operator terminates the stage. A spent
+collection lease still applies to that stage UUID.
 
 ### Prepare a source-capture schedule
 

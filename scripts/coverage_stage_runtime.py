@@ -255,8 +255,22 @@ class NativeTerminalPublisher:
     executable_sha256: str
 
 
+@dataclass(frozen=True)
+class NativeFrozenCollector:
+    executable: Path
+    executable_sha256: str
+    lease_root: Path
+
+
 @contextmanager
-def _pinned_native_executable(executable: Path, executable_sha256: str, deadline_monotonic: float, label: str):
+def _pinned_native_executable(
+    executable: Path,
+    executable_sha256: str,
+    deadline_monotonic: float,
+    label: str,
+    *,
+    maximum_bytes: int = 128 * 1024 * 1024,
+):
     # Retain the verified descriptor through exec even if the path is replaced.
     try:
         fd = os.open(executable, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -269,7 +283,7 @@ def _pinned_native_executable(executable: Path, executable_sha256: str, deadline
             or info.st_uid not in {0, os.geteuid()}
             or info.st_mode & (stat.S_ISUID | stat.S_ISGID | 0o022)
             or not info.st_mode & 0o111
-            or not 0 < info.st_size <= 128 * 1024 * 1024
+            or not 0 < info.st_size <= maximum_bytes
         ):
             raise RuntimeWiringError(f"{label}-executable-unsafe")
         digest = hashlib.sha256()
@@ -356,6 +370,88 @@ async def _publish_native_terminal(
         )
     if exit_code != 0 or output:
         raise RuntimeWiringError("native-frozen-publication-failed")
+
+
+async def _collect_native_frozen_pool(plan: orchestration.StagePlan, authority, native: NativeFrozenCollector):
+    from scripts import coverage_frozen_pool_collect as collector
+    from scripts import coverage_frozen_pool_inputs as frozen
+
+    label = "native-frozen-collection"
+    if sys.platform != "linux" or type(native) is not NativeFrozenCollector:
+        raise RuntimeWiringError(f"{label}-authority-invalid")
+    base = orchestration._private_root(authority["stage_inventory_directory"])
+    if base.name != plan.stage_uuid:
+        raise RuntimeWiringError(f"{label}-stage-path-invalid")
+    clock = collector._canonical(collector._validate_clock(authority["stage_clock"], test_mode=False, test_pacer=None))
+    with _pinned_native_executable(
+        native.executable,
+        native.executable_sha256,
+        plan.stage_deadline_monotonic,
+        label,
+        maximum_bytes=256 * 1024 * 1024,
+    ) as fd:
+        root = collector._make_inventory_root(base, plan.stage_uuid)
+        with tempfile.TemporaryDirectory(dir=base, prefix=".native-collection-input-") as location:
+            input_root = Path(location)
+            descriptor = {
+                "schema": "coverage-native-frozen-acquisition-admission/1",
+                "stage_manifest_sha256": _sha(plan.acquisition_manifest_bytes),
+                "acquisition_plan_sha256": _sha(plan.acquisition_plan_bytes),
+                "stage_clock_sha256": _sha(clock),
+                "permit_sha256": authority["expected_permit_receipt_sha256"],
+                "candidate_identity_sha256": authority["candidate_identity_sha256"],
+                "candidate_endpoint_sha256": authority["candidate_endpoint_sha256"],
+                "producer_executable_sha256": native.executable_sha256,
+            }
+            for name, payload in (
+                ("acquisition-manifest.json", plan.acquisition_manifest_bytes),
+                ("acquisition-plan.json", plan.acquisition_plan_bytes),
+                ("clock.json", clock),
+                ("permit.json", authority["permit_receipt_bytes"]),
+            ):
+                orchestration._write_new(input_root / name, payload)
+            descriptor_pin = orchestration._write_new(input_root / "descriptor.json", collector._canonical(descriptor))
+            args = ("collect-frozen-pools", str(input_root), descriptor_pin, str(root), str(native.lease_root))
+            exit_code, output = await _run_pinned_native_child(
+                fd, native.executable, args, plan.stage_deadline_monotonic, label
+            )
+    if exit_code != 0 or output:
+        raise RuntimeWiringError(f"{label}-failed")
+
+    receipt = frozen._read_private_regular(root, "collector-receipt.json", "collector-receipt")
+    evidence = frozen._read_private_regular(root, "frozen-pool-evidence.json", "frozen-pool-evidence")
+    document = orchestration._strict_json(receipt, "native-frozen-collection-receipt")
+    if (
+        type(document) is not dict
+        or document.get("stage_uuid") != plan.stage_uuid
+        or document.get("schema") != "coverage-frozen-pool-collection-receipt/1"
+        or document.get("pool_manifest_sha256") != descriptor["stage_manifest_sha256"]
+        or any(
+            type(document.get(key)) is not str or not orchestration._SHA256.fullmatch(document[key])
+            for key in ("pool_snapshot_index_sha256", "availability_sha256", "transport_control_sha256")
+        )
+        or document.get("status") not in {"complete", "inconclusive"}
+    ):
+        raise RuntimeWiringError(f"{label}-receipt-invalid")
+    controls = frozen._read_private_regular(root, "transport-control.json", "transport-control")
+    control = orchestration._strict_json(controls, "native-frozen-collection-controls")
+    if (
+        _sha(controls) != document["transport_control_sha256"]
+        or type(control) is not dict
+        or control.get("producer_executable_sha256") != native.executable_sha256
+    ):
+        raise RuntimeWiringError(f"{label}-producer-mismatch")
+    return collector.FrozenCollectionResult(
+        stage_uuid=plan.stage_uuid,
+        collection_directory=root,
+        stage_manifest_sha256=descriptor["stage_manifest_sha256"],
+        pool_manifest_sha256=document["pool_manifest_sha256"],
+        pool_index_sha256=document["pool_snapshot_index_sha256"],
+        availability_sha256=document["availability_sha256"],
+        evidence_sha256=_sha(evidence),
+        collector_receipt_sha256=_sha(receipt),
+        status=document["status"],
+    )
 
 
 def _assessment_checkpoint_root(handoff: coverage_native_grader_handoff.NativeGraderHandoff) -> Path:
@@ -503,46 +599,52 @@ def build_stage_executors(plan: orchestration.StagePlan, bindings: RuntimeBindin
                 "one_shot_lease",
                 "stage_inventory_directory",
             },
-            {"native_terminal_publisher"},
+            {"native_terminal_publisher", "native_collector"},
             "frozen-pool-collection",
         )
         publisher = authority.get("native_terminal_publisher")
-        executable_owner = nullcontext()
-        if publisher is not None:
-            if sys.platform != "linux" or type(publisher) is not NativeTerminalPublisher:
-                raise RuntimeWiringError("native-frozen-publication-authority-invalid")
-            executable_owner = _pinned_native_executable(
-                publisher.executable,
-                publisher.executable_sha256,
-                plan.stage_deadline_monotonic,
-                "native-frozen-publication",
-            )
-        with executable_owner as fd:
-
-            async def publish_terminal(root, manifest_pin, admission_pin, clock):
-                await _publish_native_terminal(
-                    root,
-                    manifest_pin,
-                    admission_pin,
-                    clock,
-                    fd=fd,
-                    executable=publisher.executable,
-                    deadline_monotonic=plan.stage_deadline_monotonic,
+        native = authority.get("native_collector")
+        if native is not None:
+            if publisher is not None:
+                raise RuntimeWiringError("frozen-collection-producer-conflict")
+            result = await _collect_native_frozen_pool(plan, authority, native)
+        else:
+            executable_owner = nullcontext()
+            if publisher is not None:
+                if sys.platform != "linux" or type(publisher) is not NativeTerminalPublisher:
+                    raise RuntimeWiringError("native-frozen-publication-authority-invalid")
+                executable_owner = _pinned_native_executable(
+                    publisher.executable,
+                    publisher.executable_sha256,
+                    plan.stage_deadline_monotonic,
+                    "native-frozen-publication",
                 )
+            with executable_owner as fd:
 
-            result = await coverage_frozen_pool_collect.collect_frozen_pool_stage(
-                stage_manifest_bytes=plan.acquisition_manifest_bytes,
-                acquisition_plan_bytes=plan.acquisition_plan_bytes,
-                stage_clock=authority["stage_clock"],
-                candidate_identity_sha256=authority["candidate_identity_sha256"],
-                candidate_endpoint_sha256=authority["candidate_endpoint_sha256"],
-                permit_receipt_bytes=authority["permit_receipt_bytes"],
-                expected_permit_receipt_sha256=authority["expected_permit_receipt_sha256"],
-                permit_verifier=authority["permit_verifier"],
-                one_shot_lease=authority["one_shot_lease"],
-                stage_inventory_directory=authority["stage_inventory_directory"],
-                publish_terminal=publish_terminal if publisher is not None else None,
-            )
+                async def publish_terminal(root, manifest_pin, admission_pin, clock):
+                    await _publish_native_terminal(
+                        root,
+                        manifest_pin,
+                        admission_pin,
+                        clock,
+                        fd=fd,
+                        executable=publisher.executable,
+                        deadline_monotonic=plan.stage_deadline_monotonic,
+                    )
+
+                result = await coverage_frozen_pool_collect.collect_frozen_pool_stage(
+                    stage_manifest_bytes=plan.acquisition_manifest_bytes,
+                    acquisition_plan_bytes=plan.acquisition_plan_bytes,
+                    stage_clock=authority["stage_clock"],
+                    candidate_identity_sha256=authority["candidate_identity_sha256"],
+                    candidate_endpoint_sha256=authority["candidate_endpoint_sha256"],
+                    permit_receipt_bytes=authority["permit_receipt_bytes"],
+                    expected_permit_receipt_sha256=authority["expected_permit_receipt_sha256"],
+                    permit_verifier=authority["permit_verifier"],
+                    one_shot_lease=authority["one_shot_lease"],
+                    stage_inventory_directory=authority["stage_inventory_directory"],
+                    publish_terminal=publish_terminal if publisher is not None else None,
+                )
         if type(result) is not coverage_frozen_pool_collect.FrozenCollectionResult:
             raise RuntimeWiringError("frozen-pool-collector-result-invalid")
         root = Path(result.collection_directory)
@@ -587,6 +689,7 @@ def build_stage_executors(plan: orchestration.StagePlan, bindings: RuntimeBindin
             receipt_directory=root,
             receipt_inventory_sha256=inventory_sha,
             collector_status=result.status,
+            native_producer_sha256=native.executable_sha256 if native is not None else None,
         )
 
     async def verify_frozen_pool(

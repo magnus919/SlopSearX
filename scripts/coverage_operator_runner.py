@@ -75,6 +75,7 @@ _OPTIONAL_CONFIG_KEYS = {
     "development_stage_uuid",
     "native_capture",
     "native_frozen_publication",
+    "native_frozen_collection",
 }
 _PATH_KEYS = {
     "cohorts",
@@ -501,7 +502,9 @@ def _load_config(path: str | os.PathLike[str], expected_sha256: str) -> dict[str
         raise OperatorRunnerError("config-path-inventory-invalid")
     if "allow_trusted_private_http" in value and type(value["allow_trusted_private_http"]) is not bool:
         raise OperatorRunnerError("config-private-http-option-invalid")
-    for option in ("native_capture", "native_frozen_publication"):
+    if {"native_frozen_collection", "native_frozen_publication"} <= set(value):
+        raise OperatorRunnerError("config-frozen-collection-producer-conflict")
+    for option in ("native_capture", "native_frozen_publication", "native_frozen_collection"):
         if option not in value:
             continue
         native = value[option]
@@ -1547,7 +1550,13 @@ class OperatorStageRunner:
             ),
             "stage_inventory_directory": str(Path(self.directories["stage_inventory"]) / plan.stage_uuid),
         }
-        if native := self.config.get("native_frozen_publication"):
+        if native := self.config.get("native_frozen_collection"):
+            authority["native_collector"] = runtime.NativeFrozenCollector(
+                executable=Path(native["executable"]),
+                executable_sha256=native["executable_sha256"],
+                lease_root=Path(self.directories["lease_root"]),
+            )
+        elif native := self.config.get("native_frozen_publication"):
             authority["native_terminal_publisher"] = runtime.NativeTerminalPublisher(
                 executable=Path(native["executable"]),
                 executable_sha256=native["executable_sha256"],
