@@ -1,5 +1,8 @@
 //! Durable, offline pool snapshots for a registered acquisition replay.
-use super::{acquisition_archive::AcquisitionArchive, transport::digest};
+use super::{
+    acquisition_archive::AcquisitionArchive, acquisition_authority::ADMISSION_NAME,
+    transport::digest,
+};
 use serde_json::{Value, json};
 use ssx_application::normalise_url;
 #[cfg(unix)]
@@ -24,6 +27,7 @@ pub(super) struct FrozenPools {
     manifest: Value,
     rows: Vec<Value>,
     archive: Arc<AcquisitionArchive>,
+    admission_sha256: Option<String>,
 }
 
 #[cfg(unix)]
@@ -192,7 +196,16 @@ impl FrozenPools {
             manifest,
             rows: Vec::new(),
             archive: Arc::new(AcquisitionArchive::create(root)?),
+            admission_sha256: None,
         })
+    }
+
+    pub(super) fn write_admission(&mut self, receipt: &Value) -> Result<(), String> {
+        let bytes = document(receipt)?;
+        write_once(&self.root.join(ADMISSION_NAME), &bytes)?;
+        sync_directory(&self.root).map_err(|error| error.to_string())?;
+        self.admission_sha256 = Some(digest(&bytes));
+        Ok(())
     }
 
     pub(super) fn archive(&self) -> Arc<AcquisitionArchive> {
@@ -281,7 +294,7 @@ impl FrozenPools {
             .map(availability_row)
             .collect::<Result<_, _>>()?;
         let availability = document(&availability_document(&stage["stage_uuid"], availability))?;
-        let index = json!({
+        let mut index = json!({
             "schema": INDEX_SCHEMA,
             "stage": stage["stage"],
             "stage_uuid": stage["stage_uuid"],
@@ -300,6 +313,9 @@ impl FrozenPools {
             "http_attempt_archive": attempts,
             "availability_sha256": digest(&availability),
         });
+        if let Some(pin) = self.admission_sha256 {
+            index["admission_sha256"] = json!(pin);
+        }
         let bytes = document(&index)?;
         write_once(&self.root.join(AVAILABILITY_NAME), &availability)?;
         let pending = self.root.join(INDEX_STAGING_NAME);

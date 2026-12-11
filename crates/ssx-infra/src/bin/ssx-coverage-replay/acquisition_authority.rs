@@ -1,11 +1,54 @@
 //! Verify an operator-pinned admission before replaying a disposable collection fixture.
 
-use super::{acquisition_guard::StageTimeBudget, read_bounded, transport::digest};
+use super::{
+    acquisition_guard::StageTimeBudget,
+    read_bounded,
+    transport::{digest, is_digest},
+};
 use serde::Deserialize;
-use serde_json::Value;
-#[cfg(target_os = "linux")]
-use serde_json::json;
+use serde_json::{Value, json};
 use std::path::Path;
+
+pub(super) const ADMISSION_NAME: &str = "admission.json";
+
+pub(super) fn admission_document(
+    manifest: &Value,
+    manifest_pin: &str,
+    authority: &Value,
+) -> Result<Value, String> {
+    let mut receipt = json!({
+        "schema": "coverage-frozen-collection-admission/1",
+        "pool_input_mode": "frozen-pool/1",
+        "stage_manifest_sha256": manifest_pin,
+    });
+    for key in [
+        "stage",
+        "stage_uuid",
+        "source_revision",
+        "source_closure_sha256",
+        "protocol_sha256",
+        "cohorts_sha256",
+        "input_manifest_sha256",
+        "acquisition_plan_sha256",
+    ] {
+        receipt[key] = manifest[key].clone();
+    }
+    for key in [
+        "stage_clock_sha256",
+        "clock_origin_sha256",
+        "candidate_identity_sha256",
+        "candidate_endpoint_sha256",
+        "permit_sha256",
+        "lease_sha256",
+    ] {
+        let pin = authority[key]
+            .as_str()
+            .filter(|pin| is_digest(pin))
+            .ok_or_else(|| format!("invalid frozen replay admission pin: {key}"))?;
+        receipt[key] = json!(pin);
+    }
+    Ok(receipt)
+}
 
 pub(super) struct AdmissionFiles<'a> {
     pub(super) descriptor: &'a Path,
@@ -28,6 +71,7 @@ pub(super) struct AdmittedReplay {
     pub(super) dispatch_window: StageTimeBudget,
     pub(super) finalization_window: StageTimeBudget,
     pub(super) witness: Value,
+    pub(super) receipt: Value,
 }
 
 impl AdmissionFiles<'_> {
@@ -98,6 +142,8 @@ fn claim(
         stage_kind: field("stage")?,
         stage_uuid: field("stage_uuid")?,
     };
+    let clock_document: Value =
+        serde_json::from_slice(clock).map_err(|_| "invalid admitted replay clock")?;
     let admission = CollectionAdmission::claim(
         &bindings,
         clock,
@@ -112,6 +158,11 @@ fn claim(
         "permit_sha256": descriptor.permit_sha256,
         "lease_sha256": admission.lease_sha256,
     });
+    let mut authority = witness.clone();
+    authority["clock_origin_sha256"] = clock_document["clock_origin_sha256"].clone();
+    authority["candidate_identity_sha256"] = json!(descriptor.candidate_identity_sha256);
+    authority["candidate_endpoint_sha256"] = json!(descriptor.candidate_endpoint_sha256);
+    let receipt = admission_document(manifest, manifest_pin, &authority)?;
     let admission = Arc::new(admission);
     Ok(AdmittedReplay {
         dispatch_window: {
@@ -120,6 +171,7 @@ fn claim(
         },
         finalization_window: Arc::new(move || admission.finalization_remaining()),
         witness,
+        receipt,
     })
 }
 

@@ -1,6 +1,7 @@
 //! Verify a frozen offline replay and project its ranked selector cards.
 use super::{
     acquisition, acquisition_archive,
+    acquisition_authority::{ADMISSION_NAME, admission_document},
     frozen_pools::{
         AVAILABILITY_NAME, INDEX_NAME, INDEX_SCHEMA, MAX_SNAPSHOT_BYTES, POOL_SCHEMA,
         availability_document, availability_row, document, operation_filename, pool_status,
@@ -11,6 +12,8 @@ use super::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use ssx_application::{normalise_url, rerank};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::{collections::BTreeSet, fs, io::Write, path::Path};
 
 pub(super) const STABILITY_CASES: [usize; 4] = [1, 4, 7, 8];
@@ -316,6 +319,21 @@ pub(super) fn prepare_with_manifest(root: &Path, pin: &str) -> Result<(Value, Va
     }
     let manifest: Value =
         serde_json::from_slice(&manifest_raw).map_err(|_| "invalid verified manifest")?;
+    if let Some(pin) = index.get("admission_sha256") {
+        let pin = pin
+            .as_str()
+            .ok_or("invalid frozen replay admission digest")?;
+        #[cfg(unix)]
+        if !fs::symlink_metadata(root.join(ADMISSION_NAME))
+            .is_ok_and(|info| info.is_file() && info.permissions().mode() & 0o777 == 0o600)
+        {
+            return Err("frozen replay admission requires a private regular file".into());
+        }
+        let receipt = read_verified(&read_file(root, ADMISSION_NAME, 4096)?, pin)?;
+        if receipt != admission_document(&manifest, manifest_pin, &receipt)? {
+            return Err("frozen replay admission binding mismatch".into());
+        }
+    }
     let research = manifest["research_cases"]
         .as_array()
         .ok_or("missing registered research")?;

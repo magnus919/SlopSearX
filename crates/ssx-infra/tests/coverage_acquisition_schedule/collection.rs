@@ -247,19 +247,21 @@ fn native_collection_admission_verifies_current_host_before_claiming_lease() {
 #[cfg(target_os = "linux")]
 #[test]
 fn native_admitted_stage_replays_only_once_and_without_provider_requests() {
-    use super::{MANIFEST, MANIFEST_SHA, confirmation_replay_index, denied};
-    use std::os::unix::fs::DirBuilderExt;
+    use super::{MANIFEST, MANIFEST_SHA, accepted, confirmation_replay_index, denied};
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 
     let scratch = Scratch::new();
     let index = confirmation_replay_index(&scratch);
     let lease_root = scratch.0.join("leases");
+    let snapshots = scratch.0.join("admitted-snapshots");
     fs::DirBuilder::new()
         .mode(0o700)
         .create(&lease_root)
         .unwrap();
 
     let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
-    let clock = canonical(&host_stage_clock(&digest(boot.trim().as_bytes())));
+    let clock_origin = digest(boot.trim().as_bytes());
+    let clock = canonical(&host_stage_clock(&clock_origin));
     let clock_pin = digest(&clock);
     let manifest: Value = serde_json::from_slice(MANIFEST).unwrap();
     let field = |name: &str| manifest[name].as_str().unwrap();
@@ -298,7 +300,7 @@ fn native_admitted_stage_replays_only_once_and_without_provider_requests() {
     fs::write(scratch.0.join("permit.json"), permit).unwrap();
     let run = |pin: &str| {
         scratch
-            .replay_stage_command(&index, None, None)
+            .replay_stage_command(&index, None, Some(&snapshots))
             .arg("--admission")
             .arg(&descriptor_path)
             .arg(pin)
@@ -342,6 +344,63 @@ fn native_admitted_stage_replays_only_once_and_without_provider_requests() {
     assert_eq!(output["offline_admission"]["permit_sha256"], permit_pin);
     assert_eq!(output["offline_admission"]["stage_clock_sha256"], clock_pin);
     assert_eq!(fs::read_dir(&lease_root).unwrap().count(), 1);
+    let lease_path = fs::read_dir(&lease_root)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let document_path = snapshots.join("admission.json");
+    assert_eq!(
+        fs::metadata(&document_path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let admission = fs::read(&document_path).unwrap();
+    let mut expected = json!({
+        "schema": "coverage-frozen-collection-admission/1",
+        "pool_input_mode": "frozen-pool/1",
+        "stage_clock_sha256": clock_pin,
+        "clock_origin_sha256": clock_origin,
+        "stage_uuid": field("stage_uuid"),
+        "stage": field("stage"),
+        "source_revision": field("source_revision"),
+        "source_closure_sha256": field("source_closure_sha256"),
+        "protocol_sha256": field("protocol_sha256"),
+        "cohorts_sha256": field("cohorts_sha256"),
+        "input_manifest_sha256": field("input_manifest_sha256"),
+        "acquisition_plan_sha256": field("acquisition_plan_sha256"),
+        "candidate_identity_sha256": candidate_identity,
+        "candidate_endpoint_sha256": candidate_endpoint,
+        "stage_manifest_sha256": MANIFEST_SHA,
+        "permit_sha256": permit_pin,
+        "lease_sha256": digest(&fs::read(lease_path).unwrap()),
+    });
+    let snapshot_document = |value: &Value| {
+        let mut bytes = canonical(value);
+        bytes.push(b'\n');
+        bytes
+    };
+    assert_eq!(admission, snapshot_document(&expected));
+    let index_path = snapshots.join("frozen-replay-pool-index.json");
+    let index_bytes = fs::read(&index_path).unwrap();
+    let mut index_document: Value = serde_json::from_slice(&index_bytes).unwrap();
+    let index_pin = output["snapshot_index"]["sha256"].as_str().unwrap();
+    assert_eq!(index_document["admission_sha256"], digest(&admission));
+    accepted(scratch.selector_inputs(&snapshots, index_pin));
+    expected["stage_uuid"] = json!("00000000-0000-0000-0000-000000000000");
+    let tampered = snapshot_document(&expected);
+    fs::write(document_path, &tampered).unwrap();
+    denied(
+        scratch.selector_inputs(&snapshots, index_pin),
+        "frozen replay digest mismatch",
+    );
+    index_document["admission_sha256"] = json!(digest(&tampered));
+    let repinned = snapshot_document(&index_document);
+    fs::write(index_path, &repinned).unwrap();
+    denied(
+        scratch.selector_inputs(&snapshots, &digest(&repinned)),
+        "frozen replay admission binding mismatch",
+    );
     denied(
         run(&descriptor_pin),
         "frozen collection lease already consumed",
