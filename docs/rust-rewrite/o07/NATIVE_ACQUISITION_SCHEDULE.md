@@ -131,6 +131,26 @@ which attempts reached the transport, their outcome, and observed response
 bytes without persisting request headers or response bodies. The offline
 receipt still records zero provider requests and grants no collection authority.
 
+### Compile the frozen request ledger
+
+After the transport closes its receipt inventory, use the Unix command below
+to produce canonical `coverage-frozen-request-ledger-index/1` bytes on stdout.
+
+```sh
+ssx-coverage-replay compile-frozen-request-ledger "$collection_directory" \
+  "$collection_manifest_sha256" "$attempt_count"
+```
+
+Supply the digest of the persisted `acquisition-manifest.json` and the
+transport receipt sequence count, including attempts rejected before
+dispatch. The command reads the existing private start, final and raw
+response files. It checks the sequence, operation and request bindings,
+and indexes exact file sizes and digests. A response that exceeded its
+limit retains the bounded one-byte overflow witness. The collector can
+persist these bytes as `request-ledger-index.json` during finalization and
+bind the digest in the collector receipt. The command makes zero network
+requests and keeps the source inventory read-only.
+
 ### Prepare a source-capture schedule
 
 Run the offline scheduling portion of `coverage_source_capture.capture_sources_once`

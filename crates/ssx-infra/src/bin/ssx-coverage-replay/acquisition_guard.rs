@@ -16,8 +16,8 @@ use url::Url;
 pub(super) type StageTimeBudget = Arc<dyn Fn() -> Result<Duration, &'static str> + Send + Sync>;
 
 const REQUEST_MATERIAL_LIMIT: usize = 64_000_000;
-const RESPONSE_LIMIT: usize = 2_000_000;
-const STAGE_TRANSFER_LIMIT: usize =
+pub(super) const RESPONSE_LIMIT: usize = 2_000_000;
+pub(super) const STAGE_TRANSFER_LIMIT: usize =
     super::acquisition::STAGE_CAP * (REQUEST_MATERIAL_LIMIT + RESPONSE_LIMIT);
 
 pub(super) struct StageTrafficBudget {
