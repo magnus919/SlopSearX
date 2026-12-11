@@ -744,6 +744,59 @@ fn native_frozen_selector_inputs_verify_membership_and_project_ranked_cards() {
 }
 
 #[test]
+fn native_frozen_research_projects_a_valid_pool_after_an_engine_rate_limit() {
+    let scratch = Scratch::new();
+    let mut index = confirmation_replay_index(&scratch);
+    let mut research = dependency_updates_scenarios();
+    research[1]["outcome"]["status_code"] = json!(429);
+    index["operations"][0]["bundle_sha256"] = json!(scratch.bundle_pin(&research));
+    let snapshots = scratch.0.join("partial-pools");
+    let output = scratch.replay_stage(&index, None, Some(&snapshots));
+    assert!(!output.status.success());
+    let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let pin = receipt["snapshot_index"]["sha256"].as_str().unwrap();
+
+    let prepared = accepted(scratch.selector_inputs(&snapshots, pin));
+    let operation = &prepared["operations"][0];
+    assert_eq!(prepared["status"], "inconclusive");
+    assert_eq!(operation["status"], "inconclusive");
+    assert_eq!(operation["pool_status"], "complete");
+    assert_eq!(
+        operation["selector_input"]["incumbent_order"],
+        json!(["c0"])
+    );
+    assert_eq!(
+        operation["selector_input"]["candidates"][0]["url"],
+        "https://github.com/sample/project"
+    );
+    let compiled = accepted(scratch.compile_coverage_request(&snapshots, pin, "C-R01"));
+    assert_eq!(compiled["operation_id"], "C-R01");
+    assert_eq!(compiled["provider_requests"], 0);
+    denied(
+        scratch.compile_w0_request(&snapshots, pin, "C-R01", "base"),
+        "W0 request requires at least two frozen cards",
+    );
+
+    let path = snapshots.join("frozen-replay-pool-index.json");
+    let mut frozen: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    frozen["operations"][0]["pool_status"] = json!("inconclusive");
+    let raw = canonical(&frozen);
+    fs::write(&path, &raw).unwrap();
+    denied(
+        scratch.selector_inputs(&snapshots, &digest(&raw)),
+        "frozen replay pool eligibility mismatch",
+    );
+
+    for row in frozen["operations"].as_array_mut().unwrap() {
+        row.as_object_mut().unwrap().remove("pool_status");
+    }
+    let legacy = canonical(&frozen);
+    fs::write(&path, &legacy).unwrap();
+    let prepared = accepted(scratch.selector_inputs(&snapshots, &digest(&legacy)));
+    assert!(prepared["operations"][0]["selector_input"].is_null());
+}
+
+#[test]
 fn native_frozen_selector_inputs_reject_bad_pins_tampering_and_reordered_rows() {
     let scratch = Scratch::new();
     let (snapshots, pin) = selector_snapshot_fixture(&scratch);

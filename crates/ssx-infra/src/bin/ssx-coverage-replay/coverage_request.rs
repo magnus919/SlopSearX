@@ -260,7 +260,7 @@ fn research_operation<'a>(
                 "unknown frozen coverage request operation"
             }
         })?;
-    if operation["kind"] != "research" || operation["status"] != "complete" {
+    if operation["kind"] != "research" || !selector_inputs::complete_pool(operation) {
         return Err("coverage request requires a complete frozen research operation".into());
     }
     let ordinal = ordinal + 1;

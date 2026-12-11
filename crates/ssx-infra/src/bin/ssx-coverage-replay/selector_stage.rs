@@ -361,7 +361,7 @@ pub(super) async fn cli(
         let id = acquisition_id.unwrap_or(&op.id);
         let receipt_pin = slot.receipt_sha256.as_str();
         let unavailable = op.acquisition.is_some_and(|row| {
-            row["status"] != "complete"
+            !selector_inputs::complete_pool(row)
                 || row["selector_input"]["candidates"]
                     .as_array()
                     .is_none_or(|cards| cards.len() < 2)
