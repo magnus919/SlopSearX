@@ -156,6 +156,7 @@ pub(super) struct DispatchState {
     pub(super) policy_denied: u8,
     pub(super) attempts: Vec<Observation>,
     pub(super) first_rate_limit: Option<RateLimitedAttempt>,
+    pub(super) authentication_failed: bool,
     last_dispatch: Option<Instant>,
 }
 
@@ -214,6 +215,7 @@ impl Drop for Attempt<'_> {
                 archive_slot: self.archive_slot,
             });
         }
+        state.authentication_failed |= self.dispatched && self.response_status == Some(401);
         state.attempts[self.index] = Observation {
             dispatched: self.dispatched,
             outcome,

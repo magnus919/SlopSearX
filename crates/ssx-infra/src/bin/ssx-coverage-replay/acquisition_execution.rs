@@ -64,13 +64,21 @@ fn capability(name: &str) -> EngineCapability {
     }
 }
 
+struct SearchReceipt {
+    response: Option<SearchResponse>,
+    calls: Value,
+    controls: Value,
+    reasons: Vec<String>,
+    authentication_failed: bool,
+}
+
 async fn search(
     operation: &Operation,
     schedule: &Value,
     replay: &Arc<EngineReplay>,
     parser: &AtomPool,
     execution: &ExecutionControls<'_>,
-) -> Result<(Option<SearchResponse>, Value, Value, Vec<String>), String> {
+) -> Result<SearchReceipt, String> {
     let request_timeout = schedule["request_timeout_seconds"]
         .as_u64()
         .ok_or("invalid scheduled request timeout")?;
@@ -205,8 +213,10 @@ async fn search(
     };
     let mut calls = BTreeMap::new();
     let mut controls = BTreeMap::new();
+    let mut authentication_failed = false;
     for (name, limit) in limits {
         let state = limit.state.lock().expect("acquisition state mutex");
+        authentication_failed |= state.authentication_failed;
         if state.budget_denied != 0 {
             reasons.push(format!("engine_call_budget_exhausted:{name}"));
         }
@@ -229,7 +239,13 @@ async fn search(
             }),
         );
     }
-    Ok((response, json!(calls), json!(controls), reasons))
+    Ok(SearchReceipt {
+        response,
+        calls: json!(calls),
+        controls: json!(controls),
+        reasons,
+        authentication_failed,
+    })
 }
 
 fn disposition(
@@ -304,6 +320,7 @@ pub(super) fn open_parser() -> Result<AtomPool, String> {
 pub(super) struct OperationReceipt {
     pub(super) output: Value,
     pub(super) complete: bool,
+    pub(super) authentication_failed: bool,
 }
 
 fn operation_binding(operation: &Operation, schedule: &Value) -> Value {
@@ -326,10 +343,11 @@ fn operation_binding(operation: &Operation, schedule: &Value) -> Value {
     })
 }
 
-pub(super) fn uninvoked_for_reserve(
+pub(super) fn uninvoked(
     operation: &Operation,
     schedule: &Value,
     replay: &EngineReplay,
+    reason: &'static str,
 ) -> OperationReceipt {
     let mut output = operation_binding(operation, schedule);
     let mut calls = BTreeMap::new();
@@ -349,11 +367,12 @@ pub(super) fn uninvoked_for_reserve(
     output["canonical_response"] = Value::Null;
     output["engine_calls"] = json!(calls);
     output["physical_controls"] = json!(controls);
-    output["failure_reasons"] = json!(["stage_finalization_reserve_reached"]);
+    output["failure_reasons"] = json!([reason]);
     output["replay"] = json!(replay.receipt());
     OperationReceipt {
         output,
         complete: false,
+        authentication_failed: false,
     }
 }
 
@@ -368,8 +387,13 @@ pub(super) async fn execute(
         .cooldowns
         .map(|store| store.prior_observations(&operation.engines))
         .unwrap_or_default();
-    let (response, calls, controls, mut reasons) =
-        search(operation, schedule, replay, parser, execution).await?;
+    let SearchReceipt {
+        response,
+        calls,
+        controls,
+        mut reasons,
+        authentication_failed,
+    } = search(operation, schedule, replay, parser, execution).await?;
     let (band_valid, target_found) = disposition(operation, response.as_ref(), &mut reasons);
     let replay_receipt = replay.receipt();
     if replay_receipt.denied_requests != 0 {
@@ -398,7 +422,11 @@ pub(super) async fn execute(
     if !prior_cooldowns.is_empty() {
         output["prior_engine_cooldowns"] = json!(prior_cooldowns);
     }
-    Ok(OperationReceipt { output, complete })
+    Ok(OperationReceipt {
+        output,
+        complete,
+        authentication_failed,
+    })
 }
 
 pub(super) async fn cli(
