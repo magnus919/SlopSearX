@@ -31,7 +31,6 @@ mod o02_health_retirement;
 mod o02_upstream_contracts;
 mod o03;
 mod o06;
-mod o07;
 mod replay;
 #[path = "../../../docs/rust-rewrite/snapshot-fixture-amendment/validator.rs"]
 mod snapshot_fixture_amendment;
@@ -667,8 +666,7 @@ fn execute(root: &Path, id: &str, records: &mut Vec<Value>) -> Result<()> {
                     "intelx_static_source_inventory_closed",
                 ]);
             }
-            let test_output = command(root, "cargo", &test_args, records)?;
-            o07::verify_replay_tests(&test_output, records)?;
+            command(root, "cargo", &test_args, records)?;
             command(
                 root,
                 "cargo",

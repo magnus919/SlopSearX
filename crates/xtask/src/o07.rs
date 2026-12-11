@@ -102,7 +102,7 @@ fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     verify_replay_tests(&stdout, records)
 }
 
-pub(super) fn verify_replay_tests(stdout: &str, records: &mut Vec<Value>) -> Result<()> {
+fn verify_replay_tests(stdout: &str, records: &mut Vec<Value>) -> Result<()> {
     for name in REQUIRED_TESTS {
         let passed = format!("test {name} ... ok");
         if stdout.lines().filter(|line| *line == passed).count() != 1 {
