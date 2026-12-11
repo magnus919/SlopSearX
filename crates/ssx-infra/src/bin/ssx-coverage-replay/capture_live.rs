@@ -67,6 +67,7 @@ pub(super) fn source_sha256() -> Result<String, String> {
         "capture_schedule.rs": digest(include_bytes!("capture_schedule.rs")),
         "coverage_collection.rs": digest(include_bytes!("../../coverage_collection.rs")),
         "coverage_collection/frozen_clock.rs": digest(include_bytes!("../../coverage_collection/frozen_clock.rs")),
+        "owned_wire.rs": digest(include_bytes!("owned_wire.rs")),
     });
     let encoded =
         ssx_json::canonical_json_text(&source.to_string(), ssx_json::JsonProfile::Utf8Compact)

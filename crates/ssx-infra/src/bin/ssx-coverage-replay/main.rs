@@ -27,6 +27,8 @@ mod frozen_collection_receipts;
 mod frozen_pools;
 #[cfg(unix)]
 mod frozen_request_ledger;
+#[cfg(any(target_os = "linux", test))]
+mod owned_wire;
 mod response_archive;
 #[cfg(unix)]
 mod saved_package;
