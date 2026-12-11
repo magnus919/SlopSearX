@@ -3,9 +3,7 @@ use super::{
     acquisition,
     acquisition_authority::{AdmissionFiles, AdmittedReplay},
     acquisition_cooldown::StageCooldown,
-    acquisition_execution::{
-        ExecutionControls, Operation, execute, open_parser, uninvoked_for_reserve,
-    },
+    acquisition_execution::{ExecutionControls, Operation, execute, open_parser, uninvoked},
     acquisition_guard::StageTrafficBudget,
     frozen_pools::FrozenPools,
     read_bounded,
@@ -109,9 +107,11 @@ async fn replay_stage(
         archive: archive.as_ref(),
         cooldowns: cooldowns.as_ref(),
     };
-    let mut reserve_reached = false;
+    let mut stop_reason = None;
     for (offset, (operation, replay)) in operations.into_iter().enumerate() {
-        if !reserve_reached && let Some(window) = execution.window {
+        if stop_reason.is_none()
+            && let Some(window) = execution.window
+        {
             let sampled_at = Instant::now();
             match window() {
                 Ok(remaining) if !remaining.is_zero() => {
@@ -122,16 +122,19 @@ async fn replay_stage(
                     );
                 }
                 Ok(_) | Err("frozen collection dispatch window closed") => {
-                    reserve_reached = true;
+                    stop_reason = Some("stage_finalization_reserve_reached");
                 }
                 Err(reason) => return Err(reason.into()),
             }
         }
-        let receipt = if reserve_reached {
-            uninvoked_for_reserve(&operation, schedule, &replay)
+        let receipt = if let Some(reason) = stop_reason {
+            uninvoked(&operation, schedule, &replay, reason)
         } else {
             execute(&operation, schedule, &replay, parser, &execution).await?
         };
+        if admission.is_some() && receipt.authentication_failed {
+            stop_reason = Some("provider-authentication-failure");
+        }
         if !receipt.complete {
             failures.push(operation.operation_id);
         }
@@ -229,33 +232,52 @@ mod tests {
     use crate::frozen_pools::tests::scratch;
     use std::{fs, num::NonZeroUsize, time::Duration};
 
-    #[tokio::test]
-    async fn expired_dispatch_reserve_retains_all_uninvoked_slots_in_order() {
-        let manifest = include_bytes!(
-            "../../../../../docs/experiments/evidence/coverage-first-study/registered-2026-10-12-acquisition-v2/confirmation/acquisition-manifest-v2-preview.json"
-        );
-        let plan = include_bytes!(
-            "../../../../../docs/experiments/evidence/coverage-first-study/registered-2026-10-12-acquisition-v2/confirmation/acquisition-plan.json"
-        );
-        let schedule = acquisition::prepare(manifest, &digest(manifest), plan).unwrap();
+    const MANIFEST: &[u8] = include_bytes!(
+        "../../../../../docs/experiments/evidence/coverage-first-study/registered-2026-10-12-acquisition-v2/confirmation/acquisition-manifest-v2-preview.json"
+    );
+    const PLAN: &[u8] = include_bytes!(
+        "../../../../../docs/experiments/evidence/coverage-first-study/registered-2026-10-12-acquisition-v2/confirmation/acquisition-plan.json"
+    );
+
+    fn fixture_replay(scenarios: &[Value]) -> Arc<EngineReplay> {
         let bundle = serde_json::to_vec(&json!({
             "schema": "slopsearx-coverage-engine-replay/1",
             "mode": "synthetic-scenario",
-            "scenarios": []
+            "scenarios": scenarios
         }))
         .unwrap();
-        let pin = digest(&bundle);
-        let operations = schedule["operations"]
+        Arc::new(EngineReplay::from_stage_bytes(&bundle, &digest(&bundle)).unwrap())
+    }
+
+    fn test_schedule() -> Value {
+        acquisition::prepare(MANIFEST, &digest(MANIFEST), PLAN).unwrap()
+    }
+
+    fn stage_operations(
+        schedule: &Value,
+        first: &Arc<EngineReplay>,
+        remaining: &Arc<EngineReplay>,
+    ) -> Vec<(Operation, Arc<EngineReplay>)> {
+        schedule["operations"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|row| {
+            .enumerate()
+            .map(|(offset, row)| {
                 (
                     serde_json::from_value(row.clone()).unwrap(),
-                    Arc::new(EngineReplay::from_stage_bytes(&bundle, &pin).unwrap()),
+                    Arc::clone(if offset == 0 { first } else { remaining }),
                 )
             })
-            .collect();
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn expired_dispatch_reserve_retains_all_uninvoked_slots_in_order() {
+        let schedule = test_schedule();
+        let empty = fixture_replay(&[]);
+        let pin = empty.receipt().bundle_sha256;
+        let operations = stage_operations(&schedule, &empty, &empty);
 
         let sampled = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let admission = AdmittedReplay {
@@ -271,7 +293,7 @@ mod tests {
         };
         let parser = AtomPool::new("unused-parser".into(), NonZeroUsize::MIN).unwrap();
         let root = scratch();
-        let mut pools = FrozenPools::create(&root.0, manifest, plan).unwrap();
+        let mut pools = FrozenPools::create(&root.0, MANIFEST, PLAN).unwrap();
         let (output, complete) = replay_stage(
             &schedule,
             &pin,
@@ -321,5 +343,87 @@ mod tests {
                 assert_eq!(calls["admitted"], 0);
             }
         }
+    }
+    #[tokio::test]
+    async fn admitted_stage_stops_after_a_dispatched_401() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+        let schedule = test_schedule();
+        let scenario = |engine: &str, url: &str, status: u16, body: &[u8]| {
+            json!({
+                "engine": engine,
+                "scenario_id": engine,
+                "request": {"method": "GET", "url": url},
+                "outcome": {
+                    "kind": "http",
+                    "status_code": status,
+                    "headers": {"content-type": "application/json"},
+                    "body_base64": STANDARD.encode(body),
+                    "body_sha256": digest(body),
+                },
+            })
+        };
+        let first = fixture_replay(&[
+            scenario(
+                "github",
+                "https://api.github.com/search/repositories?q=dependency+updates&per_page=20&page=1",
+                401,
+                b"{}",
+            ),
+            scenario(
+                "openalex",
+                "https://api.openalex.org/works?search=dependency%20updates&per_page=20",
+                200,
+                br#"{"results":[]}"#,
+            ),
+        ]);
+        let remaining = fixture_replay(&[]);
+        let operations = stage_operations(&schedule, &first, &remaining);
+        let pin = first.receipt().bundle_sha256;
+        let admission = AdmittedReplay {
+            dispatch_window: Arc::new(|| Ok(Duration::from_secs(30))),
+            finalization_window: Arc::new(|| Ok(Duration::from_secs(300))),
+            witness: Value::Null,
+        };
+        let parser = AtomPool::new("unused-parser".into(), NonZeroUsize::MIN).unwrap();
+        let root = scratch();
+        let mut pools = FrozenPools::create(&root.0, MANIFEST, PLAN).unwrap();
+        let (output, complete) = replay_stage(
+            &schedule,
+            &pin,
+            operations,
+            &parser,
+            Some(&mut pools),
+            Some(&admission),
+        )
+        .await
+        .unwrap();
+        parser.shutdown().await.unwrap();
+        pools
+            .publish(&output, || ensure_finalization(Some(&admission)))
+            .unwrap();
+
+        assert!(!complete);
+        assert_eq!(output["admitted_replay_requests"], 2);
+        let rows = output["operations"].as_array().unwrap();
+        let scheduled = schedule["operations"].as_array().unwrap();
+        assert_eq!(rows.len(), scheduled.len());
+        assert_eq!(rows[0]["engine_calls"]["github"]["admitted"], 1);
+        assert_eq!(rows[0]["replay"]["denied_requests"], 0);
+        assert!(
+            rows[0]["replay"]["consumed_scenario_ids"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("github"))
+        );
+        for (row, planned) in rows[1..].iter().zip(&scheduled[1..]) {
+            assert_eq!(row["operation_id"], planned["operation_id"]);
+            assert_eq!(row["invocation"], "not_invoked");
+            assert_eq!(
+                row["failure_reasons"],
+                json!(["provider-authentication-failure"])
+            );
+        }
+        assert_eq!(remaining.receipt().denied_requests, 0);
     }
 }
