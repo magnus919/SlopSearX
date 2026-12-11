@@ -196,6 +196,11 @@ pub(super) async fn cli(
     let mut snapshots = snapshot_directory
         .map(|directory| FrozenPools::create(directory, &manifest, &plan))
         .transpose()?;
+    if let (Some(snapshots), Some(admission)) = (&mut snapshots, &admitted) {
+        ensure_finalization(Some(admission))?;
+        snapshots.write_admission(&admission.receipt)?;
+        ensure_finalization(Some(admission))?;
+    }
     let parser = open_parser()?;
     let result = replay_stage(
         &schedule,
@@ -229,6 +234,7 @@ pub(super) async fn cli(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::acquisition_authority::{ADMISSION_NAME, admission_document};
     use crate::frozen_pools::tests::scratch;
     use std::{fs, num::NonZeroUsize, time::Duration};
 
@@ -278,6 +284,21 @@ mod tests {
         let empty = fixture_replay(&[]);
         let pin = empty.receipt().bundle_sha256;
         let operations = stage_operations(&schedule, &empty, &empty);
+        let manifest_pin = digest(MANIFEST);
+        let manifest = serde_json::from_slice(MANIFEST).unwrap();
+        let receipt = admission_document(
+            &manifest,
+            &manifest_pin,
+            &json!({
+                "stage_clock_sha256": "1".repeat(64),
+                "clock_origin_sha256": "2".repeat(64),
+                "candidate_identity_sha256": "3".repeat(64),
+                "candidate_endpoint_sha256": "4".repeat(64),
+                "permit_sha256": "5".repeat(64),
+                "lease_sha256": "6".repeat(64),
+            }),
+        )
+        .unwrap();
 
         let sampled = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let admission = AdmittedReplay {
@@ -290,10 +311,12 @@ mod tests {
             },
             finalization_window: Arc::new(|| Ok(Duration::from_secs(300))),
             witness: Value::Null,
+            receipt,
         };
         let parser = AtomPool::new("unused-parser".into(), NonZeroUsize::MIN).unwrap();
         let root = scratch();
         let mut pools = FrozenPools::create(&root.0, MANIFEST, PLAN).unwrap();
+        pools.write_admission(&admission.receipt).unwrap();
         let (output, complete) = replay_stage(
             &schedule,
             &pin,
@@ -315,6 +338,12 @@ mod tests {
         assert_eq!(published["sha256"], digest(&index_bytes));
         let index: Value = serde_json::from_slice(&index_bytes).unwrap();
         assert_eq!(index["status"], "inconclusive");
+        let admission_bytes = fs::read(root.0.join(ADMISSION_NAME)).unwrap();
+        assert_eq!(index["admission_sha256"], digest(&admission_bytes));
+        let selector_inputs =
+            crate::selector_inputs::prepare(&root.0, published["sha256"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(selector_inputs["status"], "inconclusive");
         let indexed = index["operations"].as_array().unwrap();
         let expected = schedule["operations"].as_array().unwrap();
         let failed_ids: Vec<_> = expected.iter().map(|row| &row["operation_id"]).collect();
@@ -425,6 +454,7 @@ mod tests {
             dispatch_window: Arc::new(|| Ok(Duration::from_secs(30))),
             finalization_window: Arc::new(|| Ok(Duration::from_secs(300))),
             witness: Value::Null,
+            receipt: Value::Null,
         };
         let parser = AtomPool::new("unused-parser".into(), NonZeroUsize::MIN).unwrap();
         let root = scratch();
