@@ -151,6 +151,24 @@ persist these bytes as `request-ledger-index.json` during finalization and
 bind the digest in the collector receipt. The command makes zero network
 requests and keeps the source inventory read-only.
 
+### Compose the terminal frozen collection documents
+
+After all collection components are closed, supply the independently recorded
+manifest and admission digests to the Unix command below.
+
+```sh
+ssx-coverage-replay compile-frozen-collection-receipts "$collection_directory" \
+  "$collection_manifest_sha256" "$collection_admission_sha256"
+```
+
+The command checks the private component files, operation order, terminal clocks,
+and request ledger against the actual HTTP receipt files. Its stdout JSON object
+has two string fields, `collector_receipt` and `frozen_pool_evidence`. Decode
+each string as UTF-8, preserving the final line feed, to get the exact bytes
+for the corresponding file. The collector owns deadline checks at publication
+and write-once persistence. These documents confer no new collection authority
+or quality credit.
+
 ### Prepare a source-capture schedule
 
 Run the offline scheduling portion of `coverage_source_capture.capture_sources_once`

@@ -27,7 +27,7 @@ const BINDINGS: &[&str] = &[
     "timeout_seconds",
 ];
 
-fn read(dir: &Dir, name: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
+pub(super) fn read(dir: &Dir, name: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     read_private(dir, name, &entry_stat(dir, name)?, max_bytes, |chunk| {
         bytes.extend_from_slice(chunk);
@@ -35,7 +35,7 @@ fn read(dir: &Dir, name: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn parse(raw: &[u8]) -> Result<Value, String> {
+pub(super) fn canonical_body(raw: &[u8]) -> Result<&str, String> {
     let body = std::str::from_utf8(raw)
         .ok()
         .and_then(|text| text.strip_suffix('\n'))
@@ -46,7 +46,11 @@ fn parse(raw: &[u8]) -> Result<Value, String> {
     {
         return Err("noncanonical frozen collection JSON".into());
     }
-    serde_json::from_str(body).map_err(|_| "invalid frozen collection JSON".into())
+    Ok(body)
+}
+
+fn parse(raw: &[u8]) -> Result<Value, String> {
+    serde_json::from_str(canonical_body(raw)?).map_err(|_| "invalid frozen collection JSON".into())
 }
 
 fn ledger_entry(dir: &Dir, sequence: usize) -> Result<Value, String> {
@@ -132,14 +136,22 @@ fn ledger_entry(dir: &Dir, sequence: usize) -> Result<Value, String> {
 }
 
 fn index(root: &Path, manifest_pin: &str, attempts: usize) -> Result<Vec<u8>, String> {
-    if attempts > STAGE_CAP || !is_digest(manifest_pin) {
-        return Err("invalid frozen collection request count or manifest pin".into());
-    }
     let mut dir =
         Dir::open(root, DIRECTORY_FLAGS, Mode::empty()).map_err(|error| error.to_string())?;
     directory_stat(&dir)?;
+    index_in_directory(&mut dir, manifest_pin, attempts)
+}
+
+pub(super) fn index_in_directory(
+    dir: &mut Dir,
+    manifest_pin: &str,
+    attempts: usize,
+) -> Result<Vec<u8>, String> {
+    if attempts > STAGE_CAP || !is_digest(manifest_pin) {
+        return Err("invalid frozen collection request count or manifest pin".into());
+    }
     let manifest_raw = read(
-        &dir,
+        dir,
         "acquisition-manifest.json",
         ssx_json::MAX_JSON_BYTES as u64,
     )?;
@@ -172,7 +184,7 @@ fn index(root: &Path, manifest_pin: &str, attempts: usize) -> Result<Vec<u8>, St
     }
 
     let entries = (1..=attempts)
-        .map(|sequence| ledger_entry(&dir, sequence))
+        .map(|sequence| ledger_entry(dir, sequence))
         .collect::<Result<Vec<_>, _>>()?;
     document(&json!({
         "schema": "coverage-frozen-request-ledger-index/1",
