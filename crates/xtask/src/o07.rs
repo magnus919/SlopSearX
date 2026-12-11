@@ -2,7 +2,7 @@ use crate::{Result, command, source_snapshot, write_evidence};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector inputs, and research and W0 request compilation, archived response replay, and registered selector stage replay. Frozen collection permit and lease compatibility, request-ledger compilation from existing HTTP artifacts, and source-capture scheduling, permit verification, fixture execution, and response and context archiving are tested offline. Authorized collection execution and qualification remain open";
+const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector inputs, and research and W0 request compilation, archived response replay, and registered selector stage replay. Frozen collection permit and lease compatibility, request-ledger compilation from existing HTTP artifacts, and source-capture scheduling, permit verification, fixture execution, and response and context archiving are tested offline. Native frozen-pool operation, guarded transport, admission, cutoff, and terminal evidence are tested with offline fixtures. Live provider qualification remains open";
 
 const REQUIRED_TESTS: &[&str] = &[
     "native_replay_command_uses_pinned_responses_and_reports_each_dispatch",
@@ -24,6 +24,16 @@ const REQUIRED_TESTS: &[&str] = &[
     "owned_wire::tests::owned_wire_retains_encoded_response_without_following_redirect",
     "owned_wire::tests::owned_wire_retains_only_one_overflow_byte",
     "owned_wire::tests::owned_wire_preserves_partial_bytes_on_stream_failure",
+    #[cfg(unix)]
+    "acquisition_execution::live_tests::live_operation_ranks_a_native_result_and_binds_both_source_exchanges",
+    #[cfg(unix)]
+    "acquisition_live_stage::tests::admitted_stage_retains_private_inputs_and_an_empty_ledger_at_cutoff",
+    #[cfg(unix)]
+    "acquisition_live_stage::tests::preflight_requires_one_exact_native_descriptor_and_bound_permit",
+    #[cfg(unix)]
+    "acquisition_live_pools::tests::preserves_eligible_natural_results_from_a_partial_operation",
+    #[cfg(unix)]
+    "acquisition_wire::tests::operator_cancellation_leaves_progress_with_the_attempt_owner",
     "native_registered_operation_replays_ranked_research_and_navigation",
     "native_registered_operation_preserves_inconclusive_replay",
     "native_registered_stage_replays_in_order_after_fixture_failures",
@@ -66,6 +76,8 @@ const REQUIRED_TESTS: &[&str] = &[
     "collection::native_collection_admission_verifies_current_host_before_claiming_lease",
     #[cfg(target_os = "linux")]
     "collection::native_admitted_stage_replays_only_once_and_without_provider_requests",
+    #[cfg(target_os = "linux")]
+    "collection::native_frozen_collection_cli_rejects_foreign_clock_without_claiming_lease",
 ];
 
 fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
@@ -90,7 +102,7 @@ fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     verify_replay_tests(&stdout, records)
 }
 
-fn verify_replay_tests(stdout: &str, records: &mut Vec<Value>) -> Result<()> {
+pub(super) fn verify_replay_tests(stdout: &str, records: &mut Vec<Value>) -> Result<()> {
     for name in REQUIRED_TESTS {
         let passed = format!("test {name} ... ok");
         if stdout.lines().filter(|line| *line == passed).count() != 1 {

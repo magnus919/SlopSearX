@@ -409,47 +409,62 @@ pub(super) fn publish_cli(
     admission_pin: &str,
     clock_path: &Path,
 ) -> Result<(), String> {
-    use super::{coverage_collection::FrozenStageClock, read_bounded};
-
     let mut dir = open_collection(root)?;
-    if directory_stat(&dir)?.st_uid != nix::unistd::geteuid().as_raw() {
+    let raw = super::read_bounded(clock_path, 4096)?;
+    publish_in_directory(&mut dir, manifest_pin, admission_pin, &raw)
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn publish_in_directory(
+    dir: &mut Dir,
+    manifest_pin: &str,
+    admission_pin: &str,
+    raw: &[u8],
+) -> Result<(), String> {
+    use super::coverage_collection::FrozenStageClock;
+
+    if directory_stat(dir)?.st_uid != nix::unistd::geteuid().as_raw() {
         return Err("frozen collection directory must belong to the operator".into());
     }
-    let raw = read_bounded(clock_path, 4096)?;
-    let clock_fields: Value = from_slice(&raw).map_err(|_| "invalid frozen collection clock")?;
+    let clock_fields: Value = from_slice(raw).map_err(|_| "invalid frozen collection clock")?;
     let mut pinned_clock = None;
-    let receipts = compose(
-        &mut dir,
-        manifest_pin,
-        admission_pin,
-        |admission, summary| {
-            let clock_pin = admission["stage_clock_sha256"]
-                .as_str()
-                .ok_or("missing frozen collection clock pin")?;
-            let clock = FrozenStageClock::from_pinned_bytes(&raw, clock_pin)?;
-            if !matches_fields(admission, &clock_fields, &["clock_origin_sha256"])
-                || !matches_fields(
-                    summary,
-                    &clock_fields,
-                    &["stage_deadline_monotonic", "stage_deadline_utc"],
-                )
-                || summary["collection_started_monotonic"].as_f64()
-                    < clock_fields["stage_started_monotonic"].as_f64()
-            {
-                return Err("frozen collection publication clock binding mismatch".into());
-            }
-            clock.finalization_remaining()?;
-            pinned_clock = Some(clock);
-            Ok(())
-        },
-    )?;
+    let receipts = compose(dir, manifest_pin, admission_pin, |admission, summary| {
+        let clock_pin = admission["stage_clock_sha256"]
+            .as_str()
+            .ok_or("missing frozen collection clock pin")?;
+        let clock = FrozenStageClock::from_pinned_bytes(raw, clock_pin)?;
+        if !matches_fields(admission, &clock_fields, &["clock_origin_sha256"])
+            || !matches_fields(
+                summary,
+                &clock_fields,
+                &["stage_deadline_monotonic", "stage_deadline_utc"],
+            )
+            || summary["collection_started_monotonic"].as_f64()
+                < clock_fields["stage_started_monotonic"].as_f64()
+        {
+            return Err("frozen collection publication clock binding mismatch".into());
+        }
+        clock.finalization_remaining()?;
+        pinned_clock = Some(clock);
+        Ok(())
+    })?;
     let clock = pinned_clock.ok_or("frozen collection publication clock missing")?;
-    write_terminal_documents(&dir, &receipts, || {
+    write_terminal_documents(dir, &receipts, || {
         clock
             .finalization_remaining()
             .map(|_| ())
             .map_err(str::to_owned)
     })
+}
+
+#[cfg(test)]
+pub(super) fn publish_fixture(
+    dir: &mut Dir,
+    manifest_pin: &str,
+    admission_pin: &str,
+) -> Result<(), String> {
+    let receipts = compose(dir, manifest_pin, admission_pin, |_, _| Ok(()))?;
+    write_terminal_documents(dir, &receipts, || Ok(()))
 }
 
 #[cfg(test)]

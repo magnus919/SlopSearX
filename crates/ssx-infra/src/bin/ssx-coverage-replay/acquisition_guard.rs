@@ -1,4 +1,10 @@
 //! Physical request controls for the registered acquisition transport.
+#[cfg(all(unix, any(target_os = "linux", test)))]
+use super::{
+    acquisition_archive::request_digest,
+    acquisition_wire::{AcquisitionWire, Failure as WireFailure},
+    frozen_request_ledger::CapturedExchange,
+};
 use super::{
     acquisition_archive::{AcquisitionArchive, TerminalAttempt},
     transport::{Engine, credential_name, digest},
@@ -176,6 +182,7 @@ impl DispatchState {
                     | "response_body_cap"
                     | "redirect_not_allowed"
                     | "archive_write_failed_before_dispatch"
+                    | "archive_write_failed_after_dispatch"
             )
         })
     }
@@ -202,10 +209,19 @@ struct Attempt<'a> {
     response_status: Option<u16>,
     response_sha256: Option<String>,
     archive_slot: Option<usize>,
+    #[cfg(all(unix, any(target_os = "linux", test)))]
+    live_slot: Option<CapturedExchange>,
 }
 
 impl Drop for Attempt<'_> {
     fn drop(&mut self) {
+        #[cfg(all(unix, any(target_os = "linux", test)))]
+        if let Some(slot) = &self.live_slot {
+            let wire = slot.wire();
+            self.dispatched = wire.dispatched;
+            self.response_status = wire.response.as_ref().map(|head| head.status.as_u16());
+            self.response_bytes = wire.observed_bytes;
+        }
         let outcome = self.outcome.unwrap_or_else(|| {
             match (self.dispatched, Instant::now() >= self.deadline) {
                 (true, true) => "request_timeout",
@@ -214,6 +230,14 @@ impl Drop for Attempt<'_> {
                 (false, false) => "cancelled_before_dispatch",
             }
         });
+        #[cfg(all(unix, any(target_os = "linux", test)))]
+        let outcome = match self.live_slot.take() {
+            Some(slot) => match slot.finish(Some(outcome)) {
+                Ok(_) => outcome,
+                Err(_) => "archive_write_failed_after_dispatch",
+            },
+            None => outcome,
+        };
         if let Some(sequence) = self.archive_slot
             && let Some((archive, _)) = &self.owner.archive
         {
@@ -245,11 +269,121 @@ impl Drop for Attempt<'_> {
     }
 }
 
+enum Backend {
+    Replay(Arc<dyn Transport>),
+    #[cfg(all(unix, any(target_os = "linux", test)))]
+    Live(Arc<LiveCapture>, String),
+}
+
+#[cfg(all(unix, any(target_os = "linux", test)))]
+pub(super) struct LiveCapture {
+    directory: std::os::fd::OwnedFd,
+    slots: std::sync::atomic::AtomicUsize,
+    dispatched: std::sync::atomic::AtomicUsize,
+    wire: AcquisitionWire,
+    stage_start: Instant,
+    traffic: Arc<StageTrafficBudget>,
+    window: StageTimeBudget,
+}
+
+#[cfg(all(unix, any(target_os = "linux", test)))]
+impl LiveCapture {
+    #[cfg(test)]
+    pub(super) fn open(
+        root: &std::path::Path,
+        wire: AcquisitionWire,
+        stage_start: Instant,
+        window: StageTimeBudget,
+    ) -> Result<Self, String> {
+        use super::saved_package::DIRECTORY_FLAGS;
+        use nix::{fcntl::open, sys::stat::Mode};
+
+        let directory =
+            open(root, DIRECTORY_FLAGS, Mode::empty()).map_err(|error| error.to_string())?;
+        Self::from_directory(&directory, wire, stage_start, window)
+    }
+
+    pub(super) fn from_directory(
+        directory: &impl std::os::fd::AsFd,
+        wire: AcquisitionWire,
+        stage_start: Instant,
+        window: StageTimeBudget,
+    ) -> Result<Self, String> {
+        let stat = nix::sys::stat::fstat(directory).map_err(|error| error.to_string())?;
+        let kind =
+            nix::sys::stat::SFlag::from_bits_truncate(stat.st_mode) & nix::sys::stat::SFlag::S_IFMT;
+        if stat.st_mode & 0o7777 != 0o700 || kind != nix::sys::stat::SFlag::S_IFDIR {
+            return Err("frozen acquisition directory must have mode 0700".into());
+        }
+        let directory = directory
+            .as_fd()
+            .try_clone_to_owned()
+            .map_err(|error| error.to_string())?;
+        Ok(Self {
+            directory,
+            slots: std::sync::atomic::AtomicUsize::new(0),
+            dispatched: std::sync::atomic::AtomicUsize::new(0),
+            wire,
+            stage_start,
+            traffic: Arc::new(StageTrafficBudget::registered()),
+            window,
+        })
+    }
+
+    pub(super) fn stage_offset_us(&self) -> Result<u64, String> {
+        u64::try_from(self.stage_start.elapsed().as_micros())
+            .map_err(|_| "native operation offset exceeds its representation".into())
+    }
+
+    pub(super) fn inventory_counts(&self) -> (usize, usize) {
+        (
+            self.slots.load(std::sync::atomic::Ordering::Relaxed),
+            self.dispatched.load(std::sync::atomic::Ordering::Relaxed),
+        )
+    }
+
+    fn start(
+        &self,
+        operation: &str,
+        engine: Engine,
+        request: &Request,
+        request_bytes: usize,
+        request_timeout: Duration,
+    ) -> Result<CapturedExchange, String> {
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let index = self
+            .slots
+            .try_update(Relaxed, Relaxed, |used| {
+                (used < super::acquisition::STAGE_CAP).then(|| used + 1)
+            })
+            .map_err(|_| "frozen acquisition request archive limit exceeded")?;
+        let sequence = index + 1;
+        CapturedExchange::start(
+            &self.directory,
+            sequence,
+            serde_json::json!({
+                "schema": super::frozen_request_ledger::RECEIPT_SCHEMA,
+                "sequence": sequence,
+                "operation_id": operation,
+                "engine": engine,
+                "method": request.method.as_str(),
+                "host": request.url.host_str(),
+                "path": request.url.path(),
+                "request_sha256": request_digest(request),
+                "request_bytes": request_bytes,
+                "timeout_seconds": request_timeout.as_secs_f64(),
+                "status": "attempted",
+            }),
+        )
+    }
+}
+
 pub(super) struct GuardedTransport {
     pub(super) state: Mutex<DispatchState>,
     pub(super) max_requests: u8,
     endpoint: Endpoint,
-    inner: Arc<dyn Transport>,
+    backend: Backend,
     pacing: Duration,
     request_timeout: Duration,
     operation_deadline: Instant,
@@ -268,11 +402,53 @@ impl GuardedTransport {
         request_timeout: Duration,
         operation_deadline: Instant,
     ) -> Self {
+        Self::with_backend(
+            endpoint,
+            Backend::Replay(inner),
+            max_requests,
+            pacing,
+            request_timeout,
+            operation_deadline,
+        )
+    }
+
+    #[cfg(all(unix, any(target_os = "linux", test)))]
+    pub(super) fn for_live(
+        endpoint: Endpoint,
+        capture: Arc<LiveCapture>,
+        operation: String,
+        max_requests: u8,
+        pacing: Duration,
+        request_timeout: Duration,
+        operation_deadline: Instant,
+    ) -> Self {
+        let window = capture.window.clone();
+        let traffic = capture.traffic.clone();
+        Self::with_backend(
+            endpoint,
+            Backend::Live(capture, operation),
+            max_requests,
+            pacing,
+            request_timeout,
+            operation_deadline,
+        )
+        .with_stage_window(Some(window))
+        .with_stage_traffic(Some(traffic))
+    }
+
+    fn with_backend(
+        endpoint: Endpoint,
+        backend: Backend,
+        max_requests: u8,
+        pacing: Duration,
+        request_timeout: Duration,
+        operation_deadline: Instant,
+    ) -> Self {
         Self {
             state: Mutex::default(),
             max_requests,
             endpoint,
-            inner,
+            backend,
             pacing,
             request_timeout,
             operation_deadline,
@@ -300,6 +476,77 @@ impl GuardedTransport {
     ) -> Self {
         self.archive = archive.map(|archive| (archive.clone(), operation.to_owned()));
         self
+    }
+
+    fn record_dispatch(&self, at: Instant) {
+        let mut state = self.state.lock().expect("acquisition state mutex");
+        state.admitted += 1;
+        state.last_dispatch = Some(at);
+    }
+
+    #[cfg(all(unix, any(target_os = "linux", test)))]
+    async fn live_exchange(
+        &self,
+        capture: &LiveCapture,
+        request: Request,
+        deadline: Instant,
+        attempt: &mut Attempt<'_>,
+    ) -> Result<Response, Error> {
+        let url = request.url;
+        let mut physical = reqwest::Request::new(request.method, url.clone());
+        *physical.headers_mut() = request.headers;
+        let slot = attempt
+            .live_slot
+            .as_mut()
+            .expect("live request receipt slot");
+        attempt.archive_slot = Some(slot.sequence());
+        slot.exchange(
+            &capture.wire,
+            physical,
+            deadline,
+            capture.stage_start,
+            |at| {
+                self.record_dispatch(at);
+                capture
+                    .dispatched
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            },
+        )
+        .await
+        .map_err(|_| Error::InvalidRequest)?;
+        let wire = slot.wire();
+        attempt.dispatched = wire.dispatched;
+        attempt.response_bytes = wire.observed_bytes;
+        attempt.response_status = wire.response.as_ref().map(|head| head.status.as_u16());
+        if let Some(failure) = &wire.failure {
+            let (outcome, error) = match failure {
+                WireFailure::Deadline if wire.dispatched => ("request_timeout", Error::Deadline),
+                WireFailure::Deadline => ("request_deadline_before_dispatch", Error::Deadline),
+                WireFailure::Limit => ("response_body_cap", Error::WireBodyLimit),
+                WireFailure::Connect | WireFailure::Stream => ("transport_error", Error::Network),
+            };
+            attempt.outcome = Some(outcome);
+            return Err(error);
+        }
+        let head = wire.response.as_ref().ok_or(Error::InvalidResponse)?;
+        let mut response = Response {
+            status: head.status.as_u16(),
+            url: head.url.clone(),
+            headers: head.headers.clone(),
+            body: Vec::new(),
+        };
+        if (300..400).contains(&response.status) && !self.endpoint.permits_redirect(&url, &response)
+        {
+            attempt.outcome = Some("redirect_not_allowed");
+            return Err(Error::InvalidResponse);
+        }
+        let slot = attempt.live_slot.take().expect("live request receipt slot");
+        let result = slot.finish(None).map_err(|_| {
+            attempt.outcome = Some("archive_write_failed_after_dispatch");
+            Error::InvalidResponse
+        })?;
+        response.body = result.raw;
+        Ok(response)
     }
 
     fn request_bytes(&self, request: &Request) -> Result<usize, (&'static str, Error)> {
@@ -346,6 +593,18 @@ impl GuardedTransport {
 impl Transport for GuardedTransport {
     fn exchange(&self, request: Request) -> ExchangeFuture<'_> {
         Box::pin(async move {
+            #[cfg(all(unix, any(target_os = "linux", test)))]
+            let request = match &self.backend {
+                Backend::Live(_, _) => {
+                    let mut request = request;
+                    request
+                        .headers
+                        .entry(header::ACCEPT_ENCODING)
+                        .or_insert(header::HeaderValue::from_static("gzip, deflate"));
+                    request
+                }
+                Backend::Replay(_) => request,
+            };
             let deadline = (Instant::now() + self.request_timeout).min(self.operation_deadline);
             let index = {
                 let mut state = self.state.lock().expect("acquisition state mutex");
@@ -367,6 +626,8 @@ impl Transport for GuardedTransport {
                 response_status: None,
                 response_sha256: None,
                 archive_slot: None,
+                #[cfg(all(unix, any(target_os = "linux", test)))]
+                live_slot: None,
             };
             let request_bytes = self.request_bytes(&request).map_err(|(reason, error)| {
                 let mut state = self.state.lock().expect("acquisition state mutex");
@@ -414,6 +675,23 @@ impl Transport for GuardedTransport {
                         })?,
                 );
             }
+            #[cfg(all(unix, any(target_os = "linux", test)))]
+            if let Backend::Live(capture, operation) = &self.backend {
+                attempt.live_slot = Some(
+                    capture
+                        .start(
+                            operation,
+                            self.endpoint.engine,
+                            &request,
+                            request_bytes,
+                            self.request_timeout,
+                        )
+                        .map_err(|_| {
+                            attempt.outcome = Some("archive_write_failed_before_dispatch");
+                            Error::InvalidRequest
+                        })?,
+                );
+            }
             let at = Instant::now();
             if at >= deadline {
                 attempt.outcome = Some("request_deadline_before_dispatch");
@@ -430,25 +708,29 @@ impl Transport for GuardedTransport {
                     attempt.outcome = Some(reason);
                     error
                 })?;
-            {
-                let mut state = self.state.lock().expect("acquisition state mutex");
-                state.admitted += 1;
-                state.last_dispatch = Some(at);
-            }
-            attempt.dispatched = true;
             let url = request.url.clone();
-            let response =
-                match tokio::time::timeout_at(deadline, self.inner.exchange(request)).await {
-                    Ok(Ok(response)) if Instant::now() < deadline => response,
-                    Ok(Err(Error::Deadline)) | Err(_) | Ok(Ok(_)) => {
-                        attempt.outcome = Some("request_timeout");
-                        return Err(Error::Deadline);
+            let response = match &self.backend {
+                Backend::Replay(inner) => {
+                    self.record_dispatch(at);
+                    attempt.dispatched = true;
+                    match tokio::time::timeout_at(deadline, inner.exchange(request)).await {
+                        Ok(Ok(response)) if Instant::now() < deadline => response,
+                        Ok(Err(Error::Deadline)) | Err(_) | Ok(Ok(_)) => {
+                            attempt.outcome = Some("request_timeout");
+                            return Err(Error::Deadline);
+                        }
+                        Ok(Err(error)) => {
+                            attempt.outcome = Some("transport_error");
+                            return Err(error);
+                        }
                     }
-                    Ok(Err(error)) => {
-                        attempt.outcome = Some("transport_error");
-                        return Err(error);
-                    }
-                };
+                }
+                #[cfg(all(unix, any(target_os = "linux", test)))]
+                Backend::Live(capture, _) => {
+                    self.live_exchange(capture, request, deadline, &mut attempt)
+                        .await?
+                }
+            };
             attempt.response_bytes = response.body.len();
             attempt.response_status = Some(response.status);
             if response.body.len() > RESPONSE_LIMIT {
@@ -477,6 +759,116 @@ impl Transport for GuardedTransport {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn guarded_live_dispatch_seals_the_frozen_receipt_before_returning() {
+        use crate::{
+            frozen_pools::{document, tests::scratch, write_once},
+            frozen_request_ledger::index_in_directory,
+            owned_wire,
+            saved_package::DIRECTORY_FLAGS,
+        };
+        use nix::{dir::Dir, sys::stat::Mode};
+        use std::{fs::DirBuilder, os::unix::fs::DirBuilderExt};
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+
+        let root = scratch();
+        DirBuilder::new().mode(0o700).create(&root.0).unwrap();
+        let manifest = document(&serde_json::json!({
+            "stage_uuid": "7a52c9ff-8b36-4af7-a005-625cb5689bec"
+        }))
+        .unwrap();
+        write_once(&root.0.join("acquisition-manifest.json"), &manifest).unwrap();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let loopback = Url::parse(&format!(
+            "http://{}/w/api.php",
+            listener.local_addr().unwrap()
+        ))
+        .unwrap();
+        let client = owned_wire::client_builder()
+            .https_only(false)
+            .build()
+            .unwrap();
+        let capture = Arc::new(
+            LiveCapture::open(
+                &root.0,
+                AcquisitionWire::with_test_client(client, RESPONSE_LIMIT)
+                    .with_test_loopback(loopback),
+                Instant::now(),
+                Arc::new(|| Ok(Duration::from_secs(5))),
+            )
+            .unwrap(),
+        );
+        let guard = GuardedTransport::for_live(
+            Endpoint::registered("wikipedia").unwrap(),
+            capture.clone(),
+            "research-1".into(),
+            1,
+            Duration::ZERO,
+            Duration::from_secs(3),
+            Instant::now() + Duration::from_secs(8),
+        );
+        let wrong = Request::get("https://example.test/w/api.php").unwrap();
+        assert_eq!(
+            guard.exchange(wrong).await.unwrap_err(),
+            Error::InvalidRequest
+        );
+        assert_eq!(capture.traffic.admitted_requests(), 0);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(30), listener.accept())
+                .await
+                .is_err()
+        );
+
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut raw = Vec::new();
+            while !raw.ends_with(b"\r\n\r\n") {
+                raw.push(stream.read_u8().await.unwrap());
+                assert!(raw.len() < 4096);
+            }
+            let text = std::str::from_utf8(&raw).unwrap();
+            assert!(text.starts_with("GET /w/api.php HTTP/1.1\r\n"));
+            assert!(text.contains("accept-encoding: gzip, deflate"));
+            stream
+                .write_all(b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 4\r\n\r\nslow")
+                .await
+                .unwrap();
+            stream.shutdown().await.unwrap();
+        });
+        let request = || Request::get("https://en.wikipedia.org/w/api.php").unwrap();
+        let response = guard.exchange(request()).await.unwrap();
+        assert_eq!(
+            (response.status, response.body.as_slice()),
+            (429, b"slow".as_slice())
+        );
+        server.await.unwrap();
+        assert_eq!(capture.traffic.admitted_requests(), 1);
+        assert_eq!(
+            guard.exchange(request()).await.unwrap_err(),
+            Error::RequestLimit
+        );
+        assert_eq!(capture.traffic.admitted_requests(), 1);
+        assert_eq!(capture.inventory_counts(), (1, 1));
+
+        let mut dir = Dir::open(&root.0, DIRECTORY_FLAGS, Mode::empty()).unwrap();
+        let bytes = index_in_directory(&mut dir, &digest(&manifest), 1).unwrap();
+        let evidence: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(evidence["entries"][0]["raw_response_complete"], true);
+        assert_eq!(
+            evidence["entries"][0]["raw_response_sha256"],
+            digest(b"slow")
+        );
+        let state = guard.state.lock().unwrap();
+        assert_eq!(
+            state.first_rate_limit.as_ref().unwrap().archive_slot,
+            Some(1)
+        );
+    }
 
     struct Fixture {
         calls: AtomicUsize,

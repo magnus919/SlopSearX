@@ -187,6 +187,30 @@ ssx-coverage-replay publish-frozen-collection-receipts "$collection_directory" \
   "$collection_manifest_sha256" "$collection_admission_sha256" "$stage_clock"
 ```
 
+### Run the native frozen-pool collector
+
+On Linux, build the collector and its parser from the same verified
+revision with `cargo build --locked -p ssx-infra --bin ssx-coverage-replay
+--bin ssx-atom-parser`. Keep both binaries in the same directory.
+
+The private input directory contains `acquisition-manifest.json`,
+`acquisition-plan.json`, `clock.json`, `permit.json`, and
+`descriptor.json`. The descriptor binds those inputs, the candidate
+identity and endpoint, and the collector executable digest. Supply the
+descriptor digest from the coordinating authority. The command requires
+an empty private collection directory and the existing one-shot lease
+directory.
+
+```sh
+ssx-coverage-replay collect-frozen-pools "$input_directory" \
+  "$descriptor_sha256" "$collection_directory" "$lease_directory"
+```
+
+The collector verifies its executable digest and the coordinator clock
+before consuming the lease. It writes physical request receipts, the
+pool and availability indexes, transport controls, and terminal evidence
+under the stage deadline. A spent lease still applies to that stage UUID.
+
 ### Prepare a source-capture schedule
 
 Run the offline scheduling portion of `coverage_source_capture.capture_sources_once`

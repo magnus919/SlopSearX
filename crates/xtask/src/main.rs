@@ -666,7 +666,8 @@ fn execute(root: &Path, id: &str, records: &mut Vec<Value>) -> Result<()> {
                     "intelx_static_source_inventory_closed",
                 ]);
             }
-            command(root, "cargo", &test_args, records)?;
+            let test_output = command(root, "cargo", &test_args, records)?;
+            o07::verify_replay_tests(&test_output, records)?;
             command(
                 root,
                 "cargo",

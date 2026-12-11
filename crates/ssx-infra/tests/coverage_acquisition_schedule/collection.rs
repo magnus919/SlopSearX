@@ -406,3 +406,88 @@ fn native_admitted_stage_replays_only_once_and_without_provider_requests() {
         "frozen collection lease already consumed",
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn native_frozen_collection_cli_rejects_foreign_clock_without_claiming_lease() {
+    use super::{MANIFEST, MANIFEST_SHA, PLAN, PLAN_SHA, denied};
+    use sha2::{Digest, Sha256};
+    use std::{
+        io::{self, Write},
+        os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+        process::Command,
+    };
+
+    let scratch = Scratch::new();
+    let input = scratch.0.join("input");
+    let collection = scratch.0.join("collection");
+    let leases = scratch.0.join("leases");
+    for path in [&input, &collection, &leases] {
+        fs::DirBuilder::new().mode(0o700).create(path).unwrap();
+    }
+
+    let clock = canonical(&host_stage_clock(&"0".repeat(64)));
+    let clock_pin = digest(&clock);
+    let manifest: Value = serde_json::from_slice(MANIFEST).unwrap();
+    let field = |name: &str| manifest[name].as_str().unwrap();
+    let candidate_endpoint = "a".repeat(64);
+    let candidate_identity = "b".repeat(64);
+    let bindings = CollectionBindings {
+        acquisition_plan_sha256: PLAN_SHA,
+        candidate_endpoint_sha256: &candidate_endpoint,
+        candidate_identity_sha256: &candidate_identity,
+        cohorts_sha256: field("cohorts_sha256"),
+        input_manifest_sha256: field("input_manifest_sha256"),
+        legacy_manifest_sha256: MANIFEST_SHA,
+        protocol_sha256: field("protocol_sha256"),
+        source_closure_sha256: field("source_closure_sha256"),
+        source_revision: field("source_revision"),
+        stage_clock_sha256: &clock_pin,
+        stage_kind: field("stage"),
+        stage_uuid: field("stage_uuid"),
+    };
+    let permit = canonical(&receipt(&bindings));
+    let executable = env!("CARGO_BIN_EXE_ssx-coverage-replay");
+    let mut hasher = Sha256::new();
+    io::copy(&mut fs::File::open(executable).unwrap(), &mut hasher).unwrap();
+    let executable_pin = format!("{:x}", hasher.finalize());
+    let mut descriptor = canonical(&json!({
+        "schema": "coverage-native-frozen-acquisition-admission/1",
+        "stage_manifest_sha256": MANIFEST_SHA,
+        "acquisition_plan_sha256": PLAN_SHA,
+        "stage_clock_sha256": clock_pin,
+        "permit_sha256": digest(&permit),
+        "candidate_identity_sha256": candidate_identity,
+        "candidate_endpoint_sha256": candidate_endpoint,
+        "producer_executable_sha256": executable_pin,
+    }));
+    descriptor.push(b'\n');
+    for (file, raw) in [
+        ("acquisition-manifest.json", MANIFEST),
+        ("acquisition-plan.json", PLAN),
+        ("clock.json", clock.as_slice()),
+        ("permit.json", permit.as_slice()),
+        ("descriptor.json", descriptor.as_slice()),
+    ] {
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(input.join(file))
+            .unwrap()
+            .write_all(raw)
+            .unwrap();
+    }
+    let result = Command::new(executable)
+        .env_clear()
+        .arg("collect-frozen-pools")
+        .arg(&input)
+        .arg(digest(&descriptor))
+        .arg(&collection)
+        .arg(&leases)
+        .output()
+        .unwrap();
+    denied(result, "frozen collection clock origin mismatch");
+    assert!(fs::read_dir(&leases).unwrap().next().is_none());
+    assert!(fs::read_dir(&collection).unwrap().next().is_none());
+}
