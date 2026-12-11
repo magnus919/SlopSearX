@@ -277,6 +277,7 @@ pub(super) struct NativeStageOutput {
     #[cfg(test)]
     pub(super) operations: Vec<Value>,
     pub(super) operation_invocations: Vec<Value>,
+    #[cfg(test)]
     pub(super) request_ledger_sha256: String,
     pub(super) pools: super::acquisition_live_pools::PoolInventory,
     pub(super) dispatch_evidence: super::frozen_request_ledger::DispatchEvidence,
@@ -434,6 +435,7 @@ impl PreparedLiveStage {
             #[cfg(test)]
             operations,
             operation_invocations: invocations,
+            #[cfg(test)]
             request_ledger_sha256: digest(&ledger),
             pools,
             dispatch_evidence,

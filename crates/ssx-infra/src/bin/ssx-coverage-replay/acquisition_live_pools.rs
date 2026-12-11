@@ -20,7 +20,9 @@ const SOURCE_FIELDS: &[&str] = &[
 ];
 
 pub(super) struct PoolInventory {
+    #[cfg(test)]
     pub(super) pool_index_sha256: String,
+    #[cfg(test)]
     pub(super) availability_sha256: String,
     pub(super) status: &'static str,
     pub(super) operation_statuses: Vec<Value>,
@@ -225,10 +227,12 @@ pub(super) fn publish(
     for &field in SOURCE_FIELDS {
         index[field] = manifest[field].clone();
     }
-    let (pool_index_sha256, _) =
+    let (_pool_index_sha256, _) =
         write_document(dir, "frozen-pool-index.json", &index, finalization)?;
     Ok(PoolInventory {
-        pool_index_sha256,
+        #[cfg(test)]
+        pool_index_sha256: _pool_index_sha256,
+        #[cfg(test)]
         availability_sha256,
         status,
         operation_statuses,
