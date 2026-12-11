@@ -19,7 +19,7 @@ use std::{
 const MAX_FILE_BYTES: u64 = 64_000_000;
 const MAX_SIDECAR_BYTES: u64 = 2_000_000;
 const PLAN_NAME: &str = "acquisition-plan.json";
-const DIRECTORY_FLAGS: OFlag = OFlag::O_RDONLY
+pub(super) const DIRECTORY_FLAGS: OFlag = OFlag::O_RDONLY
     .union(OFlag::O_DIRECTORY)
     .union(OFlag::O_NOFOLLOW)
     .union(OFlag::O_CLOEXEC);
@@ -42,7 +42,7 @@ fn identity_matches(first: &FileStat, second: &FileStat) -> bool {
         == (second.st_dev, second.st_ino, second.st_mode, second.st_size)
 }
 
-fn directory_stat(dir: &Dir) -> Result<FileStat, String> {
+pub(super) fn directory_stat(dir: &Dir) -> Result<FileStat, String> {
     let info = fstat(dir).map_err(|error| error.to_string())?;
     if info.st_mode & 0o7777 != 0o700 {
         return Err("saved corpus directory must have mode 0700".into());
@@ -50,11 +50,11 @@ fn directory_stat(dir: &Dir) -> Result<FileStat, String> {
     Ok(info)
 }
 
-fn entry_stat<P: NixPath + ?Sized>(dir: &Dir, entry: &P) -> Result<FileStat, String> {
+pub(super) fn entry_stat<P: NixPath + ?Sized>(dir: &Dir, entry: &P) -> Result<FileStat, String> {
     fstatat(dir, entry, AtFlags::AT_SYMLINK_NOFOLLOW).map_err(|error| error.to_string())
 }
 
-fn read_private<P: NixPath + ?Sized>(
+pub(super) fn read_private<P: NixPath + ?Sized>(
     dir: &Dir,
     entry: &P,
     expected: &FileStat,

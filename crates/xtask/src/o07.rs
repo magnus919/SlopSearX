@@ -2,7 +2,7 @@ use crate::{Result, command, source_snapshot, write_evidence};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector inputs, and research and W0 request compilation, archived response replay, and registered selector stage replay. Frozen collection permit and lease compatibility and source-capture scheduling, permit verification, fixture execution, and response and context archiving are tested offline. Authorized collection execution and qualification remain open";
+const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector inputs, and research and W0 request compilation, archived response replay, and registered selector stage replay. Frozen collection permit and lease compatibility, request-ledger compilation from existing HTTP artifacts, and source-capture scheduling, permit verification, fixture execution, and response and context archiving are tested offline. Authorized collection execution and qualification remain open";
 
 const REQUIRED_TESTS: &[&str] = &[
     "native_replay_command_uses_pinned_responses_and_reports_each_dispatch",
@@ -30,6 +30,14 @@ const REQUIRED_TESTS: &[&str] = &[
     "acquisition_stage::tests::admitted_stage_stops_after_a_terminal_engine_outcome",
     "native_registered_stage_refuses_unverified_index_or_bundle_before_execution",
     "native_frozen_replay_snapshots_preserve_order_and_bind_every_artifact",
+    #[cfg(unix)]
+    "frozen_request_ledger::tests::indexes_actual_private_receipts_and_response_bytes",
+    #[cfg(unix)]
+    "frozen_request_ledger::tests::retains_only_a_one_byte_overflow_witness",
+    #[cfg(unix)]
+    "frozen_request_ledger::tests::records_a_before_dispatch_rejection_as_empty_and_incomplete",
+    #[cfg(unix)]
+    "frozen_request_ledger::tests::rejects_wrong_operation_and_missing_artifacts",
     "native_frozen_selector_inputs_verify_membership_and_project_ranked_cards",
     "native_frozen_selector_inputs_reject_bad_pins_tampering_and_reordered_rows",
     "native_coverage_request_compiles_only_verified_complete_research",
