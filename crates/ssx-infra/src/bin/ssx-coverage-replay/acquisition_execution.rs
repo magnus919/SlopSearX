@@ -69,8 +69,7 @@ struct SearchReceipt {
     calls: Value,
     controls: Value,
     reasons: Vec<String>,
-    authentication_failed: bool,
-    transport_integrity_failed: bool,
+    stage_stop_reason: Option<&'static str>,
 }
 
 async fn search(
@@ -201,6 +200,7 @@ async fn search(
     service.shutdown().await;
 
     let mut reasons = Vec::new();
+    let search_failed = matches!(&result, Ok(Err(_)));
     let response = match result {
         Ok(Ok(response)) => Some(response),
         Ok(Err(_)) => {
@@ -242,13 +242,30 @@ async fn search(
             }),
         );
     }
+    let stage_stop_reason = if transport_integrity_failed {
+        Some("transport-integrity-or-budget-failure")
+    } else if authentication_failed {
+        Some("provider-authentication-failure")
+    } else if search_failed
+        || response.as_ref().is_some_and(|response| {
+            response.engine_outcomes.iter().any(|outcome| {
+                matches!(
+                    outcome.status.as_str(),
+                    "blocked" | "auth_required" | "error"
+                )
+            })
+        })
+    {
+        Some("provider-security-or-integrity-failure")
+    } else {
+        None
+    };
     Ok(SearchReceipt {
         response,
         calls: json!(calls),
         controls: json!(controls),
         reasons,
-        authentication_failed,
-        transport_integrity_failed,
+        stage_stop_reason,
     })
 }
 
@@ -396,8 +413,7 @@ pub(super) async fn execute(
         calls,
         controls,
         mut reasons,
-        authentication_failed,
-        transport_integrity_failed,
+        stage_stop_reason,
     } = search(operation, schedule, replay, parser, execution).await?;
     let (band_valid, target_found) = disposition(operation, response.as_ref(), &mut reasons);
     let replay_receipt = replay.receipt();
@@ -427,13 +443,6 @@ pub(super) async fn execute(
     if !prior_cooldowns.is_empty() {
         output["prior_engine_cooldowns"] = json!(prior_cooldowns);
     }
-    let stage_stop_reason = if transport_integrity_failed {
-        Some("transport-integrity-or-budget-failure")
-    } else if authentication_failed {
-        Some("provider-authentication-failure")
-    } else {
-        None
-    };
     Ok(OperationReceipt {
         output,
         complete,
