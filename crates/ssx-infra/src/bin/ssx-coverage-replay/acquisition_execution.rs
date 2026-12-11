@@ -70,6 +70,7 @@ struct SearchReceipt {
     controls: Value,
     reasons: Vec<String>,
     authentication_failed: bool,
+    transport_integrity_failed: bool,
 }
 
 async fn search(
@@ -214,9 +215,11 @@ async fn search(
     let mut calls = BTreeMap::new();
     let mut controls = BTreeMap::new();
     let mut authentication_failed = false;
+    let mut transport_integrity_failed = false;
     for (name, limit) in limits {
         let state = limit.state.lock().expect("acquisition state mutex");
         authentication_failed |= state.authentication_failed;
+        transport_integrity_failed |= state.transport_integrity_failed();
         if state.budget_denied != 0 {
             reasons.push(format!("engine_call_budget_exhausted:{name}"));
         }
@@ -245,6 +248,7 @@ async fn search(
         controls: json!(controls),
         reasons,
         authentication_failed,
+        transport_integrity_failed,
     })
 }
 
@@ -320,7 +324,7 @@ pub(super) fn open_parser() -> Result<AtomPool, String> {
 pub(super) struct OperationReceipt {
     pub(super) output: Value,
     pub(super) complete: bool,
-    pub(super) authentication_failed: bool,
+    pub(super) stage_stop_reason: Option<&'static str>,
 }
 
 fn operation_binding(operation: &Operation, schedule: &Value) -> Value {
@@ -372,7 +376,7 @@ pub(super) fn uninvoked(
     OperationReceipt {
         output,
         complete: false,
-        authentication_failed: false,
+        stage_stop_reason: None,
     }
 }
 
@@ -393,6 +397,7 @@ pub(super) async fn execute(
         controls,
         mut reasons,
         authentication_failed,
+        transport_integrity_failed,
     } = search(operation, schedule, replay, parser, execution).await?;
     let (band_valid, target_found) = disposition(operation, response.as_ref(), &mut reasons);
     let replay_receipt = replay.receipt();
@@ -422,10 +427,17 @@ pub(super) async fn execute(
     if !prior_cooldowns.is_empty() {
         output["prior_engine_cooldowns"] = json!(prior_cooldowns);
     }
+    let stage_stop_reason = if transport_integrity_failed {
+        Some("transport-integrity-or-budget-failure")
+    } else if authentication_failed {
+        Some("provider-authentication-failure")
+    } else {
+        None
+    };
     Ok(OperationReceipt {
         output,
         complete,
-        authentication_failed,
+        stage_stop_reason,
     })
 }
 

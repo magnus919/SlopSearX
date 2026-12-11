@@ -160,6 +160,27 @@ pub(super) struct DispatchState {
     last_dispatch: Option<Instant>,
 }
 
+impl DispatchState {
+    pub(super) fn transport_integrity_failed(&self) -> bool {
+        self.attempts.iter().any(|attempt| {
+            matches!(
+                attempt.outcome,
+                "unexpected_method"
+                    | "unexpected_endpoint"
+                    | "credential_or_host_header_forbidden"
+                    | "request_material_cap"
+                    | "request_body_forbidden"
+                    | "per_engine_request_cap"
+                    | "stage_request_cap"
+                    | "stage_transfer_cap"
+                    | "response_body_cap"
+                    | "redirect_not_allowed"
+                    | "archive_write_failed_before_dispatch"
+            )
+        })
+    }
+}
+
 pub(super) struct RateLimitedAttempt {
     pub(super) archive_slot: Option<usize>,
 }
