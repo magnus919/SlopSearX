@@ -113,6 +113,7 @@ class FrozenPoolCollectionEvidence:
     receipt_directory: Path
     receipt_inventory_sha256: str
     collector_status: str
+    native_producer_sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1870,6 +1871,9 @@ async def coordinate_coverage_stage(
                     selector_input_map_sha256 if verified_selector_map is not None else None
                 ),
                 verified_pool_source=(acq.phase_result.verified if type(acq) is FrozenPoolStageEvidence else None),
+                expected_native_acquisition_sha256=(
+                    acq.collection.native_producer_sha256 if type(acq) is FrozenPoolStageEvidence else None
+                ),
                 saved_corpus_import=(acq.imported if type(acq) is SavedCorpusStageEvidence else None),
                 saved_origin=plan.saved_origin,
                 stage_started_monotonic=plan.stage_started_monotonic,

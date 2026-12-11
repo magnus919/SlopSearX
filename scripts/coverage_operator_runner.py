@@ -75,6 +75,7 @@ _OPTIONAL_CONFIG_KEYS = {
     "development_stage_uuid",
     "native_capture",
     "native_frozen_publication",
+    "native_frozen_collection",
 }
 _PATH_KEYS = {
     "cohorts",
@@ -121,6 +122,7 @@ _SAFE_PREFLIGHT_ERRORS = {
     "config-path-invalid",
     "config-stage-identity-invalid",
     "config-forbidden-stage-inventory-invalid",
+    "config-native-frozen-collection-mode-mismatch",
     "checkout-audit-unavailable",
     "checkout-revision-mismatch",
     "checkout-not-clean",
@@ -501,7 +503,9 @@ def _load_config(path: str | os.PathLike[str], expected_sha256: str) -> dict[str
         raise OperatorRunnerError("config-path-inventory-invalid")
     if "allow_trusted_private_http" in value and type(value["allow_trusted_private_http"]) is not bool:
         raise OperatorRunnerError("config-private-http-option-invalid")
-    for option in ("native_capture", "native_frozen_publication"):
+    if {"native_frozen_collection", "native_frozen_publication"} <= set(value):
+        raise OperatorRunnerError("config-frozen-collection-producer-conflict")
+    for option in ("native_capture", "native_frozen_publication", "native_frozen_collection"):
         if option not in value:
             continue
         native = value[option]
@@ -957,6 +961,8 @@ class OperatorStageRunner:
         if type(cases) is not list or type(targets) is not list:
             raise OperatorRunnerError("cohort-inventory-invalid")
         pool_input_mode = coverage_study_acquire.pool_input_mode_for_stage(protocol, self.config["stage_kind"])
+        if "native_frozen_collection" in self.config and pool_input_mode != "frozen-pool/1":
+            raise OperatorRunnerError("config-native-frozen-collection-mode-mismatch")
         self.saved_origin = (
             _saved_origin_from_config(self.config["saved_origin"]) if "saved_origin" in self.config else None
         )
@@ -1547,7 +1553,13 @@ class OperatorStageRunner:
             ),
             "stage_inventory_directory": str(Path(self.directories["stage_inventory"]) / plan.stage_uuid),
         }
-        if native := self.config.get("native_frozen_publication"):
+        if native := self.config.get("native_frozen_collection"):
+            authority["native_collector"] = runtime.NativeFrozenCollector(
+                executable=Path(native["executable"]),
+                executable_sha256=native["executable_sha256"],
+                lease_root=Path(self.directories["lease_root"]),
+            )
+        elif native := self.config.get("native_frozen_publication"):
             authority["native_terminal_publisher"] = runtime.NativeTerminalPublisher(
                 executable=Path(native["executable"]),
                 executable_sha256=native["executable_sha256"],
