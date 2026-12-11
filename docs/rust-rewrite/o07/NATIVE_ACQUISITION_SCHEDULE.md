@@ -169,6 +169,16 @@ for the corresponding file. The collector owns deadline checks at publication
 and write-once persistence. These documents confer no new collection authority
 or quality credit.
 
+For a current Linux operator collection, publish the two files using the exact
+stage clock bytes pinned by the admission. The command verifies the local boot
+identity and finalization deadline, then publishes the receipt before the evidence
+through write-once links. A previous terminal file causes the command to fail.
+
+```sh
+ssx-coverage-replay publish-frozen-collection-receipts "$collection_directory" \
+  "$collection_manifest_sha256" "$collection_admission_sha256" "$stage_clock"
+```
+
 ### Prepare a source-capture schedule
 
 Run the offline scheduling portion of `coverage_source_capture.capture_sources_once`

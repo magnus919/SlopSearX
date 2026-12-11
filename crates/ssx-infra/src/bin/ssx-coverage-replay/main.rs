@@ -66,7 +66,7 @@ use std::{
 };
 use transport::{Engine, EngineReplay, MAX_BUNDLE_BYTES};
 
-const USAGE: &str = "Usage: ssx-coverage-replay BUNDLE SHA256 PLAN.json\n       ssx-coverage-replay prepare-acquisition MANIFEST SHA256 ACQUISITION_PLAN\n       ssx-coverage-replay prepare-source-capture MANIFEST SHA256 PROTOCOL SHA256 [--permit RECEIPT SHA256 CANDIDATE_IDENTITY]\n       ssx-coverage-replay replay-source-capture MANIFEST SHA256 PROTOCOL SHA256 CANDIDATE_IDENTITY FIXTURE SHA256 [--archive DIRECTORY]\n       ssx-coverage-replay source-capture-source-sha256 (Linux)\n       ssx-coverage-replay capture-sources MANIFEST SHA256 PROTOCOL SHA256 CANDIDATE_IDENTITY ADMISSION SHA256 CANDIDATE_HTTPS_URL LEASE_DIRECTORY RECEIPT_DIRECTORY [--token-file PATH] (Linux)\n       ssx-coverage-replay replay-acquisition-operation MANIFEST SHA256 ACQUISITION_PLAN OPERATION BUNDLE SHA256\n       ssx-coverage-replay replay-acquisition-stage MANIFEST SHA256 ACQUISITION_PLAN INDEX SHA256 [--snapshots DIRECTORY] [--admission DESCRIPTOR SHA256 LEASE_DIRECTORY]\n       ssx-coverage-replay compile-frozen-collection-receipts COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 (Unix)\n       ssx-coverage-replay compile-frozen-request-ledger COLLECTION MANIFEST_SHA256 ATTEMPTS (Unix)\n       ssx-coverage-replay prepare-selector-inputs SNAPSHOTS SHA256\n       ssx-coverage-replay compile-coverage-request SNAPSHOTS SHA256 OPERATION\n       ssx-coverage-replay compile-w0-request SNAPSHOTS SHA256 OPERATION [base|repeat|rotate]\n       ssx-coverage-replay replay-w0-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-coverage-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-selector-stage SNAPSHOTS SHA256 REGISTRATION SHA256 ARCHIVE INDEX SHA256\n       ssx-coverage-replay verify-saved-package COLLECTION CAPTURE SHA256 [--plan SHA256 [SIDECAR]] [--runner-source SHA256 SIDECAR] (Unix)";
+const USAGE: &str = "Usage: ssx-coverage-replay BUNDLE SHA256 PLAN.json\n       ssx-coverage-replay prepare-acquisition MANIFEST SHA256 ACQUISITION_PLAN\n       ssx-coverage-replay prepare-source-capture MANIFEST SHA256 PROTOCOL SHA256 [--permit RECEIPT SHA256 CANDIDATE_IDENTITY]\n       ssx-coverage-replay replay-source-capture MANIFEST SHA256 PROTOCOL SHA256 CANDIDATE_IDENTITY FIXTURE SHA256 [--archive DIRECTORY]\n       ssx-coverage-replay source-capture-source-sha256 (Linux)\n       ssx-coverage-replay capture-sources MANIFEST SHA256 PROTOCOL SHA256 CANDIDATE_IDENTITY ADMISSION SHA256 CANDIDATE_HTTPS_URL LEASE_DIRECTORY RECEIPT_DIRECTORY [--token-file PATH] (Linux)\n       ssx-coverage-replay replay-acquisition-operation MANIFEST SHA256 ACQUISITION_PLAN OPERATION BUNDLE SHA256\n       ssx-coverage-replay replay-acquisition-stage MANIFEST SHA256 ACQUISITION_PLAN INDEX SHA256 [--snapshots DIRECTORY] [--admission DESCRIPTOR SHA256 LEASE_DIRECTORY]\n       ssx-coverage-replay compile-frozen-collection-receipts COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 (Unix)\n       ssx-coverage-replay publish-frozen-collection-receipts COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 STAGE_CLOCK (Linux)\n       ssx-coverage-replay compile-frozen-request-ledger COLLECTION MANIFEST_SHA256 ATTEMPTS (Unix)\n       ssx-coverage-replay prepare-selector-inputs SNAPSHOTS SHA256\n       ssx-coverage-replay compile-coverage-request SNAPSHOTS SHA256 OPERATION\n       ssx-coverage-replay compile-w0-request SNAPSHOTS SHA256 OPERATION [base|repeat|rotate]\n       ssx-coverage-replay replay-w0-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-coverage-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-selector-stage SNAPSHOTS SHA256 REGISTRATION SHA256 ARCHIVE INDEX SHA256\n       ssx-coverage-replay verify-saved-package COLLECTION CAPTURE SHA256 [--plan SHA256 [SIDECAR]] [--runner-source SHA256 SIDECAR] (Unix)";
 const MAX_PLAN_BYTES: usize = 64 * 1024;
 const MAX_DISPATCHES: usize = 32;
 const PLAN_DEADLINE: Duration = Duration::from_secs(30);
@@ -326,6 +326,17 @@ async fn main() -> Result<(), String> {
     if args.len() == 1 && args[0] == OsStr::new("--help") {
         println!("{USAGE}");
         return Ok(());
+    }
+    #[cfg(target_os = "linux")]
+    if let [command, root, manifest_pin, admission_pin, clock] = args.as_slice()
+        && command == OsStr::new("publish-frozen-collection-receipts")
+    {
+        return frozen_collection_receipts::publish_cli(
+            Path::new(root),
+            manifest_pin.to_str().ok_or("invalid SHA-256 pin")?,
+            admission_pin.to_str().ok_or("invalid SHA-256 pin")?,
+            Path::new(clock),
+        );
     }
     #[cfg(unix)]
     if let [command, root, manifest_pin, admission_pin] = args.as_slice()

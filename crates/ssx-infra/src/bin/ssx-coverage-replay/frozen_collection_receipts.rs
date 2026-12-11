@@ -180,17 +180,25 @@ struct Receipts {
     frozen_pool_evidence: String,
 }
 
-fn compose(root: &Path, manifest_pin: &str, admission_pin: &str) -> Result<Receipts, String> {
-    let mut dir =
-        Dir::open(root, DIRECTORY_FLAGS, Mode::empty()).map_err(|error| error.to_string())?;
+fn open_collection(root: &Path) -> Result<Dir, String> {
+    let dir = Dir::open(root, DIRECTORY_FLAGS, Mode::empty()).map_err(|error| error.to_string())?;
     directory_stat(&dir)?;
-    let manifest = Artifact::read(&dir, "acquisition-manifest.json")?;
-    let admission = Artifact::read(&dir, "admission.json")?;
-    let pool = Artifact::read(&dir, "frozen-pool-index.json")?;
-    let availability = Artifact::read(&dir, "engine-availability.json")?;
-    let control = Artifact::read(&dir, "transport-control.json")?;
-    let ledger = Artifact::read(&dir, "request-ledger-index.json")?;
-    let summary = Artifact::read(&dir, "collection-summary.json")?;
+    Ok(dir)
+}
+
+fn compose(
+    dir: &mut Dir,
+    manifest_pin: &str,
+    admission_pin: &str,
+    verify_authority: impl FnOnce(&Value, &Value) -> Result<(), String>,
+) -> Result<Receipts, String> {
+    let manifest = Artifact::read(dir, "acquisition-manifest.json")?;
+    let admission = Artifact::read(dir, "admission.json")?;
+    let pool = Artifact::read(dir, "frozen-pool-index.json")?;
+    let availability = Artifact::read(dir, "engine-availability.json")?;
+    let control = Artifact::read(dir, "transport-control.json")?;
+    let ledger = Artifact::read(dir, "request-ledger-index.json")?;
+    let summary = Artifact::read(dir, "collection-summary.json")?;
     if !is_digest(manifest_pin)
         || manifest.pin != manifest_pin
         || !is_digest(admission_pin)
@@ -264,6 +272,7 @@ fn compose(root: &Path, manifest_pin: &str, admission_pin: &str) -> Result<Recei
     {
         return Err("frozen collection terminal documents are inconsistent".into());
     }
+    verify_authority(&admission.value, &summary.value)?;
     let attempts = ledger.value["entries"]
         .as_array()
         .ok_or("invalid frozen request ledger")?
@@ -276,7 +285,7 @@ fn compose(root: &Path, manifest_pin: &str, admission_pin: &str) -> Result<Recei
         || dispatches > attempts
         || summary.value["physical_request_count"].as_u64() != Some(dispatches as u64)
         || summary.value["transfer_bytes"].as_u64().is_none()
-        || ledger_index(&mut dir, manifest_pin, attempts)? != ledger.bytes
+        || ledger_index(dir, manifest_pin, attempts)? != ledger.bytes
     {
         return Err("frozen collection request evidence mismatch".into());
     }
@@ -327,15 +336,347 @@ fn compose(root: &Path, manifest_pin: &str, admission_pin: &str) -> Result<Recei
 }
 
 pub(super) fn cli(root: &Path, manifest_pin: &str, admission_pin: &str) -> Result<(), String> {
-    let receipts = compose(root, manifest_pin, admission_pin)?;
+    let mut dir = open_collection(root)?;
+    let receipts = compose(&mut dir, manifest_pin, admission_pin, |_, _| Ok(()))?;
     let mut stdout = std::io::stdout().lock();
     serde_json::to_writer(&mut stdout, &receipts).map_err(|error| error.to_string())?;
     stdout.write_all(b"\n").map_err(|error| error.to_string())
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn write_terminal_documents(
+    dir: &Dir,
+    receipts: &Receipts,
+    check_window: impl Fn() -> Result<(), String>,
+) -> Result<(), String> {
+    use nix::{
+        errno::Errno,
+        fcntl::{AtFlags, OFlag, openat},
+        unistd::{UnlinkatFlags, fsync, linkat, unlinkat},
+    };
+    use std::fs::File;
+
+    let files = [
+        (
+            "collector-receipt.json",
+            receipts.collector_receipt.as_bytes(),
+        ),
+        (
+            "frozen-pool-evidence.json",
+            receipts.frozen_pool_evidence.as_bytes(),
+        ),
+    ];
+    for (name, _) in files {
+        match nix::sys::stat::fstatat(dir, name, AtFlags::AT_SYMLINK_NOFOLLOW) {
+            Err(Errno::ENOENT) => {}
+            Ok(_) => return Err(format!("{name} already exists")),
+            Err(error) => return Err(format!("{name}: {error}")),
+        }
+    }
+    for (name, bytes) in files {
+        check_window()?;
+        let pending = format!(".{name}.pending");
+        let fd = openat(
+            dir,
+            pending.as_str(),
+            OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            Mode::S_IRUSR | Mode::S_IWUSR,
+        )
+        .map_err(|error| format!("{name}: {error}"))?;
+        let mut file = File::from(fd);
+        let result = (|| {
+            file.write_all(bytes)
+                .map_err(|error| format!("{name}: {error}"))?;
+            file.sync_all()
+                .map_err(|error| format!("{name}: {error}"))?;
+            check_window()?;
+            linkat(dir, pending.as_str(), dir, name, AtFlags::empty())
+                .map_err(|error| format!("{name}: {error}"))
+        })();
+        let cleanup = unlinkat(dir, pending.as_str(), UnlinkatFlags::NoRemoveDir);
+        result?;
+        cleanup.map_err(|error| format!("{pending}: {error}"))?;
+        fsync(dir).map_err(|error| format!("{name}: {error}"))?;
+        check_window()?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn publish_cli(
+    root: &Path,
+    manifest_pin: &str,
+    admission_pin: &str,
+    clock_path: &Path,
+) -> Result<(), String> {
+    use super::{coverage_collection::FrozenStageClock, read_bounded};
+
+    let mut dir = open_collection(root)?;
+    if directory_stat(&dir)?.st_uid != nix::unistd::geteuid().as_raw() {
+        return Err("frozen collection directory must belong to the operator".into());
+    }
+    let raw = read_bounded(clock_path, 4096)?;
+    let clock_fields: Value = from_slice(&raw).map_err(|_| "invalid frozen collection clock")?;
+    let mut pinned_clock = None;
+    let receipts = compose(
+        &mut dir,
+        manifest_pin,
+        admission_pin,
+        |admission, summary| {
+            let clock_pin = admission["stage_clock_sha256"]
+                .as_str()
+                .ok_or("missing frozen collection clock pin")?;
+            let clock = FrozenStageClock::from_pinned_bytes(&raw, clock_pin)?;
+            if !matches_fields(admission, &clock_fields, &["clock_origin_sha256"])
+                || !matches_fields(
+                    summary,
+                    &clock_fields,
+                    &["stage_deadline_monotonic", "stage_deadline_utc"],
+                )
+                || summary["collection_started_monotonic"].as_f64()
+                    < clock_fields["stage_started_monotonic"].as_f64()
+            {
+                return Err("frozen collection publication clock binding mismatch".into());
+            }
+            clock.finalization_remaining()?;
+            pinned_clock = Some(clock);
+            Ok(())
+        },
+    )?;
+    let clock = pinned_clock.ok_or("frozen collection publication clock missing")?;
+    write_terminal_documents(&dir, &receipts, || {
+        clock
+            .finalization_remaining()
+            .map(|_| ())
+            .map_err(str::to_owned)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frozen_terminal_publication_checks_window_and_never_replaces_evidence() {
+        use crate::frozen_pools::tests::scratch;
+        use std::{cell::Cell, fs, os::unix::fs::DirBuilderExt};
+
+        let root = scratch();
+        fs::DirBuilder::new().mode(0o700).create(&root.0).unwrap();
+        let dir = open_collection(&root.0).unwrap();
+        let receipts = Receipts {
+            collector_receipt: "{}\n".into(),
+            frozen_pool_evidence: "{\"quality_credit\":false}\n".into(),
+        };
+        let checks = Cell::new(0);
+        assert_eq!(
+            write_terminal_documents(&dir, &receipts, || {
+                checks.set(checks.get() + 1);
+                if checks.get() >= 4 {
+                    Err("expired".into())
+                } else {
+                    Ok(())
+                }
+            }),
+            Err("expired".into())
+        );
+        assert_eq!(read(&dir, "collector-receipt.json", 64).unwrap(), b"{}\n");
+        assert!(!root.0.join("frozen-pool-evidence.json").exists());
+        assert!(write_terminal_documents(&dir, &receipts, || Ok(())).is_err());
+        fs::remove_file(root.0.join("collector-receipt.json")).unwrap();
+        fs::write(root.0.join("frozen-pool-evidence.json"), b"previous").unwrap();
+        assert!(write_terminal_documents(&dir, &receipts, || Ok(())).is_err());
+        assert!(!root.0.join("collector-receipt.json").exists());
+        assert_eq!(
+            fs::read(root.0.join("frozen-pool-evidence.json")).unwrap(),
+            b"previous"
+        );
+        fs::remove_file(root.0.join("frozen-pool-evidence.json")).unwrap();
+        write_terminal_documents(&dir, &receipts, || Ok(())).unwrap();
+        assert_eq!(
+            read(&dir, "frozen-pool-evidence.json", 64).unwrap(),
+            b"{\"quality_credit\":false}\n"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn frozen_terminal_publication_uses_the_real_host_clock() {
+        use crate::frozen_pools::{document as encode, tests::scratch, write_once};
+        use nix::time::{ClockId, clock_gettime};
+        use serde_json::json;
+        use std::{fs, os::unix::fs::DirBuilderExt};
+        use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
+
+        let root = scratch();
+        fs::DirBuilder::new().mode(0o700).create(&root.0).unwrap();
+        let chronology = clock_gettime(ClockId::CLOCK_MONOTONIC).unwrap();
+        let started =
+            chronology.tv_sec() as f64 + chronology.tv_nsec() as f64 / 1_000_000_000.0 - 1.0;
+        let deadline = started + 28_800.0;
+        let stage_start = OffsetDateTime::now_utc() - Duration::seconds(1);
+        let utc = |seconds| {
+            (stage_start + Duration::seconds(seconds))
+                .format(&Rfc3339)
+                .unwrap()
+        };
+        let origin = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+        let origin_pin = digest(origin.trim().as_bytes());
+        let raw_clock = json!({
+            "schema": "coverage-frozen-collection-stage-clock/1",
+            "stage_started_monotonic": started,
+            "stage_deadline_monotonic": deadline,
+            "stage_started_utc": utc(0),
+            "stage_deadline_utc": utc(28_800),
+            "clock_origin_sha256": origin_pin,
+        });
+        let clock = ssx_json::canonical_json_text(&raw_clock.to_string(), JsonProfile::Utf8Compact)
+            .unwrap();
+        let clock_path = root.0.join("clock.json");
+        write_once(&clock_path, &clock).unwrap();
+
+        let stage_uuid = "7a52c9ff-8b36-4af7-a005-625cb5689bec";
+        let fixture_pin = digest(b"offline registration fixture");
+        let source = json!({
+            "stage_uuid": stage_uuid,
+            "stage": "development",
+            "source_revision": "1".repeat(40),
+            "source_closure_sha256": fixture_pin,
+            "protocol_sha256": fixture_pin,
+            "cohorts_sha256": fixture_pin,
+            "input_manifest_sha256": fixture_pin,
+            "acquisition_plan_sha256": fixture_pin,
+        });
+        let research: Vec<_> = (1..=8).map(|i| format!("research-{i}")).collect();
+        let navigation: Vec<_> = (1..=5).map(|i| format!("navigation-{i}")).collect();
+        let slots: Vec<_> = research.iter().chain(&navigation).collect();
+        let mut manifest = source.clone();
+        manifest["research_cases"] = json!(
+            research
+                .iter()
+                .map(|id| json!({"task_id":id}))
+                .collect::<Vec<_>>()
+        );
+        manifest["navigation_targets"] = json!(
+            navigation
+                .iter()
+                .map(|id| json!({"target_id":id}))
+                .collect::<Vec<_>>()
+        );
+
+        let write = |name: &str, value| {
+            let bytes = encode(&value).unwrap();
+            write_once(&root.0.join(name), &bytes).unwrap();
+            digest(&bytes)
+        };
+        let manifest_pin = write("acquisition-manifest.json", manifest);
+        let mut admission = source.clone();
+        for (key, value) in [
+            ("schema", "coverage-frozen-collection-admission/1"),
+            ("pool_input_mode", MODE),
+            ("stage_manifest_sha256", manifest_pin.as_str()),
+            ("clock_origin_sha256", origin_pin.as_str()),
+            ("candidate_identity_sha256", fixture_pin.as_str()),
+            ("candidate_endpoint_sha256", fixture_pin.as_str()),
+        ] {
+            admission[key] = json!(value);
+        }
+        admission["stage_clock_sha256"] = json!(digest(&clock));
+        let admission_pin = write("admission.json", admission);
+
+        let availability_pin = write(
+            "engine-availability.json",
+            json!({
+                "schema": "coverage-engine-availability/1",
+                "stage_uuid": stage_uuid,
+                "operations": slots.iter().map(|id| json!({"operation_id": id, "engines": []})).collect::<Vec<_>>(),
+            }),
+        );
+        let mut pools = source.clone();
+        for (key, value) in [
+            ("schema", "coverage-frozen-pool-index/1"),
+            ("status", "inconclusive"),
+            ("stage_kind", "development"),
+            ("pool_manifest_sha256", manifest_pin.as_str()),
+            ("availability_sha256", availability_pin.as_str()),
+            ("candidate_identity_sha256", fixture_pin.as_str()),
+            ("candidate_endpoint_sha256", fixture_pin.as_str()),
+        ] {
+            pools[key] = json!(value);
+        }
+        pools["operations"] = json!(
+            slots
+                .iter()
+                .map(|id| json!({
+                    "operation_id": id, "pool_status": "inconclusive",
+                    "acquisition_status": "not_invoked_after_fatal_failure"
+                }))
+                .collect::<Vec<_>>()
+        );
+        write("frozen-pool-index.json", pools);
+
+        let mut control = source;
+        control["schema"] = json!("coverage-acquisition-execution-controls/1");
+        control["stage_manifest_sha256"] = json!(manifest_pin);
+        control["physical_dispatch_offsets_us"] = json!([]);
+        control["operation_invocations"] = json!(
+            slots
+                .iter()
+                .map(|id| json!({"operation_id": id}))
+                .collect::<Vec<_>>()
+        );
+        write("transport-control.json", control);
+        write(
+            "request-ledger-index.json",
+            json!({
+                "schema": "coverage-frozen-request-ledger-index/1",
+                "stage_uuid": stage_uuid,
+                "entries": [],
+            }),
+        );
+        write(
+            "collection-summary.json",
+            json!({
+                "schema": "coverage-frozen-collection-summary/1",
+                "stage_uuid": stage_uuid,
+                "stage_manifest_sha256": manifest_pin,
+                "pool_input_mode": MODE,
+                "status": "inconclusive",
+                "operation_statuses": slots.iter().map(|id| json!({
+                    "operation_id": id, "status": "not_invoked_after_fatal_failure", "failure_reasons": ["fixture"]
+                })).collect::<Vec<_>>(),
+                "pool_eligibility": slots.iter().map(|id| json!({
+                    "operation_id": id, "pool_status": "inconclusive"
+                })).collect::<Vec<_>>(),
+                "fatal_uninvoked_slots": slots,
+                "physical_request_count": 0,
+                "transfer_bytes": 0,
+                "quality_credit": false,
+                "stage_deadline_monotonic": deadline,
+                "stage_deadline_utc": utc(28_800),
+                "collection_started_monotonic": started,
+                "collection_completed_monotonic": started,
+                "collection_started_utc": utc(0),
+                "collection_completed_utc": utc(0),
+            }),
+        );
+
+        assert!(publish_cli(&root.0, &manifest_pin, &"0".repeat(64), &clock_path).is_err());
+        assert!(!root.0.join("frozen-pool-evidence.json").exists());
+        publish_cli(&root.0, &manifest_pin, &admission_pin, &clock_path).unwrap();
+        let receipt = fs::read(root.0.join("collector-receipt.json")).unwrap();
+        let evidence: Value =
+            from_slice(&fs::read(root.0.join("frozen-pool-evidence.json")).unwrap()).unwrap();
+        assert_eq!(
+            evidence["collector_receipt_sha256"].as_str(),
+            Some(digest(&receipt).as_str())
+        );
+        assert!(publish_cli(&root.0, &manifest_pin, &admission_pin, &clock_path).is_err());
+        assert_eq!(
+            fs::read(root.0.join("collector-receipt.json")).unwrap(),
+            receipt
+        );
+    }
 
     #[test]
     fn frozen_terminal_clock_preserves_python_fractional_spelling() {
