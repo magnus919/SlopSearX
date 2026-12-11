@@ -943,6 +943,7 @@ mod tests {
                 "scope": {"selected_engines": operation["engines"]},
                 "results": results,
                 "engine_outcomes": outcomes,
+                "ranking_explanation": "tier_then_cross_engine_presence",
             });
             operation["invocation"] = json!("invoked");
             operation["status"] = json!(if index == 0 {

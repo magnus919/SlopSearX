@@ -88,6 +88,9 @@ fn verify_snapshot(
 fn project(pool: &Value, row: &Value, scheduled: &Value) -> Result<Value, String> {
     let operation = &pool["operation"];
     let response = &operation["canonical_response"];
+    if response["ranking_explanation"] != "tier_then_cross_engine_presence" {
+        return Err("frozen collection native ranking is unverified".into());
+    }
     let results = response["results"]
         .as_array()
         .filter(|results| (1..=80).contains(&results.len()))
@@ -248,4 +251,36 @@ pub(super) fn cli(
         .lock()
         .write_all(&super::frozen_pools::document(&output)?)
         .map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collected_selector_requires_native_ranking_explanation() {
+        let scheduled = json!({"query": "q", "kind": "navigation",
+            "engines": ["github"], "target_url": "https://github.com/example/target"});
+        let row = json!({"card_count": 1});
+        let mut pool = json!({
+            "native_order": ["c0"],
+            "operation": {
+                "pool_count": 1,
+                "target_found_at_rank1": true,
+                "scope": {"selected_engines": ["github"]},
+                "canonical_response": {
+                    "query": "q",
+                    "scope": {"selected_engines": ["github"]},
+                    "ranking_explanation": "tier_then_cross_engine_presence",
+                    "results": [{"url": "https://github.com/example/target", "title": "Target", "content": ""}],
+                },
+            },
+        });
+        assert!(project(&pool, &row, &scheduled).is_ok());
+        pool["operation"]["canonical_response"]["ranking_explanation"] = json!("different_ranking");
+        assert_eq!(
+            project(&pool, &row, &scheduled).unwrap_err(),
+            "frozen collection native ranking is unverified"
+        );
+    }
 }
