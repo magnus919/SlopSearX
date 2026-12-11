@@ -37,6 +37,11 @@ def native_capture_source_sha256(source: pathlib.Path, revision: str) -> str:
     }
     for name in ("coverage_collection.rs", "coverage_collection/frozen_clock.rs"):
         modules[name] = base + name
+    # The shared reader belongs to the native producer identity whenever it
+    # exists. Older signed revisions predate that dependency.
+    owned_wire = base + "bin/ssx-coverage-replay/owned_wire.rs"
+    if subprocess.check_output(["git", "-C", str(source), "ls-tree", "-z", revision, "--", owned_wire]):
+        modules["owned_wire.rs"] = owned_wire
     digests = {
         name: sha(subprocess.check_output(["git", "-C", str(source), "cat-file", "blob", f"{revision}:{path}"]))
         for name, path in modules.items()

@@ -106,10 +106,21 @@ fn ledger_entry(dir: &Dir, sequence: usize) -> Result<Value, String> {
             && end["response_sha256"] == digest(&raw[..RESPONSE_LIMIT])
     } else if complete {
         dispatched && response_bytes == raw.len() as u64 && end["response_sha256"] == raw_digest
+    } else if dispatched {
+        // Below the cap, the live receiver and raw archive observe the same
+        // partial body. The terminal receipt must authenticate that prefix.
+        end["failure_code"] != "response_body_cap"
+            && response_bytes == raw.len() as u64
+            && if raw.is_empty() {
+                end["response_sha256"].is_null()
+            } else {
+                end["response_sha256"] == raw_digest
+            }
     } else {
         end["failure_code"] != "response_body_cap"
-            && (dispatched
-                || (raw.is_empty() && response_bytes == 0 && end["response_sha256"].is_null()))
+            && raw.is_empty()
+            && response_bytes == 0
+            && end["response_sha256"].is_null()
     };
     if !response_matches {
         return Err(format!(
@@ -313,6 +324,33 @@ mod tests {
                 .unwrap_err()
                 .contains("response mismatch")
         );
+    }
+
+    #[test]
+    fn authenticates_incomplete_response_bytes() {
+        let root = scratch();
+        let pin = manifest(&root.0);
+        receipts(&root.0, b"partial", |end| {
+            end["status"] = json!("partial-or-transport-failure");
+            end["complete"] = json!(false);
+            end["failure_code"] = json!("transport_or_partial_response");
+        });
+        let output = parse(&index(&root.0, &pin, 1).unwrap()).unwrap();
+        let row = &output["entries"][0];
+        assert_eq!(row["raw_response_bytes"], 7);
+        assert_eq!(row["raw_response_sha256"], digest(b"partial"));
+        assert_eq!(row["raw_response_complete"], false);
+        assert_eq!(row["raw_response_overflow_witness"], false);
+
+        let raw_path = root.0.join("http-0001-response.bin");
+        for altered in [b"altered".as_slice(), b"partia".as_slice()] {
+            fs::write(&raw_path, altered).unwrap();
+            assert!(
+                index(&root.0, &pin, 1)
+                    .unwrap_err()
+                    .contains("response mismatch")
+            );
+        }
     }
 
     #[test]

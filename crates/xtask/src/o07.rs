@@ -21,6 +21,9 @@ const REQUIRED_TESTS: &[&str] = &[
     #[cfg(target_os = "linux")]
     "capture_live::tests::native_capture_admits_one_stage_and_preserves_terminal_inventory",
     "capture_execution::tests::capture_replay_rejects_reordered_or_mutated_fixture_bindings",
+    "owned_wire::tests::owned_wire_retains_encoded_response_without_following_redirect",
+    "owned_wire::tests::owned_wire_retains_only_one_overflow_byte",
+    "owned_wire::tests::owned_wire_preserves_partial_bytes_on_stream_failure",
     "native_registered_operation_replays_ranked_research_and_navigation",
     "native_registered_operation_preserves_inconclusive_replay",
     "native_registered_stage_replays_in_order_after_fixture_failures",
@@ -38,6 +41,8 @@ const REQUIRED_TESTS: &[&str] = &[
     "frozen_request_ledger::tests::records_a_before_dispatch_rejection_as_empty_and_incomplete",
     #[cfg(unix)]
     "frozen_request_ledger::tests::rejects_wrong_operation_and_missing_artifacts",
+    #[cfg(unix)]
+    "frozen_request_ledger::tests::authenticates_incomplete_response_bytes",
     #[cfg(unix)]
     "frozen_collection_receipts::tests::frozen_terminal_clock_preserves_python_fractional_spelling",
     "native_frozen_selector_inputs_verify_membership_and_project_ranked_cards",

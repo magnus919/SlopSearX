@@ -4,6 +4,7 @@ use super::{
     capture_authority::CandidateEndpoints,
     capture_body::{BodyFailure, ContentEncoding, verified_body},
     capture_schedule::MAX_RESPONSE_BYTES,
+    owned_wire::{self, WireFailure},
 };
 use reqwest::{
     Client, RequestBuilder,
@@ -112,17 +113,7 @@ impl<'a> OwnedCaptureHttp<'a> {
                 Ok(header)
             })
             .transpose()?;
-        let client = Client::builder()
-            .https_only(true)
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .http1_only()
-            .pool_max_idle_per_host(0)
-            .no_gzip()
-            .no_deflate()
-            .no_brotli()
-            .no_zstd()
+        let client = owned_wire::client_builder()
             .build()
             .map_err(|_| "capture HTTPS client could not be initialized")?;
         Ok(Self {
@@ -216,16 +207,20 @@ impl OwnedCaptureHttp<'_> {
             return Err(BodyFailure::UnsupportedEncoding.code());
         }
         exchange.encoding = Some(encoding.name());
-        while let Some(chunk) = response.chunk().await.map_err(|_| "transport-failure")? {
-            exchange.observed_bytes = exchange.observed_bytes.saturating_add(chunk.len());
-            let remaining = MAX_RESPONSE_BYTES - exchange.raw.len();
-            exchange
-                .raw
-                .extend_from_slice(&chunk[..remaining.min(chunk.len())]);
-            if chunk.len() > remaining {
-                return Err(BodyFailure::EncodedLimit.code());
+        owned_wire::read_body(
+            &mut response,
+            MAX_RESPONSE_BYTES,
+            &mut exchange.raw,
+            &mut exchange.observed_bytes,
+        )
+        .await
+        .map_err(|error| match error {
+            WireFailure::Stream => "transport-failure",
+            WireFailure::Limit => {
+                exchange.raw.truncate(MAX_RESPONSE_BYTES);
+                BodyFailure::EncodedLimit.code()
             }
-        }
+        })?;
         let decoded =
             verified_body(&exchange.raw, encoding, self.token).map_err(BodyFailure::code)?;
         exchange.decoded = Some(if (200..300).contains(&status) {
