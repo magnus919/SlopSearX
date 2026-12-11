@@ -52,6 +52,15 @@ cargo run --locked -p ssx-infra --bin ssx-coverage-replay -- \
 
 The reader verifies the original stage manifest, call plan, operation snapshots, any indexed HTTP attempt receipts, and the pinned engine availability document when present. It compares availability with the recorded engine status and result counts for each operation. Older snapshots omit the availability pin and remain readable. After verification, the reader emits a `slopsearx-coverage-frozen-selector-inputs/1` document. Complete operations carry candidate cards and their native order. Research inputs also include the registered purpose and facet descriptions. Card URLs omit user information, queries and fragments, and card text uses the native reranker's size limits. Inconclusive operations carry a null selector input. A verified inconclusive stage still produces a document and exits successfully. An integrity failure exits nonzero before writing one. Preparation makes zero provider requests and grants zero quality credit.
 
+Prepare selector inputs from the operator's retained native collection on Unix. Supply the manifest, admission, and terminal evidence digests recorded by the operator.
+
+```sh
+ssx-coverage-replay prepare-collected-selector-inputs COLLECTION \
+  "$manifest_sha256" "$admission_sha256" "$evidence_sha256"
+```
+
+The reader recomposes the terminal receipt and checks it against the retained evidence before reading the call plan and all 13 snapshots. It verifies operation order, pool digests, research bands, navigation rank, and engine availability. An eligible pool from an inconclusive individual acquisition remains usable when the collector completed the stage. A stage that ended inconclusively or has inconsistent evidence exits nonzero without selector output. The `slopsearx-coverage-collected-selector-inputs/1` document carries the terminal evidence and collector receipt digests and makes zero provider requests. The registered selector request still requires its separate admission.
+
 Compile the research selector request for one complete operation in the verified stage.
 
 ```sh

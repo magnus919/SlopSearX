@@ -111,7 +111,7 @@ pub(super) struct ProjectedCard {
     pub(super) snippet: String,
 }
 
-fn project_cards(results: &[Value]) -> Result<Vec<ProjectedCard>, String> {
+pub(super) fn project_cards(results: &[Value]) -> Result<Vec<ProjectedCard>, String> {
     results
         .iter()
         .enumerate()
@@ -133,7 +133,7 @@ fn project_cards(results: &[Value]) -> Result<Vec<ProjectedCard>, String> {
         .collect()
 }
 
-fn project_research(plan: &Value, input: &mut Value) -> Result<(), String> {
+pub(super) fn project_research(plan: &Value, input: &mut Value) -> Result<(), String> {
     let purpose = required_text(plan, "purpose")?;
     let question = required_text(plan, "task_question")?;
     let mut seen = BTreeSet::new();

@@ -335,6 +335,32 @@ fn compose(
     })
 }
 
+pub(super) fn verify_complete(
+    root: &Path,
+    manifest_pin: &str,
+    admission_pin: &str,
+    evidence_pin: &str,
+) -> Result<(Dir, serde_json::Value), String> {
+    let mut dir = open_collection(root)?;
+    let retained = Artifact::read(&dir, "frozen-pool-evidence.json")?;
+    if !is_digest(evidence_pin) || retained.pin != evidence_pin {
+        return Err("frozen collection evidence pin mismatch".into());
+    }
+    let retained_receipt = Artifact::read(&dir, "collector-receipt.json")?;
+    let recomposed = compose(&mut dir, manifest_pin, admission_pin, |_, _| Ok(()))?;
+    if retained.bytes != recomposed.frozen_pool_evidence.as_bytes()
+        || retained_receipt.bytes != recomposed.collector_receipt.as_bytes()
+    {
+        return Err("frozen collection terminal evidence changed".into());
+    }
+    if retained_receipt.value["status"].as_str() != Some("complete") {
+        return Err("frozen collection is not complete".into());
+    }
+    let evidence = serde_json::from_slice(&retained.bytes)
+        .map_err(|_| "invalid verified frozen collection evidence")?;
+    Ok((dir, evidence))
+}
+
 pub(super) fn cli(root: &Path, manifest_pin: &str, admission_pin: &str) -> Result<(), String> {
     let mut dir = open_collection(root)?;
     let receipts = compose(&mut dir, manifest_pin, admission_pin, |_, _| Ok(()))?;
