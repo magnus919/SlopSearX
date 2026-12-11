@@ -23,6 +23,29 @@ const START_SCHEMA: &str = "slopsearx-coverage-replay-http-start/1";
 const FINAL_SCHEMA: &str = "slopsearx-coverage-replay-http-final/1";
 const MAX_RECEIPT_BYTES: usize = 4096;
 
+pub(super) fn request_digest(request: &Request) -> String {
+    let mut material = Sha256::new();
+    material.update(request.method.as_str());
+    material.update([0]);
+    material.update(request.url.as_str());
+    material.update([0]);
+    for (index, (name, value)) in request.headers.iter().enumerate() {
+        if index != 0 {
+            material.update(b"\n");
+        }
+        material.update(name.as_str());
+        material.update(b":");
+        material.update(value.as_bytes());
+    }
+    material.update([0]);
+    material.update(&request.body);
+    material
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 pub(super) struct AcquisitionArchive {
     root: PathBuf,
     state: Mutex<ArchiveState>,
@@ -76,26 +99,7 @@ impl AcquisitionArchive {
             return Err("acquisition HTTP attempt archive limit exceeded".into());
         }
         let sequence = state.slots.len() + 1;
-        let mut material = Sha256::new();
-        material.update(request.method.as_str());
-        material.update([0]);
-        material.update(request.url.as_str());
-        material.update([0]);
-        for (index, (name, value)) in request.headers.iter().enumerate() {
-            if index != 0 {
-                material.update(b"\n");
-            }
-            material.update(name.as_str());
-            material.update(b":");
-            material.update(value.as_bytes());
-        }
-        material.update([0]);
-        material.update(&request.body);
-        let request_sha256: String = material
-            .finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        let request_sha256 = request_digest(request);
         let bytes = document(&json!({
             "schema": START_SCHEMA,
             "sequence": sequence,

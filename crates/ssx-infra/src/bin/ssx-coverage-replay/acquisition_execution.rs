@@ -1,4 +1,6 @@
-//! Execute a registered acquisition operation through the real offline search path.
+//! Execute a registered acquisition operation through the native search service.
+#[cfg(all(unix, any(target_os = "linux", test)))]
+use super::acquisition_guard::LiveCapture;
 use super::{
     acquisition,
     acquisition_archive::AcquisitionArchive,
@@ -72,10 +74,17 @@ struct SearchReceipt {
     stage_stop_reason: Option<&'static str>,
 }
 
+#[derive(Clone, Copy)]
+enum AcquisitionIo<'a> {
+    Replay(&'a Arc<EngineReplay>),
+    #[cfg(all(unix, any(target_os = "linux", test)))]
+    Live(&'a Arc<LiveCapture>),
+}
+
 async fn search(
     operation: &Operation,
     schedule: &Value,
-    replay: &Arc<EngineReplay>,
+    io: AcquisitionIo<'_>,
     parser: &AtomPool,
     execution: &ExecutionControls<'_>,
 ) -> Result<SearchReceipt, String> {
@@ -100,23 +109,43 @@ async fn search(
         let endpoint = Endpoint::registered(name)?;
         let engine = endpoint.engine;
         let base_url = endpoint.base_url;
-        let limit = Arc::new(
-            GuardedTransport::new(
-                endpoint,
-                replay.for_engine(engine),
-                operation.engine_calls[name],
-                if engine == Engine::Arxiv {
-                    Duration::from_micros(pacing)
-                } else {
-                    Duration::ZERO
-                },
-                Duration::from_secs(request_timeout),
-                operation_deadline,
-            )
-            .with_stage_window(execution.window.cloned())
-            .with_stage_traffic(execution.traffic.cloned())
-            .with_archive(execution.archive, &operation.operation_id),
-        );
+        let max_requests = operation.engine_calls[name];
+        let pacing = if engine == Engine::Arxiv {
+            Duration::from_micros(pacing)
+        } else {
+            Duration::ZERO
+        };
+        let request_duration = Duration::from_secs(request_timeout);
+        let (limit, generation) = match io {
+            AcquisitionIo::Replay(replay) => (
+                GuardedTransport::new(
+                    endpoint,
+                    replay.for_engine(engine),
+                    max_requests,
+                    pacing,
+                    request_duration,
+                    operation_deadline,
+                )
+                .with_stage_window(execution.window.cloned())
+                .with_stage_traffic(execution.traffic.cloned())
+                .with_archive(execution.archive, &operation.operation_id),
+                "coverage-acquisition-operation-replay/1",
+            ),
+            #[cfg(all(unix, any(target_os = "linux", test)))]
+            AcquisitionIo::Live(capture) => (
+                GuardedTransport::for_live(
+                    endpoint,
+                    capture.clone(),
+                    operation.operation_id.clone(),
+                    max_requests,
+                    pacing,
+                    request_duration,
+                    operation_deadline,
+                ),
+                "coverage-acquisition-native-operation/1",
+            ),
+        };
+        let limit = Arc::new(limit);
         let (adapter, http) = configured_adapter(
             engine,
             base_url.into(),
@@ -130,7 +159,7 @@ async fn search(
             name.clone(),
             EngineBinding {
                 engine: Arc::from(adapter),
-                generation: "coverage-acquisition-operation-replay/1".into(),
+                generation: generation.into(),
                 timeout: Duration::from_secs(request_timeout),
                 scrape: false,
             },
@@ -331,10 +360,30 @@ pub(super) fn read_schedule(
     )
 }
 
+fn parser_helper() -> Result<std::path::PathBuf, String> {
+    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+    Ok(executable.with_file_name(format!("ssx-atom-parser{}", std::env::consts::EXE_SUFFIX)))
+}
+
 pub(super) fn open_parser() -> Result<AtomPool, String> {
-    let helper = std::env::current_exe()
-        .map_err(|error| error.to_string())?
-        .with_file_name(format!("ssx-atom-parser{}", std::env::consts::EXE_SUFFIX));
+    AtomPool::new(parser_helper()?, NonZeroUsize::MIN).map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn open_collection_parser() -> Result<AtomPool, String> {
+    use std::{fs, os::unix::fs::MetadataExt};
+
+    let helper = parser_helper()?;
+    let metadata = fs::symlink_metadata(&helper)
+        .map_err(|error| format!("native acquisition parser is unavailable: {error}"))?;
+    if !metadata.is_file()
+        || ![0, nix::unistd::geteuid().as_raw()].contains(&metadata.uid())
+        || metadata.mode() & 0o111 == 0
+        || metadata.mode() & 0o6022 != 0
+        || metadata.len() == 0
+    {
+        return Err("native acquisition parser must be a private executable file".into());
+    }
     AtomPool::new(helper, NonZeroUsize::MIN).map_err(|error| error.to_string())
 }
 
@@ -370,6 +419,23 @@ pub(super) fn uninvoked(
     replay: &EngineReplay,
     reason: &'static str,
 ) -> OperationReceipt {
+    let mut receipt = uninvoked_operation(operation, schedule, reason);
+    receipt.output["replay"] = json!(replay.receipt());
+    receipt
+}
+
+#[cfg(all(unix, any(target_os = "linux", test)))]
+pub(super) fn uninvoked_live(
+    operation: &Operation,
+    schedule: &Value,
+    reason: &str,
+) -> OperationReceipt {
+    let mut receipt = uninvoked_operation(operation, schedule, reason);
+    receipt.output["schema"] = json!("coverage-acquisition-native-operation/1");
+    receipt
+}
+
+fn uninvoked_operation(operation: &Operation, schedule: &Value, reason: &str) -> OperationReceipt {
     let mut output = operation_binding(operation, schedule);
     let mut calls = BTreeMap::new();
     let mut controls = BTreeMap::new();
@@ -389,7 +455,6 @@ pub(super) fn uninvoked(
     output["engine_calls"] = json!(calls);
     output["physical_controls"] = json!(controls);
     output["failure_reasons"] = json!([reason]);
-    output["replay"] = json!(replay.receipt());
     OperationReceipt {
         output,
         complete: false,
@@ -404,6 +469,41 @@ pub(super) async fn execute(
     parser: &AtomPool,
     execution: &ExecutionControls<'_>,
 ) -> Result<OperationReceipt, String> {
+    execute_operation(
+        operation,
+        schedule,
+        AcquisitionIo::Replay(replay),
+        parser,
+        execution,
+    )
+    .await
+}
+
+#[cfg(all(unix, any(target_os = "linux", test)))]
+pub(super) async fn execute_live(
+    operation: &Operation,
+    schedule: &Value,
+    capture: &Arc<LiveCapture>,
+    parser: &AtomPool,
+    execution: &ExecutionControls<'_>,
+) -> Result<OperationReceipt, String> {
+    execute_operation(
+        operation,
+        schedule,
+        AcquisitionIo::Live(capture),
+        parser,
+        execution,
+    )
+    .await
+}
+
+async fn execute_operation(
+    operation: &Operation,
+    schedule: &Value,
+    io: AcquisitionIo<'_>,
+    parser: &AtomPool,
+    execution: &ExecutionControls<'_>,
+) -> Result<OperationReceipt, String> {
     let prior_cooldowns = execution
         .cooldowns
         .map(|store| store.prior_observations(&operation.engines))
@@ -414,15 +514,25 @@ pub(super) async fn execute(
         controls,
         mut reasons,
         stage_stop_reason,
-    } = search(operation, schedule, replay, parser, execution).await?;
+    } = search(operation, schedule, io, parser, execution).await?;
     let (band_valid, target_found) = disposition(operation, response.as_ref(), &mut reasons);
-    let replay_receipt = replay.receipt();
-    if replay_receipt.denied_requests != 0 {
-        reasons.push("replay_request_denied".into());
-    }
-    if !replay_receipt.unused_scenario_ids.is_empty() {
-        reasons.push("replay_scenario_unused".into());
-    }
+    let (schema, replay_receipt) = match io {
+        AcquisitionIo::Replay(replay) => {
+            let receipt = replay.receipt();
+            if receipt.denied_requests != 0 {
+                reasons.push("replay_request_denied".into());
+            }
+            if !receipt.unused_scenario_ids.is_empty() {
+                reasons.push("replay_scenario_unused".into());
+            }
+            (
+                "slopsearx-coverage-acquisition-operation-replay/1",
+                Some(receipt),
+            )
+        }
+        #[cfg(all(unix, any(target_os = "linux", test)))]
+        AcquisitionIo::Live(_) => ("coverage-acquisition-native-operation/1", None),
+    };
     let pool_count = response.as_ref().map(|response| response.results.len());
     let response = response
         .as_ref()
@@ -439,7 +549,10 @@ pub(super) async fn execute(
     output["physical_controls"] = controls;
     output["canonical_response"] = json!(response);
     output["failure_reasons"] = json!(reasons);
-    output["replay"] = json!(replay_receipt);
+    output["schema"] = json!(schema);
+    if let Some(replay_receipt) = replay_receipt {
+        output["replay"] = json!(replay_receipt);
+    }
     if !prior_cooldowns.is_empty() {
         output["prior_engine_cooldowns"] = json!(prior_cooldowns);
     }
@@ -491,5 +604,123 @@ pub(super) async fn cli(
         Ok(())
     } else {
         Err("acquisition operation replay inconclusive".into())
+    }
+}
+
+#[cfg(all(unix, test))]
+mod live_tests {
+    use super::*;
+    use crate::{
+        acquisition_wire::AcquisitionWire,
+        frozen_pools::{document, tests::scratch, write_once},
+        frozen_request_ledger::index_in_directory,
+        owned_wire,
+        saved_package::DIRECTORY_FLAGS,
+        transport::digest,
+    };
+    use nix::{dir::Dir, sys::stat::Mode};
+    use std::{fs::DirBuilder, os::unix::fs::DirBuilderExt};
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    #[tokio::test]
+    async fn live_operation_ranks_a_native_result_and_binds_both_source_exchanges() {
+        let root = scratch();
+        DirBuilder::new().mode(0o700).create(&root.0).unwrap();
+        let manifest = document(&json!({
+            "stage_uuid": "7a52c9ff-8b36-4af7-a005-625cb5689bec"
+        }))
+        .unwrap();
+        write_once(&root.0.join("acquisition-manifest.json"), &manifest).unwrap();
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let loopback = format!("http://{}/w/api.php", listener.local_addr().unwrap())
+            .parse()
+            .unwrap();
+        let client = owned_wire::client_builder()
+            .https_only(false)
+            .build()
+            .unwrap();
+        let capture = Arc::new(
+            LiveCapture::open(
+                &root.0,
+                AcquisitionWire::with_test_client(
+                    client,
+                    super::super::acquisition_guard::RESPONSE_LIMIT,
+                )
+                .with_test_loopback(loopback),
+                Instant::now(),
+                Arc::new(|| Ok(Duration::from_secs(5))),
+            )
+            .unwrap(),
+        );
+        let payloads = [
+            r#"["Article",["Article"],["Description"],["https://en.wikipedia.org/wiki/Article"]]"#,
+            r#"{"query":{"pages":{"7":{"title":"Article","extract":"A deterministic native result."}}}}"#,
+        ];
+        let server = tokio::spawn(async move {
+            for body in payloads {
+                let (mut stream, _) =
+                    tokio::time::timeout(Duration::from_secs(6), listener.accept())
+                        .await
+                        .expect("native acquisition did not dispatch the expected request")
+                        .unwrap();
+                let mut raw = Vec::new();
+                while !raw.ends_with(b"\r\n\r\n") {
+                    raw.push(stream.read_u8().await.unwrap());
+                    assert!(raw.len() < 4096);
+                }
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+                stream.shutdown().await.unwrap();
+            }
+        });
+        let operation = Operation {
+            operation_id: "navigation-1".into(),
+            kind: "navigation".into(),
+            query: "Article".into(),
+            engines: vec!["wikipedia".into()],
+            band: None,
+            target_url: Some("https://en.wikipedia.org/wiki/Article".into()),
+            engine_calls: BTreeMap::from([("wikipedia".into(), 2)]),
+        };
+        let schedule = json!({
+            "request_timeout_seconds": 5,
+            "logical_query_timeout_seconds": 6,
+            "arxiv_physical_pacing_microseconds": 0,
+        });
+        let parser = AtomPool::new("unused-parser".into(), NonZeroUsize::MIN).unwrap();
+        let receipt = execute_live(
+            &operation,
+            &schedule,
+            &capture,
+            &parser,
+            &ExecutionControls::default(),
+        )
+        .await
+        .unwrap();
+        server.await.unwrap();
+        assert!(receipt.complete, "{}", receipt.output);
+        assert_eq!(receipt.output["pool_count"], 1);
+        assert_eq!(receipt.output["target_found_at_rank1"], true);
+        assert_eq!(
+            receipt.output["engine_calls"]["wikipedia"],
+            json!({"admitted": 2, "denied": 0, "maximum": 2})
+        );
+        assert!(receipt.output.get("replay").is_none());
+
+        let mut dir = Dir::open(&root.0, DIRECTORY_FLAGS, Mode::empty()).unwrap();
+        let index = index_in_directory(&mut dir, &digest(&manifest), 2).unwrap();
+        let index: Value = serde_json::from_slice(&index).unwrap();
+        for (entry, response) in index["entries"].as_array().unwrap().iter().zip(payloads) {
+            assert_eq!(entry["operation_id"], "navigation-1");
+            assert_eq!(entry["raw_response_complete"], true);
+            assert_eq!(entry["raw_response_sha256"], digest(response.as_bytes()));
+        }
     }
 }
