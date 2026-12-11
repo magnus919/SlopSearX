@@ -360,12 +360,33 @@ mod tests {
         .await;
     }
 
+    #[tokio::test]
+    async fn admitted_stage_stops_after_a_terminal_engine_outcome() {
+        for (status, expected) in [(403, "blocked"), (422, "error")] {
+            let first = assert_admitted_stage_stop(
+                status,
+                200,
+                "provider-security-or-integrity-failure",
+                "complete",
+            )
+            .await;
+            let outcomes = first["canonical_response"]["engine_outcomes"]
+                .as_array()
+                .unwrap();
+            assert!(
+                outcomes.iter().any(|outcome| {
+                    outcome["engine"] == "github" && outcome["status"] == expected
+                })
+            );
+        }
+    }
+
     async fn assert_admitted_stage_stop(
         github_status: u16,
         openalex_status: u16,
         stop_reason: &str,
         github_outcome: &str,
-    ) {
+    ) -> Value {
         use base64::{Engine as _, engine::general_purpose::STANDARD};
 
         let schedule = test_schedule();
@@ -444,7 +465,11 @@ mod tests {
             assert_eq!(row["operation_id"], planned["operation_id"]);
             assert_eq!(row["invocation"], "not_invoked");
             assert_eq!(row["failure_reasons"], json!([stop_reason]));
+            for calls in row["engine_calls"].as_object().unwrap().values() {
+                assert_eq!(calls["admitted"], 0);
+            }
         }
         assert_eq!(remaining.receipt().denied_requests, 0);
+        rows[0].clone()
     }
 }

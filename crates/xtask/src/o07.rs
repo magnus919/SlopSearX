@@ -27,6 +27,7 @@ const REQUIRED_TESTS: &[&str] = &[
     "acquisition_stage::tests::expired_dispatch_reserve_retains_all_uninvoked_slots_in_order",
     "acquisition_stage::tests::admitted_stage_stops_after_a_dispatched_401",
     "acquisition_stage::tests::admitted_stage_stops_after_a_transport_guard_rejection",
+    "acquisition_stage::tests::admitted_stage_stops_after_a_terminal_engine_outcome",
     "native_registered_stage_refuses_unverified_index_or_bundle_before_execution",
     "native_frozen_replay_snapshots_preserve_order_and_bind_every_artifact",
     "native_frozen_selector_inputs_verify_membership_and_project_ranked_cards",
