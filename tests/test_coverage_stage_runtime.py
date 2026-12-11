@@ -12,6 +12,8 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
+import pytest
+
 from scripts import coverage_answer_execution as answer_execution
 from scripts import coverage_external_issuer, coverage_frozen_pool_collect
 from scripts import coverage_operator_runner as operator_runner
@@ -172,6 +174,28 @@ def test_native_terminal_publication_passes_pins_and_removes_private_clock(tmp_p
                 )
             )
     assert list(tmp_path.iterdir()) == []
+
+
+def test_native_frozen_collection_rejects_a_different_registered_mode(tmp_path):
+    from tests.test_coverage_operator_runner import OperatorRunnerConfigTests, canonical, digest
+
+    config_path, _, directories = OperatorRunnerConfigTests()._registered_config(tmp_path)
+    config = json.loads(config_path.read_bytes())
+    config["native_frozen_collection"] = {
+        "executable": str(tmp_path / "ssx-coverage-replay"),
+        "executable_sha256": "0" * 64,
+    }
+    raw_config = canonical(config)
+    config_path.write_bytes(raw_config)
+
+    with (
+        mock.patch.object(operator_runner, "_verify_checkout_sources"),
+        mock.patch.object(operator_runner, "_require_source_bootstrap"),
+        pytest.raises(operator_runner.OperatorRunnerError, match="config-native-frozen-collection-mode-mismatch"),
+    ):
+        operator_runner.OperatorStageRunner.preflight_from_file(config_path, digest(raw_config))
+
+    assert not any(Path(path).exists() for path in directories.values())
 
 
 def test_native_frozen_collection_binds_descriptor_and_terminal_producer(tmp_path):

@@ -122,6 +122,7 @@ _SAFE_PREFLIGHT_ERRORS = {
     "config-path-invalid",
     "config-stage-identity-invalid",
     "config-forbidden-stage-inventory-invalid",
+    "config-native-frozen-collection-mode-mismatch",
     "checkout-audit-unavailable",
     "checkout-revision-mismatch",
     "checkout-not-clean",
@@ -960,6 +961,8 @@ class OperatorStageRunner:
         if type(cases) is not list or type(targets) is not list:
             raise OperatorRunnerError("cohort-inventory-invalid")
         pool_input_mode = coverage_study_acquire.pool_input_mode_for_stage(protocol, self.config["stage_kind"])
+        if "native_frozen_collection" in self.config and pool_input_mode != "frozen-pool/1":
+            raise OperatorRunnerError("config-native-frozen-collection-mode-mismatch")
         self.saved_origin = (
             _saved_origin_from_config(self.config["saved_origin"]) if "saved_origin" in self.config else None
         )

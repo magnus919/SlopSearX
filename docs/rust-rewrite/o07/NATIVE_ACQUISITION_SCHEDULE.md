@@ -194,6 +194,8 @@ the absolute `executable` path and its independently recorded
 `executable_sha256`. Use the collector and `ssx-atom-parser` built together
 from the verified revision in the same directory. Select one of
 `native_frozen_collection` and `native_frozen_publication` for a frozen-pool stage.
+The operator rejects `native_frozen_collection` during preflight when the
+registered stage uses a different acquisition mode.
 
 The operator verifies the executable and invokes it through its open file
 descriptor. It writes the registered acquisition manifest, acquisition plan,
