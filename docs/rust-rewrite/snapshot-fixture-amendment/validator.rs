@@ -377,15 +377,17 @@ const O07_OPERATOR_SCRIPTS: [SourceSuccessor; 4] = [
     },
 ];
 
+const O07_FROZEN_POOL_TEST_SUCCESSOR: SourceSuccessor = SourceSuccessor {
+    path: "tests/test_coverage_frozen_pool_collect.py",
+    old_blob: "48770286e9763150534101b20d62554b6f86ed5b",
+    old_sha: "561f8b6870f552a95bd77be07a2b3fd5cf824c37fb39a8269d55e1d48ff492f5",
+    old_size: 15481,
+    new_sha: "9e412ec9e0e26c7d14de2e0b8475c92dec3cd4bafbcfe01c25a8d9886eb37a9f",
+    new_size: 17827,
+};
+
 const O07_OPERATOR_TESTS: [SourceSuccessor; 2] = [
-    SourceSuccessor {
-        path: "tests/test_coverage_frozen_pool_collect.py",
-        old_blob: "48770286e9763150534101b20d62554b6f86ed5b",
-        old_sha: "561f8b6870f552a95bd77be07a2b3fd5cf824c37fb39a8269d55e1d48ff492f5",
-        old_size: 15481,
-        new_sha: "9e412ec9e0e26c7d14de2e0b8475c92dec3cd4bafbcfe01c25a8d9886eb37a9f",
-        new_size: 17827,
-    },
+    O07_FROZEN_POOL_TEST_SUCCESSOR,
     SourceSuccessor {
         path: "tests/test_coverage_stage_runtime.py",
         old_blob: "8afea2673a7874b8848ce05486efb6d60a9593ec",
@@ -396,11 +398,10 @@ const O07_OPERATOR_TESTS: [SourceSuccessor; 2] = [
     },
 ];
 
-fn resource_test_prior(root: &Path, row: &Value) -> Result<Vec<u8>> {
-    let source = &O07_RESOURCE_TEST_SUCCESSOR;
+fn operator_test_prior(root: &Path, row: &Value, source: &SourceSuccessor) -> Result<Vec<u8>> {
     need(
         *row == json!({"path": source.path, "sha256": source.old_sha}),
-        "O07 historical resource test pin differs",
+        "O07 historical test source pin differs",
     )?;
     verified_prior(root, source)
 }
@@ -496,8 +497,14 @@ pub(crate) fn f01(root: &Path, path: &str, blob: &str) -> Result<Option<()>> {
     Ok(Some(()))
 }
 pub(crate) fn a06(root: &Path, row: &Value) -> Result<Option<()>> {
-    if row["path"] == O07_RESOURCE_TEST_SUCCESSOR.path {
-        return resource_test_prior(root, row).map(|_| Some(()));
+    if let Some(source) = [
+        &O07_RESOURCE_TEST_SUCCESSOR,
+        &O07_FROZEN_POOL_TEST_SUCCESSOR,
+    ]
+    .into_iter()
+    .find(|source| row["path"] == source.path)
+    {
+        return operator_test_prior(root, row, source).map(|_| Some(()));
     }
     if row["path"] != SOURCE {
         return Ok(None);
@@ -515,14 +522,10 @@ pub(crate) fn w03(root: &Path, row: &Value) -> Result<Option<Vec<u8>>> {
         .chain(&O07_OPERATOR_TESTS)
         .find(|source| source.path == path)
     {
-        need(
-            *row == json!({"path": path, "sha256": source.old_sha}),
-            "O07 historical test source pin differs",
-        )?;
-        return verified_prior(root, source).map(Some);
+        return operator_test_prior(root, row, source).map(Some);
     }
     if path == O07_RESOURCE_TEST_SUCCESSOR.path {
-        return resource_test_prior(root, row).map(Some);
+        return operator_test_prior(root, row, &O07_RESOURCE_TEST_SUCCESSOR).map(Some);
     }
     if scholarly_successor(path).is_some() {
         return scholarly_prior_sha(
@@ -624,6 +627,11 @@ mod tests {
             assert_eq!(digest(&w03(&root, &row).unwrap().unwrap()), source.old_sha);
             assert!(w03(&root, &json!({"path":source.path,"sha256":"wrong"})).is_err());
         }
+        let source = &O07_FROZEN_POOL_TEST_SUCCESSOR;
+        let row = json!({"path": source.path, "sha256": source.old_sha});
+        assert_eq!(a06(&root, &row).unwrap(), Some(()));
+        let wrong = json!({"path": source.path, "sha256": source.new_sha});
+        assert!(a06(&root, &wrong).is_err());
     }
 
     #[test]
