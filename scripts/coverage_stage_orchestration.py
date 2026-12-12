@@ -60,6 +60,7 @@ PHASES = (
 )
 
 
+CaptureContextProjector = Callable[[bytes, str, Mapping[str, bytes]], Awaitable[Mapping[str, dict[str, dict]]]]
 AnswerPairCompiler = Callable[[Sequence[Mapping[str, object]]], Awaitable[Mapping[str, consumer.PairedInputs]]]
 
 
@@ -120,6 +121,7 @@ class FrozenPoolCollectionEvidence:
     native_selector_bytes: bytes | None = None
     native_request_compiler: Callable[[core.PreparedStage], Awaitable[Mapping[str, tuple[bytes, bytes]]]] | None = None
     native_response_replay: Callable[[str, Path, str], Awaitable[Mapping[str, object]]] | None = None
+    native_capture_context_projector: CaptureContextProjector | None = None
     native_answer_pair_compiler: AnswerPairCompiler | None = None
 
 
@@ -1017,6 +1019,7 @@ def _validate_frozen_pool_collection(
         or (collection.native_producer_sha256 is None) != (collection.native_selector_bytes is None)
         or (collection.native_producer_sha256 is None) == callable(collection.native_request_compiler)
         or (collection.native_producer_sha256 is None) == callable(collection.native_response_replay)
+        or (collection.native_producer_sha256 is None) == callable(collection.native_capture_context_projector)
         or (collection.native_producer_sha256 is None) == callable(collection.native_answer_pair_compiler)
         or type(collection.receipt_inventory_sha256) is not str
         or not _SHA256.fullmatch(collection.receipt_inventory_sha256)
@@ -1633,7 +1636,7 @@ async def coordinate_coverage_stage(
             )
         capture_inventory = _strict_json(captured.inventory_bytes, "capture-inventory")
 
-        def prepare_reference_packets():
+        async def prepare_reference_packets():
             # Validate the actual saved-source map before any paid grading.
             # This builds inputs only; it neither admits nor runs a selector.
             if type(acq) is SavedCorpusStageEvidence:
@@ -1643,13 +1646,23 @@ async def coordinate_coverage_stage(
                     **_selector_map_build_kwargs(plan, prepared, late_preparation, pipeline_inputs, acq, {})
                 )
                 inventory["saved_selector_map_preflight_sha256"] = _sha(preflight_map)
+            capture_pin = _sha(captured.inventory_bytes)
+            projector = (
+                acq.collection.native_capture_context_projector if type(acq) is FrozenPoolStageEvidence else None
+            )
+            contexts = (
+                await projector(captured.inventory_bytes, capture_pin, captured.context_artifacts)
+                if projector is not None
+                else None
+            )
             return packets.prepare_assessment_packets(
                 packet_stage_uuid=plan.packet_stage_uuid,
                 pipeline_inputs=pipeline_inputs,
                 research_cases=list(plan.research_cases),
                 capture_inventory_bytes=captured.inventory_bytes,
-                expected_capture_inventory_sha256=_sha(captured.inventory_bytes),
+                expected_capture_inventory_sha256=capture_pin,
                 context_artifacts=captured.context_artifacts,
+                projected_contexts=contexts,
             )
 
         prepared_references = await phase(

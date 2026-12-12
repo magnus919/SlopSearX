@@ -1714,6 +1714,24 @@ class StageOrchestrationTests(unittest.TestCase):
                 async def replay_native_response(*_args):
                     raise AssertionError("stale registration must stop before response replay")
 
+                async def project_native_capture_contexts(inventory, pin, artifacts):
+                    from scripts.coverage_consumer_inputs import task_capture_contexts
+
+                    sources_by_task = {}
+                    for row in json.loads(inventory)["sources"]:
+                        sources_by_task.setdefault(row["task_id"], []).append(row["source_id"])
+                    return {
+                        task_id: task_capture_contexts(
+                            task_id=task_id,
+                            stage_uuid=plan.stage_uuid,
+                            source_ids=source_ids,
+                            capture_inventory_bytes=inventory,
+                            expected_capture_inventory_sha256=pin,
+                            context_artifacts=artifacts,
+                        )
+                        for task_id, source_ids in sources_by_task.items()
+                    }
+
                 async def compile_native_answer_pairs(*_args):
                     raise AssertionError("stale registration must stop before preparing answer pairs")
 
@@ -1726,6 +1744,9 @@ class StageOrchestrationTests(unittest.TestCase):
                     native_producer_sha256="1" * 64 if native_projection is not None else None,
                     native_selector_bytes=native_projection,
                     native_request_compiler=compile_native_requests if native_projection is not None else None,
+                    native_capture_context_projector=(
+                        project_native_capture_contexts if native_projection is not None else None
+                    ),
                     native_answer_pair_compiler=compile_native_answer_pairs if native_projection is not None else None,
                     native_response_replay=(
                         replay_native_response

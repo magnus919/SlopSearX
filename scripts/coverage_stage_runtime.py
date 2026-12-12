@@ -513,17 +513,18 @@ async def _prepare_native_selector_inputs(
     return output
 
 
-async def compile_native_answer_pairs(
+async def _run_native_private_input(
     plan: orchestration.StagePlan,
     native: NativeFrozenCollector,
-    requests: Sequence[Mapping[str, object]],
-) -> dict[str, consumer.PairedInputs]:
-    """Use a private, digest-bound input and the same executable pin as collection."""
-    label = "native-answer-pairs"
-    raw = consumer._canonical(list(requests))
+    *,
+    raw: bytes,
+    command: str,
+    label: str,
+) -> tuple[str, bytes]:
+    """Run a pinned offline compiler on an invocation-private input."""
     pin = _sha(raw)
     lease_root = orchestration._private_root(native.lease_root)
-    with tempfile.TemporaryDirectory(dir=lease_root, prefix=".answer-pairs-") as location:
+    with tempfile.TemporaryDirectory(dir=lease_root, prefix=f".{command}-") as location:
         input_path = Path(location) / "input.json"
         orchestration._write_new(input_path, raw)
         with _pinned_native_executable(
@@ -536,13 +537,63 @@ async def compile_native_answer_pairs(
             exit_code, output = await _run_pinned_native_child(
                 fd,
                 native.executable,
-                ("prepare-answer-pairs", str(input_path), pin),
+                (command, str(input_path), pin),
                 plan.stage_deadline_monotonic,
                 label,
                 output_limit=48 * 1024 * 1024,
             )
     if exit_code != 0 or not output:
         raise RuntimeWiringError(f"{label}-failed")
+    return pin, output
+
+
+async def project_native_capture_contexts(
+    plan: orchestration.StagePlan,
+    native: NativeFrozenCollector,
+    inventory: bytes,
+    inventory_pin: str,
+    artifacts: Mapping[str, bytes],
+) -> dict[str, dict[str, dict]]:
+    """Join capture contexts in Rust using the independently verified capture pin."""
+    label = "native-capture-contexts"
+    try:
+        raw = consumer._canonical(
+            {
+                "stage_uuid": plan.stage_uuid,
+                "inventory_json": inventory.decode("utf-8"),
+                "inventory_sha256": inventory_pin,
+                "context_artifacts": {name: value.decode("utf-8") for name, value in artifacts.items()},
+            }
+        )
+    except UnicodeDecodeError as exc:
+        raise RuntimeWiringError(f"{label}-invalid-utf8") from exc
+    pin, output = await _run_native_private_input(
+        plan, native, raw=raw, command="project-capture-contexts", label=label
+    )
+    document = orchestration._strict_json(output, label)
+    if (
+        type(document) is not dict
+        or document.get("schema") != "slopsearx-coverage-capture-contexts/1"
+        or document.get("input_sha256") != pin
+        or document.get("inventory_sha256") != inventory_pin
+        or document.get("stage_uuid") != plan.stage_uuid
+        or type(document.get("provider_requests")) is not int
+        or document["provider_requests"] != 0
+        or type(document.get("tasks")) is not dict
+    ):
+        raise RuntimeWiringError(f"{label}-receipt-invalid")
+    return document["tasks"]
+
+
+async def compile_native_answer_pairs(
+    plan: orchestration.StagePlan,
+    native: NativeFrozenCollector,
+    requests: Sequence[Mapping[str, object]],
+) -> dict[str, consumer.PairedInputs]:
+    label = "native-answer-pairs"
+    pin, output = await _run_native_private_input(
+        plan, native, raw=consumer._canonical(list(requests)), command="prepare-answer-pairs", label=label
+    )
     document = orchestration._strict_json(output, label)
     if (
         type(document) is not dict
@@ -1058,6 +1109,11 @@ def build_stage_executors(plan: orchestration.StagePlan, bindings: RuntimeBindin
             ),
             native_response_replay=(
                 partial(_replay_native_selector_response, plan, native, evidence, result.pool_index_sha256)
+                if native is not None and result.status == "complete"
+                else None
+            ),
+            native_capture_context_projector=(
+                partial(project_native_capture_contexts, plan, native)
                 if native is not None and result.status == "complete"
                 else None
             ),

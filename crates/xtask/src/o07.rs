@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector and source-capture inputs, and research and W0 request compilation, archived response replay, and registered selector stage replay. Frozen collection permit and lease compatibility, request-ledger compilation from existing HTTP artifacts, and source-capture scheduling, permit verification, fixture execution, and response and context archiving are tested offline. Native frozen-pool operation, guarded transport, admission, cutoff, and terminal evidence are tested with offline fixtures. Live provider qualification remains open";
 
 const REQUIRED_TESTS: &[&str] = &[
+    "capture_contexts::tests::native_capture_contexts_resolve_aliases_and_preserve_unavailable_sources",
+    "capture_contexts::tests::native_capture_contexts_reject_stale_stage_pins_and_duplicate_rows",
     "answer_pairs::tests::native_answer_pairs_match_python_bytes_for_unicode_aliases_and_failures",
     "answer_pairs::tests::native_answer_pairs_refuse_stale_capture_pins_and_changed_membership",
     "native_replay_command_uses_pinned_responses_and_reports_each_dispatch",

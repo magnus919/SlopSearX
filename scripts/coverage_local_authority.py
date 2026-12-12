@@ -780,13 +780,22 @@ class PhaseArtifactReceiptIssuer:
                 raise LocalAuthorityError("phase-artifact-answer-context-over-cap")
             context_files[name] = raw
 
+        capture_pin = ref["capture_inventory_sha256"]
+        projected_contexts = (
+            await runtime.project_native_capture_contexts(
+                plan, native_selector, inventory_raw, capture_pin, context_files
+            )
+            if native_selector is not None
+            else None
+        )
         prepared_refs = packets.prepare_assessment_packets(
             packet_stage_uuid=plan.packet_stage_uuid,
             pipeline_inputs=pipeline,
             research_cases=list(plan.research_cases),
             capture_inventory_bytes=inventory_raw,
-            expected_capture_inventory_sha256=_sha(inventory_raw),
+            expected_capture_inventory_sha256=capture_pin,
             context_artifacts=context_files,
+            projected_contexts=projected_contexts,
         )
 
         results_dir = private_dir(selector_results_root)

@@ -155,6 +155,28 @@ tail appended. An absent response, unavailable input, or replay fallback
 makes the stage inconclusive. Every operation runs offline, including both
 pinned neutral requests.
 
+### Project source contexts for assessment packets
+
+Run the offline command with a digest-bound private input.
+
+```sh
+ssx-coverage-replay project-capture-contexts INPUT.json "$input_sha256"
+```
+
+The input object contains `stage_uuid`, `inventory_json` with the exact capture
+inventory text, its independently bound `inventory_sha256`, and
+`context_artifacts` mapping each captured artifact name to its exact UTF-8
+text. The receipt binds both digests and returns each task's source contexts.
+It resolves same-stage aliases, verifies artifact provenance, digest, and
+character count, and retains the recorded outcomes for unavailable sources.
+It makes zero provider requests.
+
+The native frozen coordinator and the independent answer issuer use this
+command in place of `task_capture_contexts` when building assessment packets.
+The packet builder verifies complete task and source membership and retains
+the registered card-derived order. Historical and saved-corpus preparation
+keep their original entry points.
+
 ### Prepare paired answer inputs
 
 ```sh
