@@ -522,6 +522,14 @@ async def execute_registered_selector_call(
     )
 
 
+def _select_native_request(reference: bytes, native: bytes | None) -> bytes:
+    if native is None:
+        return reference
+    if type(native) is not bytes or native != reference:
+        raise JevExecutionError("native-selector-request-reference-mismatch")
+    return native
+
+
 async def preflight_registered_selector_schedule(
     *,
     prepared: core.PreparedStage,
@@ -559,7 +567,8 @@ async def preflight_registered_selector_schedule(
         permit = permits[operation_id]
         if (
             type(material) is not dict
-            or set(material) != {"operation_input_bytes", "legacy_control"}
+            or set(material) - {"native_request_body"} != {"operation_input_bytes", "legacy_control"}
+            or ("native_request_body" in material and type(material["native_request_body"]) is not bytes)
             or type(material.get("operation_input_bytes")) is not bytes
             or len(material["operation_input_bytes"]) > MAX_OPERATION_INPUT_BYTES
             or (material.get("legacy_control") is not None and type(material["legacy_control"]) is not dict)
@@ -576,6 +585,7 @@ async def preflight_registered_selector_schedule(
             operation_input_bytes=input_bytes,
             legacy_control=legacy_control,
         )
+        request_body = _select_native_request(request_body, cast(bytes | None, material.get("native_request_body")))
         parser_mode = "coverage" if "candidate" in operation_id else "original-v1"
         if parser_mode == "original-v1":
             if compiled is not None or legacy_control is None:
@@ -679,6 +689,7 @@ async def execute_registered_selector_schedule(
             result_root=result_root,
             transport=transport,
             legacy_control=cast(Mapping[str, object] | None, material["legacy_control"]),
+            native_request_body=cast(bytes | None, material.get("native_request_body")),
             selector_input_map_bytes=selector_input_map_bytes,
             expected_selector_input_map_sha256=expected_selector_input_map_sha256,
         )
@@ -907,6 +918,7 @@ async def execute_selector_call(
     result_root: str | os.PathLike[str],
     transport: httpx.AsyncBaseTransport | None = None,
     legacy_control: Mapping[str, object] | None = None,
+    native_request_body: bytes | None = None,
     selector_input_map_bytes: bytes | None = None,
     expected_selector_input_map_sha256: str | None = None,
 ) -> CallResult:
@@ -957,6 +969,7 @@ async def execute_selector_call(
                 result_root=result_root,
                 transport=transport,
                 legacy_control=legacy_control,
+                native_request_body=native_request_body,
                 selector_input_map_bytes=selector_input_map_bytes,
                 expected_selector_input_map_sha256=expected_selector_input_map_sha256,
                 serialized_operation_sequence=sequence,
@@ -980,6 +993,7 @@ async def _execute_selector_call_once(
     result_root: str | os.PathLike[str],
     transport: httpx.AsyncBaseTransport | None = None,
     legacy_control: Mapping[str, object] | None = None,
+    native_request_body: bytes | None = None,
     selector_input_map_bytes: bytes | None = None,
     expected_selector_input_map_sha256: str | None = None,
     serialized_operation_sequence: int = 1,
@@ -1019,6 +1033,7 @@ async def _execute_selector_call_once(
         )
         if generated_body != request_body:
             raise JevExecutionError("original-v1-generator-body-mismatch")
+    request_body = _select_native_request(request_body, native_request_body)
     if type(request_body) is not bytes or not request_body or len(request_body) > MAX_REQUEST_BYTES:
         raise JevExecutionError("request-size-or-type-invalid")
     request_sha = _sha(request_body)

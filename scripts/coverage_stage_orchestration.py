@@ -115,6 +115,7 @@ class FrozenPoolCollectionEvidence:
     collector_status: str
     native_producer_sha256: str | None = None
     native_selector_bytes: bytes | None = None
+    native_request_compiler: Callable[[core.PreparedStage], Awaitable[Mapping[str, tuple[str, bytes]]]] | None = None
 
 
 @dataclass(frozen=True)
@@ -1005,6 +1006,7 @@ def _validate_frozen_pool_collection(
         or collection.receipt_directory != expected_root
         or collection.collector_status != "complete"
         or (collection.native_producer_sha256 is None) != (collection.native_selector_bytes is None)
+        or (collection.native_producer_sha256 is None) == callable(collection.native_request_compiler)
         or type(collection.receipt_inventory_sha256) is not str
         or not _SHA256.fullmatch(collection.receipt_inventory_sha256)
     ):
@@ -1308,6 +1310,38 @@ def _selector_map_build_kwargs(plan, prepared, late_preparation, pipeline_inputs
         "expected_builder_source_sha256": _sha(Path(coverage_selector_input_map.__file__).read_bytes()),
         "operation_materials": operation_materials,
     }
+
+
+async def _bind_native_selector_requests(
+    prepared: core.PreparedStage,
+    acq: FrozenPoolStageEvidence,
+    map_bytes: bytes,
+    materials: dict[str, dict[str, object]],
+) -> None:
+    compiler = acq.collection.native_request_compiler
+    if not callable(compiler):
+        raise OrchestrationError("native-selector-request-compiler-required")
+    try:
+        compiled = await compiler(prepared)
+    except Exception as exc:
+        raise OrchestrationError("native-selector-request-compiler-failed") from exc
+    if type(compiled) is not dict or set(compiled) != set(prepared.operation_ids):
+        raise OrchestrationError("native-selector-request-inventory-invalid")
+    document = _strict_json(map_bytes, "native-selector-request-map")
+    if type(document) is not dict or type(document.get("operations")) is not list:
+        raise OrchestrationError("native-selector-request-map-invalid")
+    for row in document["operations"]:
+        operation_id = row["operation_id"]
+        request = compiled[operation_id]
+        if (
+            type(request) is not tuple
+            or len(request) != 2
+            or request[0] != row["operation_input_sha256"]
+            or type(request[1]) is not bytes
+            or _sha(request[1]) != row["request_body_sha256"]
+        ):
+            raise OrchestrationError("native-selector-request-map-mismatch")
+        materials[operation_id]["native_request_body"] = request[1]
 
 
 async def coordinate_coverage_stage(
@@ -1673,6 +1707,12 @@ async def coordinate_coverage_stage(
                 plan, prepared, late_preparation, pipeline_inputs, acq, operation_materials
             )
             selector_input_map_bytes = coverage_selector_input_map.build_selector_input_map(**selector_map_kwargs)
+            if (
+                map_schema == "coverage-selector-input-map/2-registered"
+                and type(acq) is FrozenPoolStageEvidence
+                and acq.collection.native_producer_sha256 is not None
+            ):
+                await _bind_native_selector_requests(prepared, acq, selector_input_map_bytes, operation_materials)
             if type(acq) is SavedCorpusStageEvidence and _sha(selector_input_map_bytes) != inventory.get(
                 "saved_selector_map_preflight_sha256"
             ):

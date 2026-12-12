@@ -76,6 +76,8 @@ request and operation-input digests, and the collection evidence pins. The
 command checks the collection before writing request material and makes zero
 provider requests.
 
+In `native_frozen_collection` mode, the operator compiles every scheduled request with the pinned Rust executable before it submits the selector map for admission. It compares the operation-input and request digests with its independent Python reconstruction and sends the verified Rust bytes. A mismatch stops the stage before selector admission or dispatch. The Python reference still supports response parsing and independent authority verification.
+
 Compile the research selector request for one complete operation in the verified stage.
 
 ```sh
