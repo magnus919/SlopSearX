@@ -272,6 +272,7 @@ def prepare_assessment_packets(
     capture_inventory_bytes: bytes,
     expected_capture_inventory_sha256: str,
     context_artifacts: Mapping[str, bytes],
+    projected_contexts: Mapping[str, dict[str, dict]] | None = None,
 ) -> PreparedAssessmentPackets:
     """Freeze blind card/source assignments and the pre-answer arm-label map.
 
@@ -451,14 +452,20 @@ def prepare_assessment_packets(
         if set(source_map.values()) - {row.get("source_id") for row in source_rows}:
             raise PacketPreparationError("card-source-not-in-capture-manifest")
         unique_source_ids = list(dict.fromkeys(source_map[card_id] for card_id in card_ids))
-        contexts = task_capture_contexts(
-            task_id=task_id,
-            stage_uuid=source_stage_uuid,
-            source_ids=unique_source_ids,
-            capture_inventory_bytes=capture_inventory_bytes,
-            expected_capture_inventory_sha256=expected_capture_inventory_sha256,
-            context_artifacts=context_artifacts,
-        )
+        if projected_contexts is None:
+            contexts = task_capture_contexts(
+                task_id=task_id,
+                stage_uuid=source_stage_uuid,
+                source_ids=unique_source_ids,
+                capture_inventory_bytes=capture_inventory_bytes,
+                expected_capture_inventory_sha256=expected_capture_inventory_sha256,
+                context_artifacts=context_artifacts,
+            )
+        else:
+            projected = projected_contexts.get(task_id)
+            if type(projected) is not dict or set(projected) != set(unique_source_ids):
+                raise PacketPreparationError("projected-task-context-coverage")
+            contexts = {source_id: projected[source_id] for source_id in unique_source_ids}
         catalog = _task_catalog(task_index, contexts)
         task_contexts[task_id] = contexts
         task_catalogs[task_id] = catalog
@@ -612,6 +619,7 @@ def prepare_assessment_packets(
     if (
         len(arm_labels) != MAX_TASKS
         or set(source_manifest_by_task) != set(task_metadata)
+        or (projected_contexts is not None and set(projected_contexts) != set(task_metadata))
         or observed_binding_keys != set(bindings_by_card)
         or len(packets) > MAX_GRADER_SUBMISSIONS - 32
     ):

@@ -1503,6 +1503,14 @@ class OperatorReceiptHandoffTests(unittest.TestCase):
 
             oracle_pair = orchestration.consumer.prepare_pair
 
+            async def stub_project_contexts(_plan, _native, inventory, inventory_pin, artifacts):
+                self.assertEqual(inventory, capture_inventory_bytes)
+                self.assertEqual(inventory_pin, digest(inventory))
+                self.assertEqual(
+                    set(artifacts), {row["context_artifact"] for row in capture_rows if row["status"] == "captured"}
+                )
+                return prepared_packets.task_contexts
+
             async def stub_answer_pairs(_plan, _native, requests):
                 return {request["task_id"]: oracle_pair(**request) for request in requests}
 
@@ -1523,6 +1531,10 @@ class OperatorReceiptHandoffTests(unittest.TestCase):
                 mock.patch.object(
                     runtime, "compile_native_answer_pairs", side_effect=stub_answer_pairs
                 ) as pair_compiler,
+                mock.patch.object(
+                    runtime, "project_native_capture_contexts", side_effect=stub_project_contexts
+                ) as context_projector,
+                mock.patch.object(packets, "task_capture_contexts", side_effect=blocked_legacy),
                 mock.patch.object(orchestration.consumer, "prepare_pair", side_effect=blocked_legacy),
                 mock.patch.object(jev, "build_selector_request", side_effect=blocked_legacy),
                 mock.patch.object(jev, "replay_candidate_response", side_effect=blocked_legacy),
@@ -1533,6 +1545,8 @@ class OperatorReceiptHandoffTests(unittest.TestCase):
                 )
             self.assertEqual(native_receipt, answer_receipt)
             capture_reader.assert_awaited_once_with(plan, native, evidence)
+            context_projector.assert_awaited_once()
+            self.assertEqual(context_projector.await_args.args[:2], (plan, native))
             pair_compiler.assert_awaited_once()
             self.assertEqual(pair_compiler.await_args.args[:2], (plan, native))
             compile_native.assert_awaited_once()
