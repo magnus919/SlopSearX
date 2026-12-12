@@ -1,10 +1,11 @@
 //! Project selector inputs from the operator's pinned native collection.
 use super::{
-    acquisition, frozen_collection_receipts,
+    acquisition, coverage_request, frozen_collection_receipts,
     frozen_pools::{availability_document, availability_row},
     frozen_request_ledger::{canonical_body, read},
     selector_inputs::{project_cards, project_research},
     transport::digest,
+    w0_request,
 };
 use nix::dir::Dir;
 use serde_json::{Value, json};
@@ -238,6 +239,49 @@ pub(super) fn prepare(
         "fresh_execution_authorized": false,
         "quality_credit": false,
     }))
+}
+
+pub(super) struct Request<'a> {
+    pub operation: &'a str,
+    pub arm: &'a str,
+    pub variant: &'a str,
+}
+
+pub(super) fn compile_request(
+    root: &Path,
+    manifest_pin: &str,
+    admission_pin: &str,
+    evidence_pin: &str,
+    request: Request<'_>,
+) -> Result<Value, String> {
+    let inputs = prepare(root, manifest_pin, admission_pin, evidence_pin)?;
+    let index_pin = inputs["snapshot_index_sha256"]
+        .as_str()
+        .ok_or("missing verified snapshot index pin")?;
+    let (mut output, selector_id) = match request.arm {
+        "coverage" => {
+            let (receipt, _, selector_id) = coverage_request::prepare_inputs(
+                &inputs,
+                index_pin,
+                request.operation,
+                request.variant,
+            )?;
+            (receipt, json!(selector_id))
+        }
+        "w0" => {
+            let receipt =
+                w0_request::prepare_inputs(&inputs, index_pin, request.operation, request.variant)?;
+            let selector_id = receipt["operation_id"].clone();
+            (receipt, selector_id)
+        }
+        _ => return Err("selector arm must be coverage or w0".into()),
+    };
+    output["selector_operation_id"] = selector_id;
+    output["stage_manifest_sha256"] = json!(manifest_pin);
+    output["admission_sha256"] = json!(admission_pin);
+    output["collector_receipt_sha256"] = inputs["collector_receipt_sha256"].clone();
+    output["frozen_pool_evidence_sha256"] = json!(evidence_pin);
+    Ok(output)
 }
 
 pub(super) fn cli(

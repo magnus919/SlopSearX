@@ -1051,6 +1051,98 @@ mod tests {
                 .unwrap_err()
                 .contains("evidence pin mismatch")
         );
+        let compile = |operation, arm, variant| {
+            frozen_collection_selector::compile_request(
+                &root.0,
+                manifest_pin,
+                &output.admission_sha256,
+                &evidence_pin,
+                frozen_collection_selector::Request {
+                    operation,
+                    arm,
+                    variant,
+                },
+            )
+        };
+        let first_id = projected_rows[0]["operation_id"].as_str().unwrap();
+        let coverage = compile(first_id, "coverage", "base").unwrap();
+        assert_eq!(
+            coverage["selector_operation_id"],
+            "research-01-base-candidate"
+        );
+        assert_eq!(
+            coverage["snapshot_index_sha256"],
+            projected["snapshot_index_sha256"]
+        );
+        assert_eq!(
+            coverage["snapshot_sha256"],
+            projected_rows[0]["snapshot_sha256"]
+        );
+        assert_eq!(coverage["frozen_pool_evidence_sha256"], evidence_pin);
+        assert_eq!(coverage["admission_sha256"], output.admission_sha256);
+        assert_eq!(
+            coverage["collector_receipt_sha256"],
+            projected["collector_receipt_sha256"]
+        );
+        // Digests from the offline Python request compiler on these same projected cards.
+        assert_eq!(
+            coverage["operation_input_sha256"],
+            "750a5f82eeb921cd99fb3273637bf5cc24338f3160985d774453440e16a0eccf"
+        );
+        assert_eq!(
+            coverage["request_sha256"],
+            "1b4a5c8652277eb830bb2513cea113aefff45c8a85ab6cf034db00464f759963"
+        );
+        assert_eq!(coverage["request_bytes"], 5161);
+        let body = coverage["request_json"].as_str().unwrap().as_bytes();
+        assert_eq!(coverage["request_sha256"], digest(body));
+        assert_eq!(coverage["request_bytes"], body.len());
+        assert_eq!(coverage["provider_requests"], 0);
+        assert_eq!(coverage["fresh_execution_authorized"], false);
+        assert_eq!(coverage["quality_credit"], false);
+
+        let eighth_id = projected_rows[7]["operation_id"].as_str().unwrap();
+        let coverage_rotated = compile(eighth_id, "coverage", "rotate").unwrap();
+        assert_eq!(
+            coverage_rotated["operation_input_sha256"],
+            "e55ddab85fca921622b6a0a349299433a301e87db179f1bb58fb1270d12b811f"
+        );
+        assert_eq!(
+            coverage_rotated["request_sha256"],
+            "f2168eec17c98b75fc3b5d27ae3999d6761b63b218a61c7b379d03848be05454"
+        );
+        assert_eq!(coverage_rotated["request_bytes"], 95144);
+        let rotated = compile(eighth_id, "w0", "rotate").unwrap();
+        assert_eq!(
+            rotated["operation_input_sha256"],
+            "192231a39d1e809c1f4ad228f835190059e3e3e5a44f08902d669947f2909b66"
+        );
+        assert_eq!(
+            rotated["request_sha256"],
+            "17a16485eb8ef2457d5fcd83e5c99b47ff8b4421f8414bc6bc946db5b0dbb7b9"
+        );
+        assert_eq!(rotated["request_bytes"], 47876);
+        assert_eq!(rotated["selector_operation_id"], "research-08-rotate-w0");
+        let rotated_ids: Vec<_> = (1..40)
+            .chain(std::iter::once(0))
+            .map(|id| format!("c{id}"))
+            .collect();
+        assert_eq!(rotated["candidate_source_ids"], json!(rotated_ids));
+        let nav_id = projected_rows[8]["operation_id"].as_str().unwrap();
+        let navigation = compile(nav_id, "w0", "base").unwrap();
+        assert_eq!(navigation["selector_operation_id"], "navigation-01-w0");
+        assert_eq!(
+            navigation["operation_input_sha256"],
+            "6be3634bb8403533d5a496ca17f423b0549e8e76487377db188d7353dab653c5"
+        );
+        assert_eq!(
+            navigation["request_sha256"],
+            "9640a2dd30f689ce61e0a58071e2202bbd4fe33a38139507b9c95fca5d984911"
+        );
+        assert_eq!(navigation["request_bytes"], 2480);
+        assert!(compile(nav_id, "coverage", "base").is_err());
+        assert!(compile("unknown", "w0", "base").is_err());
+        assert!(compile(first_id, "unknown", "base").is_err());
         let receipt = root.0.join("collector-receipt.json");
         let retained = fs::read(&receipt).unwrap();
         let mut altered: Value = serde_json::from_slice(&retained).unwrap();
@@ -1058,6 +1150,11 @@ mod tests {
         fs::write(&receipt, canonical_document(&altered).unwrap()).unwrap();
         assert!(
             prepare(&evidence_pin)
+                .unwrap_err()
+                .contains("terminal evidence changed")
+        );
+        assert!(
+            compile(first_id, "coverage", "base")
                 .unwrap_err()
                 .contains("terminal evidence changed")
         );

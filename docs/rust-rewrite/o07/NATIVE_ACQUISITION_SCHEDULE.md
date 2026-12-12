@@ -61,6 +61,21 @@ ssx-coverage-replay prepare-collected-selector-inputs COLLECTION \
 
 The reader recomposes the terminal receipt and checks it against the retained evidence before reading the call plan and all 13 snapshots. It verifies operation order, pool digests, research bands, navigation rank, and engine availability. An eligible pool from an inconclusive individual acquisition remains usable when the collector completed the stage. A stage that ended inconclusively or has inconsistent evidence exits nonzero without selector output. The `slopsearx-coverage-collected-selector-inputs/1` document carries the terminal evidence and collector receipt digests and makes zero provider requests. The registered selector request still requires its separate admission. When the operator uses `native_frozen_collection`, it runs this reader with the same pinned executable before preparing the registered task inputs. It retains `native-selector-inputs.json` with the stage inventory and uses the verified cards for the operator's selector requests. The authority continues to validate those requests independently.
 
+Compile a registered request directly from the retained native collection on Unix.
+
+```sh
+ssx-coverage-replay compile-collected-selector-request COLLECTION \
+  "$manifest_sha256" "$admission_sha256" "$evidence_sha256" C-R01 coverage base
+```
+
+Use the acquisition operation ID, the `coverage` or `w0` arm, and the registered
+`base`, `repeat`, or `rotate` variant. Coverage requires a research pool. W0 also
+supports base navigation. Both arms use the same byte compilers as frozen replay.
+The receipt includes the registered selector operation ID, exact request text,
+request and operation-input digests, and the collection evidence pins. The
+command checks the collection before writing request material and makes zero
+provider requests.
+
 Compile the research selector request for one complete operation in the verified stage.
 
 ```sh
