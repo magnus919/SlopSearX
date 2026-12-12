@@ -956,6 +956,8 @@ class OperatorReceiptHandoffTests(unittest.TestCase):
                         "selector_input": projected,
                     }
                 )
+            from tests.test_coverage_stage_orchestration import native_task_manifest_fixture
+
             native_output = {
                 "schema": "slopsearx-coverage-collected-selector-inputs/1",
                 "stage_uuid": plan.stage_uuid,
@@ -967,6 +969,7 @@ class OperatorReceiptHandoffTests(unittest.TestCase):
                 "frozen_pool_evidence_sha256": verified.evidence_sha256,
                 "status": "complete",
                 "operations": rows,
+                "task_input_manifest_json": native_task_manifest_fixture(plan, rows),
                 "provider_requests": 0,
                 "fresh_execution_authorized": False,
                 "quality_credit": False,
@@ -998,9 +1001,23 @@ class OperatorReceiptHandoffTests(unittest.TestCase):
                     "_plain",
                     side_effect=AssertionError("Python capture projection used"),
                 ),
+                mock.patch(
+                    "scripts.coverage_late_registration._historical_task_input_manifest",
+                    side_effect=AssertionError("historical manifest builder used"),
+                ),
             ):
                 receipt = authority.PhaseArtifactReceiptIssuer.late_registration(**issue_late, native_selector=native)
                 reader.assert_awaited_once_with(plan, native, evidence)
+                incorrect = json.loads(native_output["task_input_manifest_json"])
+                incorrect["navigation_tasks"][0]["target_candidate_id"] = "n1"
+                reader.return_value = canonical(
+                    {
+                        **native_output,
+                        "task_input_manifest_json": orchestration.core._canonical(incorrect).decode("utf-8"),
+                    }
+                )
+                with self.assertRaisesRegex(frozen.FrozenPoolError, "native-task-input-manifest-operation-binding"):
+                    authority.PhaseArtifactReceiptIssuer.late_registration(**issue_late, native_selector=native)
                 rows[0]["selector_input"]["capture_bindings"][0]["snapshot_metadata_sha256"] = "0" * 64
                 reader.return_value = canonical(native_output)
                 with self.assertRaisesRegex(

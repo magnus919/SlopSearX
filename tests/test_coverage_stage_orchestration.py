@@ -644,6 +644,43 @@ def _write_synthetic_pool_snapshots(plan: stage.StagePlan, root: Path) -> stage.
     )
 
 
+def native_task_manifest_fixture(plan, operations):
+    """Reference bytes for a synthetic native reader response."""
+    research_tasks = []
+    navigation_tasks = []
+    for row in operations:
+        projection = row["selector_input"]
+        task_id = row["operation_id"]
+        if row["kind"] == "research":
+            inputs = {key: projection[key] for key in ("query", "purpose", "facets", "candidates", "incumbent_order")}
+            research_tasks.append(
+                {
+                    "task_id": task_id,
+                    **inputs,
+                    "compiled_request_sha256": digest(core.coverage.compile_request(**inputs).body),
+                }
+            )
+        else:
+            pool_ids = [f"n{index}" for index in range(len(projection["candidates"]))]
+            navigation_tasks.append(
+                {
+                    "task_id": task_id,
+                    "query": projection["query"],
+                    "target_candidate_id": "n0",
+                    "pool_ids": pool_ids,
+                    "w0_order": pool_ids,
+                }
+            )
+    return core._canonical(
+        {
+            "schema": core.INPUT_SCHEMA,
+            "stage_uuid": plan.stage_uuid,
+            "research_tasks": research_tasks,
+            "navigation_tasks": navigation_tasks,
+        }
+    ).decode("utf-8")
+
+
 def _late_preflight(plan: stage.StagePlan, evidence, pipeline_inputs):
     task_rows = []
     for task in pipeline_inputs["tasks"]:
@@ -1667,6 +1704,7 @@ class StageOrchestrationTests(unittest.TestCase):
                             else "0" * 64,
                             "status": "complete",
                             "operations": rows,
+                            "task_input_manifest_json": native_task_manifest_fixture(plan, rows),
                             "provider_requests": 0,
                             "fresh_execution_authorized": False,
                             "quality_credit": False,

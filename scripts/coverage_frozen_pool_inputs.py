@@ -631,7 +631,7 @@ is_verified_pool_evidence = is_verified_pool_snapshot_source
 def _verify_native_selector_inputs(
     raw: bytes,
     verified: VerifiedFrozenPoolEvidence,
-) -> dict[str, dict]:
+) -> tuple[dict[str, dict], bytes]:
     if type(raw) is not bytes or not 0 < len(raw) <= MAX_NATIVE_SELECTOR_BYTES:
         raise FrozenPoolError("native-selector-inputs-size-invalid")
     doc = _strict(raw, "native-selector-inputs", canonical=False)
@@ -693,7 +693,54 @@ def _verify_native_selector_inputs(
             ):
                 raise FrozenPoolError("native-selector-inputs-card-size")
         projected[operation_id] = payload
-    return projected
+    manifest_text = doc.get("task_input_manifest_json")
+    if type(manifest_text) is not str:
+        raise FrozenPoolError("native-task-input-manifest-missing")
+    try:
+        manifest_raw = manifest_text.encode("utf-8")
+    except UnicodeError as exc:
+        raise FrozenPoolError("native-task-input-manifest-invalid") from exc
+    manifest = _strict(manifest_raw, "native-task-input-manifest", canonical=False)
+    if (
+        manifest.get("schema") != "coverage-study-input-manifest/1"
+        or manifest.get("stage_uuid") != index["stage_uuid"]
+        or set(manifest) != {"schema", "stage_uuid", "research_tasks", "navigation_tasks"}
+    ):
+        raise FrozenPoolError("native-task-input-manifest-binding")
+    from scripts import coverage_study_core as core
+
+    if core._canonical(manifest) != manifest_raw:
+        raise FrozenPoolError("native-task-input-manifest-canonical")
+    for kind in ("research", "navigation"):
+        task_rows = manifest[f"{kind}_tasks"]
+        expected = [row for row in expected_rows if row["kind"] == kind]
+        if type(task_rows) is not list or len(task_rows) != len(expected):
+            raise FrozenPoolError("native-task-input-manifest-inventory")
+        for task, bound in zip(task_rows, expected, strict=True):
+            operation_id = bound["operation_id"]
+            projection = projected[operation_id]
+            if kind == "research":
+                pin = task.get("compiled_request_sha256") if type(task) is dict else None
+                if type(pin) is not str or not _SHA.fullmatch(pin):
+                    raise FrozenPoolError("native-task-input-manifest-request-pin")
+                identity = {
+                    **{
+                        key: projection.get(key)
+                        for key in ("query", "purpose", "facets", "candidates", "incumbent_order")
+                    },
+                    "compiled_request_sha256": pin,
+                }
+            else:
+                pool_ids = [f"n{index}" for index in range(bound["card_count"])]
+                identity = {
+                    "query": projection["query"],
+                    "target_candidate_id": "n0",
+                    "pool_ids": pool_ids,
+                    "w0_order": pool_ids,
+                }
+            if task != {"task_id": operation_id, **identity}:
+                raise FrozenPoolError("native-task-input-manifest-operation-binding")
+    return projected, manifest_raw
 
 
 def build_pipeline_inputs_from_frozen(
@@ -708,6 +755,7 @@ def build_pipeline_inputs_from_frozen(
     expected_candidate_identity_sha256: str,
     expected_candidate_endpoint_sha256: str,
     native_selector_inputs: Mapping[str, dict] | None = None,
+    native_task_input_manifest: bytes | None = None,
 ) -> dict[str, object]:
     if not is_verified_pool_evidence(verified) or (
         verified.snapshots_directory != evidence.snapshots_directory
@@ -716,7 +764,9 @@ def build_pipeline_inputs_from_frozen(
         or verified.collector_receipt_sha256 != evidence.expected_collector_receipt_sha256
     ):
         raise FrozenPoolError("frozen-pool-verification-object-mismatch")
-    return coverage_pipeline_inputs.build_pipeline_inputs(
+    if (native_selector_inputs is None) != (native_task_input_manifest is None):
+        raise FrozenPoolError("native-task-input-manifest-binding")
+    pipeline = coverage_pipeline_inputs.build_pipeline_inputs(
         research_cases,
         snapshots_directory=verified.snapshots_directory,
         expected_snapshot_index_sha256=verified.snapshot_index_sha256,
@@ -731,6 +781,9 @@ def build_pipeline_inputs_from_frozen(
         verified_frozen_corpus=verified,
         native_selector_inputs=native_selector_inputs,
     )
+    if native_task_input_manifest is not None:
+        pipeline["native_task_input_manifest"] = native_task_input_manifest
+    return pipeline
 
 
 def run_frozen_pool_input_phase(
@@ -773,8 +826,10 @@ def run_frozen_pool_input_phase(
         stage_deadline_monotonic=stage_deadline_monotonic,
         now_monotonic=now_monotonic,
     )
-    native_selector_inputs = (
-        _verify_native_selector_inputs(native_selector_bytes, verified) if native_selector_bytes is not None else None
+    native_selector_inputs, native_task_input_manifest = (
+        _verify_native_selector_inputs(native_selector_bytes, verified)
+        if native_selector_bytes is not None
+        else (None, None)
     )
     inputs = build_pipeline_inputs_from_frozen(
         research_cases,
@@ -787,6 +842,7 @@ def run_frozen_pool_input_phase(
         expected_candidate_identity_sha256=registration.candidate_identity_sha256,
         expected_candidate_endpoint_sha256=registration.candidate_endpoint_sha256,
         native_selector_inputs=native_selector_inputs,
+        native_task_input_manifest=native_task_input_manifest,
     )
     return FrozenPoolPhaseResult(
         verified=verified, pipeline_inputs=inputs, native_selector_inputs=native_selector_inputs
