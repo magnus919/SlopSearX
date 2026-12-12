@@ -354,6 +354,7 @@ async def test_native_selector_compiler_binds_every_receipt_to_the_pinned_stage(
 
     def receipt(operation_id, arm):
         return {
+            "collected_response_replay": True,
             "schema": "slopsearx-coverage-research-request/1"
             if arm == "coverage"
             else "slopsearx-coverage-w0-request/1",
