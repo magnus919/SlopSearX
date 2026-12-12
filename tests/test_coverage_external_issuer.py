@@ -309,7 +309,7 @@ def offline_issuer(monkeypatch, request, tmp_path):
 @pytest.mark.parametrize(
     ("scope", "native"),
     [(scope, False) for scope in SCOPES]
-    + [("selector-map-admission", True), ("selector-operation-permits", True), ("answer-execution", True)],
+    + [(scope, True) for scope in SCOPES if scope not in {"saved-corpus-import", "frozen-pool-collection"}],
 )
 def test_main_loads_real_scoped_artifact_bundle_and_dispatches_once(offline_issuer, monkeypatch, scope, native):
     fixture = offline_issuer
@@ -378,6 +378,24 @@ def test_main_loads_real_scoped_artifact_bundle_and_dispatches_once(offline_issu
     assert receipt.read_bytes() == b"fixture-receipt"
     assert pin.read_text().strip() == sha(b"fixture-receipt")
 
+    if scope in {"protected-source-capture", "source-capture", "selector-map-admission"}:
+        fixture.rebuild_mock.assert_awaited_once()
+        native_selector = fixture.rebuild_mock.call_args.kwargs["native_selector"]
+    elif scope == "late-registration":
+        native_selector = fixture.dispatch_mocks[1].call_args.kwargs["native_selector"]
+    elif scope == "selector-operation-permits":
+        native_selector = fixture.dispatch_mocks[5].call_args.kwargs["native_selector"]
+    elif scope == "answer-execution":
+        native_selector = fixture.answer_mock.call_args.kwargs["native_selector"]
+    else:
+        native_selector = None
+    if native:
+        assert type(native_selector) is runtime.NativeFrozenCollector
+        assert native_selector.executable_sha256 == "f" * 64
+        assert native_selector.executable == fixture.config
+    else:
+        assert native_selector is None
+
     if scope == "selector-operation-permits":
         permit_issuer = fixture.dispatch_mocks[5]
         callback = permit_issuer.call_args.kwargs["compile_native_requests"]
@@ -386,14 +404,6 @@ def test_main_loads_real_scoped_artifact_bundle_and_dispatches_once(offline_issu
             assert callback.args[1].executable_sha256 == "f" * 64
         else:
             assert callback is None
-    if scope == "answer-execution":
-        native_selector = fixture.answer_mock.call_args.kwargs["native_selector"]
-        if native:
-            assert type(native_selector) is runtime.NativeFrozenCollector
-            assert native_selector.executable_sha256 == "f" * 64
-            assert native_selector.executable == fixture.config
-        else:
-            assert native_selector is None
     if scope == "selector-map-admission" and native:
         native_compile.assert_called_once()
         assert native_compile.call_args.args[2] is fixture.rebuild_mock.return_value[2]

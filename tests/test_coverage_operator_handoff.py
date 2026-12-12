@@ -908,23 +908,105 @@ class OperatorReceiptHandoffTests(unittest.TestCase):
                 self.fail(f"production late request did not persist: {worker_result!r}")
             self.assertTrue(request_path.exists())
             request_bytes = request_path.read_bytes()
-            with mock.patch.object(
-                collector, "_local_clock_origin_sha256", return_value=stage_clock.clock_origin_sha256
-            ):
-                receipt = authority.PhaseArtifactReceiptIssuer.late_registration(
-                    root=handoff_root,
-                    inventory_root=inventory_root,
-                    stage_uuid=plan.stage_uuid,
-                    request_id="registration-1",
-                    request_bytes=request_bytes,
-                    expected_source_closure_sha256=plan.source_closure_sha256,
-                    expected_initial_registration_sha256=source_runner.initial_registration_sha256,
-                    expected_active_registration_sha256=source_runner.initial_registration_sha256,
-                    plan=plan,
-                    static_materials=static_materials,
-                    forbidden_stage_uuids=tuple(source_runner.config["forbidden_stage_uuids"]),
-                    now_monotonic=pacer.monotonic(),
+            from scripts import coverage_stage_runtime as runtime
+            from slopsearx.service import _rerank_text, _rerank_url
+
+            native = runtime.NativeFrozenCollector(base / "compiler", "a" * 64, base)
+            rows = []
+            for row in verified.pool_index["operations"]:
+                snapshot = verified.operations[row["operation_id"]]
+                operation = snapshot["operation"]
+                task = snapshot["task_plan"]
+                order = snapshot["native_order"]
+                results = operation["canonical_response"]["results"]
+                projected = {
+                    "query": operation["query"],
+                    "incumbent_order": order,
+                    "candidates": [
+                        {
+                            "id": card_id,
+                            "title": _rerank_text(result["title"], 256),
+                            "url": _rerank_url(result["url"]),
+                            "snippet": _rerank_text(result["content"], 1200),
+                        }
+                        for card_id, result in zip(order, results, strict=True)
+                    ],
+                }
+                if row["kind"] == "research":
+                    projected["purpose"] = task["task_question"] + "\n" + task["purpose"]
+                    projected["facets"] = [
+                        {"id": facet["facet_id"], "description": facet["definition"]}
+                        for facet in task["critical_facets"]
+                    ]
+                    projected["capture_bindings"] = [
+                        {
+                            "card_id": card_id,
+                            "canonical_public_url": orchestration.pipeline._canonical_public_url(result["url"])[1],
+                            "snapshot_metadata_sha256": digest(orchestration.pipeline._canonical(result)),
+                        }
+                        for card_id, result in zip(order, results, strict=True)
+                    ]
+                rows.append(
+                    {
+                        "operation_id": row["operation_id"],
+                        "kind": row["kind"],
+                        "snapshot_sha256": row["sha256"],
+                        "status": row["acquisition_status"],
+                        "pool_status": row["pool_status"],
+                        "selector_input": projected,
+                    }
                 )
+            native_output = {
+                "schema": "slopsearx-coverage-collected-selector-inputs/1",
+                "stage_uuid": plan.stage_uuid,
+                "source_revision": plan.source_revision,
+                "stage_manifest_sha256": verified.pool_manifest_sha256,
+                "acquisition_plan_sha256": registration_context.acquisition_plan_sha256,
+                "snapshot_index_sha256": verified.snapshot_index_sha256,
+                "collector_receipt_sha256": verified.collector_receipt_sha256,
+                "frozen_pool_evidence_sha256": verified.evidence_sha256,
+                "status": "complete",
+                "operations": rows,
+                "provider_requests": 0,
+                "fresh_execution_authorized": False,
+                "quality_credit": False,
+            }
+            native_output_bytes = canonical(native_output)
+            issue_late = dict(
+                root=handoff_root,
+                inventory_root=inventory_root,
+                stage_uuid=plan.stage_uuid,
+                request_id="registration-1",
+                request_bytes=request_bytes,
+                expected_source_closure_sha256=plan.source_closure_sha256,
+                expected_initial_registration_sha256=source_runner.initial_registration_sha256,
+                expected_active_registration_sha256=source_runner.initial_registration_sha256,
+                plan=plan,
+                static_materials=static_materials,
+                forbidden_stage_uuids=tuple(source_runner.config["forbidden_stage_uuids"]),
+                now_monotonic=pacer.monotonic(),
+            )
+            with (
+                mock.patch.object(
+                    collector, "_local_clock_origin_sha256", return_value=stage_clock.clock_origin_sha256
+                ),
+                mock.patch.object(
+                    runtime, "_prepare_native_selector_inputs", return_value=native_output_bytes
+                ) as reader,
+                mock.patch.object(
+                    orchestration.pipeline,
+                    "_plain",
+                    side_effect=AssertionError("Python capture projection used"),
+                ),
+            ):
+                receipt = authority.PhaseArtifactReceiptIssuer.late_registration(**issue_late, native_selector=native)
+                reader.assert_awaited_once_with(plan, native, evidence)
+                rows[0]["selector_input"]["capture_bindings"][0]["snapshot_metadata_sha256"] = "0" * 64
+                reader.return_value = canonical(native_output)
+                with self.assertRaisesRegex(
+                    orchestration.pipeline.PipelineInputError, "native-capture-metadata-binding"
+                ):
+                    authority.PhaseArtifactReceiptIssuer.late_registration(**issue_late, native_selector=native)
             response = request_path.parent.parent / "responses" / "registration-1.receipt"
             response.write_bytes(receipt)
             response.chmod(0o600)
@@ -1322,8 +1404,6 @@ class OperatorReceiptHandoffTests(unittest.TestCase):
             self.assertEqual(len(answer_result), 1)
             self.assertIsInstance(answer_result[0], dict)
 
-            from scripts import coverage_stage_runtime as runtime
-
             native = runtime.NativeFrozenCollector(handoff_root / "fixture-replay", "f" * 64, handoff_root)
             native_requests = {
                 operation_id: (
@@ -1408,6 +1488,9 @@ class OperatorReceiptHandoffTests(unittest.TestCase):
                     collector, "_local_clock_origin_sha256", return_value=stage_clock.clock_origin_sha256
                 ),
                 mock.patch.object(
+                    runtime, "_prepare_native_selector_inputs", return_value=native_output_bytes
+                ) as capture_reader,
+                mock.patch.object(
                     runtime, "_compile_native_selector_requests", return_value=native_requests
                 ) as compile_native,
                 mock.patch.object(
@@ -1421,6 +1504,7 @@ class OperatorReceiptHandoffTests(unittest.TestCase):
                     authority.PhaseArtifactReceiptIssuer.answer_execution(**answer_issuer_args, native_selector=native)
                 )
             self.assertEqual(native_receipt, answer_receipt)
+            capture_reader.assert_awaited_once_with(plan, native, evidence)
             compile_native.assert_awaited_once()
             self.assertEqual(
                 [call.args[4] for call in replay_native.await_args_list],
