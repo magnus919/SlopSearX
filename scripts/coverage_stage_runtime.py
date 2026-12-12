@@ -23,7 +23,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Mapping
+from typing import Any, Awaitable, Callable, Mapping, Sequence
 
 from scripts import coverage_answer_execution as answer_execution
 from scripts import (
@@ -33,6 +33,7 @@ from scripts import (
     coverage_resource_evidence,
     coverage_source_capture,
 )
+from scripts import coverage_consumer_inputs as consumer
 from scripts import coverage_stage_orchestration as orchestration
 
 
@@ -512,6 +513,95 @@ async def _prepare_native_selector_inputs(
     return output
 
 
+async def compile_native_answer_pairs(
+    plan: orchestration.StagePlan,
+    native: NativeFrozenCollector,
+    requests: Sequence[Mapping[str, object]],
+) -> dict[str, consumer.PairedInputs]:
+    """Use a private, digest-bound input and the same executable pin as collection."""
+    label = "native-answer-pairs"
+    raw = consumer._canonical(list(requests))
+    pin = _sha(raw)
+    lease_root = orchestration._private_root(native.lease_root)
+    with tempfile.TemporaryDirectory(dir=lease_root, prefix=".answer-pairs-") as location:
+        input_path = Path(location) / "input.json"
+        orchestration._write_new(input_path, raw)
+        with _pinned_native_executable(
+            native.executable,
+            native.executable_sha256,
+            plan.stage_deadline_monotonic,
+            label,
+            maximum_bytes=256 * 1024 * 1024,
+        ) as fd:
+            exit_code, output = await _run_pinned_native_child(
+                fd,
+                native.executable,
+                ("prepare-answer-pairs", str(input_path), pin),
+                plan.stage_deadline_monotonic,
+                label,
+                output_limit=48 * 1024 * 1024,
+            )
+    if exit_code != 0 or not output:
+        raise RuntimeWiringError(f"{label}-failed")
+    document = orchestration._strict_json(output, label)
+    if (
+        type(document) is not dict
+        or document.get("schema") != "slopsearx-coverage-answer-pairs/1"
+        or document.get("input_sha256") != pin
+        or type(document.get("provider_requests")) is not int
+        or document["provider_requests"] != 0
+        or type(document.get("pairs")) is not list
+        or len(document["pairs"]) != len(requests)
+    ):
+        raise RuntimeWiringError(f"{label}-binding-invalid")
+    pairs = {}
+    for request, row in zip(requests, document["pairs"], strict=True):
+        task_id = request["task_id"]
+        if (
+            type(row) is not dict
+            or row.get("task_id") != task_id
+            or row.get("capture_inventory_sha256") != request["expected_capture_inventory_sha256"]
+            or type(row.get("catalog")) is not dict
+            or type(row.get("answers")) is not list
+            or len(row["answers"]) != 2
+        ):
+            raise RuntimeWiringError(f"{label}-task-binding")
+        catalog = consumer._canonical(row["catalog"])
+        if _sha(catalog) != row.get("catalog_sha256"):
+            raise RuntimeWiringError(f"{label}-catalog-digest")
+        answers = []
+        for arm, answer in zip(("w0", "candidate"), row["answers"], strict=True):
+            if type(answer) is not dict or answer.get("arm") != arm or type(answer.get("body")) is not dict:
+                raise RuntimeWiringError(f"{label}-arm-binding")
+            raw_body = consumer._canonical(answer["body"])
+            source_ids = answer.get("delivered_source_ids")
+            evidence_ids = answer.get("delivered_evidence_ids")
+            if (
+                not 0 < len(raw_body) <= consumer.MAX_INPUT_BYTES
+                or _sha(raw_body) != answer.get("body_sha256")
+                or type(source_ids) is not list
+                or type(evidence_ids) is not list
+                or any(type(value) is not str for value in source_ids + evidence_ids)
+            ):
+                raise RuntimeWiringError(f"{label}-arm-evidence")
+            answers.append(
+                consumer.AnswerInput(
+                    arm,
+                    raw_body,
+                    answer["body_sha256"],
+                    tuple(source_ids),
+                    tuple(evidence_ids),
+                )
+            )
+        pairs[task_id] = consumer.PairedInputs(
+            (answers[0], answers[1]),
+            catalog,
+            row["catalog_sha256"],
+            row["capture_inventory_sha256"],
+        )
+    return pairs
+
+
 def _selector_compiler_operation(plan: orchestration.StagePlan, operation_id: str) -> tuple[str, str, str]:
     if operation_id == "neutral-candidate-80":
         return operation_id, "coverage", "base"
@@ -968,6 +1058,11 @@ def build_stage_executors(plan: orchestration.StagePlan, bindings: RuntimeBindin
             ),
             native_response_replay=(
                 partial(_replay_native_selector_response, plan, native, evidence, result.pool_index_sha256)
+                if native is not None and result.status == "complete"
+                else None
+            ),
+            native_answer_pair_compiler=(
+                partial(compile_native_answer_pairs, plan, native)
                 if native is not None and result.status == "complete"
                 else None
             ),

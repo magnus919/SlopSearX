@@ -60,6 +60,9 @@ PHASES = (
 )
 
 
+AnswerPairCompiler = Callable[[Sequence[Mapping[str, object]]], Awaitable[Mapping[str, consumer.PairedInputs]]]
+
+
 class OrchestrationError(RuntimeError):
     """A stage was refused or stopped; no exception text includes source data."""
 
@@ -117,6 +120,7 @@ class FrozenPoolCollectionEvidence:
     native_selector_bytes: bytes | None = None
     native_request_compiler: Callable[[core.PreparedStage], Awaitable[Mapping[str, tuple[bytes, bytes]]]] | None = None
     native_response_replay: Callable[[str, Path, str], Awaitable[Mapping[str, object]]] | None = None
+    native_answer_pair_compiler: AnswerPairCompiler | None = None
 
 
 @dataclass(frozen=True)
@@ -1013,6 +1017,7 @@ def _validate_frozen_pool_collection(
         or (collection.native_producer_sha256 is None) != (collection.native_selector_bytes is None)
         or (collection.native_producer_sha256 is None) == callable(collection.native_request_compiler)
         or (collection.native_producer_sha256 is None) == callable(collection.native_response_replay)
+        or (collection.native_producer_sha256 is None) == callable(collection.native_answer_pair_compiler)
         or type(collection.receipt_inventory_sha256) is not str
         or not _SHA256.fullmatch(collection.receipt_inventory_sha256)
     ):
@@ -1227,35 +1232,50 @@ def _sealed_navigation_observations(
         raise OrchestrationError("navigation-snapshot-reverification-failed") from exc
 
 
-def _prepare_answer_tasks(
+async def _prepare_answer_tasks(
     plan: StagePlan,
     pipeline_inputs: Mapping[str, object],
     prepared_references: packets.PreparedAssessmentPackets,
     selector: SelectorEvidence,
     capture_inventory: Mapping[str, object],
+    *,
+    compile_pairs: AnswerPairCompiler | None = None,
 ) -> tuple[tuple[answer_execution.AnswerTask, ...], dict[str, dict[str, bytes]]]:
     tasks = pipeline_inputs["tasks"]
     captures_by_task: dict[str, dict[str, dict[str, object]]] = {}
-    input_bodies: dict[str, dict[str, bytes]] = {}
-    answer_tasks = []
+    requests = []
     for task_index, task in enumerate(tasks, start=1):
         task_id = task["task_id"]
         contexts = dict(prepared_references.task_contexts[task_id])
         captures_by_task[task_id] = contexts
         contexts_sha = _sha(consumer._canonical(contexts))
         orders = selector.research_orders[task_id]
-        pairs = consumer.prepare_pair(
-            task_index=task_index,
-            task_id=task_id,
-            task_question=str(task["query"]),
-            purpose=str(task["purpose"]),
-            critical_checks=list(prepared_references.task_checks[task_id]),
-            card_ids=list(task["native_order"]),
-            source_id_by_card_id=task["source_id_by_card_id"],
-            captures=contexts,
-            expected_capture_inventory_sha256=contexts_sha,
-            orders={arm: list(orders[arm]) for arm in ("w0", "candidate")},
+        requests.append(
+            {
+                "task_index": task_index,
+                "task_id": task_id,
+                "task_question": str(task["query"]),
+                "purpose": str(task["purpose"]),
+                "critical_checks": list(prepared_references.task_checks[task_id]),
+                "card_ids": list(task["native_order"]),
+                "source_id_by_card_id": task["source_id_by_card_id"],
+                "captures": contexts,
+                "expected_capture_inventory_sha256": contexts_sha,
+                "orders": {arm: list(orders[arm]) for arm in ("w0", "candidate")},
+            }
         )
+    pairs_by_task = (
+        await compile_pairs(requests)
+        if compile_pairs is not None
+        else {request["task_id"]: consumer.prepare_pair(**request) for request in requests}
+    )
+    if set(pairs_by_task) != {row["task_id"] for row in tasks}:
+        raise OrchestrationError("paired-answer-task-coverage")
+    input_bodies: dict[str, dict[str, bytes]] = {}
+    answer_tasks = []
+    for task in tasks:
+        task_id = task["task_id"]
+        pairs = pairs_by_task[task_id]
         input_bodies[task_id] = {answer.arm: answer.body for answer in pairs.answers}
         metadata = prepared_references.task_metadata[task_id]
         answer_tasks.append(
@@ -1270,8 +1290,6 @@ def _prepare_answer_tasks(
                 catalog_sha256=pairs.catalog_sha256,
             )
         )
-    if set(input_bodies) != {row["task_id"] for row in tasks}:
-        raise OrchestrationError("paired-answer-task-coverage")
     # Ensure every task capture still maps to the sealed source rows; packet
     # preparation already checked provenance, this is a consistency join.
     source_rows = capture_inventory["sources"]
@@ -1769,7 +1787,16 @@ async def coordinate_coverage_stage(
         answer_tasks, answer_inputs = await phase(
             8,
             "paired_answer_inputs",
-            lambda: _prepare_answer_tasks(plan, pipeline_inputs, prepared_references, selector, capture_inventory),
+            lambda: _prepare_answer_tasks(
+                plan,
+                pipeline_inputs,
+                prepared_references,
+                selector,
+                capture_inventory,
+                compile_pairs=acq.collection.native_answer_pair_compiler
+                if type(acq) is FrozenPoolStageEvidence
+                else None,
+            ),
             lambda value: _phase_digest(*(answer.body_sha256 for task in value[0] for answer in task.answers)),
         )
         answer_evidence = await phase(
