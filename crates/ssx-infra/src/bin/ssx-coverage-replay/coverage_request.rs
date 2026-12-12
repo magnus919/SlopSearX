@@ -219,6 +219,12 @@ fn compile(mut input: Input) -> Result<Request, String> {
     })
 }
 
+pub(super) fn request_sha256(input: &Value) -> Result<String, String> {
+    let input =
+        serde_json::from_value(input.clone()).map_err(|_| "invalid coverage request input")?;
+    Ok(digest(&compile(input)?.body))
+}
+
 pub(super) fn cli(root: &Path, pin: &str, id: &str) -> Result<(), String> {
     let (output, _, _) = prepare(root, pin, id, "base")?;
     std::io::stdout()

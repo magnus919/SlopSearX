@@ -197,6 +197,41 @@ fn capture_bindings(pool: &Value) -> Result<Vec<Value>, String> {
         .collect()
 }
 
+fn navigation_task_input(pool: &Value, scheduled: &Value) -> Result<Value, String> {
+    let target = scheduled["target_url"]
+        .as_str()
+        .and_then(capture_url)
+        .ok_or("invalid registered navigation target URL")?;
+    let results = pool["operation"]["canonical_response"]["results"]
+        .as_array()
+        .ok_or("missing verified navigation results")?;
+    let mut matches = 0;
+    let mut pool_ids = Vec::with_capacity(results.len());
+    for (index, result) in results.iter().enumerate() {
+        let canonical = result["url"]
+            .as_str()
+            .and_then(capture_url)
+            .ok_or("invalid navigation result URL")?;
+        if canonical == target {
+            if index != 0 {
+                return Err("registered navigation target is duplicated or not rank one".into());
+            }
+            matches += 1;
+        }
+        pool_ids.push(format!("n{index}"));
+    }
+    if matches != 1 {
+        return Err("registered navigation target was not acquired".into());
+    }
+    Ok(json!({
+        "task_id": scheduled["operation_id"],
+        "query": scheduled["query"],
+        "target_candidate_id": "n0",
+        "pool_ids": pool_ids,
+        "w0_order": pool_ids,
+    }))
+}
+
 fn checked_availability(pool: &Value, scheduled: &Value) -> Result<Value, String> {
     let row = availability_row(&pool["operation"])?;
     let engines = row["engines"].as_array().ok_or("missing engine outcomes")?;
@@ -235,7 +270,7 @@ pub(super) fn prepare_collection(
     manifest_pin: &str,
     admission_pin: &str,
     evidence_pin: &str,
-    include_capture_bindings: bool,
+    include_registration_material: bool,
 ) -> Result<Value, String> {
     let (dir, evidence) = frozen_collection_receipts::verify_complete(
         root,
@@ -273,11 +308,26 @@ pub(super) fn prepare_collection(
         .ok_or("frozen collection snapshot inventory mismatch")?;
     let mut outputs = Vec::with_capacity(rows.len());
     let mut observed = Vec::with_capacity(rows.len());
+    let mut research_tasks = Vec::with_capacity(tasks.len());
+    let mut navigation_tasks = Vec::with_capacity(targets.len());
     for ((row, scheduled), plan) in rows.iter().zip(operations).zip(tasks.iter().chain(targets)) {
         let pool = verify_snapshot(&dir, row, plan, scheduled, &manifest, manifest_pin)?;
         let mut input = project(&pool, row, scheduled)?;
-        if include_capture_bindings && scheduled["kind"] == "research" {
-            input["capture_bindings"] = json!(capture_bindings(&pool)?);
+        if include_registration_material {
+            if scheduled["kind"] == "research" {
+                research_tasks.push(json!({
+                    "task_id": scheduled["operation_id"],
+                    "query": input["query"],
+                    "purpose": input["purpose"],
+                    "facets": input["facets"],
+                    "candidates": input["candidates"],
+                    "incumbent_order": input["incumbent_order"],
+                    "compiled_request_sha256": coverage_request::request_sha256(&input)?,
+                }));
+                input["capture_bindings"] = json!(capture_bindings(&pool)?);
+            } else {
+                navigation_tasks.push(navigation_task_input(&pool, scheduled)?);
+            }
         }
         observed.push(checked_availability(&pool, scheduled)?);
         outputs.push(json!({
@@ -292,7 +342,7 @@ pub(super) fn prepare_collection(
     if availability != availability_document(&schedule["stage_uuid"], observed) {
         return Err("frozen collection availability does not match snapshots".into());
     }
-    Ok(json!({
+    let mut output = json!({
         "schema": "slopsearx-coverage-collected-selector-inputs/1",
         "stage_uuid": schedule["stage_uuid"],
         "source_revision": schedule["source_revision"],
@@ -306,7 +356,20 @@ pub(super) fn prepare_collection(
         "provider_requests": 0,
         "fresh_execution_authorized": false,
         "quality_credit": false,
-    }))
+    });
+    if include_registration_material {
+        let manifest = json!({
+            "schema": "coverage-study-input-manifest/1",
+            "stage_uuid": schedule["stage_uuid"],
+            "research_tasks": research_tasks,
+            "navigation_tasks": navigation_tasks,
+        });
+        let raw = canonical_json_text(&manifest.to_string(), JsonProfile::Utf8Compact)
+            .map_err(|error| error.to_string())?;
+        output["task_input_manifest_json"] =
+            json!(String::from_utf8(raw).map_err(|_| "invalid canonical task manifest UTF-8")?);
+    }
+    Ok(output)
 }
 
 pub(super) struct Request<'a> {

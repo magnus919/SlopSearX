@@ -1358,12 +1358,14 @@ class PhaseArtifactReceiptIssuer:
             "relative_inventory": "collection",
         }:
             raise LocalAuthorityError("phase-artifact-frozen-reference-mismatch")
-        native_selector_inputs = None
+        native_selector_inputs = native_task_input_manifest = None
         if native_selector is not None:
             from scripts import coverage_stage_runtime as runtime
 
             native_selector_bytes = await runtime._prepare_native_selector_inputs(plan, native_selector, evidence)
-            native_selector_inputs = frozen._verify_native_selector_inputs(native_selector_bytes, verified)
+            native_selector_inputs, native_task_input_manifest = frozen._verify_native_selector_inputs(
+                native_selector_bytes, verified
+            )
         pipeline_inputs = frozen.build_pipeline_inputs_from_frozen(
             list(plan.research_cases),
             evidence=evidence,
@@ -1375,6 +1377,7 @@ class PhaseArtifactReceiptIssuer:
             expected_candidate_identity_sha256=_sha(plan.candidate_identity_bytes),
             expected_candidate_endpoint_sha256=plan.candidate_endpoint_sha256,
             native_selector_inputs=native_selector_inputs,
+            native_task_input_manifest=native_task_input_manifest,
         )
         materials = late.build_postacquisition_materials(
             plan=plan,

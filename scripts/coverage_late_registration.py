@@ -202,6 +202,27 @@ def build_postacquisition_materials(
             )
     except Exception as exc:
         raise LateRegistrationError("postacquisition-snapshot-invalid") from exc
+    input_bytes = pipeline_inputs.get("native_task_input_manifest")
+    if input_bytes is None:
+        input_bytes = _historical_task_input_manifest(plan, pipeline_inputs, verified["operations"])
+    elif type(input_bytes) is not bytes or not frozen_source:
+        raise LateRegistrationError("postacquisition-native-task-manifest-invalid")
+    if (
+        static_materials["protocol"] != plan.protocol_bytes
+        or static_materials["acquisition_plan"] != plan.acquisition_plan_bytes
+        or _sha(static_materials["qualified_source_closure"]) != plan.source_closure_sha256
+    ):
+        raise LateRegistrationError("postacquisition-static-binding-mismatch")
+    materials = dict(static_materials)
+    materials["task_input_manifest"] = input_bytes
+    capture_bytes = pipeline_inputs.get("capture_manifest_bytes")
+    if type(capture_bytes) is not bytes:
+        raise LateRegistrationError("postacquisition-capture-manifest-invalid")
+    materials["source_capture_manifest"] = capture_bytes
+    return materials
+
+
+def _historical_task_input_manifest(plan, pipeline_inputs, operations) -> bytes:
     tasks = pipeline_inputs.get("tasks")
     if type(tasks) is not list or len(tasks) != 8:
         raise LateRegistrationError("postacquisition-task-inventory")
@@ -235,7 +256,6 @@ def build_postacquisition_materials(
     target_rows = list(plan.navigation_targets)
     if len(target_rows) != 5:
         raise LateRegistrationError("postacquisition-navigation-count")
-    operations = verified["operations"]
     navigation_tasks = []
     for target in target_rows:
         target_id = target["target_id"]
@@ -267,7 +287,7 @@ def build_postacquisition_materials(
                 "w0_order": pool_ids,
             }
         )
-    input_bytes = core._canonical(
+    return core._canonical(
         {
             "schema": core.INPUT_SCHEMA,
             "stage_uuid": plan.stage_uuid,
@@ -275,19 +295,6 @@ def build_postacquisition_materials(
             "navigation_tasks": navigation_tasks,
         }
     )
-    if (
-        static_materials["protocol"] != plan.protocol_bytes
-        or static_materials["acquisition_plan"] != plan.acquisition_plan_bytes
-        or _sha(static_materials["qualified_source_closure"]) != plan.source_closure_sha256
-    ):
-        raise LateRegistrationError("postacquisition-static-binding-mismatch")
-    materials = dict(static_materials)
-    materials["task_input_manifest"] = input_bytes
-    capture_bytes = pipeline_inputs.get("capture_manifest_bytes")
-    if type(capture_bytes) is not bytes:
-        raise LateRegistrationError("postacquisition-capture-manifest-invalid")
-    materials["source_capture_manifest"] = capture_bytes
-    return materials
 
 
 def saved_corpus_import_reference(result: object, *, plan: object) -> bytes:

@@ -1106,6 +1106,24 @@ mod tests {
         };
         let first_id = projected_rows[0]["operation_id"].as_str().unwrap();
         let coverage = compile(first_id, "coverage", "base").unwrap();
+        let manifest: Value =
+            serde_json::from_str(capture["task_input_manifest_json"].as_str().unwrap()).unwrap();
+        assert_eq!(manifest["schema"], "coverage-study-input-manifest/1");
+        assert_eq!(manifest["stage_uuid"], projected["stage_uuid"]);
+        let research = manifest["research_tasks"].as_array().unwrap();
+        let navigation = manifest["navigation_tasks"].as_array().unwrap();
+        assert_eq!(research.len(), 8);
+        assert_eq!(navigation.len(), 5);
+        assert_eq!(
+            research[0]["compiled_request_sha256"],
+            coverage["request_sha256"]
+        );
+        assert_eq!(research[0]["candidates"], first["candidates"]);
+        for (task, projected_row) in navigation.iter().zip(&projected_rows[8..]) {
+            assert_eq!(task["task_id"], projected_row["operation_id"]);
+            assert_eq!(task["target_candidate_id"], "n0");
+            assert_eq!(task["pool_ids"], task["w0_order"]);
+        }
         assert_eq!(
             coverage["selector_operation_id"],
             "research-01-base-candidate"
