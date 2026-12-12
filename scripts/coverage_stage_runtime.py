@@ -584,6 +584,7 @@ async def _compile_native_selector_requests(
             if (
                 type(receipt) is not dict
                 or receipt.get("selector_operation_id") != operation_id
+                or receipt.get("collected_response_replay") is not True
                 or receipt.get("schema")
                 != ("slopsearx-coverage-research-request/1" if arm == "coverage" else "slopsearx-coverage-w0-request/1")
                 or any(
@@ -617,6 +618,75 @@ async def _compile_native_selector_requests(
                 raise RuntimeWiringError(f"{label}-body-invalid")
             compiled[operation_id] = (operation_input, body)
     return compiled
+
+
+async def _replay_native_selector_response(
+    plan: orchestration.StagePlan,
+    native: NativeFrozenCollector,
+    evidence: orchestration.frozen_pool.FrozenPoolEvidence,
+    snapshot_index_sha256: str,
+    operation_id: str,
+    archive: Path,
+    receipt_pin: str,
+) -> Mapping[str, object]:
+    label = "native-selector-response"
+    root, manifest_pin, admission_pin, evidence_pin = _native_selector_collection_args(plan, evidence, label)
+    acquisition, arm, variant = _selector_compiler_operation(plan, operation_id)
+    arguments = (
+        "replay-collected-selector-response",
+        root,
+        manifest_pin,
+        admission_pin,
+        evidence_pin,
+        acquisition,
+        arm,
+        variant,
+        str(archive),
+        receipt_pin,
+    )
+    with _pinned_native_executable(
+        native.executable,
+        native.executable_sha256,
+        plan.stage_deadline_monotonic,
+        label,
+        maximum_bytes=256 * 1024 * 1024,
+    ) as fd:
+        exit_code, output = await _run_pinned_native_child(
+            fd,
+            native.executable,
+            arguments,
+            plan.stage_deadline_monotonic,
+            label,
+            output_limit=orchestration.frozen_pool.MAX_NATIVE_SELECTOR_BYTES,
+        )
+    if exit_code != 0 or not output:
+        raise RuntimeWiringError(f"{label}-failed")
+    receipt = orchestration._strict_json(output, label)
+    expected = {
+        "schema": (
+            "slopsearx-coverage-candidate-response-replay/1"
+            if arm == "coverage"
+            else "slopsearx-coverage-w0-response-replay/1"
+        ),
+        "stage_uuid": plan.stage_uuid,
+        "source_revision": plan.source_revision,
+        "operation_id": operation_id,
+        "variant": variant,
+        "archive_receipt_sha256": receipt_pin,
+        "stage_manifest_sha256": manifest_pin,
+        "admission_sha256": admission_pin,
+        "frozen_pool_evidence_sha256": evidence_pin,
+        "collector_receipt_sha256": evidence.expected_collector_receipt_sha256,
+        "snapshot_index_sha256": snapshot_index_sha256,
+        "provider_requests": 0,
+        "fresh_execution_authorized": False,
+        "quality_credit": False,
+    }
+    if type(receipt) is not dict or any(
+        type(receipt.get(key)) is not type(value) or receipt[key] != value for key, value in expected.items()
+    ):
+        raise RuntimeWiringError(f"{label}-binding-invalid")
+    return receipt
 
 
 def compile_verified_native_selector_requests(
@@ -886,6 +956,11 @@ def build_stage_executors(plan: orchestration.StagePlan, bindings: RuntimeBindin
             ),
             native_request_compiler=(
                 partial(_compile_native_selector_requests, plan, native, evidence, result.pool_index_sha256)
+                if native is not None and result.status == "complete"
+                else None
+            ),
+            native_response_replay=(
+                partial(_replay_native_selector_response, plan, native, evidence, result.pool_index_sha256)
                 if native is not None and result.status == "complete"
                 else None
             ),

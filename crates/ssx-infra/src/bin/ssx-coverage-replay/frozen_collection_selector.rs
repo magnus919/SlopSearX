@@ -1,11 +1,11 @@
 //! Project selector inputs from the operator's pinned native collection.
 use super::{
-    acquisition, coverage_request, frozen_collection_receipts,
+    acquisition, coverage_request, coverage_response, frozen_collection_receipts,
     frozen_pools::{availability_document, availability_row},
     frozen_request_ledger::{canonical_body, read},
     selector_inputs::{project_cards, project_research},
     transport::digest,
-    w0_request,
+    w0_request, w0_response,
 };
 use nix::dir::Dir;
 use serde_json::{Value, json};
@@ -282,9 +282,57 @@ pub(super) fn compile_request(
         _ => return Err("selector arm must be coverage or w0".into()),
     };
     output["selector_operation_id"] = selector_id;
+    output["collected_response_replay"] = json!(true);
     output["operation_input_json"] = json!(
         String::from_utf8(input_bytes).map_err(|_| "invalid canonical operation input UTF-8")?
     );
+    output["stage_manifest_sha256"] = json!(manifest_pin);
+    output["admission_sha256"] = json!(admission_pin);
+    output["collector_receipt_sha256"] = inputs["collector_receipt_sha256"].clone();
+    output["frozen_pool_evidence_sha256"] = json!(evidence_pin);
+    Ok(output)
+}
+
+pub(super) async fn replay_response(
+    root: &Path,
+    manifest_pin: &str,
+    admission_pin: &str,
+    evidence_pin: &str,
+    request: Request<'_>,
+    archive: &Path,
+    receipt_pin: &str,
+) -> Result<Value, String> {
+    let inputs = prepare(root, manifest_pin, admission_pin, evidence_pin)?;
+    let index_pin = inputs["snapshot_index_sha256"]
+        .as_str()
+        .ok_or("missing verified snapshot index pin")?;
+    let mut output = match request.arm {
+        "coverage" => {
+            let (receipt, input, selector_id, _) = coverage_request::prepare_inputs_with_material(
+                &inputs,
+                index_pin,
+                request.operation,
+                request.variant,
+            )?;
+            let raw = coverage_response::replay(
+                (receipt, input, selector_id),
+                request.variant,
+                archive,
+                receipt_pin,
+            )?;
+            serde_json::from_slice(&raw).map_err(|_| "invalid coverage response replay output")?
+        }
+        "w0" => {
+            let (receipt, _) = w0_request::prepare_inputs_with_material(
+                &inputs,
+                index_pin,
+                request.operation,
+                request.variant,
+            )?;
+            w0_response::replay(&receipt, request.variant, archive, receipt_pin).await?
+        }
+        _ => return Err("selector arm must be coverage or w0".into()),
+    };
     output["stage_manifest_sha256"] = json!(manifest_pin);
     output["admission_sha256"] = json!(admission_pin);
     output["collector_receipt_sha256"] = inputs["collector_receipt_sha256"].clone();

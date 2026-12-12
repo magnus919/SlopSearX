@@ -20,7 +20,7 @@ import uuid
 import weakref
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Mapping, cast
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, cast
 
 import httpx
 
@@ -74,6 +74,9 @@ _LEDGER_RESOURCE_OBSERVATIONS: weakref.WeakKeyDictionary[core.StudyRun, dict[str
     weakref.WeakKeyDictionary()
 )
 _BOUND_SELECTOR_INPUT_MAPS: dict[int, tuple[weakref.ReferenceType[core.PreparedStage], str, str | None]] = {}
+
+
+NativeResponseReplay = Callable[[str, Path, str], Awaitable[Mapping[str, object]]]
 
 
 class JevExecutionError(RuntimeError):
@@ -530,6 +533,12 @@ def _select_native_request(reference: bytes, native: bytes | None) -> bytes:
     return native
 
 
+def _require_native_request(body: bytes | None) -> bytes:
+    if type(body) is not bytes or not body or len(body) > MAX_REQUEST_BYTES:
+        raise JevExecutionError("native-selector-request-invalid")
+    return body
+
+
 async def preflight_registered_selector_schedule(
     *,
     prepared: core.PreparedStage,
@@ -538,6 +547,7 @@ async def preflight_registered_selector_schedule(
     operation_materials: Mapping[str, Mapping[str, object]],
     permits: Mapping[str, tuple[bytes, str]],
     api_key: str,
+    native_response_replay: NativeResponseReplay | None = None,
 ) -> None:
     """Run the schedule's complete predispatch validation without side effects."""
     if (
@@ -580,25 +590,29 @@ async def preflight_registered_selector_schedule(
             raise JevExecutionError("registered-selector-operation-material-invalid")
         input_bytes = material["operation_input_bytes"]
         legacy_control = cast(Mapping[str, object] | None, material["legacy_control"])
-        request_body, compiled = build_selector_request(
-            operation_id=operation_id,
-            operation_input_bytes=input_bytes,
-            legacy_control=legacy_control,
-        )
-        request_body = _select_native_request(request_body, cast(bytes | None, material.get("native_request_body")))
         parser_mode = "coverage" if "candidate" in operation_id else "original-v1"
-        if parser_mode == "original-v1":
-            if compiled is not None or legacy_control is None:
-                raise JevExecutionError("registered-selector-original-v1-material-invalid")
-            generated_body = await _capture_frozen_v1_generated_request(
-                frozen_source=cast(bytes, legacy_control["frozen_v1_source_bytes"]),
-                query=cast(str, legacy_control["query"]),
+        native_body = cast(bytes | None, material.get("native_request_body"))
+        if native_response_replay is not None:
+            request_body = _require_native_request(native_body)
+        else:
+            request_body, compiled = build_selector_request(
+                operation_id=operation_id,
                 operation_input_bytes=input_bytes,
+                legacy_control=legacy_control,
             )
-            if generated_body != request_body:
-                raise JevExecutionError("original-v1-generator-body-mismatch")
-        elif compiled is None or legacy_control is not None:
-            raise JevExecutionError("registered-selector-candidate-material-invalid")
+            request_body = _select_native_request(request_body, native_body)
+            if parser_mode == "original-v1":
+                if compiled is not None or legacy_control is None:
+                    raise JevExecutionError("registered-selector-original-v1-material-invalid")
+                generated_body = await _capture_frozen_v1_generated_request(
+                    frozen_source=cast(bytes, legacy_control["frozen_v1_source_bytes"]),
+                    query=cast(str, legacy_control["query"]),
+                    operation_input_bytes=input_bytes,
+                )
+                if generated_body != request_body:
+                    raise JevExecutionError("original-v1-generator-body-mismatch")
+            elif compiled is None or legacy_control is not None:
+                raise JevExecutionError("registered-selector-candidate-material-invalid")
         if api_key_bytes in input_bytes or api_key_bytes in request_body:
             raise JevExecutionError("api-key-in-request-material")
         input_sha = _sha(input_bytes)
@@ -635,6 +649,7 @@ async def execute_registered_selector_schedule(
     archive_root: str | os.PathLike[str],
     result_root: str | os.PathLike[str],
     transport_factory: Any | None = None,
+    native_response_replay: NativeResponseReplay | None = None,
 ) -> tuple[CallResult, ...]:
     """Preflight and serially execute the complete registered selector schedule.
 
@@ -669,6 +684,7 @@ async def execute_registered_selector_schedule(
         operation_materials=operation_materials,
         permits=permits,
         api_key=api_key,
+        native_response_replay=native_response_replay,
     )
 
     results: list[CallResult] = []
@@ -690,6 +706,7 @@ async def execute_registered_selector_schedule(
             transport=transport,
             legacy_control=cast(Mapping[str, object] | None, material["legacy_control"]),
             native_request_body=cast(bytes | None, material.get("native_request_body")),
+            native_response_replay=native_response_replay,
             selector_input_map_bytes=selector_input_map_bytes,
             expected_selector_input_map_sha256=expected_selector_input_map_sha256,
         )
@@ -724,6 +741,30 @@ def _observed_usage(body: bytes) -> tuple[int, int] | None:
     ):
         return usage["input_tokens"], usage["output_tokens"]
     return None
+
+
+def _native_order(value: object) -> tuple[str, ...]:
+    if type(value) is not list or not value or any(type(item) is not str or not item for item in value):
+        raise JevExecutionError("native-selector-response-order-invalid")
+    if len(value) != len(set(value)):
+        raise JevExecutionError("native-selector-response-order-invalid")
+    return tuple(value)
+
+
+def _native_usage(value: object) -> tuple[int, int] | None:
+    if value is None:
+        return None
+    if type(value) is not dict or set(value) != {"input_tokens", "output_tokens"}:
+        raise JevExecutionError("native-selector-response-usage-invalid")
+    counts = []
+    for key in ("input_tokens", "output_tokens"):
+        count = value[key]
+        if type(count) is str and re.fullmatch(r"(?:0|[1-9][0-9]{0,99})", count):
+            count = int(count)
+        if type(count) is not int or count < 0:
+            raise JevExecutionError("native-selector-response-usage-invalid")
+        counts.append(count)
+    return counts[0], counts[1]
 
 
 def _operation_input(raw: bytes) -> dict[str, object]:
@@ -919,6 +960,7 @@ async def execute_selector_call(
     transport: httpx.AsyncBaseTransport | None = None,
     legacy_control: Mapping[str, object] | None = None,
     native_request_body: bytes | None = None,
+    native_response_replay: NativeResponseReplay | None = None,
     selector_input_map_bytes: bytes | None = None,
     expected_selector_input_map_sha256: str | None = None,
 ) -> CallResult:
@@ -970,6 +1012,7 @@ async def execute_selector_call(
                 transport=transport,
                 legacy_control=legacy_control,
                 native_request_body=native_request_body,
+                native_response_replay=native_response_replay,
                 selector_input_map_bytes=selector_input_map_bytes,
                 expected_selector_input_map_sha256=expected_selector_input_map_sha256,
                 serialized_operation_sequence=sequence,
@@ -994,6 +1037,7 @@ async def _execute_selector_call_once(
     transport: httpx.AsyncBaseTransport | None = None,
     legacy_control: Mapping[str, object] | None = None,
     native_request_body: bytes | None = None,
+    native_response_replay: NativeResponseReplay | None = None,
     selector_input_map_bytes: bytes | None = None,
     expected_selector_input_map_sha256: str | None = None,
     serialized_operation_sequence: int = 1,
@@ -1018,22 +1062,28 @@ async def _execute_selector_call_once(
         raise JevExecutionError("operation-not-registered")
     input_sha = _sha(operation_input_bytes)
     parser_mode = "coverage" if "candidate" in operation_id else "original-v1"
-    request_body, compiled_request = build_selector_request(
-        operation_id=operation_id,
-        operation_input_bytes=operation_input_bytes,
-        legacy_control=legacy_control,
-    )
-    if compiled_request is None:
-        if legacy_control is None:
-            raise JevExecutionError("original-v1-parser-input-shape")
-        generated_body = await _capture_frozen_v1_generated_request(
-            frozen_source=cast(bytes, legacy_control["frozen_v1_source_bytes"]),
-            query=cast(str, legacy_control["query"]),
+    if native_response_replay is not None:
+        if prepared.selector_input_map_schema != "coverage-selector-input-map/2-registered":
+            raise JevExecutionError("native-selector-registered-map-required")
+        request_body = _require_native_request(native_request_body)
+        compiled_request = None
+    else:
+        request_body, compiled_request = build_selector_request(
+            operation_id=operation_id,
             operation_input_bytes=operation_input_bytes,
+            legacy_control=legacy_control,
         )
-        if generated_body != request_body:
-            raise JevExecutionError("original-v1-generator-body-mismatch")
-    request_body = _select_native_request(request_body, native_request_body)
+        if compiled_request is None:
+            if legacy_control is None:
+                raise JevExecutionError("original-v1-parser-input-shape")
+            generated_body = await _capture_frozen_v1_generated_request(
+                frozen_source=cast(bytes, legacy_control["frozen_v1_source_bytes"]),
+                query=cast(str, legacy_control["query"]),
+                operation_input_bytes=operation_input_bytes,
+            )
+            if generated_body != request_body:
+                raise JevExecutionError("original-v1-generator-body-mismatch")
+        request_body = _select_native_request(request_body, native_request_body)
     if type(request_body) is not bytes or not request_body or len(request_body) > MAX_REQUEST_BYTES:
         raise JevExecutionError("request-size-or-type-invalid")
     request_sha = _sha(request_body)
@@ -1203,7 +1253,69 @@ async def _execute_selector_call_once(
         )
         if not complete:
             return
-        if compiled_request is not None:
+        if native_response_replay is not None:
+            try:
+                replay = await native_response_replay(operation_id, archives, cast(str, archived["receipt_sha256"]))
+                if (
+                    replay.get("operation_input_sha256") != input_sha
+                    or replay.get("request_sha256") != request_sha
+                    or replay.get("response_sha256") != _sha(bytes(raw_body))
+                    or type(replay.get("response_bytes")) is not int
+                    or replay["response_bytes"] != len(raw_body)
+                ):
+                    raise JevExecutionError("native-selector-response-binding-invalid")
+                replay_status = replay["status"]
+                if parser_mode == "coverage":
+                    if replay_status == "selected":
+                        audit = replay["audit"]
+                        reason = replay["reason"]
+                        if type(audit) is not dict or type(reason) is not str:
+                            raise JevExecutionError("native-selector-response-ranking-invalid")
+                        order = _native_order(replay["ordered_ids"])
+                        usage = _native_usage(audit["usage"])
+                        if usage is None:
+                            raise JevExecutionError("native-selector-response-usage-invalid")
+                        ranking = coverage.RankingResult(
+                            order,
+                            "selected",
+                            reason,
+                            {**audit, "usage": {"input_tokens": usage[0], "output_tokens": usage[1]}},
+                        )
+                        status = ranking.status
+                    elif replay_status == "fallback" and replay.get("reason") == "invalid_response":
+                        state = status = "complete-invalid-response"
+                        terminal_reason = "invalid-complete-response"
+                        usage = _observed_usage(bytes(raw_body))
+                    else:
+                        raise JevExecutionError("native-selector-response-status-invalid")
+                else:
+                    if replay_status not in {"applied", "fallback"}:
+                        raise JevExecutionError("native-selector-response-status-invalid")
+                    compatible = replay["current_strict_json_compatible"]
+                    reason = replay["current_strict_json_reason"]
+                    if type(compatible) is not bool or type(reason) is not str:
+                        raise JevExecutionError("native-selector-response-compatibility-invalid")
+                    order = (
+                        _native_order(replay["ordered_ids"])
+                        if replay_status == "applied"
+                        else tuple(f"c{index}" for index in range(len(_native_order(replay["ordered_source_ids"]))))
+                    )
+                    usage = _native_usage(replay.get("usage"))
+                    native_status = cast(str, replay_status)
+                    native_strict_json_compatible = compatible
+                    native_strict_json_reason = reason
+                    native_ordered_ids = order
+                    if usage is None:
+                        terminal_reason = status = "unknown-usage-terminal"
+                    elif replay_status == "applied":
+                        status = "complete-original-v1"
+                    else:
+                        state = status = "complete-invalid-response"
+                        terminal_reason = "original-v1-fallback-terminal"
+            except Exception:
+                state = status = "complete-invalid-response"
+                terminal_reason = "native-selector-response-replay-failed"
+        elif compiled_request is not None:
             try:
                 parsed = coverage.parse_response(bytes(raw_body), compiled_request)
                 ranking = coverage.select(compiled_request, parsed)

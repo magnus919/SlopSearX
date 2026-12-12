@@ -116,6 +116,7 @@ class FrozenPoolCollectionEvidence:
     native_producer_sha256: str | None = None
     native_selector_bytes: bytes | None = None
     native_request_compiler: Callable[[core.PreparedStage], Awaitable[Mapping[str, tuple[bytes, bytes]]]] | None = None
+    native_response_replay: Callable[[str, Path, str], Awaitable[Mapping[str, object]]] | None = None
 
 
 @dataclass(frozen=True)
@@ -268,6 +269,9 @@ class RegisteredSelectorStageExecutor:
                 raise OrchestrationError("registered-selector-external-permits-invalid") from exc
             if type(permits) is not dict:
                 raise OrchestrationError("registered-selector-external-permits-invalid")
+        native_replay = pipeline_inputs.get("native_selector_response_replay")
+        if native_replay is not None and not callable(native_replay):
+            raise OrchestrationError("native-selector-response-replay-invalid")
         ledger = core.StudyRun(prepared)
         results = await coverage_jev_execution.execute_registered_selector_schedule(
             prepared=prepared,
@@ -281,6 +285,7 @@ class RegisteredSelectorStageExecutor:
             archive_root=self._archive_root,
             result_root=self._result_root,
             transport_factory=self._transport_factory,
+            native_response_replay=native_replay,
         )
         terminal = coverage_jev_execution.close_stage(prepared=prepared, ledger=ledger, result_root=self._result_root)
         if terminal.get("all_calls_complete") is not True:
@@ -1698,6 +1703,7 @@ async def coordinate_coverage_stage(
                 selector_map_kwargs["native_selector_requests"] = await _compile_registered_native_requests(
                     prepared, acq
                 )
+                selector_pipeline_inputs["native_selector_response_replay"] = acq.collection.native_response_replay
             selector_input_map_bytes = coverage_selector_input_map.build_selector_input_map(**selector_map_kwargs)
             if type(acq) is SavedCorpusStageEvidence and _sha(selector_input_map_bytes) != inventory.get(
                 "saved_selector_map_preflight_sha256"

@@ -868,8 +868,8 @@ mod tests {
         assert!(open_output(&root.0).is_err());
     }
 
-    #[test]
-    fn collected_selector_inputs_preserve_order_and_require_intact_receipts() {
+    #[tokio::test]
+    async fn collected_selector_inputs_preserve_order_and_require_intact_receipts() {
         use super::super::{
             acquisition_live_pools, acquisition_live_terminal, frozen_collection_receipts,
             frozen_collection_selector,
@@ -1147,6 +1147,81 @@ mod tests {
             let value: Value = serde_json::from_slice(input).unwrap();
             assert_eq!(value["schema"], "coverage-jev-operation-input/1");
         }
+        let archive = scratch();
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&archive.0)
+            .unwrap();
+        let stage = archive.0.join(coverage["stage_uuid"].as_str().unwrap());
+        fs::DirBuilder::new().mode(0o700).create(&stage).unwrap();
+        let save_response = |request: &Value, raw: &[u8]| {
+            let operation = request["selector_operation_id"].as_str().unwrap();
+            let slot = stage.join(operation);
+            fs::DirBuilder::new().mode(0o700).create(&slot).unwrap();
+            let slot = open_output(&slot).unwrap();
+            let receipt = canonical_document(&json!({
+                "schema": "intent-ranking-response-archive/1",
+                "stage_uuid": request["stage_uuid"],
+                "operation_id": operation,
+                "request_body_sha256": request["request_sha256"],
+                "source_revision": request["source_revision"],
+                "complete": true,
+                "status": "complete",
+                "http_status": 200,
+                "response_body_sha256": digest(raw),
+                "response_body_bytes": raw.len(),
+            }))
+            .unwrap();
+            write_capture_file(&slot, "response.bin", raw).unwrap();
+            write_capture_file(&slot, "receipt.json", &receipt).unwrap();
+            digest(&receipt)
+        };
+        let replay = |operation, arm, receipt_pin| {
+            frozen_collection_selector::replay_response(
+                &root.0,
+                manifest_pin,
+                &output.admission_sha256,
+                &evidence_pin,
+                frozen_collection_selector::Request {
+                    operation,
+                    arm,
+                    variant: "base",
+                },
+                &archive.0,
+                receipt_pin,
+            )
+        };
+        let coverage_pin = save_response(&coverage, b"{}");
+        let invalid = replay(first_id, "coverage", &coverage_pin).await.unwrap();
+        assert_eq!(invalid["reason"], "invalid_response");
+        assert_eq!(
+            invalid["operation_input_sha256"],
+            coverage["operation_input_sha256"]
+        );
+        assert_eq!(invalid["frozen_pool_evidence_sha256"], evidence_pin);
+
+        let model: Value =
+            serde_json::from_str(navigation["request_json"].as_str().unwrap()).unwrap();
+        let response = canonical_document(&json!({
+            "model": model["model"],
+            "answers": {
+                "c0": { "type": "score", "score": 1 },
+                "c1": { "type": "score", "score": 9 },
+            },
+            "usage": { "input_tokens": 123, "output_tokens": 12 },
+        }))
+        .unwrap();
+        let navigation_pin = save_response(&navigation, &response);
+        let applied = replay(nav_id, "w0", &navigation_pin).await.unwrap();
+        assert_eq!(applied["status"], "applied");
+        assert_eq!(applied["ordered_ids"], json!(["c1", "c0"]));
+        assert_eq!(
+            applied["usage"],
+            json!({"input_tokens": "123", "output_tokens": "12"})
+        );
+        assert_eq!(applied["response_sha256"], digest(&response));
+        assert_eq!(applied["provider_requests"], 0);
+        assert!(replay(nav_id, "w0", &coverage_pin).await.is_err());
         assert!(compile(nav_id, "coverage", "base").is_err());
         assert!(compile("unknown", "w0", "base").is_err());
         assert!(compile(first_id, "unknown", "base").is_err());

@@ -489,25 +489,33 @@ async def test_external_permit_mismatch_precedes_claim_and_dispatch() -> None:
 
 
 @pytest.mark.asyncio
-async def test_registered_map_accepts_matching_actual_request() -> None:
-    prepared = replace(prepared_stage(), selector_input_map_required=True)
+@pytest.mark.parametrize("native_outcome", [None, "applied", "selected", "wrong-request"])
+async def test_registered_map_accepts_matching_actual_request(native_outcome, monkeypatch) -> None:
+    from scripts.coverage_selector_admission import VerifiedSelectorAdmission
+
+    schema = "coverage-selector-input-map/2-registered" if native_outcome else "coverage-selector-input-map/2-draft"
+    prepared = replace(prepared_stage(), selector_input_map_required=True, selector_input_map_schema=schema)
     ledger = core.StudyRun(prepared)
     roots = PrivateRoots()
-    operation_id = prepared.operation_ids[0]
+    candidate = native_outcome == "selected"
+    operation_id = prepared.operation_ids[1 if candidate else 0]
+    if candidate:
+        first = prepared.operation_ids[0]
+        ledger.begin(first)
+        ledger.complete(first, input_tokens=1, output_tokens=1)
     calls = []
-    kwargs = invoke_w0_kwargs(
-        prepared,
-        ledger,
-        roots,
-        operation_id,
-        httpx.MockTransport(
-            lambda request: calls.append(request) or httpx.Response(200, content=b"{}", request=request)
-        ),
+    transport = httpx.MockTransport(
+        lambda request: calls.append(request) or httpx.Response(200, content=b"{}", request=request)
+    )
+    kwargs = (
+        invoke_kwargs(prepared, ledger, roots, compile_small(), operation_id, b"{}", transport)
+        if candidate
+        else invoke_w0_kwargs(prepared, ledger, roots, operation_id, transport)
     )
     request_body, _ = execution.build_selector_request(
         operation_id=operation_id,
         operation_input_bytes=kwargs["operation_input_bytes"],
-        legacy_control=kwargs["legacy_control"],
+        legacy_control=kwargs.get("legacy_control"),
     )
     rows = [
         {
@@ -523,8 +531,8 @@ async def test_registered_map_accepts_matching_actual_request() -> None:
     selected["request_body_sha256"] = sha(request_body)
     map_bytes = canonical(
         {
-            "schema": "coverage-selector-input-map/2-draft",
-            "status": "draft-unadmitted",
+            "schema": schema,
+            "status": "complete-awaiting-external-admission" if native_outcome else "draft-unadmitted",
             "stage_uuid": prepared.stage_uuid,
             "source_revision": prepared.source_revision,
             "original_registration_sha256": prepared.registration_sha256,
@@ -543,10 +551,58 @@ async def test_registered_map_accepts_matching_actual_request() -> None:
     )
     kwargs["selector_input_map_bytes"] = map_bytes
     kwargs["expected_selector_input_map_sha256"] = sha(map_bytes)
-    execution._bind_selector_input_map(prepared, map_bytes, sha(map_bytes))
+    admission = None
+    if native_outcome:
+        admission = VerifiedSelectorAdmission(
+            "a" * 64,
+            prepared.stage_uuid,
+            prepared.source_revision,
+            prepared.pins["protocol"],
+            prepared.registration_sha256,
+            prepared.pins["qualified_source_closure"],
+            sha(map_bytes),
+        )
+
+        async def replay(received_operation, archive, receipt_pin):
+            assert received_operation == operation_id
+            receipt = archive / prepared.stage_uuid / operation_id / "receipt.json"
+            assert receipt.is_file() and sha(receipt.read_bytes()) == receipt_pin
+            return {
+                "status": "selected" if candidate else "applied",
+                "reason": "facet_leads_reserved",
+                "audit": {"usage": {"input_tokens": 123, "output_tokens": 12}},
+                "operation_input_sha256": sha(kwargs["operation_input_bytes"]),
+                "request_sha256": sha(request_body) if native_outcome != "wrong-request" else "b" * 64,
+                "response_sha256": sha(b"{}"),
+                "response_bytes": 2,
+                "ordered_ids": ["c1", "c0"] if candidate else ["c3", "c2", "c1", "c0"],
+                "current_strict_json_compatible": True,
+                "current_strict_json_reason": "strict_current_parser_accepts",
+                "usage": {"input_tokens": "123", "output_tokens": "12"},
+            }
+
+        def unexpected_legacy(*args, **kwargs):
+            raise AssertionError("native execution must not invoke the Python request or V1 response parser")
+
+        monkeypatch.setattr(execution, "build_selector_request", unexpected_legacy)
+        monkeypatch.setattr(execution, "replay_original_v1_response", unexpected_legacy)
+        monkeypatch.setattr(coverage, "parse_response", unexpected_legacy)
+        kwargs.update(native_request_body=request_body, native_response_replay=replay)
+    execution._bind_selector_input_map(prepared, map_bytes, sha(map_bytes), admission=admission)
     result = await execution.execute_registered_selector_call(**kwargs)
     assert result.operation_id == operation_id
     assert len(calls) == 1
+    assert calls[0].content == request_body
+    if native_outcome == "applied":
+        assert result.status == "complete-original-v1"
+        assert result.native_ordered_ids == ("c3", "c2", "c1", "c0")
+        assert (result.input_tokens_observed, result.output_tokens_observed) == (123, 12)
+    elif candidate:
+        assert result.status == "selected"
+        assert result.ranking.ordered_ids == ("c1", "c0")
+        assert result.ranking.audit["usage"] == {"input_tokens": 123, "output_tokens": 12}
+    elif native_outcome == "wrong-request":
+        assert result.terminal_reason == "native-selector-response-replay-failed"
     assert (roots.lease / f"{prepared.stage_uuid}.{operation_id}.claim.json").exists()
     roots.close()
 
