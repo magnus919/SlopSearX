@@ -291,16 +291,16 @@ const O07_AUTHORITY_SUCCESSORS: [SourceSuccessor; 2] = [
         old_blob: "5224746f3ff83f9ef46ec590710df3c193f08f5e",
         old_sha: "cc4a92fcf97cd3f45f6b7ebc09230ded9a5e3b73bc9348ec4dbf9f7f8f4e9470",
         old_size: 16982,
-        new_sha: "3d7f86c86863321f738c09490368a37c35069c36c5ca2d4a2d6ebfadfd8988f4",
-        new_size: 19611,
+        new_sha: "38034e0f666ee33721176c4f7ec3f549d10d8a930201570a9241a4bc9b7f10b4",
+        new_size: 20491,
     },
     SourceSuccessor {
         path: "scripts/coverage_local_authority.py",
         old_blob: "742b7b88f21a196de1a72457f41c34a004dd01d9",
         old_sha: "388e240e7042c03e46f9df97f12d03ab693501a78036ac8f0d0083c9f0d59f91",
         old_size: 130844,
-        new_sha: "a0f263b5b714a23eb55145acb51ffd788ca5bd8d3a30c40c964c6df120ff6497",
-        new_size: 131255,
+        new_sha: "de4593b36593e249fbc34fefcb55cd8e55b6db4b1f8174b6f08bf81ce7535f3b",
+        new_size: 131467,
     },
 ];
 
@@ -320,8 +320,8 @@ const O07_ISSUER_TEST_SUCCESSOR: SourceSuccessor = SourceSuccessor {
     old_blob: "731bf6aca1cc5c4d48b3cc8f29152ad7b96e730b",
     old_sha: "369ec13d141f25b9bf97a1e71f85d0cd40b63be21a3bc1ec83a2ee57d1878e2a",
     old_size: 18204,
-    new_sha: "1cf2a95d7985f7bfef1815c56aa746a30dadb83a67e085bd1685596d8eaf8ae5",
-    new_size: 18382,
+    new_sha: "1718f8b95ec0dc0702e20e24edfad0c72a6fcd380f4afb6e39e623efcc2efba7",
+    new_size: 21813,
 };
 
 const O07_RESOURCE_READER_SUCCESSOR: SourceSuccessor = SourceSuccessor {
@@ -396,16 +396,16 @@ const O07_OPERATOR_SCRIPTS: [SourceSuccessor; 8] = [
         old_blob: "69988f15e53ab87c114ff8fbb195849f9ad2c3b8",
         old_sha: "fabf95a1a2a58c356cf03e0fad32d8c609c9c404972be17d8e05b84ad0a8dea8",
         old_size: 24203,
-        new_sha: "202e2ffe3325429210b230b3b8d53889a03ba0a7eebd3972a7e0baa62c76cf4f",
-        new_size: 49616,
+        new_sha: "0eaa134d44d3753894461e4bee89199be6679fcf2ae851e0221f36b01f85cde3",
+        new_size: 50874,
     },
     SourceSuccessor {
         path: "scripts/coverage_stage_orchestration.py",
         old_blob: "13997a6df6173dcf043ffc02d76319f4dfc2294e",
         old_sha: "a0674ef1400fef78d6f2e92143b252c24c7d3999389d5ae1819895abdd54542d",
         old_size: 109843,
-        new_sha: "53a8635b86034460c011be84639197ae4896da8b2d978942dba9829e018470ac",
-        new_size: 112903,
+        new_sha: "b800b2b44267b524a735922996dc6a24592a1f30aa1b4c04204a823c300c29cd",
+        new_size: 113413,
     },
 ];
 

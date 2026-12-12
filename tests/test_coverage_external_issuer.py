@@ -305,11 +305,24 @@ def offline_issuer(monkeypatch, request, tmp_path):
     )
 
 
-@pytest.mark.parametrize("scope", SCOPES)
-def test_main_loads_real_scoped_artifact_bundle_and_dispatches_once(offline_issuer, scope):
+@pytest.mark.parametrize(
+    ("scope", "native"),
+    [(scope, False) for scope in SCOPES] + [("selector-map-admission", True), ("selector-operation-permits", True)],
+)
+def test_main_loads_real_scoped_artifact_bundle_and_dispatches_once(offline_issuer, monkeypatch, scope, native):
     fixture = offline_issuer
     runner = fixture.runner
     handoff = fixture.handoff
+    from scripts import coverage_stage_runtime as runtime
+
+    native_verify = mock.Mock()
+    monkeypatch.setattr(runtime, "verify_native_selector_map", native_verify)
+    if native:
+        runner.config["native_frozen_collection"] = {
+            "executable": str(fixture.config),
+            "executable_sha256": "f" * 64,
+        }
+        runner.directories["lease_root"] = fixture.config.parent
     scope_path = (
         Path(runner.directories["operator_handoff"]) / runner.plan.stage_uuid / scope / "requests" / "permit.json"
     )
@@ -362,6 +375,71 @@ def test_main_loads_real_scoped_artifact_bundle_and_dispatches_once(offline_issu
     pin = scope_path.parent.parent / "pins" / "permit.sha256"
     assert receipt.read_bytes() == b"fixture-receipt"
     assert pin.read_text().strip() == sha(b"fixture-receipt")
+
+    if scope == "selector-operation-permits":
+        permit_issuer = fixture.dispatch_mocks[5]
+        callback = permit_issuer.call_args.kwargs["verify_native_requests"]
+        if native:
+            assert callback.func is native_verify
+            assert callback.args[1].executable_sha256 == "f" * 64
+        else:
+            assert callback is None
+    if scope == "selector-map-admission" and native:
+        native_verify.assert_called_once()
+        assert native_verify.call_args.args[2] is fixture.rebuild_mock.return_value[2]
+        assert native_verify.call_args.args[4] == b"fixture-map"
+    else:
+        native_verify.assert_not_called()
+
+
+def test_native_issuer_checks_request_bytes_and_uses_independent_collection_pins(tmp_path, monkeypatch):
+    from scripts import coverage_stage_orchestration as orchestration
+    from scripts import coverage_stage_runtime as runtime
+
+    raw = {
+        "frozen-pool-evidence.json": b"terminal evidence",
+        "collector-receipt.json": b"collector receipt",
+        "engine-availability.json": b"availability",
+    }
+    for name, contents in raw.items():
+        _write_private(tmp_path / name, contents)
+    verified = SimpleNamespace(
+        snapshots_directory=tmp_path,
+        evidence_sha256=sha(raw["frozen-pool-evidence.json"]),
+        collector_receipt_sha256=sha(raw["collector-receipt.json"]),
+        availability_sha256=sha(raw["engine-availability.json"]),
+        snapshot_index_sha256="a" * 64,
+    )
+    op = "neutral-w0-first40"
+    plan = object()
+    native = runtime.NativeFrozenCollector(tmp_path / "compiler", "b" * 64, tmp_path)
+    prepared = SimpleNamespace(operation_ids=(op,))
+    input_pin = "c" * 64
+    body = b"compiled native request"
+    admitted_map = canonical(
+        {"operations": [{"operation_id": op, "operation_input_sha256": input_pin, "request_body_sha256": sha(body)}]}
+    )
+    compiler = mock.AsyncMock(return_value={op: (input_pin, body)})
+    monkeypatch.setattr(runtime, "_compile_native_selector_requests", compiler)
+    runtime.verify_native_selector_map(plan, native, verified, prepared, admitted_map)
+    compiler.assert_awaited_once_with(
+        plan,
+        native,
+        runtime.orchestration.frozen_pool.FrozenPoolEvidence(
+            tmp_path,
+            raw["frozen-pool-evidence.json"],
+            verified.evidence_sha256,
+            raw["collector-receipt.json"],
+            verified.collector_receipt_sha256,
+            raw["engine-availability.json"],
+            verified.availability_sha256,
+        ),
+        verified.snapshot_index_sha256,
+        prepared,
+    )
+    compiler.return_value = {op: (input_pin, b"different native body")}
+    with pytest.raises(orchestration.OrchestrationError, match="native-selector-request-map-mismatch"):
+        runtime.verify_native_selector_map(plan, native, verified, prepared, admitted_map)
 
 
 def test_main_refuses_duplicate_receipt_and_preserves_existing_pin(offline_issuer):

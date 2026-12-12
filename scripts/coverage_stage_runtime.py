@@ -612,6 +612,31 @@ async def _compile_native_selector_requests(
     return compiled
 
 
+def verify_native_selector_map(
+    plan: orchestration.StagePlan,
+    native: NativeFrozenCollector,
+    verified: orchestration.frozen_pool.VerifiedFrozenPoolEvidence,
+    prepared: orchestration.core.PreparedStage,
+    map_bytes: bytes,
+) -> None:
+    """Recompile the issuer's verified collection against its independent selector map."""
+    frozen = orchestration.frozen_pool
+    root = verified.snapshots_directory
+    evidence = frozen.FrozenPoolEvidence(
+        snapshots_directory=root,
+        evidence_bytes=frozen._read_private_regular(root, "frozen-pool-evidence.json", "pool-evidence"),
+        expected_evidence_sha256=verified.evidence_sha256,
+        collector_receipt_bytes=frozen._read_private_regular(root, "collector-receipt.json", "collector-receipt"),
+        expected_collector_receipt_sha256=verified.collector_receipt_sha256,
+        availability_bytes=frozen._read_private_regular(root, "engine-availability.json", "availability"),
+        expected_availability_sha256=verified.availability_sha256,
+    )
+    compiled = asyncio.run(
+        _compile_native_selector_requests(plan, native, evidence, verified.snapshot_index_sha256, prepared)
+    )
+    orchestration.verified_native_selector_bodies(prepared, map_bytes, compiled)
+
+
 def _assessment_checkpoint_root(handoff: coverage_native_grader_handoff.NativeGraderHandoff) -> Path:
     """Create or validate the private checkpoint root beneath grader handoff storage."""
     root = Path(handoff.root) / "assessment-checkpoints"
