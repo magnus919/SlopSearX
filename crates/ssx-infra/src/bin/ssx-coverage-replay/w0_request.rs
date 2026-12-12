@@ -88,6 +88,16 @@ pub(super) fn prepare_inputs(
     id: &str,
     variant: &str,
 ) -> Result<Value, String> {
+    let (receipt, _) = prepare_inputs_with_material(inputs, pin, id, variant)?;
+    Ok(receipt)
+}
+
+pub(super) fn prepare_inputs_with_material(
+    inputs: &Value,
+    pin: &str,
+    id: &str,
+    variant: &str,
+) -> Result<(Value, Vec<u8>), String> {
     let neutral;
     let (input, selector_id, snapshot_sha256, neutral_fixture_sha256) = if id == NEUTRAL_ID {
         if variant != "base" {
@@ -132,7 +142,7 @@ pub(super) fn prepare_inputs(
     let mut input_bytes = canonical_json_text(&wire.to_string(), JsonProfile::Utf8Compact)
         .map_err(|error| error.to_string())?;
     input_bytes.push(b'\n');
-    Ok(json!({
+    let receipt = json!({
         "schema": "slopsearx-coverage-w0-request/1",
         "stage_uuid": inputs["stage_uuid"],
         "source_revision": inputs["source_revision"],
@@ -151,7 +161,8 @@ pub(super) fn prepare_inputs(
         "provider_requests": 0,
         "fresh_execution_authorized": false,
         "quality_credit": false,
-    }))
+    });
+    Ok((receipt, input_bytes))
 }
 
 #[cfg(test)]

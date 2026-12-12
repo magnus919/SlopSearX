@@ -281,6 +281,17 @@ pub(super) fn prepare_inputs(
     id: &str,
     variant: &str,
 ) -> Result<(Value, SelectionInput, String), String> {
+    let (receipt, selection, selector_id, _) =
+        prepare_inputs_with_material(inputs, pin, id, variant)?;
+    Ok((receipt, selection, selector_id))
+}
+
+pub(super) fn prepare_inputs_with_material(
+    inputs: &Value,
+    pin: &str,
+    id: &str,
+    variant: &str,
+) -> Result<(Value, SelectionInput, String, Vec<u8>), String> {
     let (mut wire, snapshot_sha256, selector_id) = if id == NEUTRAL_ID {
         if variant != "base" {
             return Err("coverage variant is not registered for the neutral operation".into());
@@ -336,7 +347,7 @@ pub(super) fn prepare_inputs(
     if id == NEUTRAL_ID {
         output["neutral_fixture_sha256"] = json!(NEUTRAL_FIXTURE_SHA256);
     }
-    Ok((output, request.selection, selector_id))
+    Ok((output, request.selection, selector_id, input_bytes))
 }
 
 #[cfg(test)]

@@ -258,25 +258,33 @@ pub(super) fn compile_request(
     let index_pin = inputs["snapshot_index_sha256"]
         .as_str()
         .ok_or("missing verified snapshot index pin")?;
-    let (mut output, selector_id) = match request.arm {
+    let (mut output, selector_id, input_bytes) = match request.arm {
         "coverage" => {
-            let (receipt, _, selector_id) = coverage_request::prepare_inputs(
+            let (receipt, _, selector_id, input_bytes) =
+                coverage_request::prepare_inputs_with_material(
+                    &inputs,
+                    index_pin,
+                    request.operation,
+                    request.variant,
+                )?;
+            (receipt, json!(selector_id), input_bytes)
+        }
+        "w0" => {
+            let (receipt, input_bytes) = w0_request::prepare_inputs_with_material(
                 &inputs,
                 index_pin,
                 request.operation,
                 request.variant,
             )?;
-            (receipt, json!(selector_id))
-        }
-        "w0" => {
-            let receipt =
-                w0_request::prepare_inputs(&inputs, index_pin, request.operation, request.variant)?;
             let selector_id = receipt["operation_id"].clone();
-            (receipt, selector_id)
+            (receipt, selector_id, input_bytes)
         }
         _ => return Err("selector arm must be coverage or w0".into()),
     };
     output["selector_operation_id"] = selector_id;
+    output["operation_input_json"] = json!(
+        String::from_utf8(input_bytes).map_err(|_| "invalid canonical operation input UTF-8")?
+    );
     output["stage_manifest_sha256"] = json!(manifest_pin);
     output["admission_sha256"] = json!(admission_pin);
     output["collector_receipt_sha256"] = inputs["collector_receipt_sha256"].clone();

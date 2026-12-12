@@ -414,12 +414,13 @@ def test_native_issuer_checks_request_bytes_and_uses_independent_collection_pins
     plan = object()
     native = runtime.NativeFrozenCollector(tmp_path / "compiler", "b" * 64, tmp_path)
     prepared = SimpleNamespace(operation_ids=(op,))
-    input_pin = "c" * 64
+    operation_input = b'{"query":"offline"}\n'
+    input_pin = sha(operation_input)
     body = b"compiled native request"
     admitted_map = canonical(
         {"operations": [{"operation_id": op, "operation_input_sha256": input_pin, "request_body_sha256": sha(body)}]}
     )
-    compiler = mock.AsyncMock(return_value={op: (input_pin, body)})
+    compiler = mock.AsyncMock(return_value={op: (operation_input, body)})
     monkeypatch.setattr(runtime, "_compile_native_selector_requests", compiler)
     runtime.verify_native_selector_map(plan, native, verified, prepared, admitted_map)
     compiler.assert_awaited_once_with(
@@ -437,7 +438,7 @@ def test_native_issuer_checks_request_bytes_and_uses_independent_collection_pins
         verified.snapshot_index_sha256,
         prepared,
     )
-    compiler.return_value = {op: (input_pin, b"different native body")}
+    compiler.return_value = {op: (operation_input, b"different native body")}
     with pytest.raises(orchestration.OrchestrationError, match="native-selector-request-map-mismatch"):
         runtime.verify_native_selector_map(plan, native, verified, prepared, admitted_map)
 

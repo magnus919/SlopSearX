@@ -1185,7 +1185,7 @@ class StageOrchestrationTests(unittest.TestCase):
         )
 
     def test_native_selector_projection_reaches_registered_admission_and_rejects_stale_evidence(self):
-        for mode in ("bound", "request-mismatch", "stale"):
+        for mode in ("bound", "request-mismatch", "input-mismatch", "stale"):
             with self.subTest(mode=mode):
                 self._run_integrated_synthetic_stage(
                     deadline_cross=False,
@@ -2087,6 +2087,8 @@ class StageOrchestrationTests(unittest.TestCase):
                 native_reference_materials.update(kwargs["operation_materials"])
                 return value
 
+            compiled_inputs = {}
+
             async def compile_native_requests(prepared):
                 calls.append("compile_native_requests")
                 requests = {}
@@ -2097,9 +2099,14 @@ class StageOrchestrationTests(unittest.TestCase):
                         operation_input_bytes=material["operation_input_bytes"],
                         legacy_control=material["legacy_control"],
                     )
-                    if native_selector_mode == "request-mismatch" and not requests:
-                        request += b" "
-                    requests[operation_id] = (digest(material["operation_input_bytes"]), request)
+                    operation_input = bytes(memoryview(material["operation_input_bytes"]))
+                    if not requests:
+                        if native_selector_mode == "request-mismatch":
+                            request += b" "
+                        if native_selector_mode == "input-mismatch":
+                            operation_input += b" "
+                    compiled_inputs[operation_id] = operation_input
+                    requests[operation_id] = (operation_input, request)
                 return requests
 
             original_write_inventory = stage._write_inventory
@@ -2174,7 +2181,7 @@ class StageOrchestrationTests(unittest.TestCase):
                 self.assertNotIn("verify_selector_admission", calls)
                 self.assertNotIn("native_selector_inputs_sha256", inventory)
                 return
-            if native_selector_mode == "request-mismatch":
+            if native_selector_mode in {"request-mismatch", "input-mismatch"}:
                 self.assertEqual(result.status, "terminal-incomplete", inventory)
                 self.assertIn("compile_native_requests", calls)
                 self.assertNotIn("verify_selector_admission", calls)
@@ -2186,6 +2193,8 @@ class StageOrchestrationTests(unittest.TestCase):
                 self.assertTrue(
                     all("native_request_body" in material for material in native_reference_materials.values())
                 )
+                for operation_id, material in native_reference_materials.items():
+                    self.assertIs(material["operation_input_bytes"], compiled_inputs[operation_id])
                 projection = (result.inventory_path.parent / "native-selector-inputs.json").read_bytes()
                 self.assertEqual(inventory["native_selector_inputs_sha256"], digest(projection))
                 self.assertTrue((result.inventory_path.parent / "selector-input-map.json").is_file())

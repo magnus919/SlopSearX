@@ -533,7 +533,7 @@ async def _compile_native_selector_requests(
     evidence: orchestration.frozen_pool.FrozenPoolEvidence,
     snapshot_index_sha256: str,
     prepared: orchestration.core.PreparedStage,
-) -> dict[str, tuple[str, bytes]]:
+) -> dict[str, tuple[bytes, bytes]]:
     from scripts import coverage_jev_execution
 
     label = "native-selector-request"
@@ -592,14 +592,21 @@ async def _compile_native_selector_requests(
                 )
             ):
                 raise RuntimeWiringError(f"{label}-binding-invalid")
-            input_sha = receipt.get("operation_input_sha256")
+            input_json = receipt.get("operation_input_json")
             text = receipt.get("request_json")
-            if type(input_sha) is not str or not orchestration._SHA256.fullmatch(input_sha) or type(text) is not str:
+            if type(input_json) is not str or type(text) is not str:
                 raise RuntimeWiringError(f"{label}-body-invalid")
             try:
+                operation_input = input_json.encode("utf-8")
                 body = text.encode("utf-8")
             except UnicodeEncodeError as exc:
                 raise RuntimeWiringError(f"{label}-body-invalid") from exc
+            if (
+                not operation_input
+                or len(operation_input) > coverage_jev_execution.MAX_OPERATION_INPUT_BYTES
+                or receipt.get("operation_input_sha256") != _sha(operation_input)
+            ):
+                raise RuntimeWiringError(f"{label}-input-invalid")
             if (
                 not body
                 or len(body) > coverage_jev_execution.MAX_REQUEST_BYTES
@@ -608,7 +615,7 @@ async def _compile_native_selector_requests(
                 or receipt.get("request_sha256") != _sha(body)
             ):
                 raise RuntimeWiringError(f"{label}-body-invalid")
-            compiled[operation_id] = (input_sha, body)
+            compiled[operation_id] = (operation_input, body)
     return compiled
 
 
@@ -634,7 +641,7 @@ def verify_native_selector_map(
     compiled = asyncio.run(
         _compile_native_selector_requests(plan, native, evidence, verified.snapshot_index_sha256, prepared)
     )
-    orchestration.verified_native_selector_bodies(prepared, map_bytes, compiled)
+    orchestration.verified_native_selector_materials(prepared, map_bytes, compiled)
 
 
 def _assessment_checkpoint_root(handoff: coverage_native_grader_handoff.NativeGraderHandoff) -> Path:
