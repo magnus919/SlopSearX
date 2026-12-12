@@ -30,7 +30,6 @@ from scripts import coverage_answer_execution as answer
 from scripts import (
     coverage_grade_closure,
     coverage_jev_execution,
-    coverage_legacy_control,
     coverage_live_acquire,
     coverage_selector_input_map,
     coverage_study_acquire,
@@ -591,6 +590,8 @@ def _verify_checkout_sources(
     source_revision: str,
     paths: dict[str, str],
     material_bytes: dict[str, bytes],
+    *,
+    native_selector: bool = False,
 ) -> None:
     """Bind supplied material pins and loaded Python code to the clean checkout."""
     try:
@@ -660,10 +661,13 @@ def _verify_checkout_sources(
     critical_modules = (
         coverage_grade_closure,
         coverage_jev_execution,
-        coverage_legacy_control,
         coverage_selector_input_map,
         native_host_dispatch,
     )
+    if not native_selector:
+        from scripts import coverage_legacy_control
+
+        critical_modules += (coverage_legacy_control,)
     if any(module.__name__ not in sys.modules for module in critical_modules):
         raise OperatorRunnerError("critical-loaded-source-module-missing")
     for name, module in tuple(sys.modules.items()):
@@ -919,7 +923,12 @@ class OperatorStageRunner:
 
     def _build_plan(self, *, preflight_only: bool = False) -> None:
         path_bytes = {key: _read_file(value, 64_000_000) for key, value in self.paths.items()}
-        _verify_checkout_sources(self.config["source_revision"], self.paths, path_bytes)
+        _verify_checkout_sources(
+            self.config["source_revision"],
+            self.paths,
+            path_bytes,
+            native_selector="native_frozen_collection" in self.config,
+        )
         cohorts = core._strict_json(path_bytes["cohorts"], "cohorts")
         protocol = core._strict_json(path_bytes["protocol"], "protocol")
         closure = core._strict_json(path_bytes["qualified_source_closure"], "source-closure")
@@ -1918,8 +1927,15 @@ class OperatorStageRunner:
                     # forty candidates. Its untouched native tail remains in
                     # the exact order present in the sealed task inventory.
                     material = operation_materials.get(operation_id)
-                    legacy_control = material.get("legacy_control") if type(material) is dict else None
-                    canonical_pool = legacy_control.get("canonical_pool") if type(legacy_control) is dict else None
+                    if type(material) is not dict:
+                        raise OperatorRunnerError("selector-w0-canonical-pool-missing")
+                    if "native_request_body" in material:
+                        canonical_pool = coverage_jev_execution._operation_input(material["operation_input_bytes"]).get(
+                            "candidates"
+                        )
+                    else:
+                        legacy_control = material.get("legacy_control")
+                        canonical_pool = legacy_control.get("canonical_pool") if type(legacy_control) is dict else None
                     if type(canonical_pool) not in {list, tuple}:
                         raise OperatorRunnerError("selector-w0-canonical-pool-missing")
                     expected_prefix = tuple(f"c{index}" for index in range(len(canonical_pool)))

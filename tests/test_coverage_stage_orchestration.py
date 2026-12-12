@@ -1185,7 +1185,7 @@ class StageOrchestrationTests(unittest.TestCase):
         )
 
     def test_native_selector_projection_reaches_registered_admission_and_rejects_stale_evidence(self):
-        for mode in ("bound", "input-mismatch", "stale"):
+        for mode in ("bound", "input-mismatch", "stale", "missing-replay"):
             with self.subTest(mode=mode):
                 self._run_integrated_synthetic_stage(
                     deadline_cross=False,
@@ -1660,6 +1660,10 @@ class StageOrchestrationTests(unittest.TestCase):
                             "quality_credit": False,
                         }
                     )
+
+                async def replay_native_response(*_args):
+                    raise AssertionError("stale registration must stop before response replay")
+
                 return stage.FrozenPoolCollectionEvidence(
                     evidence=evidence,
                     registration=registration,
@@ -1669,6 +1673,11 @@ class StageOrchestrationTests(unittest.TestCase):
                     native_producer_sha256="1" * 64 if native_projection is not None else None,
                     native_selector_bytes=native_projection,
                     native_request_compiler=compile_native_requests if native_projection is not None else None,
+                    native_response_replay=(
+                        replay_native_response
+                        if native_projection is not None and native_selector_mode != "missing-replay"
+                        else None
+                    ),
                 )
 
             async def verify_frozen_pool(_plan, collection):
@@ -2091,10 +2100,17 @@ class StageOrchestrationTests(unittest.TestCase):
                 return kwargs
 
             def capture_native_materials(**kwargs):
-                with mock.patch.object(
-                    coverage_jev_execution,
-                    "build_selector_request",
-                    side_effect=AssertionError("native map must not compile Python requests"),
+                with (
+                    mock.patch.object(
+                        coverage_jev_execution,
+                        "build_selector_request",
+                        side_effect=AssertionError("native map must not compile Python requests"),
+                    ),
+                    mock.patch.object(
+                        coverage_selector_input_map,
+                        "_w0_input",
+                        side_effect=AssertionError("native map must not build historical controls"),
+                    ),
                 ):
                     value = original_builder(**kwargs)
                 self.assertEqual(value, reference_maps[-1])
@@ -2188,7 +2204,7 @@ class StageOrchestrationTests(unittest.TestCase):
                     stage.coordinate_coverage_stage(plan=plan, executors=executors, inventory_root=inventory_root)
                 )
             inventory = json.loads(result.inventory_path.read_bytes())
-            if native_selector_mode == "stale":
+            if native_selector_mode in {"stale", "missing-replay"}:
                 self.assertEqual(result.status, "terminal-incomplete", inventory)
                 self.assertEqual(inventory["phases"][0]["status"], "terminal-failure")
                 self.assertNotIn("late_preflight", calls)
@@ -2208,6 +2224,7 @@ class StageOrchestrationTests(unittest.TestCase):
                 self.assertEqual(native_materials.keys(), compiled_inputs.keys())
                 for operation_id, material in native_materials.items():
                     self.assertIs(material["operation_input_bytes"], compiled_inputs[operation_id])
+                    self.assertIsNone(material["legacy_control"])
                 projection = (result.inventory_path.parent / "native-selector-inputs.json").read_bytes()
                 self.assertEqual(inventory["native_selector_inputs_sha256"], digest(projection))
                 self.assertTrue((result.inventory_path.parent / "selector-input-map.json").is_file())

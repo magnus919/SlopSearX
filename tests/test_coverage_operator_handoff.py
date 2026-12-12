@@ -1366,6 +1366,42 @@ class OperatorReceiptHandoffTests(unittest.TestCase):
                     )
                 return receipt
 
+            native_materials = {
+                operation_id: {
+                    "operation_input_bytes": input_bytes,
+                    "native_request_body": request_body,
+                    "legacy_control": None,
+                }
+                for operation_id, (input_bytes, request_body) in native_requests.items()
+            }
+            with mock.patch.object(
+                source_runner,
+                "_request",
+                return_value=(selector_receipt, digest(selector_receipt)),
+            ) as native_permit_request:
+                native_permits = asyncio.run(
+                    source_runner._selector_permits(plan, prepared, map_bytes, digest(map_bytes), native_materials)
+                )
+            self.assertEqual(native_permits, selector_result[0])
+            native_artifacts = native_permit_request.await_args.kwargs["artifacts"]
+            self.assertEqual(json.loads(native_artifacts["selector-artifact-index"])["legacy_controls"], [])
+            self.assertNotIn("frozen-v1-source", native_artifacts)
+            self.assertNotIn("current-service-source", native_artifacts)
+
+            native_selector_evidence = source_runner._selector_evidence(
+                plan,
+                prepared,
+                {
+                    **pipeline_inputs,
+                    "selector_operation_materials": native_materials,
+                    "task_input_manifest_bytes": worker_result[0].input_manifest_bytes,
+                },
+                SimpleNamespace(receipt_sha256=digest(b"synthetic-reference-closure")),
+                call_results,
+                terminal,
+            )
+            self.assertEqual(native_selector_evidence.research_orders, selector_evidence.research_orders)
+
             blocked_legacy = AssertionError("native issuer must use the pinned Rust compiler and response replay")
             with (
                 mock.patch.object(
