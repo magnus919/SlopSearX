@@ -1184,6 +1184,19 @@ class StageOrchestrationTests(unittest.TestCase):
             reject_stale_candidate_source=True,
         )
 
+    def test_native_selector_projection_reaches_registered_admission_and_rejects_stale_evidence(self):
+        for mode in ("bound", "stale"):
+            with self.subTest(mode=mode):
+                self._run_integrated_synthetic_stage(
+                    deadline_cross=False,
+                    frozen_mode=True,
+                    selector_map_registered=True,
+                    method_material_dir=WIRE_FLOAT_METHOD_DIR,
+                    stage_kind="confirmation",
+                    reject_stale_candidate_source=True,
+                    native_selector_mode=mode,
+                )
+
     def test_acquisition_receipts_replaced_after_phase_seal_stop_collection(self):
         self._run_integrated_synthetic_stage(deadline_cross=False, poison_receipts=True)
 
@@ -1209,6 +1222,7 @@ class StageOrchestrationTests(unittest.TestCase):
         method_material_dir: Path | None = None,
         stage_kind: str = "development",
         reject_stale_candidate_source: bool = False,
+        native_selector_mode: str | None = None,
     ):
         if saved_origin_archive is not None and frozen_mode:
             raise AssertionError("saved-origin replay and frozen-pool collection are distinct inputs")
@@ -1586,12 +1600,74 @@ class StageOrchestrationTests(unittest.TestCase):
                     availability_sha256=result.availability_sha256,
                 )
                 fake_now[0] = pacer.monotonic() + 1
+                native_projection = None
+                if native_selector_mode is not None:
+                    from slopsearx.service import _rerank_text, _rerank_url
+
+                    index = json.loads((root / "frozen-pool-index.json").read_bytes())
+                    rows = []
+                    for row in index["operations"]:
+                        snapshot = json.loads((root / row["file"]).read_bytes())
+                        operation = snapshot["operation"]
+                        task = snapshot["task_plan"]
+                        projected = {
+                            "query": operation["query"],
+                            "incumbent_order": snapshot["native_order"],
+                            "candidates": [
+                                {
+                                    "id": card_id,
+                                    "title": _rerank_text(result["title"], 256),
+                                    "url": _rerank_url(result["url"]),
+                                    "snippet": _rerank_text(result["content"], 1200),
+                                }
+                                for card_id, result in zip(
+                                    snapshot["native_order"], operation["canonical_response"]["results"], strict=True
+                                )
+                            ],
+                        }
+                        if row["kind"] == "research":
+                            projected["purpose"] = task["task_question"] + "\n" + task["purpose"]
+                            projected["facets"] = [
+                                {"id": facet["facet_id"], "description": facet["definition"]}
+                                for facet in task["critical_facets"]
+                            ]
+                        rows.append(
+                            {
+                                "operation_id": row["operation_id"],
+                                "kind": row["kind"],
+                                "snapshot_sha256": row["sha256"],
+                                "status": row["acquisition_status"],
+                                "pool_status": row["pool_status"],
+                                "selector_input": projected,
+                            }
+                        )
+                    native_projection = canonical(
+                        {
+                            "schema": "slopsearx-coverage-collected-selector-inputs/1",
+                            "stage_uuid": plan.stage_uuid,
+                            "source_revision": plan.source_revision,
+                            "stage_manifest_sha256": result.pool_manifest_sha256,
+                            "acquisition_plan_sha256": registration.acquisition_plan_sha256,
+                            "snapshot_index_sha256": result.pool_index_sha256,
+                            "collector_receipt_sha256": result.collector_receipt_sha256,
+                            "frozen_pool_evidence_sha256": result.evidence_sha256
+                            if native_selector_mode == "bound"
+                            else "0" * 64,
+                            "status": "complete",
+                            "operations": rows,
+                            "provider_requests": 0,
+                            "fresh_execution_authorized": False,
+                            "quality_credit": False,
+                        }
+                    )
                 return stage.FrozenPoolCollectionEvidence(
                     evidence=evidence,
                     registration=registration,
                     receipt_directory=root,
                     receipt_inventory_sha256=resource_evidence.receipt_inventory_sha256(root),
                     collector_status=result.status,
+                    native_producer_sha256="1" * 64 if native_projection is not None else None,
+                    native_selector_bytes=native_projection,
                 )
 
             async def verify_frozen_pool(_plan, collection):
@@ -2012,6 +2088,14 @@ class StageOrchestrationTests(unittest.TestCase):
             with ExitStack() as stack:
                 stack.enter_context(mock.patch.object(stage, "_monotonic", side_effect=lambda: fake_now[0]))
                 stack.enter_context(mock.patch.object(stage, "_write_inventory", side_effect=write_inventory))
+                if native_selector_mode == "bound":
+                    stack.enter_context(
+                        mock.patch.object(
+                            stage.pipeline,
+                            "_rerank_text",
+                            side_effect=AssertionError("native selector pipeline must consume the Rust projection"),
+                        )
+                    )
                 if synthetic_gate_contract:
                     # This synthetic full-graph fixture binds the current source
                     # to a local test contract. Keep the repository's historical
@@ -2049,6 +2133,17 @@ class StageOrchestrationTests(unittest.TestCase):
                     stage.coordinate_coverage_stage(plan=plan, executors=executors, inventory_root=inventory_root)
                 )
             inventory = json.loads(result.inventory_path.read_bytes())
+            if native_selector_mode == "stale":
+                self.assertEqual(result.status, "terminal-incomplete", inventory)
+                self.assertEqual(inventory["phases"][0]["status"], "terminal-failure")
+                self.assertNotIn("late_preflight", calls)
+                self.assertNotIn("verify_selector_admission", calls)
+                self.assertNotIn("native_selector_inputs_sha256", inventory)
+                return
+            if native_selector_mode == "bound":
+                projection = (result.inventory_path.parent / "native-selector-inputs.json").read_bytes()
+                self.assertEqual(inventory["native_selector_inputs_sha256"], digest(projection))
+                self.assertTrue((result.inventory_path.parent / "selector-input-map.json").is_file())
             if reject_stale_candidate_source:
                 self.assertEqual(result.status, "terminal-incomplete", inventory)
                 self.assertEqual(result.terminal_reason, "orchestration-binding-failed")

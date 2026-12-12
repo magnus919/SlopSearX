@@ -155,6 +155,7 @@ def build_selector_input_map(
     expected_builder_source_sha256: str,
     operation_materials: dict[str, dict[str, object]] | None = None,
     verified_pool_source: object | None = None,
+    native_selector_inputs: Mapping[str, dict] | None = None,
     saved_corpus_import: object | None = None,
     initial_registration_sha256: str | None = None,
     band_companion_sha256: str | None = None,
@@ -177,6 +178,8 @@ def build_selector_input_map(
         or not SHA256.fullmatch(acquisition_manifest_sha256)
     ):
         raise SelectorInputMapError("input-map-source-pin-mismatch")
+    if native_selector_inputs is not None and (verified_pool_source is None or saved_corpus_import is not None):
+        raise SelectorInputMapError("native-selector-inputs-frozen-corpus-required")
     acquisition_manifest = _strict(acquisition_manifest_bytes)
     saved_origin_snapshot_sha256: str | None = None
     saved_origin_manifest_sha256: str | None = None
@@ -304,16 +307,24 @@ def build_selector_input_map(
             or len(results) != len(row["candidates"])
         ):
             raise SelectorInputMapError("research-snapshot-binding")
-        snapshot_projections = [
-            {
-                "id": row["candidates"][index]["id"],
-                "title": _rerank_text(result.get("title", ""), 256),
-                "url": _rerank_url(result.get("url", "")),
-                "snippet": _rerank_text(result.get("content", ""), 1200),
-            }
-            for index, result in enumerate(results)
-            if type(result) is dict
-        ]
+        if native_selector_inputs is not None:
+            projection = native_selector_inputs.get(task_id)
+            if projection is None or any(
+                projection.get(key) != row[key] for key in ("query", "purpose", "facets", "incumbent_order")
+            ):
+                raise SelectorInputMapError("native-selector-inputs-research-binding")
+            snapshot_projections = projection.get("candidates")
+        else:
+            snapshot_projections = [
+                {
+                    "id": row["candidates"][index]["id"],
+                    "title": _rerank_text(result.get("title", ""), 256),
+                    "url": _rerank_url(result.get("url", "")),
+                    "snippet": _rerank_text(result.get("content", ""), 1200),
+                }
+                for index, result in enumerate(results)
+                if type(result) is dict
+            ]
         if snapshot_projections != row["candidates"]:
             raise SelectorInputMapError("research-snapshot-projection-mismatch")
 
@@ -437,16 +448,25 @@ def build_selector_input_map(
         if nav.get("query") != target.get("search_query"):
             raise SelectorInputMapError("navigation-query-binding")
         by_id = {}
-        for index, result in enumerate(result_rows):
-            if type(result) is not dict:
-                raise SelectorInputMapError("navigation-result-shape")
-            card_id = pool_ids[index]
-            by_id[card_id] = {
-                "id": card_id,
-                "title": _rerank_text(result.get("title", ""), 256),
-                "url": _rerank_url(result.get("url", "")),
-                "snippet": _rerank_text(result.get("content", ""), 1200),
+        if native_selector_inputs is not None:
+            projection = native_selector_inputs.get(target_id)
+            if projection is None or projection.get("query") != nav["query"]:
+                raise SelectorInputMapError("native-selector-inputs-navigation-binding")
+            by_id = {
+                card_id: {**card, "id": card_id}
+                for card_id, card in zip(pool_ids, projection["candidates"], strict=True)
             }
+        else:
+            for index, result in enumerate(result_rows):
+                if type(result) is not dict:
+                    raise SelectorInputMapError("navigation-result-shape")
+                card_id = pool_ids[index]
+                by_id[card_id] = {
+                    "id": card_id,
+                    "title": _rerank_text(result.get("title", ""), 256),
+                    "url": _rerank_url(result.get("url", "")),
+                    "snippet": _rerank_text(result.get("content", ""), 1200),
+                }
         ordered = [by_id[card_id] for card_id in w0_order]
         inp, request_body, legacy_control = _w0_input(
             operation_id=operation_id,

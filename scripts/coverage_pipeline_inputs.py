@@ -217,6 +217,7 @@ def build_pipeline_inputs(
     candidate_endpoint_sha256: str,
     expected_execution_profile: str = "coverage-acquisition-profile/1",
     verified_frozen_corpus: object | None = None,
+    native_selector_inputs: Mapping[str, dict] | None = None,
 ) -> dict[str, object]:
     """Build inputs only from externally pinned, durable native-pool snapshots."""
     if type(stage_uuid) is not str:
@@ -248,6 +249,8 @@ def build_pipeline_inputs(
         original_case_by_task[task_id] = row
 
     frozen_mode = verified_frozen_corpus is not None
+    if native_selector_inputs is not None and not frozen_mode:
+        raise PipelineInputError("native-selector-inputs-frozen-corpus-required")
     if frozen_mode:
         from scripts.coverage_frozen_pool_inputs import is_verified_pool_evidence
 
@@ -346,6 +349,15 @@ def build_pipeline_inputs(
         ):
             raise PipelineInputError("natural-pool-band-mismatch")
 
+        native_projection = (
+            native_selector_inputs.get(operation.operation_id) if native_selector_inputs is not None else None
+        )
+        if native_selector_inputs is not None and (
+            native_projection is None
+            or native_projection.get("purpose") != task["purpose"]
+            or native_projection.get("facets") != task["facets"]
+        ):
+            raise PipelineInputError("native-selector-inputs-research-binding")
         card_rows: list[dict[str, object]] = []
         projection_rows: list[dict[str, str]] = []
         native_order: list[str] = []
@@ -372,12 +384,16 @@ def build_pipeline_inputs(
 
             metadata = _plain(result)
             card_bytes = _canonical(metadata)
-            projection = {
-                "id": card_id,
-                "title": _rerank_text(result.title, MAX_TITLE_BYTES),
-                "url": _rerank_url(result.url),
-                "snippet": _rerank_text(result.content, MAX_SNIPPET_BYTES),
-            }
+            projection = (
+                native_projection["candidates"][index]
+                if native_projection is not None
+                else {
+                    "id": card_id,
+                    "title": _rerank_text(result.title, MAX_TITLE_BYTES),
+                    "url": _rerank_url(result.url),
+                    "snippet": _rerank_text(result.content, MAX_SNIPPET_BYTES),
+                }
+            )
             projection_bytes = _canonical(projection)
             card = {
                 "card_id": card_id,
