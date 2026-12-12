@@ -1240,7 +1240,7 @@ def _selector_observations(
                 or provenance.get("parser_mode") != result.get("parser_mode")
                 or provenance.get("source_sha256") != expected_source
                 or type(provenance.get("requested_model")) is not str
-                or provenance.get("transport_kind") not in {"default-httpx", "injected"}
+                or provenance.get("transport_kind") not in {"default-httpx", "native-registered", "injected"}
                 or (
                     is_w0
                     and (
@@ -1353,7 +1353,9 @@ def _selector_observations(
                 "w0_control_source_sha256": expected_primary_control["rerank_source_sha256"],
                 "w0_source_revision": source_revision,
                 "w0_model": next(iter(w0_models)),
-                "w0_provider_configured": (True if all(kind == "default-httpx" for kind in w0_transports) else None),
+                "w0_provider_configured": (
+                    True if all(kind in {"default-httpx", "native-registered"} for kind in w0_transports) else None
+                ),
                 "w0_ranking_strategy": next(iter(w0_strategies)),
                 "candidate_source_sha256": expected_candidate_source_sha256,
             }

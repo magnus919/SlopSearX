@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import httpx
 import pytest
 
 from scripts import coverage_answer_execution as answer_execution
@@ -319,6 +320,65 @@ def test_native_selector_child_retains_large_projection_and_rejects_changed_rece
         asyncio.run(
             runtime._prepare_native_selector_inputs(plan, native, replace(evidence, collector_receipt_bytes=b"changed"))
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("complete", [True, False])
+async def test_native_selector_wire_uses_private_input_and_preserves_partial_frames(tmp_path, monkeypatch, complete):
+    plan = plan_fixture()
+    operation = "research-01-base-w0"
+    native = runtime.NativeFrozenCollector(tmp_path / "pinned", "2" * 64, tmp_path)
+    permit = b'{"fixture":"permit"}'
+    pin = runtime._sha(permit)
+    transport = runtime._PinnedSelectorTransport(plan, native, operation, permit, pin, tmp_path)
+    launch = asyncio.create_subprocess_exec
+    child = r"""
+import json
+import sys
+
+request = json.load(sys.stdin)
+assert request["key"] == "synthetic-header-key"
+assert request["request_json"] == '{"model":"fixture"}'
+assert request["accept_encoding"] == "gzip, deflate"
+assert request["permit_json"] == '{"fixture":"permit"}'
+assert 0 < request["milliseconds"] <= 1000
+sys.stdout.buffer.write(b'{"status":200,"content_encoding":[]}\n')
+sys.stdout.buffer.write(b"\x00\x00\x00\x04part")
+if sys.argv[1] == "True":
+    sys.stdout.buffer.write(b"\x00\x00\x00\x00")
+sys.stdout.buffer.flush()
+"""
+
+    async def spawn(program, command, root, **options):
+        assert (program, command, root) == (str(native.executable), "dispatch-registered-selector", str(tmp_path))
+        assert options.pop("executable") == "/proc/self/fd/17"
+        assert options.pop("pass_fds") == (17,)
+        assert options["env"] == {"LANG": "C.UTF-8"}
+        return await launch(sys.executable, "-c", child, str(complete), **options)
+
+    monkeypatch.setattr(runtime, "_pinned_native_executable", lambda *_args, **_kwargs: runtime.nullcontext(17))
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    assert transport.provider_dispatch_count == 0
+    request = httpx.Request(
+        "POST",
+        "https://api.typesafe.ai/v1/systemone",
+        headers={"authorization": "Bearer synthetic-header-key", "accept-encoding": "gzip, deflate"},
+        content=b'{"model":"fixture"}',
+        extensions={"selector_deadline_monotonic": time.monotonic() + 1},
+    )
+    response = await transport.handle_async_request(request)
+    try:
+        stream = response.aiter_raw()
+        assert await anext(stream) == b"part"
+        if complete:
+            with pytest.raises(StopAsyncIteration):
+                await anext(stream)
+        else:
+            with pytest.raises(runtime.RuntimeWiringError, match="native-selector-stream-incomplete"):
+                await anext(stream)
+    finally:
+        await response.aclose()
+    assert transport.provider_dispatch_count == 1
 
 
 @pytest.mark.asyncio

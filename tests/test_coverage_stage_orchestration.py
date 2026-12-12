@@ -1732,6 +1732,9 @@ class StageOrchestrationTests(unittest.TestCase):
                         for task_id, source_ids in sources_by_task.items()
                     }
 
+                def native_selector_wire(*_args):
+                    raise AssertionError("synthetic registered selector uses its explicit mock transport")
+
                 async def compile_native_answer_pairs(*_args):
                     raise AssertionError("stale registration must stop before preparing answer pairs")
 
@@ -1748,6 +1751,7 @@ class StageOrchestrationTests(unittest.TestCase):
                         project_native_capture_contexts if native_projection is not None else None
                     ),
                     native_answer_pair_compiler=compile_native_answer_pairs if native_projection is not None else None,
+                    native_selector_transport_factory=native_selector_wire if native_projection is not None else None,
                     native_response_replay=(
                         replay_native_response
                         if native_projection is not None and native_selector_mode != "missing-replay"

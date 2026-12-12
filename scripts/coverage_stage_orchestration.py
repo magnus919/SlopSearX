@@ -121,6 +121,7 @@ class FrozenPoolCollectionEvidence:
     native_selector_bytes: bytes | None = None
     native_request_compiler: Callable[[core.PreparedStage], Awaitable[Mapping[str, tuple[bytes, bytes]]]] | None = None
     native_response_replay: Callable[[str, Path, str], Awaitable[Mapping[str, object]]] | None = None
+    native_selector_transport_factory: Callable[[str, bytes, str, Path], Any] | None = None
     native_capture_context_projector: CaptureContextProjector | None = None
     native_answer_pair_compiler: AnswerPairCompiler | None = None
 
@@ -278,6 +279,9 @@ class RegisteredSelectorStageExecutor:
         native_replay = pipeline_inputs.get("native_selector_response_replay")
         if native_replay is not None and not callable(native_replay):
             raise OrchestrationError("native-selector-response-replay-invalid")
+        native_wire = pipeline_inputs.get("native_selector_transport_factory")
+        if (native_replay is None) != (native_wire is None) or (native_wire is not None and not callable(native_wire)):
+            raise OrchestrationError("native-selector-transport-invalid")
         ledger = core.StudyRun(prepared)
         results = await coverage_jev_execution.execute_registered_selector_schedule(
             prepared=prepared,
@@ -291,6 +295,7 @@ class RegisteredSelectorStageExecutor:
             archive_root=self._archive_root,
             result_root=self._result_root,
             transport_factory=self._transport_factory,
+            native_transport_factory=native_wire,
             native_response_replay=native_replay,
         )
         terminal = coverage_jev_execution.close_stage(prepared=prepared, ledger=ledger, result_root=self._result_root)
@@ -1019,6 +1024,7 @@ def _validate_frozen_pool_collection(
         or (collection.native_producer_sha256 is None) != (collection.native_selector_bytes is None)
         or (collection.native_producer_sha256 is None) == callable(collection.native_request_compiler)
         or (collection.native_producer_sha256 is None) == callable(collection.native_response_replay)
+        or (collection.native_producer_sha256 is None) == callable(collection.native_selector_transport_factory)
         or (collection.native_producer_sha256 is None) == callable(collection.native_capture_context_projector)
         or (collection.native_producer_sha256 is None) == callable(collection.native_answer_pair_compiler)
         or type(collection.receipt_inventory_sha256) is not str
@@ -1736,6 +1742,9 @@ async def coordinate_coverage_stage(
                     prepared, acq
                 )
                 selector_pipeline_inputs["native_selector_response_replay"] = acq.collection.native_response_replay
+                selector_pipeline_inputs["native_selector_transport_factory"] = (
+                    acq.collection.native_selector_transport_factory
+                )
             selector_input_map_bytes = coverage_selector_input_map.build_selector_input_map(**selector_map_kwargs)
             if type(acq) is SavedCorpusStageEvidence and _sha(selector_input_map_bytes) != inventory.get(
                 "saved_selector_map_preflight_sha256"

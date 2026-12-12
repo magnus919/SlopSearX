@@ -25,6 +25,8 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Mapping, Sequence
 
+import httpx
+
 from scripts import coverage_answer_execution as answer_execution
 from scripts import (
     coverage_assessment_packets,
@@ -34,6 +36,7 @@ from scripts import (
     coverage_source_capture,
 )
 from scripts import coverage_consumer_inputs as consumer
+from scripts import coverage_jev_execution as selector_execution
 from scripts import coverage_stage_orchestration as orchestration
 
 
@@ -344,6 +347,129 @@ async def _run_pinned_native_child(
                     await process.communicate()
     except TimeoutError as exc:
         raise RuntimeWiringError(f"{label}-deadline-exceeded") from exc
+
+
+class _NativeSelectorResponse(httpx.AsyncByteStream):
+    def __init__(self, process: asyncio.subprocess.Process) -> None:
+        self.process = process
+
+    async def __aiter__(self):
+        stream = self.process.stdout
+        assert stream is not None
+        try:
+            while True:
+                size = int.from_bytes(await stream.readexactly(4), "big")
+                if size == 0:
+                    if await stream.read(1) or await self.process.wait() != 0:
+                        raise RuntimeWiringError("native-selector-frame-invalid")
+                    return
+                if size > 65_536:
+                    raise RuntimeWiringError("native-selector-frame-too-large")
+                yield await stream.readexactly(size)
+        except asyncio.IncompleteReadError as exc:
+            raise RuntimeWiringError("native-selector-stream-incomplete") from exc
+
+    async def aclose(self) -> None:
+        if self.process.returncode is None:
+            try:
+                os.killpg(self.process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        await self.process.communicate()
+
+
+class _PinnedSelectorTransport(selector_execution.NativeSelectorTransport):
+    def __init__(
+        self,
+        plan: orchestration.StagePlan,
+        native: NativeFrozenCollector,
+        operation_id: str,
+        permit: bytes,
+        permit_pin: str,
+        lease_root: Path,
+    ) -> None:
+        self.plan = plan
+        self.native = native
+        self.permit = permit
+        self.permit_pin = permit_pin
+        self.lease_root = lease_root
+        self.marker = lease_root / f"{plan.stage_uuid}.{operation_id}.native-dispatch"
+        self.response_observed = False
+
+    @property
+    def provider_dispatch_count(self) -> int:
+        if self.response_observed:
+            return 1
+        try:
+            return int(_read_private(self.marker, maximum_bytes=64) == self.permit_pin.encode("ascii"))
+        except (OSError, RuntimeWiringError):
+            return 0
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        if request.method != "POST" or str(request.url) != selector_execution.JEV_SYSTEMONE_URL:
+            raise RuntimeWiringError("native-selector-endpoint-invalid")
+        authorization = request.headers.get("authorization", "")
+        if not authorization.startswith("Bearer "):
+            raise RuntimeWiringError("native-selector-authorization-invalid")
+        deadline = min(self.plan.stage_deadline_monotonic, request.extensions["selector_deadline_monotonic"])
+        label = "native-selector-wire"
+        with _pinned_native_executable(
+            self.native.executable, self.native.executable_sha256, deadline, label, maximum_bytes=256 * 1024 * 1024
+        ) as fd:
+            process = await asyncio.create_subprocess_exec(
+                str(self.native.executable),
+                "dispatch-registered-selector",
+                str(self.lease_root),
+                executable=f"/proc/self/fd/{fd}",
+                pass_fds=(fd,),
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+                env={"LANG": "C.UTF-8"},
+                start_new_session=True,
+            )
+        body = _NativeSelectorResponse(process)
+        try:
+            assert process.stdin is not None and process.stdout is not None
+            milliseconds = min(1_000, int((deadline - time.monotonic()) * 1_000))
+            if milliseconds <= 0:
+                raise TimeoutError("native-selector-deadline")
+            process.stdin.write(
+                _canonical(
+                    {
+                        "permit_json": self.permit.decode("utf-8"),
+                        "permit_sha256": self.permit_pin,
+                        "request_json": request.content.decode("utf-8"),
+                        "key": authorization[len("Bearer ") :],
+                        "accept_encoding": request.headers.get("accept-encoding", "identity"),
+                        "milliseconds": milliseconds,
+                    }
+                )
+            )
+            await process.stdin.drain()
+            process.stdin.close()
+            line = await process.stdout.readline()
+            if not line.endswith(b"\n") or len(line) > 4_096:
+                raise RuntimeWiringError("native-selector-response-header-invalid")
+            metadata = orchestration._strict_json(line, label)
+            if (
+                type(metadata) is not dict
+                or set(metadata) != {"status", "content_encoding"}
+                or type(metadata["status"]) is not int
+                or not 100 <= metadata["status"] <= 599
+                or type(metadata["content_encoding"]) is not list
+                or any(type(value) is not str for value in metadata["content_encoding"])
+            ):
+                raise RuntimeWiringError("native-selector-response-header-invalid")
+            self.response_observed = True
+            return httpx.Response(
+                metadata["status"],
+                headers=[("content-encoding", value) for value in metadata["content_encoding"]],
+                stream=body,
+            )
+        except BaseException:
+            await body.aclose()
+            raise
 
 
 async def _native_capture_child(
@@ -1104,6 +1230,11 @@ def build_stage_executors(plan: orchestration.StagePlan, bindings: RuntimeBindin
             ),
             native_request_compiler=(
                 partial(_compile_native_selector_requests, plan, native, evidence, result.pool_index_sha256)
+                if native is not None and result.status == "complete"
+                else None
+            ),
+            native_selector_transport_factory=(
+                partial(_PinnedSelectorTransport, plan, native)
                 if native is not None and result.status == "complete"
                 else None
             ),

@@ -178,15 +178,32 @@ class CallResult:
     max_concurrent_operations_observed: int | None = None
 
 
+class NativeSelectorTransport(httpx.AsyncBaseTransport):
+    """The native wire owns and observes the durable dispatch marker."""
+
+    @property
+    def provider_dispatch_count(self) -> int:
+        raise NotImplementedError
+
+
+NativeSelectorTransportFactory = Callable[[str, bytes, str, Path], NativeSelectorTransport]
+
+
 class _DispatchCountingTransport(httpx.AsyncBaseTransport):
     """Count requests at the actual HTTPX transport boundary."""
 
     def __init__(self, inner: httpx.AsyncBaseTransport) -> None:
         self.inner = inner
-        self.dispatch_count = 0
+        self._dispatch_count = 0
+
+    @property
+    def dispatch_count(self) -> int:
+        if isinstance(self.inner, NativeSelectorTransport):
+            return self.inner.provider_dispatch_count
+        return self._dispatch_count
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        self.dispatch_count += 1
+        self._dispatch_count += 1
         return await self.inner.handle_async_request(request)
 
     async def aclose(self) -> None:
@@ -228,7 +245,7 @@ def _execution_provenance(
     operation_input_sha256: str,
     request_body: bytes,
     parser_mode: str,
-    transport_injected: bool,
+    transport_kind: str,
     legacy_control: Mapping[str, object] | None,
     selector_input_map_sha256: str | None,
     native_replay: bool = False,
@@ -267,7 +284,7 @@ def _execution_provenance(
         "parser_mode": parser_mode,
         "source_sha256": source_sha256,
         "requested_model": request["model"],
-        "transport_kind": "injected" if transport_injected else "default-httpx",
+        "transport_kind": transport_kind,
         "ranking_strategy": ranking_strategy,
     }
     if selector_input_map_sha256 is not None:
@@ -654,6 +671,7 @@ async def execute_registered_selector_schedule(
     archive_root: str | os.PathLike[str],
     result_root: str | os.PathLike[str],
     transport_factory: Any | None = None,
+    native_transport_factory: NativeSelectorTransportFactory | None = None,
     native_response_replay: NativeResponseReplay | None = None,
 ) -> tuple[CallResult, ...]:
     """Preflight and serially execute the complete registered selector schedule.
@@ -696,7 +714,14 @@ async def execute_registered_selector_schedule(
     for operation_id in prepared.operation_ids:
         material = operation_materials[operation_id]
         permit_bytes, permit_sha = permits[operation_id]
-        transport = transport_factory(operation_id) if transport_factory is not None else None
+        if transport_factory is not None:
+            transport = transport_factory(operation_id)
+        elif native_transport_factory is not None:
+            transport = native_transport_factory(operation_id, permit_bytes, permit_sha, Path(lease_root))
+            if not isinstance(transport, NativeSelectorTransport):
+                raise JevExecutionError("native-selector-transport-invalid")
+        else:
+            transport = None
         result = await execute_registered_selector_call(
             prepared=prepared,
             ledger=ledger,
@@ -1145,7 +1170,13 @@ async def _execute_selector_call_once(
         operation_input_sha256=input_sha,
         request_body=request_body,
         parser_mode=parser_mode,
-        transport_injected=transport is not None,
+        transport_kind=(
+            "native-registered"
+            if isinstance(transport, NativeSelectorTransport)
+            else "injected"
+            if transport is not None
+            else "default-httpx"
+        ),
         legacy_control=legacy_control,
         selector_input_map_sha256=expected_selector_input_map_sha256,
         native_replay=native_response_replay is not None,
@@ -1213,6 +1244,7 @@ async def _execute_selector_call_once(
                     JEV_SYSTEMONE_URL,
                     headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
                     content=request_body,
+                    extensions={"selector_deadline_monotonic": started + SELECTOR_PHASE_SECONDS},
                 ) as response:
                     http_status = response.status_code
                     async for chunk in response.aiter_bytes():

@@ -137,6 +137,21 @@ leads and ranks the remaining cards using the registered tie key. Invalid
 responses with verified archive bytes fall back to the incumbent order. The
 receipt includes the ranking audit and makes zero provider requests.
 
+### Dispatch an admitted selector request
+
+On Linux, the native frozen coordinator invokes the pinned Rust executable
+after validating the registered selector map and permit and writing the
+operation claim. The Rust transport rechecks the permit and the exact request
+digest against that claim. A separate write-once dispatch marker prevents a
+second native dispatch for the slot, including after an interrupted attempt.
+
+The bearer credential crosses an invocation-private stdin pipe. The transport
+uses the registered HTTPS endpoint with proxy, redirect and retry handling
+disabled. A bounded response stream preserves the existing decoded-byte cap,
+partial archive, credential-reflection suppression and terminal outcomes.
+The coordinator records `native-registered` for this wire path. Historical
+and explicit fixture transports retain their existing evidence meaning.
+
 ### Replay the registered selector stage
 
 Run `ssx-coverage-replay replay-selector-stage SNAPSHOTS SHA256 REGISTRATION SHA256 ARCHIVE INDEX SHA256`.
