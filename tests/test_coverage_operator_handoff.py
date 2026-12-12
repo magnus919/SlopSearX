@@ -1285,30 +1285,31 @@ class OperatorReceiptHandoffTests(unittest.TestCase):
                 request_bytes=answer_request_bytes,
                 expected_source_closure_sha256=plan.source_closure_sha256,
             )
+            answer_issuer_args = dict(
+                root=handoff_root,
+                stage_uuid=plan.stage_uuid,
+                request_id="permit",
+                request_bytes=answer_request_bytes,
+                expected_source_closure_sha256=plan.source_closure_sha256,
+                expected_initial_registration_sha256=source_runner.initial_registration_sha256,
+                expected_active_registration_sha256=digest(source_runner._active_registration_bytes),
+                endpoint=source_runner.config["answer_endpoint"],
+                allow_trusted_private_http=source_runner.config.get("allow_trusted_private_http", False),
+                expected_task_material_bytes=answer_artifacts["answer-task-material"],
+                forbidden_stage_uuids=tuple(source_runner.config["forbidden_stage_uuids"]),
+                plan=plan,
+                static_materials=static_materials,
+                inventory_root=inventory_root,
+                capture_receipts_root=capture_root,
+                selector_results_root=selector_results,
+                selector_archive_root=selector_archives,
+                now_monotonic=pacer.monotonic(),
+            )
             with mock.patch.object(
                 collector, "_local_clock_origin_sha256", return_value=stage_clock.clock_origin_sha256
             ):
                 answer_receipt = asyncio.run(
-                    authority.PhaseArtifactReceiptIssuer.answer_execution(
-                        root=handoff_root,
-                        stage_uuid=plan.stage_uuid,
-                        request_id="permit",
-                        request_bytes=answer_request_bytes,
-                        expected_source_closure_sha256=plan.source_closure_sha256,
-                        expected_initial_registration_sha256=source_runner.initial_registration_sha256,
-                        expected_active_registration_sha256=digest(source_runner._active_registration_bytes),
-                        endpoint=source_runner.config["answer_endpoint"],
-                        allow_trusted_private_http=source_runner.config.get("allow_trusted_private_http", False),
-                        expected_task_material_bytes=answer_artifacts["answer-task-material"],
-                        forbidden_stage_uuids=tuple(source_runner.config["forbidden_stage_uuids"]),
-                        plan=plan,
-                        static_materials=static_materials,
-                        inventory_root=inventory_root,
-                        capture_receipts_root=capture_root,
-                        selector_results_root=selector_results,
-                        selector_archive_root=selector_archives,
-                        now_monotonic=pacer.monotonic(),
-                    )
+                    authority.PhaseArtifactReceiptIssuer.answer_execution(**answer_issuer_args)
                 )
             response = answer_request_path.parent.parent / "responses" / "permit.receipt"
             response.write_bytes(answer_receipt)
@@ -1320,6 +1321,79 @@ class OperatorReceiptHandoffTests(unittest.TestCase):
             self.assertFalse(answer_worker.is_alive())
             self.assertEqual(len(answer_result), 1)
             self.assertIsInstance(answer_result[0], dict)
+
+            from scripts import coverage_stage_runtime as runtime
+
+            native = runtime.NativeFrozenCollector(handoff_root / "fixture-replay", "f" * 64, handoff_root)
+            native_requests = {
+                operation_id: (
+                    material["operation_input_bytes"],
+                    jev.build_selector_request(
+                        operation_id=operation_id,
+                        operation_input_bytes=material["operation_input_bytes"],
+                        legacy_control=material.get("legacy_control"),
+                    )[0],
+                )
+                for operation_id, material in operation_materials.items()
+            }
+
+            async def stub_native_replay(_plan, _native, evidence, _index, operation_id, archive, receipt_pin):
+                self.assertEqual(archive, selector_archives)
+                self.assertEqual(evidence.snapshots_directory, inventory_root / plan.stage_uuid / "collection")
+                result_path = selector_results / f"{plan.stage_uuid}.{operation_id}.result.json"
+                recorded = json.loads(result_path.read_bytes())
+                self.assertEqual(receipt_pin, recorded["archive_receipt_sha256"])
+                token_usage = {
+                    "input_tokens": recorded["input_tokens_observed"],
+                    "output_tokens": recorded["output_tokens_observed"],
+                }
+                receipt = {
+                    "operation_input_sha256": digest(native_requests[operation_id][0]),
+                    "request_sha256": digest(native_requests[operation_id][1]),
+                    "response_sha256": recorded["response_sha256"],
+                    "archive_receipt_sha256": receipt_pin,
+                    "response_bytes": recorded["response_bytes"],
+                    "ordered_ids": recorded["ordered_ids"],
+                }
+                if operation_id.endswith("-candidate"):
+                    receipt.update(status="selected", audit={"usage": token_usage})
+                else:
+                    receipt.update(
+                        status="applied",
+                        usage={name: str(count) for name, count in token_usage.items()},
+                        current_strict_json_compatible=recorded["native_strict_json_compatible"],
+                        current_strict_json_reason=recorded["native_strict_json_reason"],
+                    )
+                return receipt
+
+            blocked_legacy = AssertionError("native issuer must use the pinned Rust compiler and response replay")
+            with (
+                mock.patch.object(
+                    collector, "_local_clock_origin_sha256", return_value=stage_clock.clock_origin_sha256
+                ),
+                mock.patch.object(
+                    runtime, "_compile_native_selector_requests", return_value=native_requests
+                ) as compile_native,
+                mock.patch.object(
+                    runtime, "_replay_native_selector_response", side_effect=stub_native_replay
+                ) as replay_native,
+                mock.patch.object(jev, "build_selector_request", side_effect=blocked_legacy),
+                mock.patch.object(jev, "replay_candidate_response", side_effect=blocked_legacy),
+                mock.patch.object(jev, "replay_original_v1_response", side_effect=blocked_legacy),
+            ):
+                native_receipt = asyncio.run(
+                    authority.PhaseArtifactReceiptIssuer.answer_execution(**answer_issuer_args, native_selector=native)
+                )
+            self.assertEqual(native_receipt, answer_receipt)
+            compile_native.assert_awaited_once()
+            self.assertEqual(
+                [call.args[4] for call in replay_native.await_args_list],
+                [
+                    f"research-{index:02d}-base-{arm}"
+                    for index in range(1, len(plan.research_cases) + 1)
+                    for arm in ("w0", "candidate")
+                ],
+            )
 
             # Make the catalog mutation internally self-consistent with its
             # task-material digest and request artifact manifest. The issuer

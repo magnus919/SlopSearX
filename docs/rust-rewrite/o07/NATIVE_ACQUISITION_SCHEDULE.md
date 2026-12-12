@@ -76,7 +76,15 @@ request and operation-input digests, and the collection evidence pins. The
 command checks the collection before writing request material and makes zero
 provider requests.
 
-In `native_frozen_collection` mode, the operator compiles every scheduled request with the pinned Rust executable and builds the registered map from those input and request bytes. It checks the canonical inputs against the registered fixtures and task material, then carries the verified Rust bytes through admission and dispatch. Before issuing selector map admission or operation permits, the external issuer independently reopens the retained collection, runs the pinned Rust compiler, and reconstructs the map from its own result. A mismatch stops the stage before dispatch. Python still validates the surrounding stage, repeats request checks during live execution, and parses responses.
+In `native_frozen_collection` mode, the operator compiles every scheduled request with the pinned Rust executable and builds the registered map from those input and request bytes. It checks the canonical inputs against the registered fixtures and task material, then carries the verified Rust bytes through admission and dispatch. Before issuing selector map admission or operation permits, the external issuer independently reopens the retained collection, runs the pinned Rust compiler, and reconstructs the map from its own result. A mismatch stops the stage before dispatch. The operator sends the admitted Rust request bytes and uses the same pinned executable to parse the response after it is durably archived. Before authorizing paired answers, the external issuer independently compiles the requests again and replays each response used for the answer catalog. It verifies the recorded order, response identity, and token observations against the replay.
+
+```sh
+ssx-coverage-replay replay-collected-selector-response COLLECTION \
+  "$manifest_sha256" "$admission_sha256" "$evidence_sha256" C-R01 coverage base \
+  ARCHIVE "$archive_receipt_sha256"
+```
+
+The replay checks the retained collection, request digest, and complete response archive. It grants no authority to call a provider. The historical and saved-corpus authority still uses its original replay path.
 
 Compile the research selector request for one complete operation in the verified stage.
 

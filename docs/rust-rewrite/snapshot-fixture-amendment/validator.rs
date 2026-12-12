@@ -291,16 +291,16 @@ const O07_AUTHORITY_SUCCESSORS: [SourceSuccessor; 2] = [
         old_blob: "5224746f3ff83f9ef46ec590710df3c193f08f5e",
         old_sha: "cc4a92fcf97cd3f45f6b7ebc09230ded9a5e3b73bc9348ec4dbf9f7f8f4e9470",
         old_size: 16982,
-        new_sha: "8efc36702cf7bd57d3c9d6d34d44995e6baed7d44a1fa4967cc6c92fb82a4e3e",
-        new_size: 20568,
+        new_sha: "532a93e1483ec15152218bc433cfd46f99c99211dff59c0093f47b645ba26858",
+        new_size: 20714,
     },
     SourceSuccessor {
         path: "scripts/coverage_local_authority.py",
         old_blob: "742b7b88f21a196de1a72457f41c34a004dd01d9",
         old_sha: "388e240e7042c03e46f9df97f12d03ab693501a78036ac8f0d0083c9f0d59f91",
         old_size: 130844,
-        new_sha: "f2695ae4e49ccf126afcc5bffe2cf68bc9f0e186c04e03b0d170a4e5a9cd6476",
-        new_size: 131538,
+        new_sha: "1c56571cf28b53fedb89a4a1a7df56b65f5e1f4c774a09ecacd02f991c64dce6",
+        new_size: 134768,
     },
 ];
 
@@ -311,8 +311,8 @@ const O07_HANDOFF_SUCCESSOR: SourceSuccessor = SourceSuccessor {
     old_blob: "255bd85e537f940810a8d8b1c3a79bf62734a068",
     old_sha: "de7874beabf83fdad2857be78b5d6c6d692ec48d00c77152d3dc1ace6751fada",
     old_size: 103874,
-    new_sha: "c32a19ca8a3c5c148b8d6e8440d4ab83039ae6256c74ee145bd2454227e12ed5",
-    new_size: 105326,
+    new_sha: "6b38a6dbbf30f1e25c470e5478bb68df0d397dc5b340ebc655534b45126ad370",
+    new_size: 109233,
 };
 
 const O07_ISSUER_TEST_SUCCESSOR: SourceSuccessor = SourceSuccessor {
@@ -320,8 +320,8 @@ const O07_ISSUER_TEST_SUCCESSOR: SourceSuccessor = SourceSuccessor {
     old_blob: "731bf6aca1cc5c4d48b3cc8f29152ad7b96e730b",
     old_sha: "369ec13d141f25b9bf97a1e71f85d0cd40b63be21a3bc1ec83a2ee57d1878e2a",
     old_size: 18204,
-    new_sha: "3adb8ccb415e331bfa98d93c733f199cb4795b70fb5cb65b8d688c79dce2b675",
-    new_size: 21573,
+    new_sha: "ad0040f6f2478b0d2953ec680a775b12d3fc5c168c86eda8aefe484e309f7a81",
+    new_size: 24153,
 };
 
 const O07_RESOURCE_READER_SUCCESSOR: SourceSuccessor = SourceSuccessor {
@@ -396,8 +396,8 @@ const O07_OPERATOR_SCRIPTS: [SourceSuccessor; 8] = [
         old_blob: "69988f15e53ab87c114ff8fbb195849f9ad2c3b8",
         old_sha: "fabf95a1a2a58c356cf03e0fad32d8c609c9c404972be17d8e05b84ad0a8dea8",
         old_size: 24203,
-        new_sha: "1e71d44089582e85f9b4a89deba0a00681db0ffb8fe5264ff50c89e5dbb2c299",
-        new_size: 53896,
+        new_sha: "0724fe0e4e948a7bcdd8d1ce535c8efe9cd75efc942567ab5a770ea78500c5ed",
+        new_size: 54192,
     },
     SourceSuccessor {
         path: "scripts/coverage_stage_orchestration.py",

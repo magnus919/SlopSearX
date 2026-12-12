@@ -16,12 +16,15 @@ import stat
 import uuid
 from dataclasses import asdict
 from pathlib import Path
-from typing import Callable, Mapping
+from typing import TYPE_CHECKING, Callable, Mapping
 
 from scripts import coverage_answer_execution as answer
 from scripts import coverage_live_acquire as acquisition
 from scripts import coverage_operator_handoff, coverage_study_acquire
 from scripts import coverage_source_capture as capture
+
+if TYPE_CHECKING:
+    from scripts.coverage_stage_runtime import NativeFrozenCollector
 
 SCHEMA = "coverage-operator-authority-receipt/1"
 _SHA = re.compile(r"[0-9a-f]{64}\Z")
@@ -37,6 +40,64 @@ def _sha(raw: bytes) -> str:
 
 def _canonical(value: object) -> bytes:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+
+def _verified_native_answer_order(
+    replay: Mapping[str, object], result: Mapping[str, object], observation: Mapping[str, object], arm: str
+) -> tuple[str, ...]:
+    """Bind a native replay to the result from which answer inputs were formed."""
+    from scripts import coverage_jev_execution as jev
+
+    fields = {
+        "operation_input_sha256": "operation_input_sha256",
+        "request_sha256": "request_body_sha256",
+        "response_sha256": "response_sha256",
+        "response_bytes": "response_bytes",
+        "archive_receipt_sha256": "archive_receipt_sha256",
+    }
+    if any(
+        key not in replay
+        or field not in result
+        or type(replay[key]) is not type(result[field])
+        or replay[key] != result[field]
+        for key, field in fields.items()
+    ):
+        raise LocalAuthorityError("phase-artifact-answer-native-replay-binding-mismatch")
+    order = jev._native_order(replay.get("ordered_ids"))
+    if arm == "candidate":
+        audit = replay.get("audit")
+        if (
+            replay.get("status") != "selected"
+            or result.get("status") != "selected"
+            or result.get("ranking_status") != "selected"
+            or result.get("ordered_ids") != list(order)
+            or type(audit) is not dict
+        ):
+            raise LocalAuthorityError("phase-artifact-answer-native-candidate-mismatch")
+        usage = jev._native_usage(audit.get("usage"))
+    else:
+        compatibility = replay.get("current_strict_json_compatible")
+        reason = replay.get("current_strict_json_reason")
+        if (
+            replay.get("status") != "applied"
+            or result.get("status") != "complete-original-v1"
+            or result.get("native_status") != "applied"
+            or result.get("native_ordered_ids") != list(order)
+            or result.get("ordered_ids") != list(order)
+            or type(compatibility) is not bool
+            or result.get("native_strict_json_compatible") is not compatibility
+            or type(reason) is not str
+            or result.get("native_strict_json_reason") != reason
+        ):
+            raise LocalAuthorityError("phase-artifact-answer-native-w0-mismatch")
+        usage = jev._native_usage(replay.get("usage"))
+    if usage is None or any(
+        type(row.get(field)) is not int or row[field] != count
+        for row in (result, observation)
+        for field, count in zip(("input_tokens_observed", "output_tokens_observed"), usage, strict=True)
+    ):
+        raise LocalAuthorityError("phase-artifact-answer-native-usage-mismatch")
+    return order
 
 
 def _phase_request_context_bindings(
@@ -613,6 +674,7 @@ class PhaseArtifactReceiptIssuer:
         selector_archive_root,
         forbidden_stage_uuids,
         now_monotonic,
+        native_selector: NativeFrozenCollector | None = None,
     ) -> bytes:
         """Recreate answer catalogs from the pinned corpus, captures, and selector evidence."""
         import stat
@@ -625,6 +687,7 @@ class PhaseArtifactReceiptIssuer:
         from scripts import coverage_operator_handoff as handoff
         from scripts import coverage_selector_input_map as selector_map
         from scripts import coverage_stage_orchestration as orchestration
+        from scripts import coverage_stage_runtime as runtime
         from scripts import intent_ranking_receipts as receipts
         from scripts.coverage_operator_runner import _answer_task_artifact_bytes
 
@@ -751,6 +814,13 @@ class PhaseArtifactReceiptIssuer:
             expected_development_stage_uuid=plan.development_stage_uuid,
         ).prepared
         operation_materials = {}
+        native_requests = None
+        native_evidence = None
+        if native_selector is not None:
+            native_evidence = runtime.verified_native_selector_evidence(verified)
+            native_requests = await runtime._compile_native_selector_requests(
+                plan, native_selector, native_evidence, verified.snapshot_index_sha256, prepared
+            )
         rebuilt_map = selector_map.build_selector_input_map(
             prepared=prepared,
             task_input_manifest_bytes=materials["task_input_manifest"],
@@ -775,6 +845,7 @@ class PhaseArtifactReceiptIssuer:
             expected_builder_source_sha256=_sha(Path(selector_map.__file__).read_bytes()),
             operation_materials=operation_materials,
             verified_pool_source=verified,
+            native_selector_requests=native_requests,
             saved_corpus_import=saved_import_out.get("imported"),
             initial_registration_sha256=plan.initial_registration_sha256,
             band_companion_sha256=plan.band_companion_sha256,
@@ -823,11 +894,15 @@ class PhaseArtifactReceiptIssuer:
             material = operation_materials.get(operation_id)
             if type(material) is not dict:
                 raise LocalAuthorityError("phase-artifact-answer-selector-input-missing")
-            request_body, _compiled = jev.build_selector_request(
-                operation_id=operation_id,
-                operation_input_bytes=material["operation_input_bytes"],
-                legacy_control=material.get("legacy_control"),
-            )
+            compiled = None
+            if native_requests is not None:
+                request_body = native_requests[operation_id][1]
+            else:
+                request_body, compiled = jev.build_selector_request(
+                    operation_id=operation_id,
+                    operation_input_bytes=material["operation_input_bytes"],
+                    legacy_control=material.get("legacy_control"),
+                )
             if type(result) is not dict:
                 raise LocalAuthorityError("phase-artifact-answer-selector-result-invalid")
             result_checks = {
@@ -870,7 +945,7 @@ class PhaseArtifactReceiptIssuer:
                 )
             except Exception as exc:
                 raise LocalAuthorityError("phase-artifact-answer-selector-archive-invalid") from exc
-            result_docs[operation_id] = (result, request_body)
+            result_docs[operation_id] = (result, request_body, compiled)
         orders = {}
         for index, task in enumerate(pipeline["tasks"], start=1):
             task_id = task["task_id"]
@@ -878,23 +953,8 @@ class PhaseArtifactReceiptIssuer:
             selected = {}
             for arm in ("w0", "candidate"):
                 operation_id = prefix + arm
-                result, request_body = result_docs[operation_id]
-                result_raw = jev._canonical(result)
-                obs = obs_by_id[operation_id]
-                map_entry = next((row for row in map_operations if row.get("operation_id") == operation_id), None)
+                result, request_body, compiled = result_docs[operation_id]
                 material = operation_materials[operation_id]
-                request_body, compiled = jev.build_selector_request(
-                    operation_id=operation_id,
-                    operation_input_bytes=material["operation_input_bytes"],
-                    legacy_control=material.get("legacy_control"),
-                )
-                if (
-                    result.get("operation_input_sha256") != _sha(material["operation_input_bytes"])
-                    or type(map_entry) is not dict
-                    or map_entry.get("operation_input_sha256") != _sha(material["operation_input_bytes"])
-                    or map_entry.get("request_body_sha256") != _sha(request_body)
-                ):
-                    raise LocalAuthorityError("phase-artifact-answer-selector-result-invalid")
                 archive_bindings = {
                     "stage_uuid": stage_uuid,
                     "operation_id": operation_id,
@@ -902,7 +962,18 @@ class PhaseArtifactReceiptIssuer:
                     "source_revision": plan.source_revision,
                 }
                 archive_sha = result["archive_receipt_sha256"]
-                if arm == "candidate":
+                if native_selector is not None:
+                    replay = await runtime._replay_native_selector_response(
+                        plan,
+                        native_selector,
+                        native_evidence,
+                        verified.snapshot_index_sha256,
+                        operation_id,
+                        archive_dir,
+                        archive_sha,
+                    )
+                    order = _verified_native_answer_order(replay, result, obs_by_id[operation_id], arm)
+                elif arm == "candidate":
                     permit = jev._canonical(
                         {
                             "schema": jev.PERMIT_SCHEMA,
@@ -969,8 +1040,11 @@ class PhaseArtifactReceiptIssuer:
                     order = tuple(legacy_receipt.ordered_ids or ())
                     if list(order) != result.get("native_ordered_ids"):
                         raise LocalAuthorityError("phase-artifact-answer-w0-order-replay-mismatch")
-                    legacy_control = material.get("legacy_control")
-                    canonical_pool = legacy_control.get("canonical_pool") if type(legacy_control) is dict else None
+                if arm == "w0":
+                    if native_requests is not None:
+                        canonical_pool = jev._operation_input(material["operation_input_bytes"])["candidates"]
+                    else:
+                        canonical_pool = material["legacy_control"]["canonical_pool"]
                     if type(canonical_pool) not in {list, tuple}:
                         raise LocalAuthorityError("phase-artifact-answer-w0-canonical-pool-missing")
                     expected_prefix = tuple(f"c{index}" for index in range(len(canonical_pool)))
@@ -2138,6 +2212,7 @@ class PhaseArtifactReceiptIssuer:
         selector_results_root: str | os.PathLike[str] | None = None,
         selector_archive_root: str | os.PathLike[str] | None = None,
         now_monotonic: float | None = None,
+        native_selector: NativeFrozenCollector | None = None,
     ) -> bytes:
         envelope = _strict_json(request_bytes)
         if (
@@ -2212,6 +2287,7 @@ class PhaseArtifactReceiptIssuer:
                 selector_archive_root=selector_archive_root,
                 forbidden_stage_uuids=forbidden_stage_uuids,
                 now_monotonic=now_monotonic,
+                native_selector=native_selector,
             )
             if (
                 artifacts.get("answer-task-material") != rebuilt_task_bytes
