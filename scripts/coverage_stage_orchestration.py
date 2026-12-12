@@ -1312,6 +1312,34 @@ def _selector_map_build_kwargs(plan, prepared, late_preparation, pipeline_inputs
     }
 
 
+def verified_native_selector_bodies(
+    prepared: core.PreparedStage,
+    map_bytes: bytes,
+    compiled: Mapping[str, tuple[str, bytes]],
+) -> dict[str, bytes]:
+    if type(compiled) is not dict or set(compiled) != set(prepared.operation_ids):
+        raise OrchestrationError("native-selector-request-inventory-invalid")
+    document = _strict_json(map_bytes, "native-selector-request-map")
+    if type(document) is not dict or type(document.get("operations")) is not list:
+        raise OrchestrationError("native-selector-request-map-invalid")
+    bodies = {}
+    for row in document["operations"]:
+        operation_id = row["operation_id"]
+        request = compiled.get(operation_id)
+        if (
+            type(request) is not tuple
+            or len(request) != 2
+            or request[0] != row["operation_input_sha256"]
+            or type(request[1]) is not bytes
+            or _sha(request[1]) != row["request_body_sha256"]
+        ):
+            raise OrchestrationError("native-selector-request-map-mismatch")
+        bodies[operation_id] = request[1]
+    if len(bodies) != len(document["operations"]) or bodies.keys() != compiled.keys():
+        raise OrchestrationError("native-selector-request-map-inventory-invalid")
+    return bodies
+
+
 async def _bind_native_selector_requests(
     prepared: core.PreparedStage,
     acq: FrozenPoolStageEvidence,
@@ -1325,23 +1353,8 @@ async def _bind_native_selector_requests(
         compiled = await compiler(prepared)
     except Exception as exc:
         raise OrchestrationError("native-selector-request-compiler-failed") from exc
-    if type(compiled) is not dict or set(compiled) != set(prepared.operation_ids):
-        raise OrchestrationError("native-selector-request-inventory-invalid")
-    document = _strict_json(map_bytes, "native-selector-request-map")
-    if type(document) is not dict or type(document.get("operations")) is not list:
-        raise OrchestrationError("native-selector-request-map-invalid")
-    for row in document["operations"]:
-        operation_id = row["operation_id"]
-        request = compiled[operation_id]
-        if (
-            type(request) is not tuple
-            or len(request) != 2
-            or request[0] != row["operation_input_sha256"]
-            or type(request[1]) is not bytes
-            or _sha(request[1]) != row["request_body_sha256"]
-        ):
-            raise OrchestrationError("native-selector-request-map-mismatch")
-        materials[operation_id]["native_request_body"] = request[1]
+    for operation_id, body in verified_native_selector_bodies(prepared, map_bytes, compiled).items():
+        materials[operation_id]["native_request_body"] = body
 
 
 async def coordinate_coverage_stage(

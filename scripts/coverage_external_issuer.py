@@ -12,6 +12,7 @@ import shutil
 import stat
 import subprocess
 import time
+from functools import partial
 
 
 def sha(raw):
@@ -229,13 +230,29 @@ def main():
             inventory_root=runner.directories["stage_inventory"],
             now_monotonic=time.monotonic(),
         )
+        verify_native_requests = None
+        native = runner.config.get("native_frozen_collection")
+        if native is not None and a.scope in {"selector-map-admission", "selector-operation-permits"}:
+            from scripts import coverage_stage_runtime as runtime
+
+            verify_native_requests = partial(
+                runtime.verify_native_selector_map,
+                plan,
+                runtime.NativeFrozenCollector(
+                    pathlib.Path(native["executable"]),
+                    native["executable_sha256"],
+                    pathlib.Path(runner.directories["lease_root"]),
+                ),
+            )
         issuer = authority.PhaseArtifactReceiptIssuer
         if a.scope == "frozen-pool-collection":
             receipt = issuer.frozen_pool_collection(**common, plan=plan)
         elif a.scope == "late-registration":
             receipt = issuer.late_registration(**common, **rebuild, forbidden_stage_uuids=forbidden)
         elif a.scope == "selector-operation-permits":
-            receipt = issuer.selector_operation_permits(**common, **rebuild, forbidden_stage_uuids=forbidden)
+            receipt = issuer.selector_operation_permits(
+                **common, **rebuild, forbidden_stage_uuids=forbidden, verify_native_requests=verify_native_requests
+            )
         elif a.scope in {"source-capture", "protected-source-capture", "selector-map-admission"}:
             saved_import_out = {}
             materials, pipeline, verified = issuer.rebuild_frozen_registration_materials(
@@ -354,6 +371,8 @@ def main():
                     current_service_source_bytes=(source / "slopsearx/service.py").read_bytes(),
                     expected_builder_source_sha256=sha(pathlib.Path(selector_map.__file__).read_bytes()),
                 )
+                if verify_native_requests is not None:
+                    verify_native_requests(verified, prepared, map_bytes)
                 receipt = issuer.selector_map_admission(
                     **common, prepared=prepared, expected_selector_map_bytes=map_bytes, plan=plan
                 )

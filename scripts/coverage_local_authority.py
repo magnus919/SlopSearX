@@ -16,7 +16,7 @@ import stat
 import uuid
 from dataclasses import asdict
 from pathlib import Path
-from typing import Mapping
+from typing import Callable, Mapping
 
 from scripts import coverage_answer_execution as answer
 from scripts import coverage_live_acquire as acquisition
@@ -1573,6 +1573,7 @@ class PhaseArtifactReceiptIssuer:
         static_materials: Mapping[str, bytes],
         forbidden_stage_uuids: tuple[str, ...],
         now_monotonic: float,
+        verify_native_requests: Callable[[object, object, bytes], None] | None = None,
     ) -> bytes:
         """Rebuild the registered map from the sealed pool before issuing its one-shot permit batch."""
         from scripts import coverage_jev_execution as jev
@@ -1754,6 +1755,8 @@ class PhaseArtifactReceiptIssuer:
             or active.get("stage_uuid") != stage_uuid
         ):
             raise LocalAuthorityError("phase-artifact-selector-batch-request-mismatch")
+        if verify_native_requests is not None:
+            verify_native_requests(verified, prepared, rebuilt_map)
         permit_rows = []
         map_entries = {row["operation_id"]: row for row in map_doc["operations"]}
         if set(map_entries) != set(prepared.operation_ids):
