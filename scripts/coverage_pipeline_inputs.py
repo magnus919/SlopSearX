@@ -13,6 +13,7 @@ import json
 import math
 import re
 import uuid
+from copy import deepcopy
 from dataclasses import fields, is_dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,7 +22,6 @@ from urllib.parse import urlsplit
 
 from scripts.coverage_live_acquire import LiveAcquisitionError, verify_pool_snapshot_index
 from scripts.coverage_study_acquire import ALLOWED_ENGINES
-from slopsearx.adapter import MediaInfo, SearchResult
 from slopsearx.merger import _normalise_url
 from slopsearx.rerank import MAX_SNIPPET_BYTES, MAX_TITLE_BYTES
 from slopsearx.service import _rerank_text, _rerank_url
@@ -162,7 +162,7 @@ def _cohort_task(row: object) -> dict[str, object]:
     }
 
 
-def _rehydrate_pool_artifact(artifact: object) -> SimpleNamespace:
+def _read_pool_artifact(artifact: object, *, wire_results: bool = False) -> SimpleNamespace:
     if type(artifact) is not dict or type(artifact.get("operation")) is not dict:
         raise PipelineInputError("pool-snapshot-operation-invalid")
     operation = dict(artifact["operation"])
@@ -171,22 +171,24 @@ def _rehydrate_pool_artifact(artifact: object) -> SimpleNamespace:
         if type(raw_response) is not dict or type(raw_response.get("results")) is not list:
             raise PipelineInputError("pool-snapshot-response-invalid")
         try:
-            results = []
-            expected_fields = {field.name for field in fields(SearchResult)}
-            for raw_result in raw_response["results"]:
-                if type(raw_result) is not dict or set(raw_result) != expected_fields:
-                    raise ValueError("search-result-shape")
-                row = dict(raw_result)
-                if type(row["engines"]) is not list:
-                    raise ValueError("search-result-collections")
-                row["engines"] = set(row["engines"])
-                if "jev_added_engines" in row and type(row["jev_added_engines"]) is not list:
-                    raise ValueError("search-result-collections")
-                if row["media"] is not None:
-                    if type(row["media"]) is not dict:
-                        raise ValueError("media-shape")
-                    row["media"] = MediaInfo(**row["media"])
-                results.append(SearchResult(**row))
+            results = raw_response["results"]
+            if not wire_results:
+                from slopsearx.adapter import MediaInfo, SearchResult
+
+                expected_fields = {field.name for field in fields(SearchResult)}
+                results = []
+                for raw_result in raw_response["results"]:
+                    if type(raw_result) is not dict or set(raw_result) != expected_fields:
+                        raise ValueError("search-result-shape")
+                    row = dict(raw_result)
+                    if type(row["engines"]) is not list:
+                        raise ValueError("search-result-collections")
+                    row["engines"] = set(row["engines"])
+                    if row["media"] is not None:
+                        if type(row["media"]) is not dict:
+                            raise ValueError("media-shape")
+                        row["media"] = MediaInfo(**row["media"])
+                    results.append(SearchResult(**row))
             response_row = dict(raw_response)
             scope = response_row.get("scope")
             if type(scope) is not dict or type(scope.get("selected_engines")) is not list:
@@ -201,6 +203,22 @@ def _rehydrate_pool_artifact(artifact: object) -> SimpleNamespace:
     if type(operation.get("engines")) is list:
         operation["engines"] = tuple(operation["engines"])
     return SimpleNamespace(**operation)
+
+
+def _native_card_metadata(result: dict) -> dict:
+    """Fill the legacy card metadata defaults from the sealed storage record."""
+    engines = result.get("engines")
+    if type(engines) is not list or any(type(engine) is not str for engine in engines):
+        raise PipelineInputError("card-metadata-engines-invalid")
+    media = result.get("media")
+    if media is not None:
+        if type(media) is not dict or type(media.get("media_type")) is not str:
+            raise PipelineInputError("card-metadata-media-invalid")
+        optional_media = dict.fromkeys(("url", "thumbnail", "source", "width", "height", "duration"))
+        if set(media) - {"media_type", *optional_media}:
+            raise PipelineInputError("card-metadata-media-invalid")
+        media = {**optional_media, **media}
+    return deepcopy({**result, "engines": sorted(set(engines)), "media": media})
 
 
 def build_pipeline_inputs(
@@ -300,7 +318,7 @@ def build_pipeline_inputs(
     for row in index_rows:
         operation_id = row.get("operation_id")
         artifact = verified["operations"].get(operation_id)
-        op = _rehydrate_pool_artifact(artifact)
+        op = _read_pool_artifact(artifact, wire_results=native_selector_inputs is not None)
         if (not frozen_mode and op.status != "complete") or row.get("kind") != op.kind:
             raise PipelineInputError(
                 "frozen-pool-operation-kind-mismatch" if frozen_mode else "acquisition-operation-incomplete"
@@ -356,6 +374,8 @@ def build_pipeline_inputs(
             native_projection is None
             or native_projection.get("purpose") != task["purpose"]
             or native_projection.get("facets") != task["facets"]
+            or type(native_projection.get("capture_bindings")) is not list
+            or len(native_projection["capture_bindings"]) != pool_count
         ):
             raise PipelineInputError("native-selector-inputs-research-binding")
         card_rows: list[dict[str, object]] = []
@@ -363,14 +383,28 @@ def build_pipeline_inputs(
         native_order: list[str] = []
         source_id_by_card_id: dict[str, str] = {}
         for index, result in enumerate(response.results):
-            if not isinstance(result, SearchResult):
+            metadata = result if native_projection is not None else _plain(result)
+            if type(metadata) is not dict:
                 raise PipelineInputError("search-result-type-invalid")
-            if type(result.title) is not str or type(result.content) is not str or type(result.engine) is not str:
+            if any(type(metadata.get(field)) is not str for field in ("title", "content", "engine", "url")):
                 raise PipelineInputError("search-result-text-invalid")
-            if result.position != index + 1:
+            if metadata.get("position") != index + 1:
                 raise PipelineInputError("native-rank-position-mismatch")
             card_id = f"c{index}"
-            url, canonical_url = _canonical_public_url(result.url)
+            if native_projection is not None:
+                binding = native_projection["capture_bindings"][index]
+                if (
+                    type(binding) is not dict
+                    or binding.get("card_id") != card_id
+                    or binding.get("snapshot_metadata_sha256") != _sha(_canonical(metadata))
+                ):
+                    raise PipelineInputError("native-capture-metadata-binding")
+                url = metadata["url"]
+                canonical_url = _require_text(binding.get("canonical_public_url"), "native-capture-url")
+                metadata = _native_card_metadata(metadata)
+            else:
+                url, canonical_url = _canonical_public_url(metadata["url"])
+            metadata_sha256 = _sha(_canonical(metadata))
             source_id = source_by_canonical_url.get(canonical_url)
             if source_id is None:
                 source_id = "s-" + _sha(canonical_url.encode("utf-8"))
@@ -382,16 +416,14 @@ def build_pipeline_inputs(
             if any(existing["source_id"] == source_id for existing in card_rows):
                 raise PipelineInputError("duplicate-canonical-url-within-pool")
 
-            metadata = _plain(result)
-            card_bytes = _canonical(metadata)
             projection = (
                 native_projection["candidates"][index]
                 if native_projection is not None
                 else {
                     "id": card_id,
-                    "title": _rerank_text(result.title, MAX_TITLE_BYTES),
-                    "url": _rerank_url(result.url),
-                    "snippet": _rerank_text(result.content, MAX_SNIPPET_BYTES),
+                    "title": _rerank_text(metadata["title"], MAX_TITLE_BYTES),
+                    "url": _rerank_url(metadata["url"]),
+                    "snippet": _rerank_text(metadata["content"], MAX_SNIPPET_BYTES),
                 }
             )
             projection_bytes = _canonical(projection)
@@ -404,7 +436,7 @@ def build_pipeline_inputs(
                 "source_url_sha256": _sha(url.encode("utf-8")),
                 "canonical_public_url_sha256": _sha(canonical_url.encode("utf-8")),
                 "full_metadata": metadata,
-                "full_metadata_sha256": _sha(card_bytes),
+                "full_metadata_sha256": metadata_sha256,
                 "ranking_projection": projection,
                 "ranking_projection_sha256": _sha(projection_bytes),
             }
@@ -417,9 +449,9 @@ def build_pipeline_inputs(
                     "task_id": operation.operation_id,
                     "source_id": source_id,
                     "result_index": index + 1,
-                    "url": result.url,
-                    "title": result.title,
-                    "engine": result.engine,
+                    "url": url,
+                    "title": metadata["title"],
+                    "engine": metadata["engine"],
                 }
             )
             all_bindings.append(
