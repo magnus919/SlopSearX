@@ -1714,6 +1714,9 @@ class StageOrchestrationTests(unittest.TestCase):
                 async def replay_native_response(*_args):
                     raise AssertionError("stale registration must stop before response replay")
 
+                async def compile_native_answer_pairs(*_args):
+                    raise AssertionError("stale registration must stop before preparing answer pairs")
+
                 return stage.FrozenPoolCollectionEvidence(
                     evidence=evidence,
                     registration=registration,
@@ -1723,6 +1726,7 @@ class StageOrchestrationTests(unittest.TestCase):
                     native_producer_sha256="1" * 64 if native_projection is not None else None,
                     native_selector_bytes=native_projection,
                     native_request_compiler=compile_native_requests if native_projection is not None else None,
+                    native_answer_pair_compiler=compile_native_answer_pairs if native_projection is not None else None,
                     native_response_replay=(
                         replay_native_response
                         if native_projection is not None and native_selector_mode != "missing-replay"
