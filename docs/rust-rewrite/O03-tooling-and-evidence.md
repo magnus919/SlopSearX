@@ -71,10 +71,13 @@ listed Python script.
 O03 proposes the stable CLI namespaces `ssx experiment <operation>` for O07 and
 `ssx evidence <operation>` for O08. Each inventory row gives its proposed
 operation and common `--plan`/`--input`/`--output` or evidence input/output
-arguments. These commands do not exist yet; O07 and O08 must accept the names,
-refine their flags, and implement the corresponding operation registry. A
-proposal is not evidence of a completed port. Before retiring a legacy
-entrypoint, its owner must replace the proposal with the accepted native
+arguments. O07 and O08 accept the command mappings, refine their flags, and
+implement each operation. The engine replay row now maps to the implemented
+[`ssx-coverage-replay replay`](o07/NATIVE_ENGINE_REPLAY.md) command. The
+replay driver loads the native adapters locally, keeping that dependency off
+the standalone HTTP client. Other proposed rows remain subject to the same
+implementation and verification requirements. A proposal is not evidence of
+a completed port. Before retiring a legacy entrypoint, its owner must replace the proposal with the accepted native
 command or wire contract and show an offline deterministic fixture that
 preserves inputs, dispatch order/count, budgets, outputs, and denied/error
 behavior. Optional analysis clients may use the native wire protocol, but

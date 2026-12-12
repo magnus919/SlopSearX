@@ -162,6 +162,8 @@ fn ensure(ok: bool, why: &str) -> Result<()> {
     if ok { Ok(()) } else { Err(why.into()) }
 }
 
+const ENGINE_REPLAY_COMMAND: &str = "ssx-coverage-replay replay --plan <path> --plan-sha256 <sha256> --input <path> --input-sha256 <sha256> --output <path>";
+
 fn validate_inventory(value: &Value, active_paths: &BTreeSet<String>) -> Result<()> {
     ensure(
         value["schema_version"].as_str() == Some("1.0.0"),
@@ -237,6 +239,7 @@ fn validate_inventory(value: &Value, active_paths: &BTreeSet<String>) -> Result<
         )?;
         let native = row["native_successor"].as_str().unwrap_or_default();
         let owner_command = match owner {
+            "O07" if path == "scripts/coverage_engine_replay.py" => native == ENGINE_REPLAY_COMMAND,
             "O07" => native.starts_with("ssx experiment "),
             "O08" => native.starts_with("ssx evidence "),
             "O02" => native.starts_with("excluded O02 "),
@@ -1544,6 +1547,16 @@ mod tests {
         let mut misclassified = valid();
         misclassified["scripts"][0]["boundary"] = "Python imports backend".into();
         assert!(validate_inventory(&misclassified, &paths).is_err());
+        let mut replay = valid();
+        replay["scripts"][0]["path"] = "scripts/coverage_engine_replay.py".into();
+        let replay_paths = BTreeSet::from([
+            "scripts/coverage_engine_replay.py".into(),
+            "scripts/b.py".into(),
+        ]);
+        assert!(validate_inventory(&replay, &replay_paths).is_err());
+        replay["scripts"][0]["native_successor"] = ENGINE_REPLAY_COMMAND.into();
+        assert!(validate_inventory(&replay, &replay_paths).is_ok());
+        assert!(validate_inventory(&replay, &paths).is_err());
         let mut wrong_owner = valid();
         wrong_owner["scripts"][1]["owner"] = "O03".into();
         assert!(validate_inventory(&wrong_owner, &paths).is_err());

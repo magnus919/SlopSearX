@@ -1113,7 +1113,7 @@
       "internal_imports": [],
       "direct_backend_imports": [],
       "consumed_by": [],
-      "native_successor": "ssx experiment replay --plan <id> --input <path> --output <path>",
+      "native_successor": "ssx-coverage-replay replay --plan <path> --plan-sha256 <sha256> --input <path> --input-sha256 <sha256> --output <path>",
       "boundary": "Rust native CLI or explicit local wire interface; no Python backend imports, subprocess fallback, provider access, or unregistered side effects",
       "disposition": "backend_coupled",
       "owner": "O07",
