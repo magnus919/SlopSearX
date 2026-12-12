@@ -284,6 +284,42 @@ def test_native_frozen_collection_binds_descriptor_and_terminal_producer(tmp_pat
     assert list(base.iterdir()) == [base / "collection"]
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="uses Linux procfs executable descriptors")
+def test_native_selector_child_retains_large_projection_and_rejects_changed_receipt(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    plan = plan_fixture()
+    executable = tmp_path / "selector-fixture"
+    shutil.copyfile("/bin/sh", executable)
+    executable.chmod(0o700)
+    (tmp_path / "prepare-collected-selector-inputs").write_text(
+        'test "$2" = "' + runtime._sha(plan.acquisition_manifest_bytes) + '" || exit 1\n'
+        'test "${#3}" -eq 64 && test "${#4}" -eq 64 || exit 1\n'
+        '/bin/cat "$1/fixture.json"\n'
+    )
+    native = runtime.NativeFrozenCollector(
+        tmp_path / "selector-fixture", runtime._sha(executable.read_bytes()), tmp_path
+    )
+    root = tmp_path / "collection"
+    root.mkdir(mode=0o700)
+    payload = json.dumps({"projection": "a" * 8_192}).encode()
+    (root / "fixture.json").write_bytes(payload)
+    receipt = json.dumps({"admission_sha256": "a" * 64}).encode()
+    evidence = orchestration.frozen_pool.FrozenPoolEvidence(
+        root,
+        b"evidence",
+        runtime._sha(b"evidence"),
+        receipt,
+        runtime._sha(receipt),
+        b"",
+        "",
+    )
+    assert asyncio.run(runtime._prepare_native_selector_inputs(plan, native, evidence)) == payload
+    with pytest.raises(runtime.RuntimeWiringError, match="collector-receipt-pin-mismatch"):
+        asyncio.run(
+            runtime._prepare_native_selector_inputs(plan, native, replace(evidence, collector_receipt_bytes=b"changed"))
+        )
+
+
 @unittest.skipUnless(sys.platform == "linux", "uses Linux procfs executable descriptors")
 def test_native_capture_child_bounds_output_and_checks_executed_binary(tmp_path: Path):
     # The hosted Python installation may be group-writable. Exercise the

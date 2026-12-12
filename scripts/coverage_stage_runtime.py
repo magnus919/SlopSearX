@@ -304,7 +304,13 @@ def _pinned_native_executable(
 
 
 async def _run_pinned_native_child(
-    fd: int, executable: Path, arguments: tuple[str, ...], deadline_monotonic: float, label: str
+    fd: int,
+    executable: Path,
+    arguments: tuple[str, ...],
+    deadline_monotonic: float,
+    label: str,
+    *,
+    output_limit: int = 4_096,
 ) -> tuple[int, bytes]:
     try:
         async with asyncio.timeout(max(0.0, deadline_monotonic - time.monotonic())):
@@ -322,7 +328,7 @@ async def _run_pinned_native_child(
             try:
                 assert process.stdout is not None
                 try:
-                    await process.stdout.readexactly(4_097)
+                    await process.stdout.readexactly(output_limit + 1)
                 except asyncio.IncompleteReadError as exc:
                     return await process.wait(), exc.partial
                 raise RuntimeWiringError(f"{label}-summary-too-large")
@@ -452,6 +458,49 @@ async def _collect_native_frozen_pool(plan: orchestration.StagePlan, authority, 
         collector_receipt_sha256=_sha(receipt),
         status=document["status"],
     )
+
+
+async def _prepare_native_selector_inputs(
+    plan: orchestration.StagePlan,
+    native: NativeFrozenCollector,
+    evidence: orchestration.frozen_pool.FrozenPoolEvidence,
+) -> bytes:
+    label = "native-selector-inputs"
+    if _sha(evidence.collector_receipt_bytes) != evidence.expected_collector_receipt_sha256:
+        raise RuntimeWiringError(f"{label}-collector-receipt-pin-mismatch")
+    if _sha(evidence.evidence_bytes) != evidence.expected_evidence_sha256:
+        raise RuntimeWiringError(f"{label}-evidence-pin-mismatch")
+    receipt = orchestration._strict_json(evidence.collector_receipt_bytes, label)
+    if type(receipt) is not dict:
+        raise RuntimeWiringError(f"{label}-admission-pin-invalid")
+    admission_pin = receipt.get("admission_sha256")
+    if type(admission_pin) is not str or not orchestration._SHA256.fullmatch(admission_pin):
+        raise RuntimeWiringError(f"{label}-admission-pin-invalid")
+    arguments = (
+        "prepare-collected-selector-inputs",
+        str(evidence.snapshots_directory),
+        _sha(plan.acquisition_manifest_bytes),
+        admission_pin,
+        evidence.expected_evidence_sha256,
+    )
+    with _pinned_native_executable(
+        native.executable,
+        native.executable_sha256,
+        plan.stage_deadline_monotonic,
+        label,
+        maximum_bytes=256 * 1024 * 1024,
+    ) as fd:
+        exit_code, output = await _run_pinned_native_child(
+            fd,
+            native.executable,
+            arguments,
+            plan.stage_deadline_monotonic,
+            label,
+            output_limit=orchestration.frozen_pool.MAX_NATIVE_SELECTOR_BYTES,
+        )
+    if exit_code != 0 or not output:
+        raise RuntimeWiringError(f"{label}-failed")
+    return output
 
 
 def _assessment_checkpoint_root(handoff: coverage_native_grader_handoff.NativeGraderHandoff) -> Path:
@@ -690,6 +739,11 @@ def build_stage_executors(plan: orchestration.StagePlan, bindings: RuntimeBindin
             receipt_inventory_sha256=inventory_sha,
             collector_status=result.status,
             native_producer_sha256=native.executable_sha256 if native is not None else None,
+            native_selector_bytes=(
+                await _prepare_native_selector_inputs(plan, native, evidence)
+                if native is not None and result.status == "complete"
+                else None
+            ),
         )
 
     async def verify_frozen_pool(

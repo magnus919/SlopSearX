@@ -29,6 +29,7 @@ _SHA = re.compile(r"[0-9a-f]{64}\Z")
 _STATUSES = {"ok", "rate_limited", "blocked", "error", "timeout", "unavailable"}
 _OPERATION_STATUSES = {"complete", "inconclusive"}
 _VERIFIED_SEAL = object()
+MAX_NATIVE_SELECTOR_BYTES = 16 * 1024 * 1024
 
 
 class FrozenPoolError(ValueError):
@@ -70,6 +71,7 @@ class FrozenPoolRegistrationContext:
 class FrozenPoolPhaseResult:
     verified: "VerifiedFrozenPoolEvidence"
     pipeline_inputs: Mapping[str, object]
+    native_selector_inputs: Mapping[str, dict] | None = None
 
 
 @dataclass(frozen=True)
@@ -105,7 +107,7 @@ def _canonical(value: object) -> bytes:
         raise FrozenPoolError("frozen-pool-json-invalid") from exc
 
 
-def _strict(raw: bytes, label: str) -> dict[str, object]:
+def _strict(raw: bytes, label: str, *, canonical: bool = True) -> dict[str, object]:
     def pairs(items):
         result = {}
         for key, value in items:
@@ -122,7 +124,7 @@ def _strict(raw: bytes, label: str) -> dict[str, object]:
         raise
     except Exception as exc:
         raise FrozenPoolError(f"{label}-invalid-json") from exc
-    if type(value) is not dict or _canonical(value) != raw:
+    if type(value) is not dict or (canonical and _canonical(value) != raw):
         raise FrozenPoolError(f"{label}-not-canonical")
     return value
 
@@ -626,6 +628,74 @@ def is_verified_pool_snapshot_source(value: object) -> bool:
 is_verified_pool_evidence = is_verified_pool_snapshot_source
 
 
+def _verify_native_selector_inputs(
+    raw: bytes,
+    verified: VerifiedFrozenPoolEvidence,
+) -> dict[str, dict]:
+    if type(raw) is not bytes or not 0 < len(raw) <= MAX_NATIVE_SELECTOR_BYTES:
+        raise FrozenPoolError("native-selector-inputs-size-invalid")
+    doc = _strict(raw, "native-selector-inputs", canonical=False)
+    index = verified.pool_index
+    bindings = {
+        "schema": "slopsearx-coverage-collected-selector-inputs/1",
+        "stage_uuid": index["stage_uuid"],
+        "source_revision": index["source_revision"],
+        "stage_manifest_sha256": verified.pool_manifest_sha256,
+        "acquisition_plan_sha256": index["acquisition_plan_sha256"],
+        "snapshot_index_sha256": verified.snapshot_index_sha256,
+        "collector_receipt_sha256": verified.collector_receipt_sha256,
+        "frozen_pool_evidence_sha256": verified.evidence_sha256,
+        "status": "complete",
+    }
+    if (
+        any(doc.get(key) != value for key, value in bindings.items())
+        or type(doc.get("provider_requests")) is not int
+        or doc["provider_requests"] != 0
+        or doc.get("fresh_execution_authorized") is not False
+        or doc.get("quality_credit") is not False
+    ):
+        raise FrozenPoolError("native-selector-inputs-collection-binding")
+    rows = doc.get("operations")
+    expected_rows = index.get("operations")
+    if type(rows) is not list or type(expected_rows) is not list or len(rows) != len(expected_rows):
+        raise FrozenPoolError("native-selector-inputs-inventory")
+    projected = {}
+    for row, expected in zip(rows, expected_rows, strict=True):
+        if type(row) is not dict or any(
+            row.get(key) != value
+            for key, value in {
+                "operation_id": expected["operation_id"],
+                "kind": expected["kind"],
+                "snapshot_sha256": expected["sha256"],
+                "status": expected["acquisition_status"],
+                "pool_status": expected["pool_status"],
+            }.items()
+        ):
+            raise FrozenPoolError("native-selector-inputs-operation-binding")
+        operation_id = expected["operation_id"]
+        snapshot = verified.operations[operation_id]
+        payload = row.get("selector_input")
+        order = [f"c{index}" for index in range(expected["card_count"])]
+        if (
+            type(payload) is not dict
+            or payload.get("query") != snapshot["operation"]["query"]
+            or payload.get("incumbent_order") != order
+            or type(payload.get("candidates")) is not list
+            or len(payload["candidates"]) != len(order)
+        ):
+            raise FrozenPoolError("native-selector-inputs-order-binding")
+        for card, card_id in zip(payload["candidates"], order, strict=True):
+            if type(card) is not dict or set(card) != {"id", "title", "url", "snippet"} or card["id"] != card_id:
+                raise FrozenPoolError("native-selector-inputs-card-binding")
+            if any(
+                type(card[key]) is not str or len(card[key].encode("utf-8")) > limit
+                for key, limit in (("title", 256), ("url", 512), ("snippet", 1200))
+            ):
+                raise FrozenPoolError("native-selector-inputs-card-size")
+        projected[operation_id] = payload
+    return projected
+
+
 def build_pipeline_inputs_from_frozen(
     research_cases: list[dict],
     *,
@@ -637,6 +707,7 @@ def build_pipeline_inputs_from_frozen(
     expected_cohorts_sha256: str,
     expected_candidate_identity_sha256: str,
     expected_candidate_endpoint_sha256: str,
+    native_selector_inputs: Mapping[str, dict] | None = None,
 ) -> dict[str, object]:
     if not is_verified_pool_evidence(verified) or (
         verified.snapshots_directory != evidence.snapshots_directory
@@ -658,6 +729,7 @@ def build_pipeline_inputs_from_frozen(
         candidate_endpoint_sha256=expected_candidate_endpoint_sha256,
         expected_execution_profile=verified.execution_profile,
         verified_frozen_corpus=verified,
+        native_selector_inputs=native_selector_inputs,
     )
 
 
@@ -669,6 +741,7 @@ def run_frozen_pool_input_phase(
     stage_started_monotonic: float,
     stage_deadline_monotonic: float,
     now_monotonic: float,
+    native_selector_bytes: bytes | None = None,
 ) -> FrozenPoolPhaseResult:
     """Verify registered corpus bytes, then project them through the shared builder.
 
@@ -700,6 +773,9 @@ def run_frozen_pool_input_phase(
         stage_deadline_monotonic=stage_deadline_monotonic,
         now_monotonic=now_monotonic,
     )
+    native_selector_inputs = (
+        _verify_native_selector_inputs(native_selector_bytes, verified) if native_selector_bytes is not None else None
+    )
     inputs = build_pipeline_inputs_from_frozen(
         research_cases,
         evidence=evidence,
@@ -710,5 +786,8 @@ def run_frozen_pool_input_phase(
         expected_cohorts_sha256=registration.cohorts_sha256,
         expected_candidate_identity_sha256=registration.candidate_identity_sha256,
         expected_candidate_endpoint_sha256=registration.candidate_endpoint_sha256,
+        native_selector_inputs=native_selector_inputs,
     )
-    return FrozenPoolPhaseResult(verified=verified, pipeline_inputs=inputs)
+    return FrozenPoolPhaseResult(
+        verified=verified, pipeline_inputs=inputs, native_selector_inputs=native_selector_inputs
+    )

@@ -114,6 +114,7 @@ class FrozenPoolCollectionEvidence:
     receipt_inventory_sha256: str
     collector_status: str
     native_producer_sha256: str | None = None
+    native_selector_bytes: bytes | None = None
 
 
 @dataclass(frozen=True)
@@ -1003,6 +1004,7 @@ def _validate_frozen_pool_collection(
         collection.evidence.snapshots_directory != expected_root
         or collection.receipt_directory != expected_root
         or collection.collector_status != "complete"
+        or (collection.native_producer_sha256 is None) != (collection.native_selector_bytes is None)
         or type(collection.receipt_inventory_sha256) is not str
         or not _SHA256.fullmatch(collection.receipt_inventory_sha256)
     ):
@@ -1018,6 +1020,7 @@ def _validate_frozen_pool_collection(
             stage_started_monotonic=plan.stage_started_monotonic,
             stage_deadline_monotonic=plan.stage_deadline_monotonic,
             now_monotonic=_monotonic(),
+            native_selector_bytes=collection.native_selector_bytes,
         )
     except Exception as exc:
         raise OrchestrationError("frozen-pool-verification-failed") from exc
@@ -1292,6 +1295,9 @@ def _selector_map_build_kwargs(plan, prepared, late_preparation, pipeline_inputs
         "initial_registration_sha256": plan.initial_registration_sha256,
         "band_companion_sha256": plan.band_companion_sha256,
         "verified_pool_source": (acq.phase_result.verified if type(acq) is FrozenPoolStageEvidence else None),
+        "native_selector_inputs": (
+            acq.phase_result.native_selector_inputs if type(acq) is FrozenPoolStageEvidence else None
+        ),
         "neutral_fixture_bytes": (
             repository_root / "docs/experiments/evidence/coverage-first-study/draft-v2/selector-readiness-inputs.json"
         ).read_bytes(),
@@ -1510,6 +1516,10 @@ async def coordinate_coverage_stage(
                 inventory["frozen_pool_evidence_sha256"] = collection.registration.evidence_sha256
                 inventory["frozen_pool_collector_receipt_sha256"] = collection.registration.collector_receipt_sha256
                 inventory["frozen_pool_availability_sha256"] = collection.registration.availability_sha256
+                if collection.native_selector_bytes is not None:
+                    inventory["native_selector_inputs_sha256"] = _write_new(
+                        stage_dir / "native-selector-inputs.json", collection.native_selector_bytes
+                    )
                 _write_inventory(inventory_path, inventory)
                 return stage_evidence
 
