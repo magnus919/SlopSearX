@@ -846,6 +846,16 @@ mod tests {
             1_250_000
         );
         assert_eq!(evidence["quality_credit"], false);
+        assert_eq!(
+            super::super::frozen_collection_selector::prepare(
+                &root.0,
+                &prepared.descriptor.stage_manifest_sha256,
+                &output.admission_sha256,
+                &digest(&read(&dir, "frozen-pool-evidence.json", 65_536).unwrap()),
+            )
+            .unwrap_err(),
+            "frozen collection is not complete"
+        );
         let mut repeated_dir = Dir::open(&root.0, DIRECTORY_FLAGS, Mode::empty()).unwrap();
         assert!(
             frozen_collection_receipts::publish_fixture(
@@ -856,6 +866,212 @@ mod tests {
             .is_err()
         );
         assert!(open_output(&root.0).is_err());
+    }
+
+    #[test]
+    fn collected_selector_inputs_preserve_order_and_require_intact_receipts() {
+        use super::super::{
+            acquisition_live_pools, acquisition_live_terminal, frozen_collection_receipts,
+            frozen_collection_selector,
+            frozen_request_ledger::{
+                DispatchEvidence, canonical_document, index_in_directory, write_capture_file,
+            },
+        };
+        let input = scratch();
+        let clock = collection_clock();
+        let (_, pin) = create_inputs_with_clock(&input.0, &clock);
+        let prepared = PreparedLiveStage::read(&input.0, &pin).unwrap();
+        let manifest_pin = &prepared.descriptor.stage_manifest_sha256;
+        let admission = super::super::acquisition_authority::admission_document(
+            &prepared.manifest,
+            manifest_pin,
+            &json!({
+                "stage_clock_sha256": prepared.descriptor.stage_clock_sha256,
+                "clock_origin_sha256": clock["clock_origin_sha256"],
+                "candidate_identity_sha256": prepared.descriptor.candidate_identity_sha256,
+                "candidate_endpoint_sha256": prepared.descriptor.candidate_endpoint_sha256,
+                "permit_sha256": prepared.descriptor.permit_sha256,
+                "lease_sha256": "4".repeat(64),
+            }),
+        )
+        .unwrap();
+        let root = scratch();
+        fs::DirBuilder::new().mode(0o700).create(&root.0).unwrap();
+        let dir = open_output(&root.0).unwrap();
+        let admission_bytes = canonical_document(&admission).unwrap();
+        for (name, bytes) in [
+            ("acquisition-manifest.json", MANIFEST),
+            ("acquisition-plan.json", PLAN),
+            ("admission.json", &admission_bytes),
+        ] {
+            write_capture_file(&dir, name, bytes).unwrap();
+        }
+        let mut scan = Dir::open(&root.0, DIRECTORY_FLAGS, Mode::empty()).unwrap();
+        let ledger = index_in_directory(&mut scan, manifest_pin, 0).unwrap();
+        write_capture_file(&dir, "request-ledger-index.json", &ledger).unwrap();
+        let mut operations = prepared.schedule["operations"].as_array().unwrap().clone();
+        for (index, operation) in operations.iter_mut().enumerate() {
+            let band = operation["band"].as_str();
+            let target = operation["target_url"].as_str();
+            let count: usize = if band == Some("research_41_80") {
+                41
+            } else {
+                2
+            };
+            let results: Vec<_> = (0..count).map(|rank| {
+                let example = format!("https://example.invalid/{rank}?private=query#fragment");
+                let url = if rank == 0 { target.unwrap_or(&example) } else { &example };
+                json!({"url": url, "title": format!("Result {rank}"), "content": "Retained excerpt"})
+            }).collect();
+            let outcomes: Vec<_> = operation["engines"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .enumerate()
+                .map(|(i, engine)| {
+                    json!({
+                        "engine": engine,
+                        "status": if index == 0 && i == 0 { "rate_limited" } else { "ok" },
+                        "result_count": if index == 0 && i == 0 { 0 } else { count.div_ceil(4) },
+                    })
+                })
+                .collect();
+            let band_valid = band.is_some();
+            let target_found = target.is_some();
+            operation["canonical_response"] = json!({
+                "query": operation["query"],
+                "scope": {"selected_engines": operation["engines"]},
+                "results": results,
+                "engine_outcomes": outcomes,
+                "ranking_explanation": "tier_then_cross_engine_presence",
+            });
+            operation["invocation"] = json!("invoked");
+            operation["status"] = json!(if index == 0 {
+                "inconclusive"
+            } else {
+                "complete"
+            });
+            operation["pool_count"] = json!(count);
+            operation["band_valid"] = json!(band_valid);
+            operation["target_found_at_rank1"] = json!(target_found);
+            operation["failure_reasons"] = if index == 0 {
+                json!(["arxiv:rate_limited"])
+            } else {
+                json!([])
+            };
+        }
+        let finalization: StageTimeBudget = Arc::new(|| Ok(Duration::from_secs(5)));
+        let pools = acquisition_live_pools::publish(
+            &dir,
+            &prepared.manifest,
+            manifest_pin,
+            &admission,
+            &operations,
+            &finalization,
+        )
+        .unwrap();
+        assert_eq!(pools.status, "complete");
+        let invocations = operations
+            .iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let start = i * 7_000_001;
+                json!({"operation_id": row["operation_id"], "sequence": i + 1,
+                "start_offset_us": start, "end_offset_us": start + 1})
+            })
+            .collect();
+        let output = NativeStageOutput {
+            admission_sha256: digest(&admission_bytes),
+            started_at: Instant::now(),
+            provider_requests: 0,
+            operations,
+            operation_invocations: invocations,
+            request_ledger_sha256: digest(&ledger),
+            pools,
+            dispatch_evidence: DispatchEvidence {
+                offsets: vec![],
+                transfer_bytes: 0,
+            },
+        };
+        let origin = clock["stage_started_monotonic"].as_f64().unwrap();
+        let clocks =
+            acquisition_live_terminal::ClockRange::from_stage(&clock, origin + 1.0, origin + 120.0)
+                .unwrap();
+        acquisition_live_terminal::write(
+            &dir,
+            &prepared.schedule,
+            &prepared.manifest,
+            &output,
+            &prepared.descriptor.producer_executable_sha256,
+            &clocks,
+            &finalization,
+        )
+        .unwrap();
+        let mut publisher = Dir::open(&root.0, DIRECTORY_FLAGS, Mode::empty()).unwrap();
+        frozen_collection_receipts::publish_fixture(
+            &mut publisher,
+            manifest_pin,
+            &output.admission_sha256,
+        )
+        .unwrap();
+        let evidence = read(&dir, "frozen-pool-evidence.json", 65_536).unwrap();
+        let evidence_pin = digest(&evidence);
+        let prepare = |evidence_pin: &str| {
+            frozen_collection_selector::prepare(
+                &root.0,
+                manifest_pin,
+                &output.admission_sha256,
+                evidence_pin,
+            )
+        };
+        let projected = prepare(&evidence_pin).unwrap();
+        let projected_rows = projected["operations"].as_array().unwrap();
+        assert_eq!(projected_rows.len(), 13);
+        for (row, expected) in projected_rows.iter().zip(&output.operations) {
+            assert_eq!(row["operation_id"], expected["operation_id"]);
+            assert_eq!(row["status"], expected["status"]);
+            assert_eq!(row["pool_status"], "complete");
+        }
+        let first = &projected_rows[0]["selector_input"];
+        assert_eq!(first["incumbent_order"], json!(["c0", "c1"]));
+        assert_eq!(first["candidates"][0]["url"], "https://example.invalid/0");
+        assert_eq!(first["facets"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            projected_rows[7]["selector_input"]["candidates"]
+                .as_array()
+                .unwrap()
+                .len(),
+            41
+        );
+        assert_eq!(projected["provider_requests"], 0);
+        assert_eq!(projected["fresh_execution_authorized"], false);
+        assert_eq!(projected["quality_credit"], false);
+        assert!(
+            prepare(&"0".repeat(64))
+                .unwrap_err()
+                .contains("evidence pin mismatch")
+        );
+        let receipt = root.0.join("collector-receipt.json");
+        let retained = fs::read(&receipt).unwrap();
+        let mut altered: Value = serde_json::from_slice(&retained).unwrap();
+        altered["scope"] = json!("alt-scope");
+        fs::write(&receipt, canonical_document(&altered).unwrap()).unwrap();
+        assert!(
+            prepare(&evidence_pin)
+                .unwrap_err()
+                .contains("terminal evidence changed")
+        );
+        fs::write(receipt, retained).unwrap();
+        let last_id = output.operations[12]["operation_id"].as_str().unwrap();
+        let snapshot = root
+            .0
+            .join(format!("pool-{}.json", digest(last_id.as_bytes())));
+        fs::write(snapshot, b"{}\n").unwrap();
+        assert!(
+            prepare(&evidence_pin)
+                .unwrap_err()
+                .contains("frozen collection digest mismatch")
+        );
     }
 
     #[tokio::test]

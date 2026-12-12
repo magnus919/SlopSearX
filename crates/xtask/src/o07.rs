@@ -29,6 +29,10 @@ const REQUIRED_TESTS: &[&str] = &[
     #[cfg(unix)]
     "acquisition_live_stage::tests::admitted_stage_retains_private_inputs_and_an_empty_ledger_at_cutoff",
     #[cfg(unix)]
+    "acquisition_live_stage::tests::collected_selector_inputs_preserve_order_and_require_intact_receipts",
+    #[cfg(unix)]
+    "frozen_collection_selector::tests::collected_selector_requires_native_ranking_explanation",
+    #[cfg(unix)]
     "acquisition_live_stage::tests::preflight_requires_one_exact_native_descriptor_and_bound_permit",
     #[cfg(unix)]
     "acquisition_live_pools::tests::preserves_eligible_natural_results_from_a_partial_operation",

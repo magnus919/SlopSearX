@@ -1,0 +1,286 @@
+//! Project selector inputs from the operator's pinned native collection.
+use super::{
+    acquisition, frozen_collection_receipts,
+    frozen_pools::{availability_document, availability_row},
+    frozen_request_ledger::{canonical_body, read},
+    selector_inputs::{project_cards, project_research},
+    transport::digest,
+};
+use nix::dir::Dir;
+use serde_json::{Value, json};
+use ssx_application::normalise_url;
+use std::{collections::BTreeSet, io::Write, path::Path};
+
+const LIMIT: u64 = ssx_json::MAX_JSON_BYTES as u64;
+
+fn read_json(dir: &Dir, name: &str, pin: &Value) -> Result<(Value, usize), String> {
+    let raw = read(dir, name, LIMIT)?;
+    if pin.as_str() != Some(digest(&raw).as_str()) {
+        return Err(format!("{name}: frozen collection digest mismatch"));
+    }
+    canonical_body(&raw)?;
+    let value = serde_json::from_slice(&raw).map_err(|_| format!("{name}: invalid JSON"))?;
+    Ok((value, raw.len()))
+}
+
+fn verify_snapshot(
+    dir: &Dir,
+    row: &Value,
+    plan: &Value,
+    scheduled: &Value,
+    manifest: &Value,
+    manifest_pin: &str,
+) -> Result<Value, String> {
+    let id = scheduled["operation_id"]
+        .as_str()
+        .ok_or("missing scheduled operation ID")?;
+    let filename = format!("pool-{}.json", digest(id.as_bytes()));
+    if row["file"] != filename
+        || row["operation_id"] != id
+        || row["kind"] != scheduled["kind"]
+        || row["pool_status"] != "complete"
+    {
+        return Err("frozen collection pool identity mismatch".into());
+    }
+    let (pool, length) = read_json(dir, &filename, &row["sha256"])?;
+    if row["bytes"] != length
+        || pool["schema"] != "coverage-native-pool-snapshot/2"
+        || pool["stage_manifest_sha256"] != manifest_pin
+        || pool["task_plan"] != *plan
+        || [
+            "stage",
+            "stage_uuid",
+            "source_revision",
+            "source_closure_sha256",
+            "protocol_sha256",
+            "cohorts_sha256",
+            "input_manifest_sha256",
+            "acquisition_plan_sha256",
+            "execution_profile",
+        ]
+        .into_iter()
+        .any(|key| pool[key] != manifest[key])
+    {
+        return Err("frozen collection pool source binding mismatch".into());
+    }
+    let operation = &pool["operation"];
+    if [
+        "operation_id",
+        "kind",
+        "query",
+        "engines",
+        "band",
+        "target_url",
+    ]
+    .into_iter()
+    .any(|key| operation[key] != scheduled[key])
+        || operation["status"] != row["acquisition_status"]
+        || !matches!(
+            operation["status"].as_str(),
+            Some("complete" | "inconclusive")
+        )
+    {
+        return Err("frozen collection operation binding mismatch".into());
+    }
+    Ok(pool)
+}
+
+fn project(pool: &Value, row: &Value, scheduled: &Value) -> Result<Value, String> {
+    let operation = &pool["operation"];
+    let response = &operation["canonical_response"];
+    if response["ranking_explanation"] != "tier_then_cross_engine_presence" {
+        return Err("frozen collection native ranking is unverified".into());
+    }
+    let results = response["results"]
+        .as_array()
+        .filter(|results| (1..=80).contains(&results.len()))
+        .ok_or("frozen collection has no eligible results")?;
+    let cards = project_cards(results)?;
+    let order: Vec<_> = cards.iter().map(|card| &card.id).collect();
+    if row["card_count"] != results.len()
+        || operation["pool_count"] != results.len()
+        || response["query"] != scheduled["query"]
+        || response["scope"] != operation["scope"]
+        || response["scope"]["selected_engines"] != scheduled["engines"]
+        || pool["native_order"] != json!(order)
+    {
+        return Err("frozen collection result count, scope or native order mismatch".into());
+    }
+    let mut input = json!({
+        "query": scheduled["query"],
+        "incumbent_order": order,
+        "candidates": cards,
+    });
+    match scheduled["kind"].as_str() {
+        Some("research") => {
+            let in_band = match scheduled["band"].as_str() {
+                Some("research_le_40") => (1..=40).contains(&results.len()),
+                Some("research_41_80") => (41..=80).contains(&results.len()),
+                _ => false,
+            };
+            if !in_band || operation["band_valid"] != true {
+                return Err(
+                    "frozen collection research pool is outside its registered band".into(),
+                );
+            }
+            project_research(&pool["task_plan"], &mut input)?;
+        }
+        Some("navigation") => {
+            let rank_one = results[0]["url"].as_str().ok_or("missing rank-one URL")?;
+            let target = scheduled["target_url"]
+                .as_str()
+                .ok_or("missing registered target URL")?;
+            if operation["target_found_at_rank1"] != true
+                || normalise_url(rank_one) != normalise_url(target)
+            {
+                return Err("frozen collection navigation target is not rank one".into());
+            }
+        }
+        _ => return Err("invalid frozen collection operation kind".into()),
+    }
+    Ok(input)
+}
+
+fn checked_availability(pool: &Value, scheduled: &Value) -> Result<Value, String> {
+    let row = availability_row(&pool["operation"])?;
+    let engines = row["engines"].as_array().ok_or("missing engine outcomes")?;
+    let expected = scheduled["engines"]
+        .as_array()
+        .ok_or("missing scheduled engines")?;
+    let members: BTreeSet<_> = engines
+        .iter()
+        .filter_map(|row| row["engine"].as_str())
+        .collect();
+    if members.len() != engines.len()
+        || expected.len() != members.len()
+        || !expected
+            .iter()
+            .all(|engine| engine.as_str().is_some_and(|name| members.contains(name)))
+        || engines.iter().any(|item| {
+            serde_json::from_value::<ssx_domain::EngineStatus>(item["status"].clone()).is_err()
+        })
+    {
+        return Err("frozen collection engine outcome scope or status mismatch".into());
+    }
+    Ok(row)
+}
+
+pub(super) fn prepare(
+    root: &Path,
+    manifest_pin: &str,
+    admission_pin: &str,
+    evidence_pin: &str,
+) -> Result<Value, String> {
+    let (dir, evidence) = frozen_collection_receipts::verify_complete(
+        root,
+        manifest_pin,
+        admission_pin,
+        evidence_pin,
+    )?;
+    let snapshot_pin = &evidence["pool_snapshot_index_sha256"];
+    let (index, _) = read_json(&dir, "frozen-pool-index.json", snapshot_pin)?;
+    let (availability, _) = read_json(
+        &dir,
+        "engine-availability.json",
+        &evidence["availability_sha256"],
+    )?;
+    let manifest_raw = read(&dir, "acquisition-manifest.json", LIMIT)?;
+    let plan_raw = read(&dir, "acquisition-plan.json", LIMIT)?;
+    let schedule = acquisition::prepare(&manifest_raw, manifest_pin, &plan_raw)?;
+    if schedule["execution_profile"] != "coverage-acquisition-profile/2" {
+        return Err("unsupported native frozen collection execution profile".into());
+    }
+    let manifest: Value =
+        serde_json::from_slice(&manifest_raw).map_err(|_| "invalid acquisition manifest")?;
+    let tasks = manifest["research_cases"]
+        .as_array()
+        .ok_or("missing research tasks")?;
+    let targets = manifest["navigation_targets"]
+        .as_array()
+        .ok_or("missing navigation targets")?;
+    let operations = schedule["operations"]
+        .as_array()
+        .ok_or("missing scheduled operations")?;
+    let rows = index["operations"]
+        .as_array()
+        .filter(|rows| rows.len() == operations.len())
+        .ok_or("frozen collection snapshot inventory mismatch")?;
+    let mut outputs = Vec::with_capacity(rows.len());
+    let mut observed = Vec::with_capacity(rows.len());
+    for ((row, scheduled), plan) in rows.iter().zip(operations).zip(tasks.iter().chain(targets)) {
+        let pool = verify_snapshot(&dir, row, plan, scheduled, &manifest, manifest_pin)?;
+        let input = project(&pool, row, scheduled)?;
+        observed.push(checked_availability(&pool, scheduled)?);
+        outputs.push(json!({
+            "operation_id": row["operation_id"],
+            "kind": row["kind"],
+            "snapshot_sha256": row["sha256"],
+            "status": row["acquisition_status"],
+            "pool_status": row["pool_status"],
+            "selector_input": input,
+        }));
+    }
+    if availability != availability_document(&schedule["stage_uuid"], observed) {
+        return Err("frozen collection availability does not match snapshots".into());
+    }
+    Ok(json!({
+        "schema": "slopsearx-coverage-collected-selector-inputs/1",
+        "stage_uuid": schedule["stage_uuid"],
+        "source_revision": schedule["source_revision"],
+        "stage_manifest_sha256": manifest_pin,
+        "acquisition_plan_sha256": schedule["acquisition_plan_sha256"],
+        "snapshot_index_sha256": snapshot_pin,
+        "collector_receipt_sha256": evidence["collector_receipt_sha256"],
+        "frozen_pool_evidence_sha256": evidence_pin,
+        "status": "complete",
+        "operations": outputs,
+        "provider_requests": 0,
+        "fresh_execution_authorized": false,
+        "quality_credit": false,
+    }))
+}
+
+pub(super) fn cli(
+    root: &Path,
+    manifest_pin: &str,
+    admission_pin: &str,
+    evidence_pin: &str,
+) -> Result<(), String> {
+    let output = prepare(root, manifest_pin, admission_pin, evidence_pin)?;
+    std::io::stdout()
+        .lock()
+        .write_all(&super::frozen_pools::document(&output)?)
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collected_selector_requires_native_ranking_explanation() {
+        let scheduled = json!({"query": "q", "kind": "navigation",
+            "engines": ["github"], "target_url": "https://github.com/example/target"});
+        let row = json!({"card_count": 1});
+        let mut pool = json!({
+            "native_order": ["c0"],
+            "operation": {
+                "pool_count": 1,
+                "target_found_at_rank1": true,
+                "scope": {"selected_engines": ["github"]},
+                "canonical_response": {
+                    "query": "q",
+                    "scope": {"selected_engines": ["github"]},
+                    "ranking_explanation": "tier_then_cross_engine_presence",
+                    "results": [{"url": "https://github.com/example/target", "title": "Target", "content": ""}],
+                },
+            },
+        });
+        assert!(project(&pool, &row, &scheduled).is_ok());
+        pool["operation"]["canonical_response"]["ranking_explanation"] = json!("different_ranking");
+        assert_eq!(
+            project(&pool, &row, &scheduled).unwrap_err(),
+            "frozen collection native ranking is unverified"
+        );
+    }
+}
