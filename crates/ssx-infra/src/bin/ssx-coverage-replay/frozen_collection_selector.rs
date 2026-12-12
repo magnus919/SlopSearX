@@ -9,7 +9,8 @@ use super::{
 };
 use nix::dir::Dir;
 use serde_json::{Value, json};
-use ssx_application::normalise_url;
+use ssx_application::{normalise_url, parsed_url};
+use ssx_json::{JsonProfile, canonical_json_text};
 use std::{collections::BTreeSet, io::Write, path::Path};
 
 const LIMIT: u64 = ssx_json::MAX_JSON_BYTES as u64;
@@ -142,6 +143,60 @@ fn project(pool: &Value, row: &Value, scheduled: &Value) -> Result<Value, String
     Ok(input)
 }
 
+fn capture_url(raw: &str) -> Option<String> {
+    if raw.is_empty() || raw.len() > 4_096 {
+        return None;
+    }
+    let [scheme, authority, ..]: [String; 6] = parsed_url(raw)?.try_into().ok()?;
+    if !matches!(scheme.as_str(), "http" | "https") || authority.contains('@') {
+        return None;
+    }
+    let (host, port) = if let Some(bracketed) = authority.strip_prefix('[') {
+        let (host, suffix) = bracketed.split_once(']')?;
+        (host, suffix.strip_prefix(':').unwrap_or_default())
+    } else {
+        authority.split_once(':').unwrap_or((&authority, ""))
+    };
+    if host.is_empty()
+        || !port.is_empty()
+            && (!port.bytes().all(|byte| byte.is_ascii_digit()) || port.parse::<u16>().is_err())
+    {
+        return None;
+    }
+    Some(normalise_url(raw))
+}
+
+fn capture_bindings(pool: &Value) -> Result<Vec<Value>, String> {
+    let results = pool["operation"]["canonical_response"]["results"]
+        .as_array()
+        .ok_or("missing verified capture results")?;
+    results
+        .iter()
+        .enumerate()
+        .map(|(index, result)| {
+            let url = result["url"]
+                .as_str()
+                .and_then(capture_url)
+                .ok_or("invalid public capture URL")?;
+            if result["position"].as_u64() != Some(index as u64 + 1)
+                || ["title", "content", "engine"]
+                    .into_iter()
+                    .any(|field| !result[field].is_string())
+            {
+                return Err("invalid native capture result fields or rank".into());
+            }
+            let mut metadata = canonical_json_text(&result.to_string(), JsonProfile::Utf8Compact)
+                .map_err(|error| error.to_string())?;
+            metadata.push(b'\n');
+            Ok(json!({
+                "card_id": format!("c{index}"),
+                "canonical_public_url": url,
+                "snapshot_metadata_sha256": digest(&metadata),
+            }))
+        })
+        .collect()
+}
+
 fn checked_availability(pool: &Value, scheduled: &Value) -> Result<Value, String> {
     let row = availability_row(&pool["operation"])?;
     let engines = row["engines"].as_array().ok_or("missing engine outcomes")?;
@@ -171,6 +226,16 @@ pub(super) fn prepare(
     manifest_pin: &str,
     admission_pin: &str,
     evidence_pin: &str,
+) -> Result<Value, String> {
+    prepare_collection(root, manifest_pin, admission_pin, evidence_pin, false)
+}
+
+pub(super) fn prepare_collection(
+    root: &Path,
+    manifest_pin: &str,
+    admission_pin: &str,
+    evidence_pin: &str,
+    include_capture_bindings: bool,
 ) -> Result<Value, String> {
     let (dir, evidence) = frozen_collection_receipts::verify_complete(
         root,
@@ -210,7 +275,10 @@ pub(super) fn prepare(
     let mut observed = Vec::with_capacity(rows.len());
     for ((row, scheduled), plan) in rows.iter().zip(operations).zip(tasks.iter().chain(targets)) {
         let pool = verify_snapshot(&dir, row, plan, scheduled, &manifest, manifest_pin)?;
-        let input = project(&pool, row, scheduled)?;
+        let mut input = project(&pool, row, scheduled)?;
+        if include_capture_bindings && scheduled["kind"] == "research" {
+            input["capture_bindings"] = json!(capture_bindings(&pool)?);
+        }
         observed.push(checked_availability(&pool, scheduled)?);
         outputs.push(json!({
             "operation_id": row["operation_id"],
@@ -346,7 +414,7 @@ pub(super) fn cli(
     admission_pin: &str,
     evidence_pin: &str,
 ) -> Result<(), String> {
-    let output = prepare(root, manifest_pin, admission_pin, evidence_pin)?;
+    let output = prepare_collection(root, manifest_pin, admission_pin, evidence_pin, true)?;
     std::io::stdout()
         .lock()
         .write_all(&super::frozen_pools::document(&output)?)
@@ -356,6 +424,39 @@ pub(super) fn cli(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_bindings_keep_python_digest_profile_and_public_url_identity() {
+        let result = json!({
+            "url": "https://Example.invalid:443/a?z=1&utm_source=tag&a=%7E&z=2#note",
+            "position": 1,
+            "title": "Étude",
+            "content": "Retained excerpt",
+            "engine": "github",
+            "score": 0.000_000_1,
+            "media": {"media_type": "image"},
+        });
+        let mut pool = json!({"operation": {"canonical_response": {"results": [result]}}});
+        let bindings = capture_bindings(&pool).unwrap();
+        assert_eq!(bindings[0]["card_id"], "c0");
+        assert_eq!(
+            bindings[0]["canonical_public_url"],
+            "https://Example.invalid:443/a?z=1&z=2&a=~#note"
+        );
+        assert_eq!(
+            bindings[0]["snapshot_metadata_sha256"],
+            "fa94dbfb2658a47c08d7500353051c31cb719627e84cc855eb7c4ed22b965cc1"
+        );
+        for url in [
+            "https://user@example.invalid/a",
+            "https://example.invalid:65536/a",
+            "https://:443/a",
+            "ftp://example.invalid/a",
+        ] {
+            pool["operation"]["canonical_response"]["results"][0]["url"] = json!(url);
+            assert!(capture_bindings(&pool).is_err(), "{url}");
+        }
+    }
 
     #[test]
     fn collected_selector_requires_native_ranking_explanation() {

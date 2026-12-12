@@ -2,7 +2,7 @@ use crate::{Result, command, source_snapshot, write_evidence};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector inputs, and research and W0 request compilation, archived response replay, and registered selector stage replay. Frozen collection permit and lease compatibility, request-ledger compilation from existing HTTP artifacts, and source-capture scheduling, permit verification, fixture execution, and response and context archiving are tested offline. Native frozen-pool operation, guarded transport, admission, cutoff, and terminal evidence are tested with offline fixtures. Live provider qualification remains open";
+const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector and source-capture inputs, and research and W0 request compilation, archived response replay, and registered selector stage replay. Frozen collection permit and lease compatibility, request-ledger compilation from existing HTTP artifacts, and source-capture scheduling, permit verification, fixture execution, and response and context archiving are tested offline. Native frozen-pool operation, guarded transport, admission, cutoff, and terminal evidence are tested with offline fixtures. Live provider qualification remains open";
 
 const REQUIRED_TESTS: &[&str] = &[
     "native_replay_command_uses_pinned_responses_and_reports_each_dispatch",
@@ -32,6 +32,8 @@ const REQUIRED_TESTS: &[&str] = &[
     "acquisition_live_stage::tests::collected_selector_inputs_preserve_order_and_require_intact_receipts",
     #[cfg(unix)]
     "frozen_collection_selector::tests::collected_selector_requires_native_ranking_explanation",
+    #[cfg(unix)]
+    "frozen_collection_selector::tests::capture_bindings_keep_python_digest_profile_and_public_url_identity",
     #[cfg(unix)]
     "acquisition_live_stage::tests::preflight_requires_one_exact_native_descriptor_and_bound_permit",
     #[cfg(unix)]

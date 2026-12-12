@@ -918,11 +918,23 @@ mod tests {
             } else {
                 2
             };
-            let results: Vec<_> = (0..count).map(|rank| {
-                let example = format!("https://example.invalid/{rank}?private=query#fragment");
-                let url = if rank == 0 { target.unwrap_or(&example) } else { &example };
-                json!({"url": url, "title": format!("Result {rank}"), "content": "Retained excerpt"})
-            }).collect();
+            let results: Vec<_> = (0..count)
+                .map(|rank| {
+                    let example = format!("https://example.invalid/{rank}?private=query#fragment");
+                    let url = if rank == 0 {
+                        target.unwrap_or(&example)
+                    } else {
+                        &example
+                    };
+                    json!({
+                        "url": url,
+                        "title": format!("Result {rank}"),
+                        "content": "Retained excerpt",
+                        "engine": "github",
+                        "position": rank + 1,
+                    })
+                })
+                .collect();
             let outcomes: Vec<_> = operation["engines"]
                 .as_array()
                 .unwrap()
@@ -1032,6 +1044,34 @@ mod tests {
             assert_eq!(row["status"], expected["status"]);
             assert_eq!(row["pool_status"], "complete");
         }
+        let capture = frozen_collection_selector::prepare_collection(
+            &root.0,
+            manifest_pin,
+            &output.admission_sha256,
+            &evidence_pin,
+            true,
+        )
+        .unwrap();
+        let bindings = &capture["operations"][0]["selector_input"]["capture_bindings"];
+        assert_eq!(bindings[0]["card_id"], "c0");
+        assert_eq!(
+            bindings[0]["canonical_public_url"],
+            "https://example.invalid/0?private=query#fragment"
+        );
+        assert_eq!(
+            bindings[0]["snapshot_metadata_sha256"],
+            "0320e87aead9d3872d949dfc34ba701ba4c2cf63d5fc712abf7d7b597fc1d30f"
+        );
+        assert!(
+            capture["operations"][8]["selector_input"]
+                .get("capture_bindings")
+                .is_none()
+        );
+        assert!(
+            projected_rows[0]["selector_input"]
+                .get("capture_bindings")
+                .is_none()
+        );
         let first = &projected_rows[0]["selector_input"];
         assert_eq!(first["incumbent_order"], json!(["c0", "c1"]));
         assert_eq!(first["candidates"][0]["url"], "https://example.invalid/0");

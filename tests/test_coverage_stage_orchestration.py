@@ -1185,7 +1185,7 @@ class StageOrchestrationTests(unittest.TestCase):
         )
 
     def test_native_selector_projection_reaches_registered_admission_and_rejects_stale_evidence(self):
-        for mode in ("bound", "input-mismatch", "stale", "missing-replay"):
+        for mode in ("bound", "input-mismatch", "stale", "missing-replay", "capture-mismatch"):
             with self.subTest(mode=mode):
                 self._run_integrated_synthetic_stage(
                     deadline_cross=False,
@@ -1626,6 +1626,18 @@ class StageOrchestrationTests(unittest.TestCase):
                             ],
                         }
                         if row["kind"] == "research":
+                            projected["capture_bindings"] = [
+                                {
+                                    "card_id": card_id,
+                                    "canonical_public_url": stage.pipeline._canonical_public_url(result["url"])[1],
+                                    "snapshot_metadata_sha256": digest(stage.pipeline._canonical(result)),
+                                }
+                                for card_id, result in zip(
+                                    snapshot["native_order"], operation["canonical_response"]["results"], strict=True
+                                )
+                            ]
+                            if native_selector_mode == "capture-mismatch" and not rows:
+                                projected["capture_bindings"][0]["snapshot_metadata_sha256"] = "0" * 64
                             projected["purpose"] = task["task_question"] + "\n" + task["purpose"]
                             projected["facets"] = [
                                 {"id": facet["facet_id"], "description": facet["definition"]}
@@ -2144,6 +2156,32 @@ class StageOrchestrationTests(unittest.TestCase):
                     fake_now[0] = plan.stage_deadline_monotonic + 1
                 return result_sha
 
+            original_pipeline_builder = stage.pipeline.build_pipeline_inputs
+
+            def compare_native_pipeline(*args, **kwargs):
+                historical = original_pipeline_builder(*args, **{**kwargs, "native_selector_inputs": None})
+                with (
+                    mock.patch.object(
+                        stage.pipeline,
+                        "_plain",
+                        side_effect=AssertionError("native input preparation must read sealed wire metadata"),
+                    ),
+                    mock.patch.object(
+                        stage.pipeline,
+                        "_canonical_public_url",
+                        side_effect=AssertionError("native input preparation must use the Rust capture URL"),
+                    ),
+                    mock.patch.object(
+                        stage.pipeline,
+                        "_rerank_text",
+                        side_effect=AssertionError("native input preparation must use the Rust projection"),
+                    ),
+                ):
+                    native = original_pipeline_builder(*args, **kwargs)
+                self.assertEqual(native, historical)
+                calls.append("native_pipeline_matches_reference")
+                return native
+
             synthetic_gate_contract = selector_map_registered and not frozen_mode and not reject_stale_candidate_source
             with ExitStack() as stack:
                 stack.enter_context(mock.patch.object(stage, "_monotonic", side_effect=lambda: fake_now[0]))
@@ -2163,8 +2201,8 @@ class StageOrchestrationTests(unittest.TestCase):
                     stack.enter_context(
                         mock.patch.object(
                             stage.pipeline,
-                            "_rerank_text",
-                            side_effect=AssertionError("native selector pipeline must consume the Rust projection"),
+                            "build_pipeline_inputs",
+                            side_effect=compare_native_pipeline,
                         )
                     )
                 if synthetic_gate_contract:
@@ -2204,7 +2242,7 @@ class StageOrchestrationTests(unittest.TestCase):
                     stage.coordinate_coverage_stage(plan=plan, executors=executors, inventory_root=inventory_root)
                 )
             inventory = json.loads(result.inventory_path.read_bytes())
-            if native_selector_mode in {"stale", "missing-replay"}:
+            if native_selector_mode in {"stale", "missing-replay", "capture-mismatch"}:
                 self.assertEqual(result.status, "terminal-incomplete", inventory)
                 self.assertEqual(inventory["phases"][0]["status"], "terminal-failure")
                 self.assertNotIn("late_preflight", calls)
@@ -2219,6 +2257,7 @@ class StageOrchestrationTests(unittest.TestCase):
                 self.assertFalse((result.inventory_path.parent / "selector-input-map.json").exists())
                 return
             if native_selector_mode == "bound":
+                self.assertIn("native_pipeline_matches_reference", calls)
                 self.assertLess(calls.index("compile_native_requests"), calls.index("verify_selector_admission"))
                 self.assertTrue(all("native_request_body" in material for material in native_materials.values()))
                 self.assertEqual(native_materials.keys(), compiled_inputs.keys())
