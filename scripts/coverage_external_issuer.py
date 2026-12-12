@@ -231,19 +231,21 @@ def main():
             now_monotonic=time.monotonic(),
         )
         compile_native_requests = None
-        native = runner.config.get("native_frozen_collection")
-        if native is not None and a.scope in {"selector-map-admission", "selector-operation-permits"}:
+        native_config = runner.config.get("native_frozen_collection")
+        native_selector = None
+        if native_config is not None and a.scope in {
+            "selector-map-admission",
+            "selector-operation-permits",
+            "answer-execution",
+        }:
             from scripts import coverage_stage_runtime as runtime
 
-            compile_native_requests = partial(
-                runtime.compile_verified_native_selector_requests,
-                plan,
-                runtime.NativeFrozenCollector(
-                    pathlib.Path(native["executable"]),
-                    native["executable_sha256"],
-                    pathlib.Path(runner.directories["lease_root"]),
-                ),
+            native_selector = runtime.NativeFrozenCollector(
+                pathlib.Path(native_config["executable"]),
+                native_config["executable_sha256"],
+                pathlib.Path(runner.directories["lease_root"]),
             )
+            compile_native_requests = partial(runtime.compile_verified_native_selector_requests, plan, native_selector)
         issuer = authority.PhaseArtifactReceiptIssuer
         if a.scope == "frozen-pool-collection":
             receipt = issuer.frozen_pool_collection(**common, plan=plan)
@@ -389,6 +391,7 @@ def main():
                     capture_receipts_root=runner.directories["capture_receipts"],
                     selector_results_root=runner.directories["selector_results"],
                     selector_archive_root=runner.directories["selector_archive"],
+                    native_selector=native_selector,
                 )
             )
         write(base / "responses" / (a.request_id + ".receipt"), receipt)

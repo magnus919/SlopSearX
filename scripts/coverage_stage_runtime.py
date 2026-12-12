@@ -689,16 +689,13 @@ async def _replay_native_selector_response(
     return receipt
 
 
-def compile_verified_native_selector_requests(
-    plan: orchestration.StagePlan,
-    native: NativeFrozenCollector,
+def verified_native_selector_evidence(
     verified: orchestration.frozen_pool.VerifiedFrozenPoolEvidence,
-    prepared: orchestration.core.PreparedStage,
-) -> dict[str, tuple[bytes, bytes]]:
-    """Compile the issuer's verified collection for its independent selector map."""
+) -> orchestration.frozen_pool.FrozenPoolEvidence:
+    """Reopen the collection documents using the independent verifier's pins."""
     frozen = orchestration.frozen_pool
     root = verified.snapshots_directory
-    evidence = frozen.FrozenPoolEvidence(
+    return frozen.FrozenPoolEvidence(
         snapshots_directory=root,
         evidence_bytes=frozen._read_private_regular(root, "frozen-pool-evidence.json", "pool-evidence"),
         expected_evidence_sha256=verified.evidence_sha256,
@@ -707,6 +704,16 @@ def compile_verified_native_selector_requests(
         availability_bytes=frozen._read_private_regular(root, "engine-availability.json", "availability"),
         expected_availability_sha256=verified.availability_sha256,
     )
+
+
+def compile_verified_native_selector_requests(
+    plan: orchestration.StagePlan,
+    native: NativeFrozenCollector,
+    verified: orchestration.frozen_pool.VerifiedFrozenPoolEvidence,
+    prepared: orchestration.core.PreparedStage,
+) -> dict[str, tuple[bytes, bytes]]:
+    """Compile the issuer's verified collection for its independent selector map."""
+    evidence = verified_native_selector_evidence(verified)
     return asyncio.run(
         _compile_native_selector_requests(plan, native, evidence, verified.snapshot_index_sha256, prepared)
     )

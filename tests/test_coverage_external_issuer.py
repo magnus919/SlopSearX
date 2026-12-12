@@ -308,7 +308,8 @@ def offline_issuer(monkeypatch, request, tmp_path):
 
 @pytest.mark.parametrize(
     ("scope", "native"),
-    [(scope, False) for scope in SCOPES] + [("selector-map-admission", True), ("selector-operation-permits", True)],
+    [(scope, False) for scope in SCOPES]
+    + [("selector-map-admission", True), ("selector-operation-permits", True), ("answer-execution", True)],
 )
 def test_main_loads_real_scoped_artifact_bundle_and_dispatches_once(offline_issuer, monkeypatch, scope, native):
     fixture = offline_issuer
@@ -385,6 +386,14 @@ def test_main_loads_real_scoped_artifact_bundle_and_dispatches_once(offline_issu
             assert callback.args[1].executable_sha256 == "f" * 64
         else:
             assert callback is None
+    if scope == "answer-execution":
+        native_selector = fixture.answer_mock.call_args.kwargs["native_selector"]
+        if native:
+            assert type(native_selector) is runtime.NativeFrozenCollector
+            assert native_selector.executable_sha256 == "f" * 64
+            assert native_selector.executable == fixture.config
+        else:
+            assert native_selector is None
     if scope == "selector-map-admission" and native:
         native_compile.assert_called_once()
         assert native_compile.call_args.args[2] is fixture.rebuild_mock.return_value[2]
@@ -559,3 +568,47 @@ def test_main_rejects_request_scope_tampering_before_dispatch(offline_issuer):
     _write_private(pin, (sha(b"fixture-release") + "\n").encode())
     worker.join(timeout=3)
     assert not worker.is_alive()
+
+
+@pytest.mark.parametrize("arm", ["candidate", "w0"])
+def test_answer_authority_accepts_only_orders_and_usage_from_bound_native_replay(arm):
+    from scripts import coverage_local_authority as authority
+
+    order = ["c1", "c0"]
+    pins = {
+        "operation_input_sha256": "a" * 64,
+        "response_sha256": "b" * 64,
+        "archive_receipt_sha256": "c" * 64,
+        "response_bytes": 200,
+    }
+    observation = {"input_tokens_observed": 20, "output_tokens_observed": 5}
+    replay = {**pins, "request_sha256": "d" * 64, "ordered_ids": order}
+    result = {**pins, **observation, "request_body_sha256": "d" * 64, "ordered_ids": order}
+    if arm == "candidate":
+        replay.update(status="selected", audit={"usage": {"input_tokens": 20, "output_tokens": 5}})
+        result.update(status="selected", ranking_status="selected")
+    else:
+        replay.update(
+            status="applied",
+            current_strict_json_compatible=True,
+            current_strict_json_reason="strict_current_parser_accepts",
+            usage={"input_tokens": "20", "output_tokens": "5"},
+        )
+        result.update(
+            status="complete-original-v1",
+            native_status="applied",
+            native_ordered_ids=order,
+            native_strict_json_compatible=True,
+            native_strict_json_reason="strict_current_parser_accepts",
+        )
+
+    assert authority._verified_native_answer_order(replay, result, observation, arm) == tuple(order)
+    for field in (*pins, "request_sha256"):
+        with pytest.raises(authority.LocalAuthorityError, match="native-replay-binding-mismatch"):
+            authority._verified_native_answer_order({**replay, field: None}, result, observation, arm)
+    with pytest.raises(authority.LocalAuthorityError, match=f"native-{arm}-mismatch"):
+        authority._verified_native_answer_order(
+            replay, {**result, "ordered_ids": list(reversed(order))}, observation, arm
+        )
+    with pytest.raises(authority.LocalAuthorityError, match="native-usage-mismatch"):
+        authority._verified_native_answer_order(replay, result, {**observation, "input_tokens_observed": 21}, arm)
