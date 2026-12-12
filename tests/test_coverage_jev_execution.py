@@ -587,7 +587,7 @@ async def test_registered_map_accepts_matching_actual_request(native_outcome, mo
         monkeypatch.setattr(execution, "build_selector_request", unexpected_legacy)
         monkeypatch.setattr(execution, "replay_original_v1_response", unexpected_legacy)
         monkeypatch.setattr(coverage, "parse_response", unexpected_legacy)
-        kwargs.update(native_request_body=request_body, native_response_replay=replay)
+        kwargs.update(native_request_body=request_body, native_response_replay=replay, legacy_control=None)
     execution._bind_selector_input_map(prepared, map_bytes, sha(map_bytes), admission=admission)
     result = await execution.execute_registered_selector_call(**kwargs)
     assert result.operation_id == operation_id
@@ -596,6 +596,8 @@ async def test_registered_map_accepts_matching_actual_request(native_outcome, mo
     if native_outcome == "applied":
         assert result.status == "complete-original-v1"
         assert result.native_ordered_ids == ("c3", "c2", "c1", "c0")
+        result_document = json.loads((roots.result / f"{prepared.stage_uuid}.{operation_id}.result.json").read_bytes())
+        assert result_document["execution_provenance"]["ranking_strategy"] == "presence"
         assert (result.input_tokens_observed, result.output_tokens_observed) == (123, 12)
     elif candidate:
         assert result.status == "selected"

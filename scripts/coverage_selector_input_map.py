@@ -13,15 +13,15 @@ import re
 from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Mapping, Sequence
+from typing import TYPE_CHECKING, Mapping, Sequence
 
 from scripts import coverage_jev_execution as execution
-from scripts import coverage_legacy_control as legacy
 from scripts import coverage_live_acquire
 from scripts import coverage_study_acquire as acquisition
 from scripts import coverage_study_core as core
-from slopsearx.adapter import SearchResult
-from slopsearx.service import SearchService, _rerank_text, _rerank_url
+
+if TYPE_CHECKING:
+    from slopsearx.adapter import SearchResult
 
 DRAFT_SCHEMA = "coverage-selector-input-map/2-draft"
 REGISTERED_SCHEMA = "coverage-selector-input-map/2-registered"
@@ -73,6 +73,8 @@ def _candidate_input(row: Mapping[str, object], *, candidates: list[dict[str, ob
 
 
 def _legacy_pool(rows: Sequence[Mapping[str, object]]) -> tuple[SearchResult, ...]:
+    from slopsearx.adapter import SearchResult
+
     results = []
     for index, row in enumerate(rows):
         results.append(
@@ -94,8 +96,10 @@ def _w0_input(
     rows: Sequence[Mapping[str, object]],
     frozen_v1_source_bytes: bytes,
     current_service_source_bytes: bytes,
-    native_request: tuple[bytes, bytes] | None = None,
 ) -> tuple[bytes, bytes, dict[str, object]]:
+    from scripts import coverage_legacy_control as legacy
+    from slopsearx.service import SearchService, _rerank_text, _rerank_url
+
     if not 2 <= len(rows) <= 40:
         raise SelectorInputMapError("w0-card-count-invalid")
     pool = _legacy_pool(rows)
@@ -121,11 +125,6 @@ def _w0_input(
         "frozen_v1_source_bytes": frozen_v1_source_bytes,
         "current_service_source_bytes": current_service_source_bytes,
     }
-    if native_request is not None:
-        native_input, native_body = native_request
-        if native_input != input_bytes:
-            raise SelectorInputMapError("native-selector-operation-input-mismatch")
-        return native_input, native_body, legacy_control
     request_body, compiled = execution.build_selector_request(
         operation_id=operation_id,
         operation_input_bytes=input_bytes,
@@ -338,6 +337,8 @@ def build_selector_input_map(
                 raise SelectorInputMapError("native-selector-inputs-research-binding")
             snapshot_projections = projection.get("candidates")
         else:
+            from slopsearx.service import _rerank_text, _rerank_url
+
             snapshot_projections = [
                 {
                     "id": row["candidates"][index]["id"],
@@ -378,13 +379,30 @@ def build_selector_input_map(
         save_material(operation_id, input_bytes, body, "coverage")
 
     def save_w0(operation_id: str, query: str, rows: Sequence[Mapping[str, object]]) -> None:
+        if native_selector_requests is not None:
+            if not 2 <= len(rows) <= 40:
+                raise SelectorInputMapError("w0-card-count-invalid")
+            expected = _canonical(
+                {
+                    "schema": "coverage-jev-operation-input/1",
+                    "query": query,
+                    "candidates": [
+                        {"id": f"c{index}", "title": row["title"], "url": row["url"], "snippet": row["snippet"]}
+                        for index, row in enumerate(rows)
+                    ],
+                }
+            )
+            native_input, body = native_selector_requests[operation_id]
+            if native_input != expected:
+                raise SelectorInputMapError("native-selector-operation-input-mismatch")
+            save_material(operation_id, native_input, body, "original-v1")
+            return
         inp, body, legacy_control = _w0_input(
             operation_id=operation_id,
             query=query,
             rows=rows,
             frozen_v1_source_bytes=frozen_v1_source_bytes,
             current_service_source_bytes=current_service_source_bytes,
-            native_request=native_selector_requests[operation_id] if native_selector_requests is not None else None,
         )
         save_material(operation_id, inp, body, "original-v1", legacy_control)
 
@@ -453,6 +471,8 @@ def build_selector_input_map(
                 for card_id, card in zip(pool_ids, projection["candidates"], strict=True)
             }
         else:
+            from slopsearx.service import _rerank_text, _rerank_url
+
             for index, result in enumerate(result_rows):
                 if type(result) is not dict:
                     raise SelectorInputMapError("navigation-result-shape")
@@ -486,7 +506,7 @@ def build_selector_input_map(
         "coverage_source_sha256": prepared.pins["coverage_source"],
         "production_rerank_source_sha256": prepared.pins["production_rerank_source"],
         "execution_source_sha256": _sha(Path(execution.__file__).read_bytes()),
-        "legacy_control_source_sha256": _sha(Path(legacy.__file__).read_bytes()),
+        "legacy_control_source_sha256": _sha(Path(__file__).with_name("coverage_legacy_control.py").read_bytes()),
         "current_service_source_sha256": _sha(current_service_source_bytes),
         "acquisition_snapshot_index_sha256": acquisition_snapshot_index_sha256,
         "acquisition_manifest_sha256": acquisition_manifest_sha256,

@@ -1012,6 +1012,7 @@ def _validate_frozen_pool_collection(
         or collection.collector_status != "complete"
         or (collection.native_producer_sha256 is None) != (collection.native_selector_bytes is None)
         or (collection.native_producer_sha256 is None) == callable(collection.native_request_compiler)
+        or (collection.native_producer_sha256 is None) == callable(collection.native_response_replay)
         or type(collection.receipt_inventory_sha256) is not str
         or not _SHA256.fullmatch(collection.receipt_inventory_sha256)
     ):

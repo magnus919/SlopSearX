@@ -231,6 +231,7 @@ def _execution_provenance(
     transport_injected: bool,
     legacy_control: Mapping[str, object] | None,
     selector_input_map_sha256: str | None,
+    native_replay: bool = False,
 ) -> dict[str, object]:
     """Bind the request to its registered operation and pinned source family."""
     try:
@@ -241,9 +242,13 @@ def _execution_provenance(
         raise JevExecutionError("execution-provenance-model-invalid")
     if parser_mode == "original-v1":
         source_sha256 = prepared.pins.get("production_rerank_source")
-        service = legacy_control.get("service") if legacy_control is not None else None
-        context = getattr(service, "_ctx", None)
-        ranking_strategy = getattr(context, "ranking_strategy", None)
+        if native_replay:
+            # Native W0 is compiled against the collection's pinned presence ordering.
+            ranking_strategy = "presence"
+        else:
+            service = legacy_control.get("service") if legacy_control is not None else None
+            context = getattr(service, "_ctx", None)
+            ranking_strategy = getattr(context, "ranking_strategy", None)
         if type(ranking_strategy) is not str or not ranking_strategy:
             raise JevExecutionError("execution-provenance-ranking-strategy-invalid")
     else:
@@ -1143,6 +1148,7 @@ async def _execute_selector_call_once(
         transport_injected=transport is not None,
         legacy_control=legacy_control,
         selector_input_map_sha256=expected_selector_input_map_sha256,
+        native_replay=native_response_replay is not None,
     )
 
     leases = _private_root(lease_root)
