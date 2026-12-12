@@ -7,6 +7,7 @@ qualification, selector admission, or a cryptographic signature claim.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -675,7 +676,7 @@ class PhaseArtifactReceiptIssuer:
         forbidden_stage_uuids,
         now_monotonic,
         native_selector: NativeFrozenCollector | None = None,
-    ) -> bytes:
+    ) -> tuple[bytes, dict[str, object]]:
         """Recreate answer catalogs from the pinned corpus, captures, and selector evidence."""
         import stat
         from types import SimpleNamespace
@@ -709,7 +710,7 @@ class PhaseArtifactReceiptIssuer:
             expected_active_registration_sha256=expected_active_registration_sha256,
         )
         saved_import_out: dict[str, object] = {}
-        materials, pipeline, verified = PhaseArtifactReceiptIssuer.rebuild_frozen_registration_materials(
+        materials, pipeline, verified = await PhaseArtifactReceiptIssuer.rebuild_frozen_registration_materials(
             root=root,
             stage_uuid=stage_uuid,
             request_id=request_id,
@@ -723,6 +724,7 @@ class PhaseArtifactReceiptIssuer:
             now_monotonic=now_monotonic,
             scope="answer-execution",
             saved_import_out=saved_import_out,
+            native_selector=native_selector,
         )
 
         def private_dir(path_value, *parts):
@@ -1071,7 +1073,7 @@ class PhaseArtifactReceiptIssuer:
         rebuilt = _answer_task_artifact_bytes(stage_uuid, rebuilt_tasks)
         if type(rebuilt) is not bytes:
             raise LocalAuthorityError("phase-artifact-answer-rebuild-invalid")
-        return rebuilt
+        return rebuilt, pipeline
 
     @staticmethod
     def _registered_context(
@@ -1120,7 +1122,7 @@ class PhaseArtifactReceiptIssuer:
         return active, protocol
 
     @staticmethod
-    def rebuild_frozen_registration_materials(
+    async def rebuild_frozen_registration_materials(
         *,
         root: str | os.PathLike[str],
         stage_uuid: str,
@@ -1135,6 +1137,7 @@ class PhaseArtifactReceiptIssuer:
         now_monotonic: float,
         scope: str = "late-registration",
         saved_import_out: dict[str, object] | None = None,
+        native_selector: NativeFrozenCollector | None = None,
     ) -> tuple[dict[str, bytes], dict[str, object], object]:
         """Reopen and verify the registered frozen corpus, then rebuild late materials.
 
@@ -1355,6 +1358,12 @@ class PhaseArtifactReceiptIssuer:
             "relative_inventory": "collection",
         }:
             raise LocalAuthorityError("phase-artifact-frozen-reference-mismatch")
+        native_selector_inputs = None
+        if native_selector is not None:
+            from scripts import coverage_stage_runtime as runtime
+
+            native_selector_bytes = await runtime._prepare_native_selector_inputs(plan, native_selector, evidence)
+            native_selector_inputs = frozen._verify_native_selector_inputs(native_selector_bytes, verified)
         pipeline_inputs = frozen.build_pipeline_inputs_from_frozen(
             list(plan.research_cases),
             evidence=evidence,
@@ -1365,6 +1374,7 @@ class PhaseArtifactReceiptIssuer:
             expected_cohorts_sha256=_sha(plan.cohorts_bytes),
             expected_candidate_identity_sha256=_sha(plan.candidate_identity_bytes),
             expected_candidate_endpoint_sha256=plan.candidate_endpoint_sha256,
+            native_selector_inputs=native_selector_inputs,
         )
         materials = late.build_postacquisition_materials(
             plan=plan,
@@ -1394,6 +1404,7 @@ class PhaseArtifactReceiptIssuer:
         inventory_root: str | os.PathLike[str],
         forbidden_stage_uuids: tuple[str, ...],
         now_monotonic: float,
+        native_selector: NativeFrozenCollector | None = None,
     ) -> bytes:
         """Create the same late-registration bytes only after frozen-source rebuild and preflight."""
         from scripts import coverage_late_registration as late
@@ -1412,18 +1423,21 @@ class PhaseArtifactReceiptIssuer:
         initial = _strict_json(initial_raw)
         if type(initial) is not dict or type(initial.get("pins")) is not dict:
             raise LocalAuthorityError("phase-artifact-initial-registration-invalid")
-        materials, _pipeline, _verified = PhaseArtifactReceiptIssuer.rebuild_frozen_registration_materials(
-            root=root,
-            stage_uuid=stage_uuid,
-            request_id=request_id,
-            request_bytes=request_bytes,
-            expected_source_closure_sha256=expected_source_closure_sha256,
-            expected_initial_registration_sha256=expected_initial_registration_sha256,
-            expected_active_registration_sha256=expected_active_registration_sha256,
-            plan=plan,
-            static_materials=static_materials,
-            inventory_root=inventory_root,
-            now_monotonic=now_monotonic,
+        materials, _pipeline, _verified = asyncio.run(
+            PhaseArtifactReceiptIssuer.rebuild_frozen_registration_materials(
+                root=root,
+                stage_uuid=stage_uuid,
+                request_id=request_id,
+                request_bytes=request_bytes,
+                expected_source_closure_sha256=expected_source_closure_sha256,
+                expected_initial_registration_sha256=expected_initial_registration_sha256,
+                expected_active_registration_sha256=expected_active_registration_sha256,
+                plan=plan,
+                static_materials=static_materials,
+                inventory_root=inventory_root,
+                now_monotonic=now_monotonic,
+                native_selector=native_selector,
+            )
         )
         bindings = _strict_json(request_bytes)["bindings"]
         expected_material_hashes = {name: _sha(materials[name]) for name in sorted(late._LATE_MATERIALS)}
@@ -1648,6 +1662,7 @@ class PhaseArtifactReceiptIssuer:
         forbidden_stage_uuids: tuple[str, ...],
         now_monotonic: float,
         compile_native_requests: Callable[[object, object], Mapping[str, tuple[bytes, bytes]]] | None = None,
+        native_selector: NativeFrozenCollector | None = None,
     ) -> bytes:
         """Rebuild the registered map from the sealed pool before issuing its one-shot permit batch."""
         from scripts import coverage_jev_execution as jev
@@ -1680,20 +1695,23 @@ class PhaseArtifactReceiptIssuer:
             expected_active_registration_sha256=expected_active_registration_sha256,
         )
         saved_import_out: dict[str, object] = {}
-        materials, pipeline_inputs, verified = PhaseArtifactReceiptIssuer.rebuild_frozen_registration_materials(
-            root=root,
-            stage_uuid=stage_uuid,
-            request_id=request_id,
-            request_bytes=request_bytes,
-            expected_source_closure_sha256=expected_source_closure_sha256,
-            expected_initial_registration_sha256=expected_initial_registration_sha256,
-            expected_active_registration_sha256=expected_active_registration_sha256,
-            plan=plan,
-            static_materials=static_materials,
-            inventory_root=inventory_root,
-            now_monotonic=now_monotonic,
-            scope="selector-operation-permits",
-            saved_import_out=saved_import_out,
+        materials, pipeline_inputs, verified = asyncio.run(
+            PhaseArtifactReceiptIssuer.rebuild_frozen_registration_materials(
+                root=root,
+                stage_uuid=stage_uuid,
+                request_id=request_id,
+                request_bytes=request_bytes,
+                expected_source_closure_sha256=expected_source_closure_sha256,
+                expected_initial_registration_sha256=expected_initial_registration_sha256,
+                expected_active_registration_sha256=expected_active_registration_sha256,
+                plan=plan,
+                static_materials=static_materials,
+                inventory_root=inventory_root,
+                now_monotonic=now_monotonic,
+                scope="selector-operation-permits",
+                saved_import_out=saved_import_out,
+                native_selector=native_selector,
+            )
         )
         initial_raw = artifacts.get("initial-registration")
         active_raw = artifacts.get("active-registration")
@@ -2257,21 +2275,7 @@ class PhaseArtifactReceiptIssuer:
             )
             if any(value is None for value in required):
                 raise LocalAuthorityError("phase-artifact-answer-source-context-required")
-            _materials, frozen_pipeline, _verified = PhaseArtifactReceiptIssuer.rebuild_frozen_registration_materials(
-                root=root,
-                stage_uuid=stage_uuid,
-                request_id=request_id,
-                request_bytes=request_bytes,
-                expected_source_closure_sha256=expected_source_closure_sha256,
-                expected_initial_registration_sha256=expected_initial_registration_sha256,
-                expected_active_registration_sha256=expected_active_registration_sha256,
-                plan=plan,
-                static_materials=static_materials,
-                inventory_root=inventory_root,
-                now_monotonic=now_monotonic,
-                scope="answer-execution",
-            )
-            rebuilt_task_bytes = await PhaseArtifactReceiptIssuer._rebuild_frozen_answer_tasks(
+            rebuilt_task_bytes, frozen_pipeline = await PhaseArtifactReceiptIssuer._rebuild_frozen_answer_tasks(
                 root=root,
                 stage_uuid=stage_uuid,
                 request_id=request_id,

@@ -233,11 +233,7 @@ def main():
         compile_native_requests = None
         native_config = runner.config.get("native_frozen_collection")
         native_selector = None
-        if native_config is not None and a.scope in {
-            "selector-map-admission",
-            "selector-operation-permits",
-            "answer-execution",
-        }:
+        if native_config is not None and a.scope not in {"frozen-pool-collection", "saved-corpus-import"}:
             from scripts import coverage_stage_runtime as runtime
 
             native_selector = runtime.NativeFrozenCollector(
@@ -245,20 +241,35 @@ def main():
                 native_config["executable_sha256"],
                 pathlib.Path(runner.directories["lease_root"]),
             )
-            compile_native_requests = partial(runtime.compile_verified_native_selector_requests, plan, native_selector)
+            if a.scope in {"selector-map-admission", "selector-operation-permits"}:
+                compile_native_requests = partial(
+                    runtime.compile_verified_native_selector_requests, plan, native_selector
+                )
         issuer = authority.PhaseArtifactReceiptIssuer
         if a.scope == "frozen-pool-collection":
             receipt = issuer.frozen_pool_collection(**common, plan=plan)
         elif a.scope == "late-registration":
-            receipt = issuer.late_registration(**common, **rebuild, forbidden_stage_uuids=forbidden)
+            receipt = issuer.late_registration(
+                **common, **rebuild, forbidden_stage_uuids=forbidden, native_selector=native_selector
+            )
         elif a.scope == "selector-operation-permits":
             receipt = issuer.selector_operation_permits(
-                **common, **rebuild, forbidden_stage_uuids=forbidden, compile_native_requests=compile_native_requests
+                **common,
+                **rebuild,
+                forbidden_stage_uuids=forbidden,
+                compile_native_requests=compile_native_requests,
+                native_selector=native_selector,
             )
         elif a.scope in {"source-capture", "protected-source-capture", "selector-map-admission"}:
             saved_import_out = {}
-            materials, pipeline, verified = issuer.rebuild_frozen_registration_materials(
-                **common, **rebuild, scope=a.scope, saved_import_out=saved_import_out
+            materials, pipeline, verified = asyncio.run(
+                issuer.rebuild_frozen_registration_materials(
+                    **common,
+                    **rebuild,
+                    scope=a.scope,
+                    saved_import_out=saved_import_out,
+                    native_selector=native_selector,
+                )
             )
             if a.scope == "source-capture":
                 receipt = issuer.source_capture(

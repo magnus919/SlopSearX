@@ -291,16 +291,16 @@ const O07_AUTHORITY_SUCCESSORS: [SourceSuccessor; 2] = [
         old_blob: "5224746f3ff83f9ef46ec590710df3c193f08f5e",
         old_sha: "cc4a92fcf97cd3f45f6b7ebc09230ded9a5e3b73bc9348ec4dbf9f7f8f4e9470",
         old_size: 16982,
-        new_sha: "532a93e1483ec15152218bc433cfd46f99c99211dff59c0093f47b645ba26858",
-        new_size: 20714,
+        new_sha: "af80e0aec08a3995be3ae4b94ba7c9c95c6419a7f141dfa7f1cca9b1587dbb7d",
+        new_size: 21096,
     },
     SourceSuccessor {
         path: "scripts/coverage_local_authority.py",
         old_blob: "742b7b88f21a196de1a72457f41c34a004dd01d9",
         old_sha: "388e240e7042c03e46f9df97f12d03ab693501a78036ac8f0d0083c9f0d59f91",
         old_size: 130844,
-        new_sha: "1c56571cf28b53fedb89a4a1a7df56b65f5e1f4c774a09ecacd02f991c64dce6",
-        new_size: 134768,
+        new_sha: "4719e6795e711c7d9b0444a6c1f967e1ae4e58bf38ad9955bf0d93fa342c16fa",
+        new_size: 135024,
     },
 ];
 
@@ -311,8 +311,8 @@ const O07_HANDOFF_SUCCESSOR: SourceSuccessor = SourceSuccessor {
     old_blob: "255bd85e537f940810a8d8b1c3a79bf62734a068",
     old_sha: "de7874beabf83fdad2857be78b5d6c6d692ec48d00c77152d3dc1ace6751fada",
     old_size: 103874,
-    new_sha: "cb3a077b7911dfbbe412eced2789f6186a889eb7ba510b478813ddea63ef0dda",
-    new_size: 110987,
+    new_sha: "17ebdd6a3e6c62bb5debafc0c18a382ed5aa428bd77c235994628ab28b64c03a",
+    new_size: 115412,
 };
 
 const O07_ISSUER_TEST_SUCCESSOR: SourceSuccessor = SourceSuccessor {
@@ -320,8 +320,8 @@ const O07_ISSUER_TEST_SUCCESSOR: SourceSuccessor = SourceSuccessor {
     old_blob: "731bf6aca1cc5c4d48b3cc8f29152ad7b96e730b",
     old_sha: "369ec13d141f25b9bf97a1e71f85d0cd40b63be21a3bc1ec83a2ee57d1878e2a",
     old_size: 18204,
-    new_sha: "ad0040f6f2478b0d2953ec680a775b12d3fc5c168c86eda8aefe484e309f7a81",
-    new_size: 24153,
+    new_sha: "c35bec6e0c256666ac18c7ed3fd7918f5f0278e4a62825c388b72dbab6014dd7",
+    new_size: 24661,
 };
 
 const O07_RESOURCE_READER_SUCCESSOR: SourceSuccessor = SourceSuccessor {
