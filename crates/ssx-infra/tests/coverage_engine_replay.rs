@@ -157,6 +157,41 @@ fn native_replay_command_uses_pinned_responses_and_reports_each_dispatch() {
         String::from_utf8_lossy(&output.stderr),
         String::from_utf8_lossy(&output.stdout)
     );
+    let receipt_path = directory.0.join("native-result.json");
+    let plan_pin = sha256(&fs::read(&plan_path).unwrap());
+    let named = |pin: &str, destination: &std::path::Path| {
+        Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+            .args(["replay", "--output"])
+            .arg(destination)
+            .arg("--plan")
+            .arg(&plan_path)
+            .arg("--input")
+            .arg(&bundle_path)
+            .args(["--plan-sha256", pin, "--input-sha256", &sha256(&bundle)])
+            .output()
+            .unwrap()
+    };
+    let bad_pin = named(&"0".repeat(64), &receipt_path);
+    assert!(!bad_pin.status.success());
+    assert!(String::from_utf8_lossy(&bad_pin.stderr).contains("plan-hash-mismatch"));
+    assert!(!receipt_path.exists());
+
+    let named_result = named(&plan_pin, &receipt_path);
+    assert!(named_result.status.success(), "{:?}", named_result.stderr);
+    assert!(named_result.stdout.is_empty());
+    assert_eq!(fs::read(&receipt_path).unwrap(), output.stdout);
+    let duplicate = named(&plan_pin, &receipt_path);
+    assert!(!duplicate.status.success());
+    assert!(String::from_utf8_lossy(&duplicate.stderr).contains("replay output already exists"));
+    assert_eq!(fs::read(&receipt_path).unwrap(), output.stdout);
+    let shared_output = directory.0.join("raced-result.json");
+    let (first, second) = std::thread::scope(|scope| {
+        let first = scope.spawn(|| named(&plan_pin, &shared_output));
+        let second = named(&plan_pin, &shared_output);
+        (first.join().unwrap(), second)
+    });
+    assert_ne!(first.status.success(), second.status.success());
+    assert_eq!(fs::read(&shared_output).unwrap(), output.stdout);
     let result: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(result["plan_id"], "offline-four-engines");
     assert_eq!(result["complete"], true);
@@ -293,4 +328,24 @@ fn native_replay_preserves_classified_failures_and_denies_unmatched_requests() {
     assert_eq!(receipt["replay"]["denied_requests"], 1);
     assert_eq!(receipt["outcomes"].as_array().unwrap().len(), 1);
     assert_eq!(receipt["outcomes"][0]["status"], "error");
+
+    let denied_path = directory.0.join("denied-result.json");
+    let named = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        .args(["replay", "--plan"])
+        .arg(&plan_path)
+        .args(["--plan-sha256", &sha256(&fs::read(&plan_path).unwrap())])
+        .arg("--input")
+        .arg(&bundle_path)
+        .args(["--input-sha256", &sha256(&bundle)])
+        .arg("--output")
+        .arg(&denied_path)
+        .output()
+        .unwrap();
+    assert!(!named.status.success());
+    assert!(named.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&named.stderr).contains("coverage replay incomplete"));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(denied_path).unwrap()).unwrap(),
+        receipt
+    );
 }

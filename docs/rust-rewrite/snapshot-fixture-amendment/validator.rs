@@ -315,6 +315,15 @@ const O07_HANDOFF_SUCCESSOR: SourceSuccessor = SourceSuccessor {
     new_size: 116466,
 };
 
+const O07_REPLAY_INVENTORY_SUCCESSOR: SourceSuccessor = SourceSuccessor {
+    path: "docs/rust-rewrite/inventory/o03-active-tooling.json",
+    old_blob: "92416a57a087d5f2e1b13f04c94dfd8cbd5b49e7",
+    old_sha: "1d24f38e437b149523a069a0f05cbffa89b8d74235b4cb0b14ab4f05df631821",
+    old_size: 231348,
+    new_sha: "ce0f07cf1f27c02ae7b92ee000992273eb21431561aea6f946794bc39e995b01",
+    new_size: 231402,
+};
+
 const O07_ISSUER_TEST_SUCCESSOR: SourceSuccessor = SourceSuccessor {
     path: "tests/test_coverage_external_issuer.py",
     old_blob: "731bf6aca1cc5c4d48b3cc8f29152ad7b96e730b",
@@ -533,14 +542,18 @@ pub(crate) fn f01(root: &Path, path: &str, blob: &str) -> Result<Option<()>> {
     if o07_script_successor(root, path, blob)? {
         return Ok(Some(()));
     }
-    if let Some(source) = [&O07_ISSUER_TEST_SUCCESSOR, &O07_RESOURCE_TEST_SUCCESSOR]
-        .into_iter()
-        .chain(&O07_OPERATOR_TESTS)
-        .find(|source| source.path == path)
+    if let Some(source) = [
+        &O07_ISSUER_TEST_SUCCESSOR,
+        &O07_RESOURCE_TEST_SUCCESSOR,
+        &O07_REPLAY_INVENTORY_SUCCESSOR,
+    ]
+    .into_iter()
+    .chain(&O07_OPERATOR_TESTS)
+    .find(|source| source.path == path)
     {
         need(
             blob == source.old_blob,
-            "O07 historical test Git blob differs",
+            "O07 historical source Git blob differs",
         )?;
         verified_prior(root, source)?;
         return Ok(Some(()));
@@ -630,6 +643,19 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn native_replay_inventory_preserves_f01_source_binding() {
+        let root = root();
+        let source = &O07_REPLAY_INVENTORY_SUCCESSOR;
+        assert_eq!(f01(&root, source.path, source.old_blob).unwrap(), Some(()));
+        assert!(f01(&root, source.path, "wrong").is_err());
+        let wrong = SourceSuccessor {
+            new_sha: "wrong",
+            ..*source
+        };
+        assert!(verified_prior(&root, &wrong).is_err());
     }
 
     #[test]

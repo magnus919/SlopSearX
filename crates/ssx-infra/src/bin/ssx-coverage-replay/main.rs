@@ -66,17 +66,18 @@ use ssx_infra::{
 };
 use ssx_registry::Registry;
 use std::{
-    ffi::OsStr,
-    fs::File,
+    collections::BTreeMap,
+    ffi::{OsStr, OsString},
+    fs::{self, File},
     io::{Read, Write},
     num::NonZeroUsize,
     path::Path,
     sync::Arc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use transport::{Engine, EngineReplay, MAX_BUNDLE_BYTES};
 
-const USAGE: &str = "Usage: ssx-coverage-replay BUNDLE SHA256 PLAN.json\n       ssx-coverage-replay prepare-acquisition MANIFEST SHA256 ACQUISITION_PLAN\n       ssx-coverage-replay prepare-source-capture MANIFEST SHA256 PROTOCOL SHA256 [--permit RECEIPT SHA256 CANDIDATE_IDENTITY]\n       ssx-coverage-replay replay-source-capture MANIFEST SHA256 PROTOCOL SHA256 CANDIDATE_IDENTITY FIXTURE SHA256 [--archive DIRECTORY]\n       ssx-coverage-replay source-capture-source-sha256 (Linux)\n       ssx-coverage-replay capture-sources MANIFEST SHA256 PROTOCOL SHA256 CANDIDATE_IDENTITY ADMISSION SHA256 CANDIDATE_HTTPS_URL LEASE_DIRECTORY RECEIPT_DIRECTORY [--token-file PATH] (Linux)\n       ssx-coverage-replay replay-acquisition-operation MANIFEST SHA256 ACQUISITION_PLAN OPERATION BUNDLE SHA256\n       ssx-coverage-replay replay-acquisition-stage MANIFEST SHA256 ACQUISITION_PLAN INDEX SHA256 [--snapshots DIRECTORY] [--admission DESCRIPTOR SHA256 LEASE_DIRECTORY]\n       ssx-coverage-replay compile-frozen-collection-receipts COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 (Unix)\n       ssx-coverage-replay collect-frozen-pools INPUT_DIRECTORY DESCRIPTOR_SHA256 COLLECTION LEASE_DIRECTORY (Linux)\n       ssx-coverage-replay publish-frozen-collection-receipts COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 STAGE_CLOCK (Linux)\n       ssx-coverage-replay compile-frozen-request-ledger COLLECTION MANIFEST_SHA256 ATTEMPTS (Unix)\n       ssx-coverage-replay prepare-collected-selector-inputs COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 EVIDENCE_SHA256 (Unix)\n       ssx-coverage-replay compile-collected-selector-request COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 EVIDENCE_SHA256 OPERATION ARM VARIANT (Unix)\n       ssx-coverage-replay replay-collected-selector-response COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 EVIDENCE_SHA256 OPERATION ARM VARIANT ARCHIVE RECEIPT_SHA256 (Unix)\n       ssx-coverage-replay prepare-selector-inputs SNAPSHOTS SHA256\n       ssx-coverage-replay compile-coverage-request SNAPSHOTS SHA256 OPERATION\n       ssx-coverage-replay compile-w0-request SNAPSHOTS SHA256 OPERATION [base|repeat|rotate]\n       ssx-coverage-replay replay-w0-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-coverage-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-selector-stage SNAPSHOTS SHA256 REGISTRATION SHA256 ARCHIVE INDEX SHA256\n       ssx-coverage-replay verify-saved-package COLLECTION CAPTURE SHA256 [--plan SHA256 [SIDECAR]] [--runner-source SHA256 SIDECAR] (Unix)";
+const USAGE: &str = "Usage: ssx-coverage-replay replay --plan PLAN --plan-sha256 SHA256 --input BUNDLE --input-sha256 SHA256 --output RECEIPT\n       ssx-coverage-replay BUNDLE SHA256 PLAN.json\n       ssx-coverage-replay prepare-acquisition MANIFEST SHA256 ACQUISITION_PLAN\n       ssx-coverage-replay prepare-source-capture MANIFEST SHA256 PROTOCOL SHA256 [--permit RECEIPT SHA256 CANDIDATE_IDENTITY]\n       ssx-coverage-replay replay-source-capture MANIFEST SHA256 PROTOCOL SHA256 CANDIDATE_IDENTITY FIXTURE SHA256 [--archive DIRECTORY]\n       ssx-coverage-replay source-capture-source-sha256 (Linux)\n       ssx-coverage-replay capture-sources MANIFEST SHA256 PROTOCOL SHA256 CANDIDATE_IDENTITY ADMISSION SHA256 CANDIDATE_HTTPS_URL LEASE_DIRECTORY RECEIPT_DIRECTORY [--token-file PATH] (Linux)\n       ssx-coverage-replay replay-acquisition-operation MANIFEST SHA256 ACQUISITION_PLAN OPERATION BUNDLE SHA256\n       ssx-coverage-replay replay-acquisition-stage MANIFEST SHA256 ACQUISITION_PLAN INDEX SHA256 [--snapshots DIRECTORY] [--admission DESCRIPTOR SHA256 LEASE_DIRECTORY]\n       ssx-coverage-replay compile-frozen-collection-receipts COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 (Unix)\n       ssx-coverage-replay collect-frozen-pools INPUT_DIRECTORY DESCRIPTOR_SHA256 COLLECTION LEASE_DIRECTORY (Linux)\n       ssx-coverage-replay publish-frozen-collection-receipts COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 STAGE_CLOCK (Linux)\n       ssx-coverage-replay compile-frozen-request-ledger COLLECTION MANIFEST_SHA256 ATTEMPTS (Unix)\n       ssx-coverage-replay prepare-collected-selector-inputs COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 EVIDENCE_SHA256 (Unix)\n       ssx-coverage-replay compile-collected-selector-request COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 EVIDENCE_SHA256 OPERATION ARM VARIANT (Unix)\n       ssx-coverage-replay replay-collected-selector-response COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 EVIDENCE_SHA256 OPERATION ARM VARIANT ARCHIVE RECEIPT_SHA256 (Unix)\n       ssx-coverage-replay prepare-selector-inputs SNAPSHOTS SHA256\n       ssx-coverage-replay compile-coverage-request SNAPSHOTS SHA256 OPERATION\n       ssx-coverage-replay compile-w0-request SNAPSHOTS SHA256 OPERATION [base|repeat|rotate]\n       ssx-coverage-replay replay-w0-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-coverage-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-selector-stage SNAPSHOTS SHA256 REGISTRATION SHA256 ARCHIVE INDEX SHA256\n       ssx-coverage-replay verify-saved-package COLLECTION CAPTURE SHA256 [--plan SHA256 [SIDECAR]] [--runner-source SHA256 SIDECAR] (Unix)";
 const MAX_PLAN_BYTES: usize = 64 * 1024;
 const MAX_DISPATCHES: usize = 32;
 const PLAN_DEADLINE: Duration = Duration::from_secs(30);
@@ -286,9 +287,18 @@ fn encode_outcome(engine: Engine, result: AdapterResponse) -> Result<Value, Stri
     }))
 }
 
-async fn run(bundle_path: &Path, pin: &str, plan_path: &Path) -> Result<(Value, bool), String> {
-    let plan: Plan = serde_json::from_slice(&read_bounded(plan_path, MAX_PLAN_BYTES)?)
-        .map_err(|_| "invalid coverage replay plan JSON")?;
+async fn run(
+    bundle_path: &Path,
+    pin: &str,
+    plan_path: &Path,
+    plan_pin: Option<&str>,
+) -> Result<(Value, bool), String> {
+    let plan_bytes = read_bounded(plan_path, MAX_PLAN_BYTES)?;
+    if plan_pin.is_some_and(|expected| transport::digest(&plan_bytes) != expected) {
+        return Err("plan-hash-mismatch".into());
+    }
+    let plan: Plan =
+        serde_json::from_slice(&plan_bytes).map_err(|_| "invalid coverage replay plan JSON")?;
     plan.validate()?;
     let raw = read_bounded(bundle_path, MAX_BUNDLE_BYTES)?;
     let replay = Arc::new(EngineReplay::from_bytes(&raw, pin)?);
@@ -330,12 +340,88 @@ async fn run(bundle_path: &Path, pin: &str, plan_path: &Path) -> Result<(Value, 
     ))
 }
 
+fn publish_replay_receipt(path: &Path, receipt: &Value) -> Result<(), String> {
+    let mut bytes = serde_json::to_vec(receipt).map_err(|error| error.to_string())?;
+    bytes.push(b'\n');
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_nanos();
+    let staging = parent.join(format!(".ssx-replay-{}-{nonce}", std::process::id()));
+    fs::create_dir(&staging).map_err(|error| error.to_string())?;
+    let pending = staging.join("receipt.json");
+    let result = (|| {
+        frozen_pools::write_once(&pending, &bytes)?;
+        fs::hard_link(&pending, path)
+            .map_err(|error| format!("cannot publish replay receipt: {error}"))?;
+        frozen_pools::sync_directory(parent).map_err(|error| error.to_string())
+    })();
+    let cleanup = fs::remove_dir_all(staging).map_err(|error| error.to_string());
+    result.and(cleanup)
+}
+
+async fn replay_command(args: &[OsString]) -> Result<(), String> {
+    if args.len() != 10 {
+        return Err(USAGE.into());
+    }
+    let fields: BTreeMap<_, _> = args
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[flag, value]| (flag.as_os_str(), value.as_os_str()))
+        .collect();
+    let get = |flag: &str| fields.get(OsStr::new(flag)).copied().ok_or(USAGE);
+    let plan_pin = get("--plan-sha256")?
+        .to_str()
+        .filter(|pin| transport::is_digest(pin))
+        .ok_or("invalid plan SHA-256 pin")?;
+    let input_pin = get("--input-sha256")?
+        .to_str()
+        .ok_or("invalid input SHA-256 pin")?;
+    let output = Path::new(get("--output")?);
+    if output.file_name().is_none() {
+        return Err("replay output must name a receipt file".into());
+    }
+    match output.symlink_metadata() {
+        Ok(_) => return Err("replay output already exists".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+        Err(error) => return Err(error.to_string()),
+    }
+    let (receipt, complete) = run(
+        Path::new(get("--input")?),
+        input_pin,
+        Path::new(get("--plan")?),
+        Some(plan_pin),
+    )
+    .await?;
+    publish_replay_receipt(output, &receipt)?;
+    finish_replay(complete)
+}
+
+fn finish_replay(complete: bool) -> Result<(), String> {
+    if complete {
+        Ok(())
+    } else {
+        Err("coverage replay incomplete".into())
+    }
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() == 1 && args[0] == OsStr::new("--help") {
         println!("{USAGE}");
         return Ok(());
+    }
+    if let [command, options @ ..] = args.as_slice()
+        && command == OsStr::new("replay")
+        && !matches!(options, [pin, _] if pin.to_str().is_some_and(transport::is_digest))
+    {
+        return replay_command(options).await;
     }
     #[cfg(target_os = "linux")]
     if let [command, input, descriptor_pin, output, leases] = args.as_slice()
@@ -784,14 +870,11 @@ async fn main() -> Result<(), String> {
         Path::new(bundle),
         pin.to_str().ok_or("invalid SHA-256 pin")?,
         Path::new(plan),
+        None,
     )
     .await?;
     let mut stdout = std::io::stdout().lock();
     serde_json::to_writer(&mut stdout, &receipt).map_err(|error| error.to_string())?;
     stdout.write_all(b"\n").map_err(|error| error.to_string())?;
-    if complete {
-        Ok(())
-    } else {
-        Err("coverage replay incomplete".into())
-    }
+    finish_replay(complete)
 }
