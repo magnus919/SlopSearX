@@ -16,6 +16,7 @@ import re
 import stat
 import uuid
 from dataclasses import asdict
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Mapping
 
@@ -1063,12 +1064,15 @@ class PhaseArtifactReceiptIssuer:
                 selected[arm] = order
             orders[task_id] = selected
         selector = SimpleNamespace(research_orders=orders)
-        rebuilt_tasks, _bodies = orchestration._prepare_answer_tasks(
+        rebuilt_tasks, _bodies = await orchestration._prepare_answer_tasks(
             plan,
             pipeline,
             prepared_refs,
             selector,
             inventory_doc,
+            compile_pairs=partial(runtime.compile_native_answer_pairs, plan, native_selector)
+            if native_selector is not None
+            else None,
         )
         rebuilt = _answer_task_artifact_bytes(stage_uuid, rebuilt_tasks)
         if type(rebuilt) is not bytes:

@@ -1346,8 +1346,10 @@ class OperatorReceiptHandoffTests(unittest.TestCase):
                     self.assertEqual(len(w0_order), len(task["native_order"]))
                     w0_tail_checks.append(task["task_id"])
             self.assertTrue(w0_tail_checks, "fixture must exercise a W0 task with an untouched native tail")
-            answer_tasks, _answer_bodies = orchestration._prepare_answer_tasks(
-                plan, pipeline_inputs, prepared_packets, selector_evidence, capture_inventory
+            answer_tasks, _answer_bodies = asyncio.run(
+                orchestration._prepare_answer_tasks(
+                    plan, pipeline_inputs, prepared_packets, selector_evidence, capture_inventory
+                )
             )
 
             answer_result: list[object] = []
@@ -1499,6 +1501,11 @@ class OperatorReceiptHandoffTests(unittest.TestCase):
             )
             self.assertEqual(native_selector_evidence.research_orders, selector_evidence.research_orders)
 
+            oracle_pair = orchestration.consumer.prepare_pair
+
+            async def stub_answer_pairs(_plan, _native, requests):
+                return {request["task_id"]: oracle_pair(**request) for request in requests}
+
             blocked_legacy = AssertionError("native issuer must use the pinned Rust compiler and response replay")
             with (
                 mock.patch.object(
@@ -1513,6 +1520,10 @@ class OperatorReceiptHandoffTests(unittest.TestCase):
                 mock.patch.object(
                     runtime, "_replay_native_selector_response", side_effect=stub_native_replay
                 ) as replay_native,
+                mock.patch.object(
+                    runtime, "compile_native_answer_pairs", side_effect=stub_answer_pairs
+                ) as pair_compiler,
+                mock.patch.object(orchestration.consumer, "prepare_pair", side_effect=blocked_legacy),
                 mock.patch.object(jev, "build_selector_request", side_effect=blocked_legacy),
                 mock.patch.object(jev, "replay_candidate_response", side_effect=blocked_legacy),
                 mock.patch.object(jev, "replay_original_v1_response", side_effect=blocked_legacy),
@@ -1522,6 +1533,8 @@ class OperatorReceiptHandoffTests(unittest.TestCase):
                 )
             self.assertEqual(native_receipt, answer_receipt)
             capture_reader.assert_awaited_once_with(plan, native, evidence)
+            pair_compiler.assert_awaited_once()
+            self.assertEqual(pair_compiler.await_args.args[:2], (plan, native))
             compile_native.assert_awaited_once()
             self.assertEqual(
                 [call.args[4] for call in replay_native.await_args_list],

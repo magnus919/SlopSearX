@@ -155,6 +155,27 @@ tail appended. An absent response, unavailable input, or replay fallback
 makes the stage inconclusive. Every operation runs offline, including both
 pinned neutral requests.
 
+### Prepare paired answer inputs
+
+```sh
+ssx-coverage-replay prepare-answer-pairs TASKS.json "$tasks_sha256"
+```
+
+Supply the digest of the canonical JSON array containing the sealed task
+identities, source contexts, critical checks, and registered W0 and candidate
+orders. The command verifies task order, card membership, capture digests,
+and both full-pool permutations. Each arm opens its first ten cards and
+receives at most five successfully captured sources. Passages use
+600-character offsets and the same evidence IDs across arms. Duplicate and
+unavailable sources stay visible in the opening outcomes.
+
+The stdout receipt contains the paired request bodies, private catalog,
+and their digests. It makes zero provider requests. This replaces
+`scripts/coverage_consumer_inputs.py:prepare_pair` for native frozen
+collections. The coordinator and the independent answer issuer run the
+same pinned executable on inputs assembled from their verified sources.
+Historical and saved-corpus preparation retain their existing interfaces.
+
 ### Qualify physical request controls
 
 The native acquisition replay applies the registered HTTPS host and path,
