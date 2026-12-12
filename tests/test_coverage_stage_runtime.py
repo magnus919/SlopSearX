@@ -10,6 +10,7 @@ import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -318,6 +319,90 @@ def test_native_selector_child_retains_large_projection_and_rejects_changed_rece
         asyncio.run(
             runtime._prepare_native_selector_inputs(plan, native, replace(evidence, collector_receipt_bytes=b"changed"))
         )
+
+
+@pytest.mark.asyncio
+async def test_native_selector_compiler_binds_every_receipt_to_the_pinned_stage(tmp_path):
+    plan = plan_fixture()
+    operations = ("neutral-w0-first40", "research-01-rotate-candidate", "navigation-01-w0")
+    prepared = SimpleNamespace(
+        stage_uuid=plan.stage_uuid, source_revision=plan.source_revision, operation_ids=operations
+    )
+    admission = "a" * 64
+    index = "b" * 64
+    request = b'{"model":"offline-fixture"}'
+    evidence_bytes = b"retained terminal evidence"
+    receipt_bytes = runtime._canonical({"admission_sha256": admission})
+    evidence = orchestration.frozen_pool.FrozenPoolEvidence(
+        tmp_path,
+        evidence_bytes,
+        runtime._sha(evidence_bytes),
+        receipt_bytes,
+        runtime._sha(receipt_bytes),
+        b"{}",
+        runtime._sha(b"{}"),
+    )
+    native = runtime.NativeFrozenCollector(tmp_path / "pinned-compiler", "c" * 64, tmp_path / "leases")
+    common = (
+        "compile-collected-selector-request",
+        str(tmp_path),
+        runtime._sha(plan.acquisition_manifest_bytes),
+        admission,
+        evidence.expected_evidence_sha256,
+    )
+
+    def receipt(operation_id, arm):
+        return {
+            "schema": "slopsearx-coverage-research-request/1"
+            if arm == "coverage"
+            else "slopsearx-coverage-w0-request/1",
+            "selector_operation_id": operation_id,
+            "stage_uuid": plan.stage_uuid,
+            "source_revision": plan.source_revision,
+            "stage_manifest_sha256": common[2],
+            "admission_sha256": admission,
+            "frozen_pool_evidence_sha256": evidence.expected_evidence_sha256,
+            "collector_receipt_sha256": evidence.expected_collector_receipt_sha256,
+            "snapshot_index_sha256": index,
+            "provider_requests": 0,
+            "fresh_execution_authorized": False,
+            "quality_credit": False,
+            "operation_input_sha256": "d" * 64,
+            "request_json": request.decode(),
+            "request_bytes": len(request),
+            "request_sha256": runtime._sha(request),
+        }
+
+    with (
+        mock.patch.object(runtime, "_pinned_native_executable") as owner,
+        mock.patch.object(runtime, "_run_pinned_native_child") as child,
+    ):
+        owner.return_value.__enter__.return_value = 17
+        child.side_effect = [
+            (0, runtime._canonical(receipt(operation, arm)))
+            for operation, arm in zip(operations, ("w0", "coverage", "w0"), strict=True)
+        ]
+        compiled = await runtime._compile_native_selector_requests(plan, native, evidence, index, prepared)
+        assert compiled == {operation: ("d" * 64, request) for operation in operations}
+        owner.assert_called_once()
+        expected_commands = (
+            ("neutral-w0-first40", "w0", "base"),
+            (plan.research_cases[0]["task_id"], "coverage", "rotate"),
+            (plan.navigation_targets[0]["target_id"], "w0", "base"),
+        )
+        for call, expected in zip(child.await_args_list, expected_commands, strict=True):
+            assert call.args == (
+                17,
+                native.executable,
+                (*common, *expected),
+                plan.stage_deadline_monotonic,
+                "native-selector-request",
+            )
+        child.reset_mock()
+        child.side_effect = [(0, runtime._canonical({**receipt(operations[0], "w0"), "admission_sha256": "0" * 64}))]
+        with pytest.raises(runtime.RuntimeWiringError, match="native-selector-request-binding-invalid"):
+            await runtime._compile_native_selector_requests(plan, native, evidence, index, prepared)
+        child.assert_awaited_once()
 
 
 @unittest.skipUnless(sys.platform == "linux", "uses Linux procfs executable descriptors")

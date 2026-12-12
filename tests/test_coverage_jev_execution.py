@@ -298,6 +298,43 @@ def invoke_w0_kwargs(prepared, ledger, roots, operation_id, transport):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("matches", (True, False))
+async def test_native_selector_request_is_dispatched_only_when_it_matches_reference(matches):
+    from tests.test_coverage_legacy_control import _response
+
+    prepared = prepared_stage()
+    ledger = core.StudyRun(prepared)
+    roots = PrivateRoots()
+    operation_id = prepared.operation_ids[0]
+    response_body = _response({f"c{i}": 4 for i in range(4)})
+    sent = []
+
+    def send(request):
+        sent.append(request.content)
+        return httpx.Response(200, content=response_body, request=request)
+
+    try:
+        kwargs = invoke_w0_kwargs(prepared, ledger, roots, operation_id, httpx.MockTransport(send))
+        request, _ = execution.build_selector_request(
+            operation_id=operation_id,
+            operation_input_bytes=kwargs["operation_input_bytes"],
+            legacy_control=kwargs["legacy_control"],
+        )
+        kwargs["native_request_body"] = request if matches else request + b" "
+        if matches:
+            result = await execution.execute_selector_call(**kwargs)
+            assert result.terminal_reason is None
+            assert sent == [request]
+        else:
+            with pytest.raises(execution.JevExecutionError, match="native-selector-request-reference-mismatch"):
+                await execution.execute_selector_call(**kwargs)
+            assert sent == []
+            assert list(roots.lease.iterdir()) == []
+    finally:
+        roots.close()
+
+
+@pytest.mark.asyncio
 async def test_success_archives_before_parse_and_failure_closes_full_inventory() -> None:
     from tests.test_coverage_legacy_control import _pool, _response, _service
 

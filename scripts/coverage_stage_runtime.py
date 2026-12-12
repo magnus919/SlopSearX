@@ -13,6 +13,7 @@ import hashlib
 import inspect
 import json
 import os
+import re
 import signal
 import stat
 import sys
@@ -20,6 +21,7 @@ import tempfile
 import time
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Mapping
 
@@ -460,12 +462,11 @@ async def _collect_native_frozen_pool(plan: orchestration.StagePlan, authority, 
     )
 
 
-async def _prepare_native_selector_inputs(
+def _native_selector_collection_args(
     plan: orchestration.StagePlan,
-    native: NativeFrozenCollector,
     evidence: orchestration.frozen_pool.FrozenPoolEvidence,
-) -> bytes:
-    label = "native-selector-inputs"
+    label: str,
+) -> tuple[str, str, str, str]:
     if _sha(evidence.collector_receipt_bytes) != evidence.expected_collector_receipt_sha256:
         raise RuntimeWiringError(f"{label}-collector-receipt-pin-mismatch")
     if _sha(evidence.evidence_bytes) != evidence.expected_evidence_sha256:
@@ -476,13 +477,21 @@ async def _prepare_native_selector_inputs(
     admission_pin = receipt.get("admission_sha256")
     if type(admission_pin) is not str or not orchestration._SHA256.fullmatch(admission_pin):
         raise RuntimeWiringError(f"{label}-admission-pin-invalid")
-    arguments = (
-        "prepare-collected-selector-inputs",
+    return (
         str(evidence.snapshots_directory),
         _sha(plan.acquisition_manifest_bytes),
         admission_pin,
         evidence.expected_evidence_sha256,
     )
+
+
+async def _prepare_native_selector_inputs(
+    plan: orchestration.StagePlan,
+    native: NativeFrozenCollector,
+    evidence: orchestration.frozen_pool.FrozenPoolEvidence,
+) -> bytes:
+    label = "native-selector-inputs"
+    arguments = ("prepare-collected-selector-inputs", *_native_selector_collection_args(plan, evidence, label))
     with _pinned_native_executable(
         native.executable,
         native.executable_sha256,
@@ -501,6 +510,106 @@ async def _prepare_native_selector_inputs(
     if exit_code != 0 or not output:
         raise RuntimeWiringError(f"{label}-failed")
     return output
+
+
+def _selector_compiler_operation(plan: orchestration.StagePlan, operation_id: str) -> tuple[str, str, str]:
+    if operation_id == "neutral-candidate-80":
+        return operation_id, "coverage", "base"
+    if operation_id == "neutral-w0-first40":
+        return operation_id, "w0", "base"
+    research = re.fullmatch(r"research-(0[1-8])-(base|repeat|rotate)-(candidate|w0)", operation_id)
+    if research is not None:
+        ordinal, variant, arm = research.groups()
+        return plan.research_cases[int(ordinal) - 1]["task_id"], "coverage" if arm == "candidate" else "w0", variant
+    navigation = re.fullmatch(r"navigation-(0[1-5])-w0", operation_id)
+    if navigation is not None:
+        return plan.navigation_targets[int(navigation[1]) - 1]["target_id"], "w0", "base"
+    raise RuntimeWiringError("native-selector-request-operation-invalid")
+
+
+async def _compile_native_selector_requests(
+    plan: orchestration.StagePlan,
+    native: NativeFrozenCollector,
+    evidence: orchestration.frozen_pool.FrozenPoolEvidence,
+    snapshot_index_sha256: str,
+    prepared: orchestration.core.PreparedStage,
+) -> dict[str, tuple[str, bytes]]:
+    from scripts import coverage_jev_execution
+
+    label = "native-selector-request"
+    root, manifest_pin, admission_pin, evidence_pin = _native_selector_collection_args(plan, evidence, label)
+    expected = {
+        "stage_uuid": prepared.stage_uuid,
+        "source_revision": prepared.source_revision,
+        "stage_manifest_sha256": manifest_pin,
+        "admission_sha256": admission_pin,
+        "frozen_pool_evidence_sha256": evidence_pin,
+        "collector_receipt_sha256": evidence.expected_collector_receipt_sha256,
+        "snapshot_index_sha256": snapshot_index_sha256,
+        "provider_requests": 0,
+        "fresh_execution_authorized": False,
+        "quality_credit": False,
+    }
+    compiled = {}
+    with _pinned_native_executable(
+        native.executable,
+        native.executable_sha256,
+        plan.stage_deadline_monotonic,
+        label,
+        maximum_bytes=256 * 1024 * 1024,
+    ) as fd:
+        for operation_id in prepared.operation_ids:
+            acquisition, arm, variant = _selector_compiler_operation(plan, operation_id)
+            args = (
+                "compile-collected-selector-request",
+                root,
+                manifest_pin,
+                admission_pin,
+                evidence_pin,
+                acquisition,
+                arm,
+                variant,
+            )
+            exit_code, output = await _run_pinned_native_child(
+                fd,
+                native.executable,
+                args,
+                plan.stage_deadline_monotonic,
+                label,
+                output_limit=orchestration.frozen_pool.MAX_NATIVE_SELECTOR_BYTES,
+            )
+            if exit_code != 0 or not output:
+                raise RuntimeWiringError(f"{label}-failed")
+            receipt = orchestration._strict_json(output, label)
+            if (
+                type(receipt) is not dict
+                or receipt.get("selector_operation_id") != operation_id
+                or receipt.get("schema")
+                != ("slopsearx-coverage-research-request/1" if arm == "coverage" else "slopsearx-coverage-w0-request/1")
+                or any(
+                    type(receipt.get(key)) is not type(value) or receipt[key] != value
+                    for key, value in expected.items()
+                )
+            ):
+                raise RuntimeWiringError(f"{label}-binding-invalid")
+            input_sha = receipt.get("operation_input_sha256")
+            text = receipt.get("request_json")
+            if type(input_sha) is not str or not orchestration._SHA256.fullmatch(input_sha) or type(text) is not str:
+                raise RuntimeWiringError(f"{label}-body-invalid")
+            try:
+                body = text.encode("utf-8")
+            except UnicodeEncodeError as exc:
+                raise RuntimeWiringError(f"{label}-body-invalid") from exc
+            if (
+                not body
+                or len(body) > coverage_jev_execution.MAX_REQUEST_BYTES
+                or type(receipt.get("request_bytes")) is not int
+                or receipt["request_bytes"] != len(body)
+                or receipt.get("request_sha256") != _sha(body)
+            ):
+                raise RuntimeWiringError(f"{label}-body-invalid")
+            compiled[operation_id] = (input_sha, body)
+    return compiled
 
 
 def _assessment_checkpoint_root(handoff: coverage_native_grader_handoff.NativeGraderHandoff) -> Path:
@@ -732,6 +841,7 @@ def build_stage_executors(plan: orchestration.StagePlan, bindings: RuntimeBindin
             availability_sha256=result.availability_sha256,
         )
         inventory_sha = coverage_resource_evidence.receipt_inventory_sha256(root)
+
         return orchestration.FrozenPoolCollectionEvidence(
             evidence=evidence,
             registration=registration,
@@ -741,6 +851,11 @@ def build_stage_executors(plan: orchestration.StagePlan, bindings: RuntimeBindin
             native_producer_sha256=native.executable_sha256 if native is not None else None,
             native_selector_bytes=(
                 await _prepare_native_selector_inputs(plan, native, evidence)
+                if native is not None and result.status == "complete"
+                else None
+            ),
+            native_request_compiler=(
+                partial(_compile_native_selector_requests, plan, native, evidence, result.pool_index_sha256)
                 if native is not None and result.status == "complete"
                 else None
             ),
