@@ -405,11 +405,12 @@ async def test_native_selector_compiler_binds_every_receipt_to_the_pinned_stage(
         with pytest.raises(runtime.RuntimeWiringError, match="native-selector-request-binding-invalid"):
             await runtime._compile_native_selector_requests(plan, native, evidence, index, prepared)
         child.assert_awaited_once()
-        child.reset_mock()
-        child.side_effect = [(0, runtime._canonical({**receipt(operations[0], "w0"), "operation_input_json": "{}"}))]
-        with pytest.raises(runtime.RuntimeWiringError, match="native-selector-request-input-invalid"):
-            await runtime._compile_native_selector_requests(plan, native, evidence, index, prepared)
-        child.assert_awaited_once()
+        for field, label in (("operation_input_json", "input-invalid"), ("request_json", "body-invalid")):
+            child.reset_mock()
+            child.side_effect = [(0, runtime._canonical({**receipt(operations[0], "w0"), field: "{}"}))]
+            with pytest.raises(runtime.RuntimeWiringError, match=f"native-selector-request-{label}"):
+                await runtime._compile_native_selector_requests(plan, native, evidence, index, prepared)
+            child.assert_awaited_once()
 
 
 @unittest.skipUnless(sys.platform == "linux", "uses Linux procfs executable descriptors")

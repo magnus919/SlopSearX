@@ -1185,7 +1185,7 @@ class StageOrchestrationTests(unittest.TestCase):
         )
 
     def test_native_selector_projection_reaches_registered_admission_and_rejects_stale_evidence(self):
-        for mode in ("bound", "request-mismatch", "input-mismatch", "stale"):
+        for mode in ("bound", "input-mismatch", "stale"):
             with self.subTest(mode=mode):
                 self._run_integrated_synthetic_stage(
                     deadline_cross=False,
@@ -2080,11 +2080,25 @@ class StageOrchestrationTests(unittest.TestCase):
             from scripts import coverage_selector_input_map
 
             native_reference_materials = {}
+            native_materials = {}
+            reference_maps = []
             original_builder = coverage_selector_input_map.build_selector_input_map
+            original_map_kwargs = stage._selector_map_build_kwargs
 
-            def capture_reference_materials(**kwargs):
-                value = original_builder(**kwargs)
-                native_reference_materials.update(kwargs["operation_materials"])
+            def prepare_reference_kwargs(*args):
+                kwargs = original_map_kwargs(*args)
+                reference_maps.append(original_builder(**{**kwargs, "operation_materials": native_reference_materials}))
+                return kwargs
+
+            def capture_native_materials(**kwargs):
+                with mock.patch.object(
+                    coverage_jev_execution,
+                    "build_selector_request",
+                    side_effect=AssertionError("native map must not compile Python requests"),
+                ):
+                    value = original_builder(**kwargs)
+                self.assertEqual(value, reference_maps[-1])
+                native_materials.update(kwargs["operation_materials"])
                 return value
 
             compiled_inputs = {}
@@ -2100,11 +2114,8 @@ class StageOrchestrationTests(unittest.TestCase):
                         legacy_control=material["legacy_control"],
                     )
                     operation_input = bytes(memoryview(material["operation_input_bytes"]))
-                    if not requests:
-                        if native_selector_mode == "request-mismatch":
-                            request += b" "
-                        if native_selector_mode == "input-mismatch":
-                            operation_input += b" "
+                    if native_selector_mode == "input-mismatch" and not requests:
+                        operation_input += b" "
                     compiled_inputs[operation_id] = operation_input
                     requests[operation_id] = (operation_input, request)
                 return requests
@@ -2123,10 +2134,13 @@ class StageOrchestrationTests(unittest.TestCase):
                 stack.enter_context(mock.patch.object(stage, "_write_inventory", side_effect=write_inventory))
                 if native_selector_mode is not None:
                     stack.enter_context(
+                        mock.patch.object(stage, "_selector_map_build_kwargs", side_effect=prepare_reference_kwargs)
+                    )
+                    stack.enter_context(
                         mock.patch.object(
                             coverage_selector_input_map,
                             "build_selector_input_map",
-                            side_effect=capture_reference_materials,
+                            side_effect=capture_native_materials,
                         )
                     )
                 if native_selector_mode == "bound":
@@ -2181,7 +2195,7 @@ class StageOrchestrationTests(unittest.TestCase):
                 self.assertNotIn("verify_selector_admission", calls)
                 self.assertNotIn("native_selector_inputs_sha256", inventory)
                 return
-            if native_selector_mode in {"request-mismatch", "input-mismatch"}:
+            if native_selector_mode == "input-mismatch":
                 self.assertEqual(result.status, "terminal-incomplete", inventory)
                 self.assertIn("compile_native_requests", calls)
                 self.assertNotIn("verify_selector_admission", calls)
@@ -2190,10 +2204,9 @@ class StageOrchestrationTests(unittest.TestCase):
                 return
             if native_selector_mode == "bound":
                 self.assertLess(calls.index("compile_native_requests"), calls.index("verify_selector_admission"))
-                self.assertTrue(
-                    all("native_request_body" in material for material in native_reference_materials.values())
-                )
-                for operation_id, material in native_reference_materials.items():
+                self.assertTrue(all("native_request_body" in material for material in native_materials.values()))
+                self.assertEqual(native_materials.keys(), compiled_inputs.keys())
+                for operation_id, material in native_materials.items():
                     self.assertIs(material["operation_input_bytes"], compiled_inputs[operation_id])
                 projection = (result.inventory_path.parent / "native-selector-inputs.json").read_bytes()
                 self.assertEqual(inventory["native_selector_inputs_sha256"], digest(projection))

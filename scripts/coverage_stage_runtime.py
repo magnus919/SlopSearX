@@ -619,14 +619,13 @@ async def _compile_native_selector_requests(
     return compiled
 
 
-def verify_native_selector_map(
+def compile_verified_native_selector_requests(
     plan: orchestration.StagePlan,
     native: NativeFrozenCollector,
     verified: orchestration.frozen_pool.VerifiedFrozenPoolEvidence,
     prepared: orchestration.core.PreparedStage,
-    map_bytes: bytes,
-) -> None:
-    """Recompile the issuer's verified collection against its independent selector map."""
+) -> dict[str, tuple[bytes, bytes]]:
+    """Compile the issuer's verified collection for its independent selector map."""
     frozen = orchestration.frozen_pool
     root = verified.snapshots_directory
     evidence = frozen.FrozenPoolEvidence(
@@ -638,10 +637,9 @@ def verify_native_selector_map(
         availability_bytes=frozen._read_private_regular(root, "engine-availability.json", "availability"),
         expected_availability_sha256=verified.availability_sha256,
     )
-    compiled = asyncio.run(
+    return asyncio.run(
         _compile_native_selector_requests(plan, native, evidence, verified.snapshot_index_sha256, prepared)
     )
-    orchestration.verified_native_selector_materials(prepared, map_bytes, compiled)
 
 
 def _assessment_checkpoint_root(handoff: coverage_native_grader_handoff.NativeGraderHandoff) -> Path:

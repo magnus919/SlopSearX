@@ -1312,41 +1312,10 @@ def _selector_map_build_kwargs(plan, prepared, late_preparation, pipeline_inputs
     }
 
 
-def verified_native_selector_materials(
-    prepared: core.PreparedStage,
-    map_bytes: bytes,
-    compiled: Mapping[str, tuple[bytes, bytes]],
-) -> dict[str, tuple[bytes, bytes]]:
-    if type(compiled) is not dict or set(compiled) != set(prepared.operation_ids):
-        raise OrchestrationError("native-selector-request-inventory-invalid")
-    document = _strict_json(map_bytes, "native-selector-request-map")
-    if type(document) is not dict or type(document.get("operations")) is not list:
-        raise OrchestrationError("native-selector-request-map-invalid")
-    verified = {}
-    for row in document["operations"]:
-        operation_id = row["operation_id"]
-        request = compiled.get(operation_id)
-        if (
-            type(request) is not tuple
-            or len(request) != 2
-            or type(request[0]) is not bytes
-            or _sha(request[0]) != row["operation_input_sha256"]
-            or type(request[1]) is not bytes
-            or _sha(request[1]) != row["request_body_sha256"]
-        ):
-            raise OrchestrationError("native-selector-request-map-mismatch")
-        verified[operation_id] = request
-    if len(verified) != len(document["operations"]) or verified.keys() != compiled.keys():
-        raise OrchestrationError("native-selector-request-map-inventory-invalid")
-    return verified
-
-
-async def _bind_native_selector_requests(
+async def _compile_registered_native_requests(
     prepared: core.PreparedStage,
     acq: FrozenPoolStageEvidence,
-    map_bytes: bytes,
-    materials: dict[str, dict[str, object]],
-) -> None:
+) -> Mapping[str, tuple[bytes, bytes]]:
     compiler = acq.collection.native_request_compiler
     if not callable(compiler):
         raise OrchestrationError("native-selector-request-compiler-required")
@@ -1354,11 +1323,9 @@ async def _bind_native_selector_requests(
         compiled = await compiler(prepared)
     except Exception as exc:
         raise OrchestrationError("native-selector-request-compiler-failed") from exc
-    verified = verified_native_selector_materials(prepared, map_bytes, compiled)
-    for operation_id, (operation_input, body) in verified.items():
-        material = materials[operation_id]
-        material["operation_input_bytes"] = operation_input
-        material["native_request_body"] = body
+    if type(compiled) is not dict:
+        raise OrchestrationError("native-selector-request-inventory-invalid")
+    return compiled
 
 
 async def coordinate_coverage_stage(
@@ -1723,13 +1690,15 @@ async def coordinate_coverage_stage(
             selector_map_kwargs = _selector_map_build_kwargs(
                 plan, prepared, late_preparation, pipeline_inputs, acq, operation_materials
             )
-            selector_input_map_bytes = coverage_selector_input_map.build_selector_input_map(**selector_map_kwargs)
             if (
                 map_schema == "coverage-selector-input-map/2-registered"
                 and type(acq) is FrozenPoolStageEvidence
                 and acq.collection.native_producer_sha256 is not None
             ):
-                await _bind_native_selector_requests(prepared, acq, selector_input_map_bytes, operation_materials)
+                selector_map_kwargs["native_selector_requests"] = await _compile_registered_native_requests(
+                    prepared, acq
+                )
+            selector_input_map_bytes = coverage_selector_input_map.build_selector_input_map(**selector_map_kwargs)
             if type(acq) is SavedCorpusStageEvidence and _sha(selector_input_map_bytes) != inventory.get(
                 "saved_selector_map_preflight_sha256"
             ):
