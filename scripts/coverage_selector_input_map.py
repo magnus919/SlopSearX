@@ -94,6 +94,7 @@ def _w0_input(
     rows: Sequence[Mapping[str, object]],
     frozen_v1_source_bytes: bytes,
     current_service_source_bytes: bytes,
+    native_request: tuple[bytes, bytes] | None = None,
 ) -> tuple[bytes, bytes, dict[str, object]]:
     if not 2 <= len(rows) <= 40:
         raise SelectorInputMapError("w0-card-count-invalid")
@@ -120,6 +121,11 @@ def _w0_input(
         "frozen_v1_source_bytes": frozen_v1_source_bytes,
         "current_service_source_bytes": current_service_source_bytes,
     }
+    if native_request is not None:
+        native_input, native_body = native_request
+        if native_input != input_bytes:
+            raise SelectorInputMapError("native-selector-operation-input-mismatch")
+        return native_input, native_body, legacy_control
     request_body, compiled = execution.build_selector_request(
         operation_id=operation_id,
         operation_input_bytes=input_bytes,
@@ -156,6 +162,7 @@ def build_selector_input_map(
     operation_materials: dict[str, dict[str, object]] | None = None,
     verified_pool_source: object | None = None,
     native_selector_inputs: Mapping[str, dict] | None = None,
+    native_selector_requests: Mapping[str, tuple[bytes, bytes]] | None = None,
     saved_corpus_import: object | None = None,
     initial_registration_sha256: str | None = None,
     band_companion_sha256: str | None = None,
@@ -180,6 +187,22 @@ def build_selector_input_map(
         raise SelectorInputMapError("input-map-source-pin-mismatch")
     if native_selector_inputs is not None and (verified_pool_source is None or saved_corpus_import is not None):
         raise SelectorInputMapError("native-selector-inputs-frozen-corpus-required")
+    if native_selector_requests is not None and (
+        verified_pool_source is None
+        or saved_corpus_import is not None
+        or prepared.selector_input_map_schema != REGISTERED_SCHEMA
+        or set(native_selector_requests) != set(prepared.operation_ids)
+        or any(
+            type(material) is not tuple
+            or len(material) != 2
+            or type(material[0]) is not bytes
+            or not 0 < len(material[0]) <= execution.MAX_OPERATION_INPUT_BYTES
+            or type(material[1]) is not bytes
+            or not 0 < len(material[1]) <= execution.MAX_REQUEST_BYTES
+            for material in native_selector_requests.values()
+        )
+    ):
+        raise SelectorInputMapError("native-selector-request-inventory-invalid")
     acquisition_manifest = _strict(acquisition_manifest_bytes)
     saved_origin_snapshot_sha256: str | None = None
     saved_origin_manifest_sha256: str | None = None
@@ -330,92 +353,65 @@ def build_selector_input_map(
 
     rows_by_id: dict[str, dict[str, object]] = {}
 
-    def save_material(operation_id: str, input_bytes: bytes, legacy_control: dict[str, object] | None = None) -> None:
+    def save_material(
+        operation_id: str,
+        input_bytes: bytes,
+        body: bytes,
+        parser_mode: str,
+        legacy_control: dict[str, object] | None = None,
+    ) -> None:
+        rows_by_id[operation_id] = _entry(operation_id, input_bytes, body, parser_mode)
         if operation_materials is not None:
-            operation_materials[operation_id] = {
-                "operation_input_bytes": input_bytes,
-                "legacy_control": legacy_control,
-            }
+            material = {"operation_input_bytes": input_bytes, "legacy_control": legacy_control}
+            if native_selector_requests is not None:
+                material["native_request_body"] = body
+            operation_materials[operation_id] = material
 
-    fixture_inputs = fixture["inputs"]
-    for operation_id, input_value in fixture_inputs.items():
+    def save_candidate(operation_id: str, input_bytes: bytes) -> None:
+        if native_selector_requests is None:
+            body = _candidate_request(operation_id, input_bytes)
+        else:
+            native_input, body = native_selector_requests[operation_id]
+            if native_input != input_bytes:
+                raise SelectorInputMapError("native-selector-operation-input-mismatch")
+            input_bytes = native_input
+        save_material(operation_id, input_bytes, body, "coverage")
+
+    def save_w0(operation_id: str, query: str, rows: Sequence[Mapping[str, object]]) -> None:
+        inp, body, legacy_control = _w0_input(
+            operation_id=operation_id,
+            query=query,
+            rows=rows,
+            frozen_v1_source_bytes=frozen_v1_source_bytes,
+            current_service_source_bytes=current_service_source_bytes,
+            native_request=native_selector_requests[operation_id] if native_selector_requests is not None else None,
+        )
+        save_material(operation_id, inp, body, "original-v1", legacy_control)
+
+    for operation_id, input_value in fixture["inputs"].items():
         if type(operation_id) is not str or type(input_value) is not dict:
             raise SelectorInputMapError("neutral-input-shape-invalid")
-        input_bytes = _canonical(input_value)
         if operation_id == "neutral-w0-first40":
-            inp, request_body, legacy_control = _w0_input(
-                operation_id=operation_id,
-                query=input_value["query"],
-                rows=input_value["candidates"],
-                frozen_v1_source_bytes=frozen_v1_source_bytes,
-                current_service_source_bytes=current_service_source_bytes,
-            )
+            save_w0(operation_id, input_value["query"], input_value["candidates"])
         else:
-            inp = input_bytes
-            request_body = _candidate_request(operation_id, inp)
-            legacy_control = None
-        save_material(operation_id, inp, legacy_control)
-        parser_mode = "original-v1" if "w0" in operation_id else "coverage"
-        rows_by_id[operation_id] = _entry(operation_id, inp, request_body, parser_mode)
+            save_candidate(operation_id, _canonical(input_value))
 
     for task_index, task in enumerate(manifest["research_tasks"], start=1):
-        task_id = task["task_id"]
         candidates = task["candidates"]
         if type(candidates) is not list or len(candidates) < 2:
             raise SelectorInputMapError("research-candidate-count-invalid")
         base_candidate = _candidate_input(task)
-        rotated = [*candidates[1:], candidates[0]]
-        base_id = f"research-{task_index:02d}-base-candidate"
-        save_material(base_id, base_candidate)
-        rows_by_id[base_id] = _entry(base_id, base_candidate, _candidate_request(base_id, base_candidate), "coverage")
-
-        projections = task["candidates"][:40]
-        operation_id = f"research-{task_index:02d}-base-w0"
-        inp, request_body, legacy_control = _w0_input(
-            operation_id=operation_id,
-            query=task["query"],
-            rows=projections,
-            frozen_v1_source_bytes=frozen_v1_source_bytes,
-            current_service_source_bytes=current_service_source_bytes,
-        )
-        save_material(operation_id, inp, legacy_control)
-        rows_by_id[operation_id] = _entry(operation_id, inp, request_body, "original-v1")
+        projections = candidates[:40]
+        prefix = f"research-{task_index:02d}"
+        save_candidate(f"{prefix}-base-candidate", base_candidate)
+        save_w0(f"{prefix}-base-w0", task["query"], projections)
         if task_index in {1, 4, 7, 8}:
-            for operation_id, input_bytes in (
-                (f"research-{task_index:02d}-repeat-candidate", base_candidate),
-                (f"research-{task_index:02d}-rotate-candidate", _candidate_input(task, candidates=rotated)),
-            ):
-                save_material(operation_id, input_bytes)
-                rows_by_id[operation_id] = _entry(
-                    operation_id, input_bytes, _candidate_request(operation_id, input_bytes), "coverage"
-                )
-            operation_id = f"research-{task_index:02d}-repeat-w0"
-            inp, request_body, legacy_control = _w0_input(
-                operation_id=operation_id,
-                query=task["query"],
-                rows=projections,
-                frozen_v1_source_bytes=frozen_v1_source_bytes,
-                current_service_source_bytes=current_service_source_bytes,
+            save_candidate(f"{prefix}-repeat-candidate", base_candidate)
+            save_candidate(
+                f"{prefix}-rotate-candidate", _candidate_input(task, candidates=[*candidates[1:], candidates[0]])
             )
-            save_material(operation_id, inp, legacy_control)
-            rows_by_id[operation_id] = _entry(operation_id, inp, request_body, "original-v1")
-            rotated_w0 = [*projections[1:], projections[0]]
-            operation_id = f"research-{task_index:02d}-rotate-w0"
-            inp, request_body, legacy_control = _w0_input(
-                operation_id=operation_id,
-                query=task["query"],
-                rows=rotated_w0,
-                frozen_v1_source_bytes=frozen_v1_source_bytes,
-                current_service_source_bytes=current_service_source_bytes,
-            )
-            save_material(operation_id, inp, legacy_control)
-            rows_by_id[operation_id] = _entry(operation_id, inp, request_body, "original-v1")
-            operation_id = f"research-{task_index:02d}-rotate-candidate"
-            input_bytes = _candidate_input(task, candidates=rotated)
-            save_material(operation_id, input_bytes)
-            rows_by_id[operation_id] = _entry(
-                operation_id, input_bytes, _candidate_request(operation_id, input_bytes), "coverage"
-            )
+            save_w0(f"{prefix}-repeat-w0", task["query"], projections)
+            save_w0(f"{prefix}-rotate-w0", task["query"], [*projections[1:], projections[0]])
 
     targets_by_id = {row["target_id"]: row for row in navigation_targets}
     if len(targets_by_id) != len(navigation_targets):
@@ -468,15 +464,7 @@ def build_selector_input_map(
                     "snippet": _rerank_text(result.get("content", ""), 1200),
                 }
         ordered = [by_id[card_id] for card_id in w0_order]
-        inp, request_body, legacy_control = _w0_input(
-            operation_id=operation_id,
-            query=nav["query"],
-            rows=ordered,
-            frozen_v1_source_bytes=frozen_v1_source_bytes,
-            current_service_source_bytes=current_service_source_bytes,
-        )
-        save_material(operation_id, inp, legacy_control)
-        rows_by_id[operation_id] = _entry(operation_id, inp, request_body, "original-v1")
+        save_w0(operation_id, nav["query"], ordered)
 
     if set(rows_by_id) != set(prepared.operation_ids):
         raise SelectorInputMapError("operation-input-inventory-mismatch")

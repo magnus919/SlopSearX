@@ -1573,7 +1573,7 @@ class PhaseArtifactReceiptIssuer:
         static_materials: Mapping[str, bytes],
         forbidden_stage_uuids: tuple[str, ...],
         now_monotonic: float,
-        verify_native_requests: Callable[[object, object, bytes], None] | None = None,
+        compile_native_requests: Callable[[object, object], Mapping[str, tuple[bytes, bytes]]] | None = None,
     ) -> bytes:
         """Rebuild the registered map from the sealed pool before issuing its one-shot permit batch."""
         from scripts import coverage_jev_execution as jev
@@ -1686,6 +1686,9 @@ class PhaseArtifactReceiptIssuer:
             expected_builder_source_sha256=_sha(Path(selector_map.__file__).read_bytes()),
             operation_materials=operation_materials,
             verified_pool_source=verified,
+            native_selector_requests=(
+                compile_native_requests(verified, prepared) if compile_native_requests is not None else None
+            ),
             saved_corpus_import=saved_import_out.get("imported"),
             initial_registration_sha256=plan.initial_registration_sha256,
             band_companion_sha256=plan.band_companion_sha256,
@@ -1755,8 +1758,6 @@ class PhaseArtifactReceiptIssuer:
             or active.get("stage_uuid") != stage_uuid
         ):
             raise LocalAuthorityError("phase-artifact-selector-batch-request-mismatch")
-        if verify_native_requests is not None:
-            verify_native_requests(verified, prepared, rebuilt_map)
         permit_rows = []
         map_entries = {row["operation_id"]: row for row in map_doc["operations"]}
         if set(map_entries) != set(prepared.operation_ids):

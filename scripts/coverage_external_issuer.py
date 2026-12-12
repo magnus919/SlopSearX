@@ -230,13 +230,13 @@ def main():
             inventory_root=runner.directories["stage_inventory"],
             now_monotonic=time.monotonic(),
         )
-        verify_native_requests = None
+        compile_native_requests = None
         native = runner.config.get("native_frozen_collection")
         if native is not None and a.scope in {"selector-map-admission", "selector-operation-permits"}:
             from scripts import coverage_stage_runtime as runtime
 
-            verify_native_requests = partial(
-                runtime.verify_native_selector_map,
+            compile_native_requests = partial(
+                runtime.compile_verified_native_selector_requests,
                 plan,
                 runtime.NativeFrozenCollector(
                     pathlib.Path(native["executable"]),
@@ -251,7 +251,7 @@ def main():
             receipt = issuer.late_registration(**common, **rebuild, forbidden_stage_uuids=forbidden)
         elif a.scope == "selector-operation-permits":
             receipt = issuer.selector_operation_permits(
-                **common, **rebuild, forbidden_stage_uuids=forbidden, verify_native_requests=verify_native_requests
+                **common, **rebuild, forbidden_stage_uuids=forbidden, compile_native_requests=compile_native_requests
             )
         elif a.scope in {"source-capture", "protected-source-capture", "selector-map-admission"}:
             saved_import_out = {}
@@ -358,6 +358,9 @@ def main():
                         else verified.pool_manifest_sha256
                     ),
                     verified_pool_source=verified,
+                    native_selector_requests=(
+                        compile_native_requests(verified, prepared) if compile_native_requests is not None else None
+                    ),
                     saved_corpus_import=saved_import_out.get("imported"),
                     initial_registration_sha256=plan.initial_registration_sha256,
                     band_companion_sha256=plan.band_companion_sha256,
@@ -371,8 +374,6 @@ def main():
                     current_service_source_bytes=(source / "slopsearx/service.py").read_bytes(),
                     expected_builder_source_sha256=sha(pathlib.Path(selector_map.__file__).read_bytes()),
                 )
-                if verify_native_requests is not None:
-                    verify_native_requests(verified, prepared, map_bytes)
                 receipt = issuer.selector_map_admission(
                     **common, prepared=prepared, expected_selector_map_bytes=map_bytes, plan=plan
                 )
