@@ -331,6 +331,7 @@ async def test_native_selector_compiler_binds_every_receipt_to_the_pinned_stage(
     admission = "a" * 64
     index = "b" * 64
     request = b'{"model":"offline-fixture"}'
+    operation_input = b'{"query":"offline"}\n'
     evidence_bytes = b"retained terminal evidence"
     receipt_bytes = runtime._canonical({"admission_sha256": admission})
     evidence = orchestration.frozen_pool.FrozenPoolEvidence(
@@ -367,7 +368,8 @@ async def test_native_selector_compiler_binds_every_receipt_to_the_pinned_stage(
             "provider_requests": 0,
             "fresh_execution_authorized": False,
             "quality_credit": False,
-            "operation_input_sha256": "d" * 64,
+            "operation_input_json": operation_input.decode(),
+            "operation_input_sha256": runtime._sha(operation_input),
             "request_json": request.decode(),
             "request_bytes": len(request),
             "request_sha256": runtime._sha(request),
@@ -383,7 +385,7 @@ async def test_native_selector_compiler_binds_every_receipt_to_the_pinned_stage(
             for operation, arm in zip(operations, ("w0", "coverage", "w0"), strict=True)
         ]
         compiled = await runtime._compile_native_selector_requests(plan, native, evidence, index, prepared)
-        assert compiled == {operation: ("d" * 64, request) for operation in operations}
+        assert compiled == {operation: (operation_input, request) for operation in operations}
         owner.assert_called_once()
         expected_commands = (
             ("neutral-w0-first40", "w0", "base"),
@@ -401,6 +403,11 @@ async def test_native_selector_compiler_binds_every_receipt_to_the_pinned_stage(
         child.reset_mock()
         child.side_effect = [(0, runtime._canonical({**receipt(operations[0], "w0"), "admission_sha256": "0" * 64}))]
         with pytest.raises(runtime.RuntimeWiringError, match="native-selector-request-binding-invalid"):
+            await runtime._compile_native_selector_requests(plan, native, evidence, index, prepared)
+        child.assert_awaited_once()
+        child.reset_mock()
+        child.side_effect = [(0, runtime._canonical({**receipt(operations[0], "w0"), "operation_input_json": "{}"}))]
+        with pytest.raises(runtime.RuntimeWiringError, match="native-selector-request-input-invalid"):
             await runtime._compile_native_selector_requests(plan, native, evidence, index, prepared)
         child.assert_awaited_once()
 

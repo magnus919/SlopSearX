@@ -1140,6 +1140,13 @@ mod tests {
             "9640a2dd30f689ce61e0a58071e2202bbd4fe33a38139507b9c95fca5d984911"
         );
         assert_eq!(navigation["request_bytes"], 2480);
+        for output in [&coverage, &coverage_rotated, &rotated, &navigation] {
+            let input = output["operation_input_json"].as_str().unwrap().as_bytes();
+            assert!(input.ends_with(b"\n"));
+            assert_eq!(output["operation_input_sha256"], digest(input));
+            let value: Value = serde_json::from_slice(input).unwrap();
+            assert_eq!(value["schema"], "coverage-jev-operation-input/1");
+        }
         assert!(compile(nav_id, "coverage", "base").is_err());
         assert!(compile("unknown", "w0", "base").is_err());
         assert!(compile(first_id, "unknown", "base").is_err());

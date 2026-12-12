@@ -71,12 +71,12 @@ ssx-coverage-replay compile-collected-selector-request COLLECTION \
 Use the acquisition operation ID, the `coverage` or `w0` arm, and the registered
 `base`, `repeat`, or `rotate` variant. Coverage requires a research pool. W0 also
 supports base navigation. Both arms use the same byte compilers as frozen replay.
-The receipt includes the registered selector operation ID, exact request text,
+The receipt includes the registered selector operation ID, exact operation-input and request text,
 request and operation-input digests, and the collection evidence pins. The
 command checks the collection before writing request material and makes zero
 provider requests.
 
-In `native_frozen_collection` mode, the operator compiles every scheduled request with the pinned Rust executable before it submits the selector map for admission. It compares the operation-input and request digests with its independent Python reconstruction and sends the verified Rust bytes. A mismatch stops the stage before selector admission or dispatch. Before issuing selector map admission or operation permits, the external issuer independently reopens the retained collection and runs the pinned Rust compiler against its own reconstructed map. The Python reference still supports map reconstruction and response parsing.
+In `native_frozen_collection` mode, the operator compiles every scheduled request with the pinned Rust executable before it submits the selector map for admission. It compares the operation-input and request digests with its independent Python reconstruction and carries the verified Rust input bytes into admission and the verified Rust request bytes into dispatch. A mismatch stops the stage before selector admission or dispatch. Before issuing selector map admission or operation permits, the external issuer independently reopens the retained collection and runs the pinned Rust compiler against its own reconstructed map. The Python reference still supports map reconstruction and response parsing.
 
 Compile the research selector request for one complete operation in the verified stage.
 
