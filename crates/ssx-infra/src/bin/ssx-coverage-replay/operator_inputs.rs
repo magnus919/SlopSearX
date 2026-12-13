@@ -85,6 +85,12 @@ const FROZEN_V4_COHORTS_SHA256: &str =
     "4ae302eaebd54d9fe2c3bbd49d243811d07ffd2135c207698db1742644355b72";
 const FROZEN_V4_COMPANION_SHA256: &str =
     "84a536d20291749232e8a07f1f10adc66f87a5e15ac16bfad6a574dfc691fd7c";
+const INPUT_CORRECTED_FROZEN_V4_PROTOCOL_SHA256: &str =
+    "cfac29e7d406dc4c7e45030fafeb6ba466923cfeb19b34e427d344507c9d9ba9";
+const INPUT_CORRECTED_FROZEN_V4_COHORTS_SHA256: &str =
+    "ad731b5d99907242dbc7c6be0c671049e179df76d50a2148886e7e34b6b28b30";
+const INPUT_CORRECTED_FROZEN_V4_COMPANION_SHA256: &str =
+    "5b802406687af0a3c1cd318a4f5dfc6250f2643e81547d2739f7521e81740ed2";
 
 struct CheckoutInputs {
     source_revision: String,
@@ -1070,11 +1076,25 @@ fn verify(config_path: &Path, expected_sha256: &str) -> Result<(Value, CheckoutI
     } else {
         None
     };
+    let frozen_v4_material_triple = (
+        artifacts.get("protocol").map(String::as_str),
+        artifacts.get("cohorts").map(String::as_str),
+        artifacts.get("band_companion").map(String::as_str),
+    );
+    let frozen_v4_material_triples = [
+        (
+            Some(FROZEN_V4_PROTOCOL_SHA256),
+            Some(FROZEN_V4_COHORTS_SHA256),
+            Some(FROZEN_V4_COMPANION_SHA256),
+        ),
+        (
+            Some(INPUT_CORRECTED_FROZEN_V4_PROTOCOL_SHA256),
+            Some(INPUT_CORRECTED_FROZEN_V4_COHORTS_SHA256),
+            Some(INPUT_CORRECTED_FROZEN_V4_COMPANION_SHA256),
+        ),
+    ];
     if pool_input_mode == "frozen-pool/1"
-        && (artifacts.get("protocol").map(String::as_str) != Some(FROZEN_V4_PROTOCOL_SHA256)
-            || artifacts.get("cohorts").map(String::as_str) != Some(FROZEN_V4_COHORTS_SHA256)
-            || artifacts.get("band_companion").map(String::as_str)
-                != Some(FROZEN_V4_COMPANION_SHA256))
+        && !frozen_v4_material_triples.contains(&frozen_v4_material_triple)
     {
         return Err("operator-frozen-pool-companion-binding-mismatch".into());
     }

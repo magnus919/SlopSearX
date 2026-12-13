@@ -25,9 +25,14 @@ binds the three registered source materials (`coverage_source`,
 registered source closure is version 2, it also checks the exact 16-file source
 pin inventory against both working files and committed blobs. For the
 registered protocol version 4 with both development and confirmation set to
-`frozen-pool/1`, it accepts only the registered frozen companion digest and
-version 2 closure, reconstructs the version 2 acquisition manifest, and selects
-the frozen rerank source path. A `native_frozen_collection` config is
+`frozen-pool/1`, it accepts only either complete allowlisted material triple:
+the task-use v4 protocol, cohorts, and companion, or the input-corrected v4
+protocol, cohorts, and companion. Those triples are checked against the same
+digests as the Python gate and band-companion validators; components from the
+two triples cannot be cross-mixed. Both fresh stage kinds are supported for
+each complete triple. The verifier requires the version 2 source closure,
+reconstructs the version 2 acquisition manifest, and selects the frozen
+rerank source path. A `native_frozen_collection` config is
 shape-checked and accepted only for that frozen mode; it is never launched or
 treated as qualified dispatch. Mixed, saved-corpus, and other per-stage input
 modes remain unsupported.

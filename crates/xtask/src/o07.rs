@@ -115,7 +115,8 @@ const REQUIRED_TESTS: &[&str] = &[
     #[cfg(unix)]
     "verify_operator_inputs_checkout_mode_binds_synthetic_registered_revision",
     #[cfg(unix)]
-    "verify_operator_inputs_inspects_registered_frozen_v4_for_both_stage_kinds",
+    "verify_operator_inputs_inspects_both_registered_frozen_v4_triples_for_both_stage_kinds",
+    "verify_operator_inputs_rejects_cross_mixed_registered_frozen_v4_triples",
     #[cfg(unix)]
     "verify_operator_inputs_frozen_v4_refuses_mode_companion_and_source_pin_drift",
     #[cfg(unix)]

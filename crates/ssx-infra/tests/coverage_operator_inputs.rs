@@ -713,9 +713,28 @@ fn registered_frozen_v4_config(
     scratch: &Scratch,
     stage_kind: &str,
 ) -> (PathBuf, String, BTreeMap<String, PathBuf>) {
+    registered_frozen_v4_config_from_material_sets(
+        scratch,
+        stage_kind,
+        "research-task-use-method-materials",
+        "research-task-use-method-materials",
+        "research-task-use-method-materials",
+    )
+}
+
+#[cfg(unix)]
+fn registered_frozen_v4_config_from_material_sets(
+    scratch: &Scratch,
+    stage_kind: &str,
+    protocol_material_set: &str,
+    cohorts_material_set: &str,
+    companion_material_set: &str,
+) -> (PathBuf, String, BTreeMap<String, PathBuf>) {
     let root = repository_root();
     let evidence = root.join("docs/experiments/evidence/coverage-first-study");
-    let materials = evidence.join("research-task-use-method-materials");
+    let protocol_materials = evidence.join(protocol_material_set);
+    let cohorts_materials = evidence.join(cohorts_material_set);
+    let companion_materials = evidence.join(companion_material_set);
     let stage = evidence
         .join("prospective-2026-10-13-band-companion-v3")
         .join(stage_kind);
@@ -733,11 +752,11 @@ fn registered_frozen_v4_config(
     let inputs = scratch.0.join("frozen-inputs");
     fs::create_dir_all(&inputs).unwrap();
     let fixture_paths = [
-        ("protocol", materials.join("protocol.json")),
-        ("cohorts", materials.join("cohorts.json")),
+        ("protocol", protocol_materials.join("protocol.json")),
+        ("cohorts", cohorts_materials.join("cohorts.json")),
         (
             "band_companion",
-            materials.join("band-companion-contract.json"),
+            companion_materials.join("band-companion-contract.json"),
         ),
         (
             "candidate_identity",
@@ -762,6 +781,39 @@ fn registered_frozen_v4_config(
             let value: Value = serde_json::from_slice(&bytes).unwrap();
             bytes = serde_json::to_vec(&value).unwrap();
             bytes.push(b'\n');
+        } else if name == "protocol" {
+            let expected = match protocol_material_set {
+                "research-task-use-method-materials" => {
+                    "9278fa98aa0de47fcb9a83a0f7067ef002671012e7995a6907b144ce66ecd37f"
+                }
+                "input-corrected-method-materials" => {
+                    "cfac29e7d406dc4c7e45030fafeb6ba466923cfeb19b34e427d344507c9d9ba9"
+                }
+                _ => panic!("unrecognized approved protocol material set"),
+            };
+            assert_eq!(sha256(&bytes), expected);
+        } else if name == "cohorts" {
+            let expected = match cohorts_material_set {
+                "research-task-use-method-materials" => {
+                    "4ae302eaebd54d9fe2c3bbd49d243811d07ffd2135c207698db1742644355b72"
+                }
+                "input-corrected-method-materials" => {
+                    "ad731b5d99907242dbc7c6be0c671049e179df76d50a2148886e7e34b6b28b30"
+                }
+                _ => panic!("unrecognized approved cohorts material set"),
+            };
+            assert_eq!(sha256(&bytes), expected);
+        } else if name == "band_companion" {
+            let expected = match companion_material_set {
+                "research-task-use-method-materials" => {
+                    "84a536d20291749232e8a07f1f10adc66f87a5e15ac16bfad6a574dfc691fd7c"
+                }
+                "input-corrected-method-materials" => {
+                    "5b802406687af0a3c1cd318a4f5dfc6250f2643e81547d2739f7521e81740ed2"
+                }
+                _ => panic!("unrecognized approved companion material set"),
+            };
+            assert_eq!(sha256(&bytes), expected);
         } else if matches!(
             name,
             "reference_manifest" | "answer_assessment_plan" | "capture_plan"
@@ -769,9 +821,10 @@ fn registered_frozen_v4_config(
             let mut value: Value = serde_json::from_slice(&bytes).unwrap();
             value["stage_uuid"] = json!(stage_uuid);
             if name == "capture_plan" {
-                let cohorts: Value =
-                    serde_json::from_slice(&fs::read(materials.join("cohorts.json")).unwrap())
-                        .unwrap();
+                let cohorts: Value = serde_json::from_slice(
+                    &fs::read(cohorts_materials.join("cohorts.json")).unwrap(),
+                )
+                .unwrap();
                 let stage_row = cohorts["stages"]
                     .as_array()
                     .unwrap()
@@ -1186,83 +1239,159 @@ fn verify_operator_inputs_checkout_mode_binds_synthetic_registered_revision() {
 
 #[cfg(unix)]
 #[test]
-fn verify_operator_inputs_inspects_registered_frozen_v4_for_both_stage_kinds() {
-    for stage_kind in ["development", "confirmation"] {
-        let scratch = Scratch::new();
-        let (config, _, artifacts) = registered_frozen_v4_config(&scratch, stage_kind);
-        let (source_checkout, pin) = synthetic_frozen_checkout(&config, &artifacts, &scratch);
-        let output = invoke_with_checkout(&config, &pin, Some(&source_checkout));
-        assert!(
-            output.status.success(),
-            "{stage_kind}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(output.stderr.is_empty());
-        let summary: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(summary["status"], "operator-inputs-inspected");
-        assert_eq!(
-            summary["registered_plan"]["pool_input_mode"],
-            "frozen-pool/1"
-        );
-        assert_eq!(
-            summary["registered_plan"]["task_ids"]
-                .as_array()
-                .unwrap()
-                .len(),
-            13
-        );
-        assert_eq!(
-            summary["registered_plan"]["operation_ids"]
-                .as_array()
-                .unwrap()
-                .len(),
-            39
-        );
-        let checkout_report = &summary["checkout_verification"];
-        assert_eq!(checkout_report["status"], "checkout-inputs-inspected");
-        assert_eq!(
-            checkout_report["source_sha256"].as_object().unwrap().len(),
-            19
-        );
-        for (name, relative) in QUALIFIED_SOURCE_FILES.iter().copied() {
-            assert_eq!(
-                checkout_report["source_sha256"][name],
-                sha256(&fs::read(source_checkout.join(relative)).unwrap())
+fn verify_operator_inputs_inspects_both_registered_frozen_v4_triples_for_both_stage_kinds() {
+    for material_set in [
+        "research-task-use-method-materials",
+        "input-corrected-method-materials",
+    ] {
+        for stage_kind in ["development", "confirmation"] {
+            let scratch = Scratch::new();
+            let (config, _, artifacts) = registered_frozen_v4_config_from_material_sets(
+                &scratch,
+                stage_kind,
+                material_set,
+                material_set,
+                material_set,
             );
-        }
-        assert_eq!(
-            checkout_report["source_sha256"]["production_rerank_source"],
-            sha256(&fs::read(source_checkout.join(FROZEN_RERANK_PATH)).unwrap())
-        );
-        assert!(!scratch.0.join("stage_inventory").exists());
-        assert!(!scratch.0.join("lease_root").exists());
-        assert!(!scratch.0.join("operator_handoff").exists());
+            let (source_checkout, pin) = synthetic_frozen_checkout(&config, &artifacts, &scratch);
+            let output = invoke_with_checkout(&config, &pin, Some(&source_checkout));
+            assert!(
+                output.status.success(),
+                "{stage_kind}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(output.stderr.is_empty());
+            let summary: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(summary["status"], "operator-inputs-inspected");
+            assert_eq!(
+                summary["registered_plan"]["pool_input_mode"],
+                "frozen-pool/1"
+            );
+            assert_eq!(
+                summary["registered_plan"]["task_ids"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                13
+            );
+            assert_eq!(
+                summary["registered_plan"]["operation_ids"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                39
+            );
+            let checkout_report = &summary["checkout_verification"];
+            assert_eq!(checkout_report["status"], "checkout-inputs-inspected");
+            assert_eq!(
+                checkout_report["source_sha256"].as_object().unwrap().len(),
+                19
+            );
+            for (name, relative) in QUALIFIED_SOURCE_FILES.iter().copied() {
+                assert_eq!(
+                    checkout_report["source_sha256"][name],
+                    sha256(&fs::read(source_checkout.join(relative)).unwrap())
+                );
+            }
+            assert_eq!(
+                checkout_report["source_sha256"]["production_rerank_source"],
+                sha256(&fs::read(source_checkout.join(FROZEN_RERANK_PATH)).unwrap())
+            );
+            assert!(!scratch.0.join("stage_inventory").exists());
+            assert!(!scratch.0.join("lease_root").exists());
+            assert!(!scratch.0.join("operator_handoff").exists());
 
-        // Python preflight accepts this optional config shape only for the
-        // frozen-pool mode. The named artifact is deliberately non-executable;
-        // this command validates config and pins without launching it.
-        let native_artifact = scratch.0.join("unexecuted-native-collector");
-        let native_bytes = b"static verifier fixture; never execute";
-        fs::write(&native_artifact, native_bytes).unwrap();
-        let mut config_value: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
-        config_value["native_frozen_collection"] = json!({
-            "executable": native_artifact.to_string_lossy(),
-            "executable_sha256": sha256(native_bytes),
-        });
-        let config_bytes = serde_json::to_vec(&config_value).unwrap();
-        fs::write(&config, &config_bytes).unwrap();
-        set_private_file_mode(&config);
-        let output = invoke_with_checkout(&config, &sha256(&config_bytes), Some(&source_checkout));
+            // Python preflight accepts this optional config shape only for the
+            // frozen-pool mode. The named artifact is deliberately non-executable;
+            // this command validates config and pins without launching it.
+            let native_artifact = scratch.0.join("unexecuted-native-collector");
+            let native_bytes = b"static verifier fixture; never execute";
+            fs::write(&native_artifact, native_bytes).unwrap();
+            let mut config_value: Value =
+                serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+            config_value["native_frozen_collection"] = json!({
+                "executable": native_artifact.to_string_lossy(),
+                "executable_sha256": sha256(native_bytes),
+            });
+            let config_bytes = serde_json::to_vec(&config_value).unwrap();
+            fs::write(&config, &config_bytes).unwrap();
+            set_private_file_mode(&config);
+            let output =
+                invoke_with_checkout(&config, &sha256(&config_bytes), Some(&source_checkout));
+            assert!(
+                output.status.success(),
+                "{stage_kind} with frozen collector config: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(
+                serde_json::from_slice::<Value>(&output.stdout).unwrap()["status"],
+                "operator-inputs-inspected"
+            );
+            assert_eq!(fs::read(&native_artifact).unwrap(), native_bytes);
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_operator_inputs_rejects_cross_mixed_registered_frozen_v4_triples() {
+    let combinations = [
+        (
+            "research-task-use-method-materials",
+            "input-corrected-method-materials",
+            "research-task-use-method-materials",
+        ),
+        (
+            "research-task-use-method-materials",
+            "research-task-use-method-materials",
+            "input-corrected-method-materials",
+        ),
+        (
+            "research-task-use-method-materials",
+            "input-corrected-method-materials",
+            "input-corrected-method-materials",
+        ),
+        (
+            "input-corrected-method-materials",
+            "research-task-use-method-materials",
+            "research-task-use-method-materials",
+        ),
+        (
+            "input-corrected-method-materials",
+            "research-task-use-method-materials",
+            "input-corrected-method-materials",
+        ),
+        (
+            "input-corrected-method-materials",
+            "input-corrected-method-materials",
+            "research-task-use-method-materials",
+        ),
+    ];
+    for (protocol_set, cohorts_set, companion_set) in combinations {
+        let scratch = Scratch::new();
+        let (config, pin, _) = registered_frozen_v4_config_from_material_sets(
+            &scratch,
+            "development",
+            protocol_set,
+            cohorts_set,
+            companion_set,
+        );
+        let output = invoke(&config, &pin);
         assert!(
-            output.status.success(),
-            "{stage_kind} with frozen collector config: {}",
+            !output.status.success(),
+            "unexpectedly accepted {protocol_set} + {cohorts_set} + {companion_set}"
+        );
+        assert!(output.stdout.is_empty());
+        let expected_error = if protocol_set != cohorts_set {
+            "operator-protocol-cohort-pin-mismatch"
+        } else {
+            "operator-frozen-pool-companion-binding-mismatch"
+        };
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(expected_error),
+            "expected {expected_error} for {protocol_set} + {cohorts_set} + {companion_set}, got {}",
             String::from_utf8_lossy(&output.stderr)
         );
-        assert_eq!(
-            serde_json::from_slice::<Value>(&output.stdout).unwrap()["status"],
-            "operator-inputs-inspected"
-        );
-        assert_eq!(fs::read(&native_artifact).unwrap(), native_bytes);
     }
 }
 
