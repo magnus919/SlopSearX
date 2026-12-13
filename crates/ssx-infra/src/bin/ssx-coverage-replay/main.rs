@@ -42,8 +42,8 @@ mod frozen_collection_selector;
 mod frozen_pools;
 #[cfg(unix)]
 mod frozen_request_ledger;
-mod operator_inputs;
 mod intent_replay;
+mod operator_inputs;
 #[cfg(any(target_os = "linux", test))]
 mod owned_wire;
 mod response_archive;
