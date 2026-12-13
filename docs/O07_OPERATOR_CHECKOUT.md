@@ -17,14 +17,23 @@ ssx-coverage-replay verify-operator-inputs \
 ```
 
 The checkout path is explicit; the executable does not infer it from its build
-location. The check reads only the three registered source materials
-(`coverage_source`, `production_rerank_source`, and `dependency_lock`) from the
-checkout. Git replacement objects and lazy fetching are disabled. The verifier
-rejects partial clones, external clean/smudge/process filters, and gitlinks
-before running `git status`; it disables hooks and fsmonitor and uses only
-built-in Git subcommands. It does not execute source files, hooks, filters,
-submodule helpers, providers, or operator actions. It creates no private roots
-and reads no secret contents.
+location. Source bytes are read and hashed only for the three registered
+materials (`coverage_source`, `production_rerank_source`, and
+`dependency_lock`). Git also reads the checkout's common/local config and, for
+linked worktrees, the per-worktree config. Before any repository-aware Git
+command, the verifier parses those bounded config files from stdin with a
+scrubbed environment and `--no-includes`; any `include` or `includeIf` directive
+is refused without opening its target. Git `status` traverses the checkout to
+establish tracked and non-ignored untracked state, and `ls-files` inspects the
+index inventory. Use a trusted, operator-managed checkout that remains stable
+throughout inspection; do not modify it concurrently. Sparse or incomplete
+checkouts and index entries marked `assume-unchanged` or `skip-worktree` are
+unsupported because Git can hide working-tree changes in those states. Git
+replacement objects and lazy fetching are disabled. The verifier rejects
+partial clones, external clean/smudge/process filters, and gitlinks; it disables
+hooks and fsmonitor and uses only built-in Git subcommands. It does not execute
+source files, hooks, filters, submodule helpers, providers, or operator actions.
+It creates no private roots and reads no secret contents.
 
 The output retains `status: "operator-inputs-inspected"` and adds a
 `checkout_verification` object with the source revision, source digests,

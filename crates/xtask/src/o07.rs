@@ -119,7 +119,7 @@ const REQUIRED_TESTS: &[&str] = &[
     #[cfg(unix)]
     "verify_operator_inputs_checkout_mode_rejects_wrong_revision_dirty_and_untracked",
     #[cfg(unix)]
-    "verify_operator_inputs_checkout_mode_rejects_nested_filter_before_helper_execution",
+    "verify_operator_inputs_checkout_mode_rejects_include_before_helper_execution",
     "scratch_root_requires_explicit_nonempty_configuration",
     "verify_operator_inputs_help_lists_command_once",
     "checkout_scratch_root_requires_absolute_existing_real_directory",

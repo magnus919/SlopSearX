@@ -828,7 +828,7 @@ fn verify_operator_inputs_checkout_mode_rejects_wrong_revision_dirty_and_untrack
 
 #[cfg(unix)]
 #[test]
-fn verify_operator_inputs_checkout_mode_rejects_nested_filter_before_helper_execution() {
+fn verify_operator_inputs_checkout_mode_rejects_include_before_helper_execution() {
     let scratch = Scratch::new();
     let (config, _, artifacts) = synthetic_registered_config(&scratch);
     let (checkout, pin) = synthetic_checkout(&config, &artifacts, &scratch);
@@ -867,7 +867,7 @@ fn verify_operator_inputs_checkout_mode_rejects_nested_filter_before_helper_exec
     assert!(!output.status.success());
     assert!(
         String::from_utf8_lossy(&output.stderr)
-            .contains("operator-checkout-external-filter-configured")
+            .contains("operator-checkout-git-config-include-unsupported")
     );
     assert!(output.stdout.is_empty());
     assert!(
