@@ -1,0 +1,625 @@
+//! Read-only verification of a registered source checkout and private roots.
+//!
+//! The checkout path is supplied explicitly by the operator. This module does
+//! not infer a checkout from the executable, run checkout sources, create
+//! private roots, or read secret files.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::{self, OpenOptions},
+    io::{self, Read},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+
+const MAX_SOURCE_BYTES: usize = 64_000_000;
+const MAX_GIT_STDOUT: usize = MAX_SOURCE_BYTES + 1;
+const MAX_GIT_STDERR: usize = 1_000_000;
+const GIT_TIMEOUT: Duration = Duration::from_secs(5);
+
+const SOURCES: &[(&str, &str)] = &[
+    ("coverage_source", "scripts/intent_ranking_coverage.py"),
+    ("production_rerank_source", "slopsearx/rerank.py"),
+    ("dependency_lock", "uv.lock"),
+];
+
+const FROZEN_RERANK_SOURCE: &str =
+    "docs/experiments/evidence/coverage-first-study/w0-rerank-v1.py.txt";
+
+const PRIVATE_ROOTS: &[&str] = &[
+    "answer_archive",
+    "answer_results",
+    "capture_receipts",
+    "grader_handoff",
+    "lease_root",
+    "operator_handoff",
+    "selector_archive",
+    "selector_results",
+    "stage_inventory",
+];
+
+#[cfg(unix)]
+fn private_metadata_is_safe(
+    is_directory: bool,
+    is_symlink: bool,
+    mode: u32,
+    owner: u32,
+    current_owner: u32,
+) -> bool {
+    is_directory && !is_symlink && mode & 0o7777 == 0o700 && owner == current_owner
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckoutReport {
+    pub source_revision: String,
+    pub source_sha256: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrivateRootState {
+    Missing,
+    Verified,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrivateRootsReport {
+    pub roots: BTreeMap<String, PrivateRootState>,
+}
+
+fn valid_revision(value: &str) -> bool {
+    value.len() == 40
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn git_command(checkout: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new("git");
+    command
+        .env_clear()
+        // Keep command lookup deterministic while discarding GIT_* overrides
+        // and user/system Git config inherited by the caller.
+        .env("PATH", "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_PROTOCOL_FROM_USER", "0")
+        .arg("--no-pager")
+        .arg("--no-replace-objects")
+        .arg("-c")
+        .arg("core.fsmonitor=false")
+        .arg("-c")
+        .arg(format!(
+            "core.hooksPath={}",
+            if cfg!(windows) { "NUL" } else { "/dev/null" }
+        ))
+        .arg("-C")
+        .arg(checkout)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
+}
+
+fn read_limited<R: Read + Send + 'static>(
+    reader: R,
+    limit: usize,
+) -> thread::JoinHandle<io::Result<Vec<u8>>> {
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        reader.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    })
+}
+
+fn run_git_status(
+    checkout: &Path,
+    args: &[&str],
+    stdout_limit: usize,
+) -> Result<(i32, Vec<u8>), &'static str> {
+    let mut child = git_command(checkout, args)
+        .spawn()
+        .map_err(|_| "operator-checkout-git-unavailable")?;
+    let Some(stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("operator-checkout-git-unavailable");
+    };
+    let Some(stderr) = child.stderr.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("operator-checkout-git-unavailable");
+    };
+    let stdout_thread = read_limited(stdout, stdout_limit);
+    let stderr_thread = read_limited(stderr, MAX_GIT_STDERR);
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() >= GIT_TIMEOUT => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_thread.join();
+                let _ = stderr_thread.join();
+                return Err("operator-checkout-git-timeout");
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(10)),
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_thread.join();
+                let _ = stderr_thread.join();
+                return Err("operator-checkout-git-unavailable");
+            }
+        }
+    };
+    let stdout = stdout_thread
+        .join()
+        .map_err(|_| "operator-checkout-git-unavailable")?
+        .map_err(|_| "operator-checkout-git-unavailable")?;
+    let stderr = stderr_thread
+        .join()
+        .map_err(|_| "operator-checkout-git-unavailable")?
+        .map_err(|_| "operator-checkout-git-unavailable")?;
+    if stdout.len() > stdout_limit || stderr.len() > MAX_GIT_STDERR {
+        return Err("operator-checkout-git-output-over-cap");
+    }
+    Ok((
+        status.code().ok_or("operator-checkout-git-unavailable")?,
+        stdout,
+    ))
+}
+
+fn run_git(checkout: &Path, args: &[&str], stdout_limit: usize) -> Result<Vec<u8>, &'static str> {
+    let (code, stdout) = run_git_status(checkout, args, stdout_limit)?;
+    if code != 0 {
+        return Err("operator-checkout-git-unavailable");
+    }
+    Ok(stdout)
+}
+
+fn git_text(checkout: &Path, args: &[&str], limit: usize) -> Result<String, &'static str> {
+    String::from_utf8(run_git(checkout, args, limit)?)
+        .map_err(|_| "operator-checkout-git-output-invalid")
+}
+
+fn reject_external_filters(checkout: &Path) -> Result<(), &'static str> {
+    let worktree_config = run_git_status(
+        checkout,
+        &[
+            "config",
+            "--local",
+            "--includes",
+            "--bool",
+            "extensions.worktreeConfig",
+        ],
+        4096,
+    )?;
+    if !matches!(worktree_config.0, 0 | 1) {
+        return Err("operator-checkout-git-config-unavailable");
+    }
+    for key in [
+        r"^filter\..*\.clean$",
+        r"^filter\..*\.smudge$",
+        r"^filter\..*\.process$",
+    ] {
+        for mode in ["--local", "--worktree"] {
+            if mode == "--worktree" && !(worktree_config.0 == 0 && worktree_config.1 == b"true\n") {
+                continue;
+            }
+            let result = run_git_status(
+                checkout,
+                &["config", mode, "--includes", "--get-regexp", key],
+                MAX_GIT_STDERR,
+            )?;
+            match result.0 {
+                0 if !result.1.is_empty() => {
+                    return Err("operator-checkout-external-filter-configured");
+                }
+                1 => {}
+                _ => return Err("operator-checkout-git-config-unavailable"),
+            }
+        }
+    }
+    Ok(())
+}
+
+fn reject_lazy_clone_config(checkout: &Path) -> Result<(), &'static str> {
+    let worktree_config = run_git_status(
+        checkout,
+        &[
+            "config",
+            "--local",
+            "--includes",
+            "--bool",
+            "extensions.worktreeConfig",
+        ],
+        4096,
+    )?;
+    if !matches!(worktree_config.0, 0 | 1) {
+        return Err("operator-checkout-git-config-unavailable");
+    }
+    let patterns = [
+        r"^extensions\.partialclone$",
+        r"^remote\..*\.promisor$",
+        r"^remote\..*\.partialclonefilter$",
+    ];
+    for pattern in patterns {
+        for mode in ["--local", "--worktree"] {
+            if mode == "--worktree" && !(worktree_config.0 == 0 && worktree_config.1 == b"true\n") {
+                continue;
+            }
+            let result = run_git_status(
+                checkout,
+                &["config", mode, "--includes", "--get-regexp", pattern],
+                MAX_GIT_STDERR,
+            )?;
+            match result.0 {
+                0 if !result.1.is_empty() => {
+                    return Err("operator-checkout-partial-clone-unsupported");
+                }
+                1 => {}
+                _ => return Err("operator-checkout-git-config-unavailable"),
+            }
+        }
+    }
+    Ok(())
+}
+
+fn reject_gitlinks(checkout: &Path) -> Result<(), &'static str> {
+    let entries = run_git(checkout, &["ls-files", "--stage", "-z"], MAX_GIT_STDOUT)?;
+    for entry in entries
+        .split(|byte| *byte == 0)
+        .filter(|entry| !entry.is_empty())
+    {
+        if entry.starts_with(b"160000 ") {
+            return Err("operator-checkout-submodule-unsupported");
+        }
+    }
+    Ok(())
+}
+
+fn read_working_source(path: &Path, limit: usize) -> Result<(Vec<u8>, u64), &'static str> {
+    let before =
+        fs::symlink_metadata(path).map_err(|_| "operator-checkout-source-path-unavailable")?;
+    if !before.is_file() || before.file_type().is_symlink() || before.len() > limit as u64 {
+        return Err("operator-checkout-source-file-invalid");
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    options.custom_flags(nix::libc::O_NOFOLLOW);
+    #[cfg(not(unix))]
+    {
+        let _ = options;
+        return Err("operator-checkout-source-validation-unavailable");
+    }
+    #[cfg(unix)]
+    let file = options
+        .open(path)
+        .map_err(|_| "operator-checkout-source-path-unavailable")?;
+    #[cfg(unix)]
+    {
+        let opened = file
+            .metadata()
+            .map_err(|_| "operator-checkout-source-path-unavailable")?;
+        if !opened.is_file()
+            || opened.len() > limit as u64
+            || (opened.dev(), opened.ino()) != (before.dev(), before.ino())
+        {
+            return Err("operator-checkout-source-path-changed");
+        }
+        let mut bytes = Vec::with_capacity(opened.len() as usize);
+        file.take(limit as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "operator-checkout-source-path-unavailable")?;
+        if bytes.len() > limit {
+            return Err("operator-checkout-source-file-over-cap");
+        }
+        let after =
+            fs::symlink_metadata(path).map_err(|_| "operator-checkout-source-path-changed")?;
+        if after.file_type().is_symlink()
+            || (after.dev(), after.ino()) != (opened.dev(), opened.ino())
+            || after.len() != opened.len()
+            || bytes.len() as u64 != opened.len()
+        {
+            return Err("operator-checkout-source-path-changed");
+        }
+        Ok((bytes, opened.len()))
+    }
+}
+
+fn source_paths(
+    checkout: &Path,
+    configured_paths: &BTreeMap<String, PathBuf>,
+    frozen_pool_mode: bool,
+) -> Result<BTreeMap<&'static str, PathBuf>, &'static str> {
+    let mut sources = SOURCES
+        .iter()
+        .map(|(key, relative)| (*key, checkout.join(relative)))
+        .collect::<BTreeMap<_, _>>();
+    let configured_rerank = configured_paths
+        .get("production_rerank_source")
+        .ok_or("operator-checkout-source-inventory-invalid")?
+        .canonicalize()
+        .map_err(|_| "operator-checkout-source-path-unavailable")?;
+    let default_rerank = checkout
+        .join("slopsearx/rerank.py")
+        .canonicalize()
+        .map_err(|_| "operator-checkout-source-path-unavailable")?;
+    if configured_rerank == default_rerank {
+        return Ok(sources);
+    }
+    if frozen_pool_mode {
+        let frozen_rerank = checkout
+            .join(FROZEN_RERANK_SOURCE)
+            .canonicalize()
+            .map_err(|_| "operator-checkout-source-path-unavailable")?;
+        if configured_rerank == frozen_rerank {
+            sources.insert("production_rerank_source", frozen_rerank);
+            return Ok(sources);
+        }
+    }
+    Err("operator-checkout-source-path-mismatch")
+}
+
+/// Verify the named checkout and bind registered source bytes to both its
+/// working tree and committed Git objects. All Git commands are fixed built-ins;
+/// configured hooks, fsmonitor, filters, submodule helpers, and external diffs
+/// are not run.
+pub fn verify_checkout_sources(
+    checkout: &Path,
+    expected_revision: &str,
+    configured_paths: &BTreeMap<String, PathBuf>,
+    material_bytes: &BTreeMap<String, Vec<u8>>,
+    frozen_pool_mode: bool,
+) -> Result<CheckoutReport, &'static str> {
+    if !valid_revision(expected_revision) {
+        return Err("operator-checkout-revision-invalid");
+    }
+    if !checkout.is_absolute() {
+        return Err("operator-checkout-path-invalid");
+    }
+    let supplied_info =
+        fs::symlink_metadata(checkout).map_err(|_| "operator-checkout-path-unavailable")?;
+    if supplied_info.file_type().is_symlink() || !supplied_info.is_dir() {
+        return Err("operator-checkout-path-invalid");
+    }
+    let checkout = checkout
+        .canonicalize()
+        .map_err(|_| "operator-checkout-path-unavailable")?;
+    if !fs::symlink_metadata(&checkout)
+        .is_ok_and(|metadata| metadata.is_dir() && !metadata.file_type().is_symlink())
+    {
+        return Err("operator-checkout-path-invalid");
+    }
+
+    let prefix = git_text(&checkout, &["rev-parse", "--show-prefix"], 4096)?;
+    if prefix != "\n" {
+        return Err("operator-checkout-path-not-root");
+    }
+    let top_level = git_text(&checkout, &["rev-parse", "--show-toplevel"], 4096)?;
+    let top_level = Path::new(top_level.trim())
+        .canonicalize()
+        .map_err(|_| "operator-checkout-path-invalid")?;
+    if top_level != checkout {
+        return Err("operator-checkout-path-not-root");
+    }
+    reject_lazy_clone_config(&checkout)?;
+    reject_external_filters(&checkout)?;
+    reject_gitlinks(&checkout)?;
+    let revision = git_text(&checkout, &["rev-parse", "--verify", "HEAD^{commit}"], 128)?
+        .trim()
+        .to_owned();
+    if revision != expected_revision {
+        return Err("operator-checkout-revision-mismatch");
+    }
+    let status = run_git(
+        &checkout,
+        &[
+            "status",
+            "--porcelain=v1",
+            "--untracked-files=all",
+            "--ignore-submodules=all",
+        ],
+        MAX_GIT_STDOUT,
+    )?;
+    if !status.is_empty() {
+        return Err("operator-checkout-not-clean");
+    }
+
+    let paths = source_paths(&checkout, configured_paths, frozen_pool_mode)?;
+    if paths.keys().any(|key| !configured_paths.contains_key(*key))
+        || paths.keys().any(|key| !material_bytes.contains_key(*key))
+    {
+        return Err("operator-checkout-source-inventory-invalid");
+    }
+    let mut source_sha256 = BTreeMap::new();
+    for (name, expected_path) in paths {
+        let configured_path = configured_paths
+            .get(name)
+            .ok_or("operator-checkout-source-inventory-invalid")?;
+        if !configured_path.is_absolute() {
+            return Err("operator-checkout-source-path-invalid");
+        }
+        let configured = configured_path
+            .canonicalize()
+            .map_err(|_| "operator-checkout-source-path-unavailable")?;
+        let expected = expected_path
+            .canonicalize()
+            .map_err(|_| "operator-checkout-source-path-unavailable")?;
+        let configured_info = fs::symlink_metadata(
+            configured_paths
+                .get(name)
+                .ok_or("operator-checkout-source-inventory-invalid")?,
+        )
+        .map_err(|_| "operator-checkout-source-path-unavailable")?;
+        if configured_info.file_type().is_symlink() || !configured_info.is_file() {
+            return Err("operator-checkout-source-file-invalid");
+        }
+        if configured != expected {
+            return Err("operator-checkout-source-path-mismatch");
+        }
+        let relative = expected
+            .strip_prefix(&checkout)
+            .map_err(|_| "operator-checkout-source-path-mismatch")?;
+        let relative = relative
+            .to_str()
+            .ok_or("operator-checkout-source-path-invalid")?
+            .replace(std::path::MAIN_SEPARATOR, "/");
+        let working = material_bytes
+            .get(name)
+            .ok_or("operator-checkout-source-inventory-invalid")?;
+        if working.len() > MAX_SOURCE_BYTES {
+            return Err("operator-checkout-source-file-over-cap");
+        }
+        let (working_current, working_len) = read_working_source(&expected, MAX_SOURCE_BYTES)?;
+        if working_current.as_slice() != working.as_slice() || working_len != working.len() as u64 {
+            return Err("operator-checkout-source-material-mismatch");
+        }
+        let object = format!("{expected_revision}:{relative}");
+        let size = git_text(&checkout, &["cat-file", "-s", &object], 128)?;
+        let committed_size = size
+            .trim()
+            .parse::<usize>()
+            .map_err(|_| "operator-checkout-source-object-invalid")?;
+        if committed_size > MAX_SOURCE_BYTES {
+            return Err("operator-checkout-source-file-over-cap");
+        }
+        let committed = run_git(&checkout, &["cat-file", "blob", &object], MAX_SOURCE_BYTES)?;
+        if committed.len() != committed_size
+            || committed.as_slice() != working.as_slice()
+            || committed.as_slice() != working_current.as_slice()
+        {
+            return Err("operator-checkout-committed-source-mismatch");
+        }
+        source_sha256.insert(name.to_string(), sha256(working));
+    }
+    reject_external_filters(&checkout)?;
+    let final_revision = git_text(&checkout, &["rev-parse", "--verify", "HEAD^{commit}"], 128)?
+        .trim()
+        .to_owned();
+    let final_status = run_git(
+        &checkout,
+        &[
+            "status",
+            "--porcelain=v1",
+            "--untracked-files=all",
+            "--ignore-submodules=all",
+        ],
+        MAX_GIT_STDOUT,
+    )?;
+    if final_revision != expected_revision || !final_status.is_empty() {
+        return Err("operator-checkout-changed-during-audit");
+    }
+    Ok(CheckoutReport {
+        source_revision: revision,
+        source_sha256,
+    })
+}
+
+/// Inspect the configured private roots without creating, changing, or reading
+/// their contents. Missing roots are reported as missing, matching the
+/// read-only branch of the legacy inspector.
+pub fn inspect_private_directories(
+    directories: &BTreeMap<String, PathBuf>,
+) -> Result<PrivateRootsReport, &'static str> {
+    let expected = PRIVATE_ROOTS.iter().copied().collect::<BTreeSet<_>>();
+    if directories
+        .keys()
+        .map(String::as_str)
+        .collect::<BTreeSet<_>>()
+        != expected
+    {
+        return Err("operator-private-root-inventory-invalid");
+    }
+    let mut roots = BTreeMap::new();
+    for name in PRIVATE_ROOTS {
+        let path = directories
+            .get(*name)
+            .ok_or("operator-private-root-inventory-invalid")?;
+        if !path.is_absolute() || path.parent().is_none_or(|parent| parent == path) {
+            return Err("operator-private-root-path-invalid");
+        }
+        let parent = path.parent().ok_or("operator-private-root-path-invalid")?;
+        let parent_info =
+            fs::symlink_metadata(parent).map_err(|_| "operator-private-root-parent-unavailable")?;
+        if !parent_info.is_dir() || parent_info.file_type().is_symlink() {
+            return Err("operator-private-root-parent-unsafe");
+        }
+        match fs::symlink_metadata(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                roots.insert((*name).to_string(), PrivateRootState::Missing);
+            }
+            Err(_) => return Err("operator-private-root-unavailable"),
+            Ok(info) => {
+                #[cfg(not(unix))]
+                {
+                    let _ = info;
+                    return Err("operator-private-root-ownership-unavailable");
+                }
+                #[cfg(unix)]
+                {
+                    if !private_metadata_is_safe(
+                        info.is_dir(),
+                        info.file_type().is_symlink(),
+                        info.permissions().mode(),
+                        info.uid(),
+                        nix::unistd::geteuid().as_raw(),
+                    ) {
+                        return Err("operator-private-root-unsafe");
+                    }
+                    roots.insert((*name).to_string(), PrivateRootState::Verified);
+                }
+            }
+        }
+    }
+    Ok(PrivateRootsReport { roots })
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn private_metadata_requires_owner_directory_and_exact_mode() {
+        assert!(super::private_metadata_is_safe(
+            true, false, 0o40700, 42, 42
+        ));
+        assert!(!super::private_metadata_is_safe(
+            true, false, 0o40700, 41, 42
+        ));
+        assert!(!super::private_metadata_is_safe(
+            true, false, 0o40750, 42, 42
+        ));
+        assert!(!super::private_metadata_is_safe(
+            true, false, 0o41700, 42, 42
+        ));
+        assert!(!super::private_metadata_is_safe(
+            false, false, 0o100700, 42, 42
+        ));
+        assert!(!super::private_metadata_is_safe(
+            true, true, 0o120700, 42, 42
+        ));
+    }
+}
