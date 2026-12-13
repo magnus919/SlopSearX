@@ -2435,7 +2435,14 @@ class PhaseArtifactReceiptIssuer:
                 )
         except Exception as exc:
             raise LocalAuthorityError("phase-artifact-answer-task-invalid") from exc
-        requests = answer._make_requests(tasks)
+        if native_selector is not None:
+            if frozen_pipeline is None:
+                raise LocalAuthorityError("phase-artifact-native-answer-frozen-source-required")
+            from scripts import coverage_stage_runtime as runtime
+
+            requests = await runtime.compile_native_answer_requests(plan, native_selector, tuple(tasks))
+        else:
+            requests = answer._make_requests(tasks)
         manifest, manifest_sha = answer._request_manifest(
             requests, endpoint_security_mode=envelope["bindings"].get("endpoint_security_mode")
         )

@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import stat
+import subprocess
 import tempfile
 import threading
 import time
@@ -1413,11 +1414,9 @@ class OperatorReceiptHandoffTests(unittest.TestCase):
                     authority.PhaseArtifactReceiptIssuer.answer_execution(**answer_issuer_args)
                 )
             response = answer_request_path.parent.parent / "responses" / "permit.receipt"
-            response.write_bytes(answer_receipt)
-            response.chmod(0o600)
+            handoff._write_new(response, answer_receipt)
             answer_pin = answer_request_path.parent.parent / "pins" / "permit.sha256"
-            answer_pin.write_text(digest(answer_receipt) + "\n", encoding="ascii")
-            answer_pin.chmod(0o600)
+            handoff._write_new(answer_pin, (digest(answer_receipt) + "\n").encode("ascii"))
             answer_worker.join(timeout=16)
             self.assertFalse(answer_worker.is_alive())
             self.assertEqual(len(answer_result), 1)
@@ -1514,6 +1513,39 @@ class OperatorReceiptHandoffTests(unittest.TestCase):
             async def stub_answer_pairs(_plan, _native, requests):
                 return {request["task_id"]: oracle_pair(**request) for request in requests}
 
+            oracle_requests = runner.answer._make_requests(answer_tasks)
+            request_drift = False
+
+            async def stub_answer_request_child(pinned_plan, pinned_native, *, raw, command, label):
+                self.assertIs(pinned_plan, plan)
+                self.assertIs(pinned_native, native)
+                self.assertEqual((command, label), ("prepare-answer-requests", "native-answer-requests"))
+                input_pin = digest(raw)
+                if binary := os.environ.get("SLOPSEARX_TEST_ANSWER_REPLAY_BINARY"):
+                    with tempfile.TemporaryDirectory(dir=handoff_root) as location:
+                        input_path = Path(location) / "input.json"
+                        handoff._write_new(input_path, raw)
+                        compiled = json.loads(subprocess.check_output([binary, command, str(input_path), input_pin]))
+                else:
+                    compiled = {
+                        "schema": "slopsearx-coverage-answer-request-schedule/1",
+                        "input_sha256": input_pin,
+                        "provider_requests": 0,
+                        "operations": [
+                            {
+                                "operation_id": row.operation_id,
+                                "request_json": row.body.decode(),
+                                "request_sha256": digest(row.body),
+                            }
+                            for row in oracle_requests
+                        ],
+                    }
+                if request_drift:
+                    row = compiled["operations"][-1]
+                    row["request_json"] += " "
+                    row["request_sha256"] = digest(row["request_json"].encode())
+                return input_pin, canonical(compiled)
+
             blocked_legacy = AssertionError("native issuer must use the pinned Rust compiler and response replay")
             with (
                 mock.patch.object(
@@ -1536,6 +1568,10 @@ class OperatorReceiptHandoffTests(unittest.TestCase):
                 ) as context_projector,
                 mock.patch.object(packets, "task_capture_contexts", side_effect=blocked_legacy),
                 mock.patch.object(orchestration.consumer, "prepare_pair", side_effect=blocked_legacy),
+                mock.patch.object(
+                    runtime, "_run_native_private_input", side_effect=stub_answer_request_child
+                ) as request_child,
+                mock.patch.object(runner.answer, "_make_requests", side_effect=blocked_legacy),
                 mock.patch.object(jev, "build_selector_request", side_effect=blocked_legacy),
                 mock.patch.object(jev, "replay_candidate_response", side_effect=blocked_legacy),
                 mock.patch.object(jev, "replay_original_v1_response", side_effect=blocked_legacy),
@@ -1543,6 +1579,7 @@ class OperatorReceiptHandoffTests(unittest.TestCase):
                 native_receipt = asyncio.run(
                     authority.PhaseArtifactReceiptIssuer.answer_execution(**answer_issuer_args, native_selector=native)
                 )
+                request_child.assert_awaited_once()
             self.assertEqual(native_receipt, answer_receipt)
             capture_reader.assert_awaited_once_with(plan, native, evidence)
             context_projector.assert_awaited_once()
@@ -1558,6 +1595,23 @@ class OperatorReceiptHandoffTests(unittest.TestCase):
                     for arm in ("w0", "candidate")
                 ],
             )
+
+            request_drift = True
+            with (
+                mock.patch.object(
+                    authority.PhaseArtifactReceiptIssuer,
+                    "_rebuild_frozen_answer_tasks",
+                    return_value=(answer_artifacts["answer-task-material"], pipeline_inputs),
+                ),
+                mock.patch.object(runtime, "_run_native_private_input", side_effect=stub_answer_request_child),
+                mock.patch.object(runner.answer, "_make_requests", side_effect=blocked_legacy),
+                self.assertRaisesRegex(
+                    authority.LocalAuthorityError, "phase-artifact-answer-manifest-recomputation-mismatch"
+                ),
+            ):
+                asyncio.run(
+                    authority.PhaseArtifactReceiptIssuer.answer_execution(**answer_issuer_args, native_selector=native)
+                )
 
             # Make the catalog mutation internally self-consistent with its
             # task-material digest and request artifact manifest. The issuer
@@ -2078,10 +2132,8 @@ class OperatorReceiptHandoffTests(unittest.TestCase):
             receipt = canonical({"externally_issued": True, "opaque": "receipt-bytes"})
             response = root / stage / "selector-admission" / "responses" / "late-map-1.receipt"
             pin = root / stage / "selector-admission" / "pins" / "late-map-1.sha256"
-            response.write_bytes(receipt)
-            response.chmod(0o600)
-            pin.write_text(digest(receipt) + "\n", encoding="ascii")
-            pin.chmod(0o600)
+            handoff._write_new(response, receipt)
+            handoff._write_new(pin, (digest(receipt) + "\n").encode("ascii"))
             worker.join(timeout=2)
             self.assertFalse(worker.is_alive())
             self.assertEqual(result, [(receipt, digest(receipt))])

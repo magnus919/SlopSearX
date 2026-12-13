@@ -239,11 +239,13 @@ candidate input bytes. The command checks the prompt, task bindings, and input
 digests, then returns the two readiness requests followed by 16 paired answer
 requests. Each row carries its exact JSON text and SHA-256.
 
-The operator uses these bytes to assemble the registered manifest. It compares
-the manifest with the independently approved digest before creating a lease or
-starting the transport. The current authority and receipt readers can still
-reconstruct the historical Python reference bytes. The compiler makes zero
-provider requests.
+The operator uses these bytes to assemble the registered manifest it submits
+for approval. The independent issuer reopens the retained acquisition, capture,
+and selector evidence, rebuilds the paired tasks, and runs the pinned compiler
+on that material. It approves only a byte-for-byte manifest match. The
+operator then dispatches the compiled bytes against the approved digest.
+Historical authority paths and the evidence readers retain the Python reference.
+The compiler makes zero provider requests.
 
 ### Dispatch admitted paired-answer requests
 

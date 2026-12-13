@@ -2011,8 +2011,16 @@ class OperatorStageRunner:
         endpoint = self.config["answer_endpoint"]
         allow_private_http = self.config.get("allow_trusted_private_http", False)
         endpoint_url, mode = answer._chat_url(endpoint, allow_trusted_private_http=allow_private_http)
-        requests = answer._make_requests(tasks)
-        _manifest, manifest_sha = answer._request_manifest(requests, endpoint_security_mode=mode)
+        schedule = None
+        if native := self.config.get("native_frozen_collection"):
+            collector = runtime.NativeFrozenCollector(
+                Path(native["executable"]), native["executable_sha256"], Path(self.directories["lease_root"])
+            )
+            requests = await runtime.compile_native_answer_requests(plan, collector, tuple(tasks))
+            schedule = runtime.NativeAnswerSchedule(collector, requests)
+        else:
+            requests = answer._make_requests(tasks)
+        manifest, manifest_sha = answer._request_manifest(requests, endpoint_security_mode=mode)
         if mode == "trusted-private-http":
             _dial_url, _host_header, resolved_sha = await answer._resolve_private_http_destination(endpoint_url)
         else:
@@ -2034,7 +2042,7 @@ class OperatorStageRunner:
             "operation_ids": tuple(row.operation_id for row in requests),
         }
         answer_artifacts = {
-            "answer-request-manifest": _manifest,
+            "answer-request-manifest": manifest,
             "answer-task-material": _answer_task_artifact_bytes(plan.stage_uuid, tuple(tasks)),
         }
         if getattr(plan, "pool_input_mode", None) in {"frozen-pool/1", "saved-corpus/1"}:
@@ -2074,10 +2082,8 @@ class OperatorStageRunner:
             "stage_deadline_utc": self.deadline_utc.isoformat().replace("+00:00", "Z"),
             "answer_manifest_sha256": manifest_sha,
         }
-        if native := self.config.get("native_frozen_collection"):
-            authority["native_wire"] = runtime.NativeFrozenCollector(
-                Path(native["executable"]), native["executable_sha256"], Path(self.directories["lease_root"])
-            )
+        if schedule is not None:
+            authority["native_answer"] = schedule
         return authority
 
     def runtime_bindings(self) -> runtime.RuntimeBindings:
