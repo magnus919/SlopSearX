@@ -25,10 +25,10 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, cast
 import httpx
 
 from scripts import coverage_study_core as core
-from scripts import intent_ranking_coverage as coverage
 from scripts import intent_ranking_receipts as receipts
 
 if TYPE_CHECKING:
+    from scripts import intent_ranking_coverage as coverage
     from scripts.coverage_legacy_control import LegacyControlReceipt
     from slopsearx.adapter import SearchResult
     from slopsearx.service import SearchService
@@ -756,6 +756,8 @@ def _unique_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 
 def _observed_usage(body: bytes) -> tuple[int, int] | None:
+    from scripts import intent_ranking_coverage as coverage
+
     try:
         document = coverage._strict_json(body)
     except (coverage.CoverageError, RecursionError):
@@ -821,6 +823,8 @@ def build_selector_request(
             or value["schema"] != "coverage-jev-operation-input/1"
         ):
             raise JevExecutionError("coverage-operation-input-shape")
+        from scripts import intent_ranking_coverage as coverage
+
         typed_value = cast(dict[str, Any], value)
         try:
             compiled = coverage.compile_request(
@@ -1313,6 +1317,8 @@ async def _execute_selector_call_once(
                         usage = _native_usage(audit["usage"])
                         if usage is None:
                             raise JevExecutionError("native-selector-response-usage-invalid")
+                        from scripts import intent_ranking_coverage as coverage
+
                         ranking = coverage.RankingResult(
                             order,
                             "selected",
@@ -1354,6 +1360,8 @@ async def _execute_selector_call_once(
                 state = status = "complete-invalid-response"
                 terminal_reason = "native-selector-response-replay-failed"
         elif compiled_request is not None:
+            from scripts import intent_ranking_coverage as coverage
+
             try:
                 parsed = coverage.parse_response(bytes(raw_body), compiled_request)
                 ranking = coverage.select(compiled_request, parsed)
@@ -1769,6 +1777,8 @@ def replay_candidate_response(
     compiled_request: coverage.CompiledRequest,
 ) -> coverage.RankingResult:
     """Verify exact archive bytes and run the unchanged coverage parser/selector."""
+    from scripts import intent_ranking_coverage as coverage
+
     if type(prepared) is not core.PreparedStage or operation_id not in prepared.operation_ids:
         raise JevExecutionError("candidate-replay-stage-binding")
     request_body, rebuilt = build_selector_request(

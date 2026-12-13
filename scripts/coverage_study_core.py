@@ -15,7 +15,15 @@ import uuid
 from dataclasses import dataclass
 from typing import Iterable, Mapping
 
-from scripts import intent_ranking_coverage as coverage
+
+def __getattr__(name: str):
+    # Existing study fixtures access the historical compiler through this module.
+    if name == "coverage":
+        from scripts import intent_ranking_coverage as coverage
+
+        return coverage
+    raise AttributeError(name)
+
 
 REGISTRATION_SCHEMA = "coverage-study-stage-registration/1"
 INPUT_SCHEMA = "coverage-study-input-manifest/1"
@@ -260,6 +268,8 @@ def _verify_input_manifest(raw: bytes, *, stage_uuid: str, expected_tasks: tuple
         raise StudyError("input-research-task-count")
     if type(navigation_tasks) is not list or len(navigation_tasks) != 5:
         raise StudyError("input-navigation-task-count")
+
+    from scripts import intent_ranking_coverage as coverage
 
     pool_sizes = []
     for expected_id, row in zip(research_ids, research_tasks, strict=True):
