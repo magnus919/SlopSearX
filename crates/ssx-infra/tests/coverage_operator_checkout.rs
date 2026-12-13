@@ -4,6 +4,8 @@ mod operator_checkout;
 
 use operator_checkout::{PrivateRootState, inspect_private_directories, verify_checkout_sources};
 #[cfg(unix)]
+use std::io::Write;
+#[cfg(unix)]
 use std::process::{Command, Output};
 use std::{
     collections::BTreeMap,
@@ -166,6 +168,7 @@ impl Repo {
         #[cfg(unix)]
         {
             fs::write(root.join(".gitattributes"), "*.py filter=operator-test\n").unwrap();
+            fs::write(root.join("unrelated.txt"), b"unrelated tracked file\n").unwrap();
         }
 
         let mut paths = BTreeMap::new();
@@ -232,6 +235,91 @@ fn native_checkout_binds_clean_working_material_to_committed_blobs() {
             "production_rerank_source",
         ]
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn native_checkout_accepts_clean_linked_worktree() {
+    let scratch = Scratch::new();
+    let repo = Repo::new(&scratch);
+    let linked = scratch.0.join("linked-checkout");
+    git(
+        &repo.root,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            &linked.display().to_string(),
+            &repo.revision,
+        ],
+    );
+    let linked_paths = repo
+        .paths
+        .iter()
+        .map(|(name, path)| {
+            (
+                name.clone(),
+                linked.join(path.strip_prefix(&repo.root).unwrap()),
+            )
+        })
+        .collect();
+
+    verify_checkout_sources(&linked, &repo.revision, &linked_paths, &repo.bytes, false).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn native_checkout_rejects_assume_unchanged_unrelated_file() {
+    let scratch = Scratch::new();
+    let repo = Repo::new(&scratch);
+    verify_checkout_sources(&repo.root, &repo.revision, &repo.paths, &repo.bytes, false).unwrap();
+    git(
+        &repo.root,
+        &["update-index", "--assume-unchanged", "unrelated.txt"],
+    );
+    fs::write(repo.root.join("unrelated.txt"), b"hidden tracked change\n").unwrap();
+
+    assert_eq!(
+        verify_checkout_sources(&repo.root, &repo.revision, &repo.paths, &repo.bytes, false)
+            .unwrap_err(),
+        "operator-checkout-index-flags-unsupported"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn native_checkout_rejects_skip_worktree_unrelated_file() {
+    let scratch = Scratch::new();
+    let repo = Repo::new(&scratch);
+    verify_checkout_sources(&repo.root, &repo.revision, &repo.paths, &repo.bytes, false).unwrap();
+    git(
+        &repo.root,
+        &["update-index", "--skip-worktree", "unrelated.txt"],
+    );
+    fs::write(repo.root.join("unrelated.txt"), b"hidden tracked change\n").unwrap();
+
+    assert_eq!(
+        verify_checkout_sources(&repo.root, &repo.revision, &repo.paths, &repo.bytes, false)
+            .unwrap_err(),
+        "operator-checkout-index-flags-unsupported"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn native_checkout_config_parser_drains_output_larger_than_pipe_buffer() {
+    let scratch = Scratch::new();
+    let repo = Repo::new(&scratch);
+    let mut config = fs::OpenOptions::new()
+        .append(true)
+        .open(repo.root.join(".git/config"))
+        .unwrap();
+    writeln!(config, "\n[large-output-regression]").unwrap();
+    for index in 0..10_000 {
+        writeln!(config, "key-{index:05} = value").unwrap();
+    }
+
+    verify_checkout_sources(&repo.root, &repo.revision, &repo.paths, &repo.bytes, false).unwrap();
 }
 
 #[test]
@@ -400,7 +488,6 @@ fn native_checkout_does_not_run_local_fsmonitor_hooks_or_clean_filters() {
     let marker = repo.filter_marker.clone();
     let filter_script = scratch.0.join("configured-filter");
     let hostile_fsmonitor = scratch.0.join("configured-fsmonitor");
-    let nested_config = repo.root.join(".git/filter-config");
     fs::write(
         &filter_script,
         format!(
@@ -411,17 +498,18 @@ fn native_checkout_does_not_run_local_fsmonitor_hooks_or_clean_filters() {
     .unwrap();
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(&filter_script, fs::Permissions::from_mode(0o700)).unwrap();
-    fs::write(
-        &nested_config,
-        format!(
-            "[filter \"operator-test\"]\nclean = {}\nsmudge = cat\n",
-            filter_script.display()
-        ),
-    )
-    .unwrap();
     git(
         &repo.root,
-        &["config", "--local", "include.path", "filter-config"],
+        &[
+            "config",
+            "--local",
+            "filter.operator-test.clean",
+            &filter_script.display().to_string(),
+        ],
+    );
+    git(
+        &repo.root,
+        &["config", "--local", "filter.operator-test.smudge", "cat"],
     );
     let dirty_tracked = repo.paths["coverage_source"].clone();
     fs::write(&dirty_tracked, b"changed tracked source\n").unwrap();
@@ -436,7 +524,12 @@ fn native_checkout_does_not_run_local_fsmonitor_hooks_or_clean_filters() {
 
     git(
         &repo.root,
-        &["config", "--local", "--unset", "include.path"],
+        &[
+            "config",
+            "--local",
+            "--remove-section",
+            "filter.operator-test",
+        ],
     );
     fs::write(&dirty_tracked, &repo.bytes["coverage_source"]).unwrap();
     fs::write(
@@ -462,6 +555,53 @@ fn native_checkout_does_not_run_local_fsmonitor_hooks_or_clean_filters() {
     assert!(
         !marker.exists(),
         "checkout verification ran configured fsmonitor"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn native_checkout_rejects_missing_config_include_before_repo_git() {
+    let scratch = Scratch::new();
+    let repo = Repo::new(&scratch);
+    let missing = scratch.0.join("does-not-exist.gitconfig");
+    git(
+        &repo.root,
+        &[
+            "config",
+            "--local",
+            "include.path",
+            &missing.display().to_string(),
+        ],
+    );
+
+    assert_eq!(
+        verify_checkout_sources(&repo.root, &repo.revision, &repo.paths, &repo.bytes, false)
+            .unwrap_err(),
+        "operator-checkout-git-config-include-unsupported"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn native_checkout_rejects_unparseable_config_include_without_reading_target() {
+    let scratch = Scratch::new();
+    let repo = Repo::new(&scratch);
+    let malformed = scratch.0.join("malformed.gitconfig");
+    fs::write(&malformed, b"this is not valid Git config\n").unwrap();
+    git(
+        &repo.root,
+        &[
+            "config",
+            "--local",
+            "include.path",
+            &malformed.display().to_string(),
+        ],
+    );
+
+    assert_eq!(
+        verify_checkout_sources(&repo.root, &repo.revision, &repo.paths, &repo.bytes, false)
+            .unwrap_err(),
+        "operator-checkout-git-config-include-unsupported"
     );
 }
 

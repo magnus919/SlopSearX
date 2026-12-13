@@ -6,7 +6,8 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs, io,
+    fs,
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 
@@ -29,6 +30,8 @@ const MAX_SOURCE_BYTES: usize = 64_000_000;
 const MAX_GIT_STDOUT: usize = MAX_SOURCE_BYTES + 1;
 #[cfg(unix)]
 const MAX_GIT_STDERR: usize = 1_000_000;
+#[cfg(unix)]
+const MAX_GIT_CONFIG_BYTES: usize = 1_000_000;
 #[cfg(unix)]
 const GIT_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -150,6 +153,28 @@ fn read_limited<R: Read + Send + 'static>(
 }
 
 #[cfg(unix)]
+fn read_capped_drain<R: Read + Send + 'static>(
+    mut reader: R,
+    limit: usize,
+) -> thread::JoinHandle<io::Result<Vec<u8>>> {
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let mut chunk = [0_u8; 8192];
+        loop {
+            let count = reader.read(&mut chunk)?;
+            if count == 0 {
+                break;
+            }
+            if bytes.len() <= limit {
+                let remaining = limit.saturating_add(1).saturating_sub(bytes.len());
+                bytes.extend_from_slice(&chunk[..count.min(remaining)]);
+            }
+        }
+        Ok(bytes)
+    })
+}
+
+#[cfg(unix)]
 fn run_git_status(
     checkout: &Path,
     args: &[&str],
@@ -224,13 +249,213 @@ fn git_text(checkout: &Path, args: &[&str], limit: usize) -> Result<String, &'st
 }
 
 #[cfg(unix)]
+fn read_metadata_file(path: &Path, limit: usize) -> Result<Option<Vec<u8>>, &'static str> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("operator-checkout-git-config-unavailable"),
+    };
+    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > limit as u64 {
+        return Err("operator-checkout-git-config-unavailable");
+    }
+    let mut options = OpenOptions::new();
+    options.read(true).custom_flags(nix::libc::O_NOFOLLOW);
+    let file = options
+        .open(path)
+        .map_err(|_| "operator-checkout-git-config-unavailable")?;
+    let opened = file
+        .metadata()
+        .map_err(|_| "operator-checkout-git-config-unavailable")?;
+    if !opened.is_file()
+        || opened.len() > limit as u64
+        || (opened.dev(), opened.ino()) != (metadata.dev(), metadata.ino())
+    {
+        return Err("operator-checkout-git-config-unavailable");
+    }
+    let mut bytes = Vec::with_capacity(opened.len() as usize);
+    file.take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "operator-checkout-git-config-unavailable")?;
+    if bytes.len() > limit || bytes.len() as u64 != opened.len() {
+        return Err("operator-checkout-git-config-unavailable");
+    }
+    Ok(Some(bytes))
+}
+
+#[cfg(unix)]
+fn parse_config_keys(bytes: &[u8]) -> Result<Vec<String>, &'static str> {
+    let mut child = Command::new("git")
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .current_dir("/")
+        .arg("config")
+        .arg("--file")
+        .arg("-")
+        .arg("--no-includes")
+        .arg("--name-only")
+        .arg("--null")
+        .arg("--list")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "operator-checkout-git-config-unavailable")?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or("operator-checkout-git-config-unavailable")?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or("operator-checkout-git-config-unavailable")?;
+    let input = bytes.to_vec();
+    let writer = thread::spawn(move || stdin.write_all(&input));
+    let reader = read_capped_drain(stdout, MAX_GIT_CONFIG_BYTES);
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() >= GIT_TIMEOUT => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = writer.join();
+                let _ = reader.join();
+                return Err("operator-checkout-git-config-unavailable");
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(10)),
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = writer.join();
+                let _ = reader.join();
+                return Err("operator-checkout-git-config-unavailable");
+            }
+        }
+    };
+    if writer
+        .join()
+        .map_err(|_| "operator-checkout-git-config-unavailable")?
+        .is_err()
+    {
+        return Err("operator-checkout-git-config-unavailable");
+    }
+    let stdout = reader
+        .join()
+        .map_err(|_| "operator-checkout-git-config-unavailable")?
+        .map_err(|_| "operator-checkout-git-config-unavailable")?;
+    if !status.success() || stdout.len() > MAX_GIT_CONFIG_BYTES {
+        return Err("operator-checkout-git-config-unavailable");
+    }
+    stdout
+        .split(|byte| *byte == 0)
+        .filter(|key| !key.is_empty())
+        .map(|key| {
+            String::from_utf8(key.to_vec()).map_err(|_| "operator-checkout-git-config-unavailable")
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+fn config_file_has_include(path: &Path, required: bool) -> Result<bool, &'static str> {
+    let Some(bytes) = read_metadata_file(path, MAX_GIT_CONFIG_BYTES)? else {
+        return if required {
+            Err("operator-checkout-git-config-unavailable")
+        } else {
+            Ok(false)
+        };
+    };
+    let keys = parse_config_keys(&bytes)?;
+    Ok(keys.iter().any(|key| {
+        let key = key.to_ascii_lowercase();
+        key.starts_with("include.") || key.starts_with("includeif.")
+    }))
+}
+
+/// Inspect only the checkout's bounded Git metadata config files. Parsing is
+/// fed from stdin to `git config --no-includes`, so even a missing or malformed
+/// include target is never opened before repo-aware Git commands are allowed.
+#[cfg(unix)]
+fn reject_config_includes(checkout: &Path) -> Result<(), &'static str> {
+    let dot_git = checkout.join(".git");
+    let dot_git_info =
+        fs::symlink_metadata(&dot_git).map_err(|_| "operator-checkout-git-config-unavailable")?;
+    let git_dir = if dot_git_info.is_dir() && !dot_git_info.file_type().is_symlink() {
+        dot_git
+    } else if dot_git_info.is_file() && !dot_git_info.file_type().is_symlink() {
+        let pointer = read_metadata_file(&dot_git, 8192)?
+            .ok_or("operator-checkout-git-config-unavailable")?;
+        let pointer = std::str::from_utf8(&pointer)
+            .map_err(|_| "operator-checkout-git-config-unavailable")?;
+        let value = pointer
+            .strip_prefix("gitdir: ")
+            .ok_or("operator-checkout-git-config-unavailable")?
+            .trim_end_matches(['\r', '\n']);
+        if value.is_empty() || value.contains(['\r', '\n']) {
+            return Err("operator-checkout-git-config-unavailable");
+        }
+        let path = PathBuf::from(value);
+        let path = if path.is_absolute() {
+            path
+        } else {
+            checkout.join(path)
+        };
+        let path = path
+            .canonicalize()
+            .map_err(|_| "operator-checkout-git-config-unavailable")?;
+        let metadata =
+            fs::symlink_metadata(&path).map_err(|_| "operator-checkout-git-config-unavailable")?;
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            return Err("operator-checkout-git-config-unavailable");
+        }
+        path
+    } else {
+        return Err("operator-checkout-git-config-unavailable");
+    };
+    let common_dir_file = git_dir.join("commondir");
+    let common_dir = match read_metadata_file(&common_dir_file, 8192)? {
+        Some(bytes) => {
+            let value = std::str::from_utf8(&bytes)
+                .map_err(|_| "operator-checkout-git-config-unavailable")?
+                .trim_end_matches(['\r', '\n']);
+            if value.is_empty() || value.contains(['\r', '\n']) {
+                return Err("operator-checkout-git-config-unavailable");
+            }
+            let path = PathBuf::from(value);
+            let path = if path.is_absolute() {
+                path
+            } else {
+                git_dir.join(path)
+            };
+            let path = path
+                .canonicalize()
+                .map_err(|_| "operator-checkout-git-config-unavailable")?;
+            let metadata = fs::symlink_metadata(&path)
+                .map_err(|_| "operator-checkout-git-config-unavailable")?;
+            if !metadata.is_dir() || metadata.file_type().is_symlink() {
+                return Err("operator-checkout-git-config-unavailable");
+            }
+            path
+        }
+        None => git_dir.clone(),
+    };
+    if config_file_has_include(&common_dir.join("config"), true)?
+        || config_file_has_include(&git_dir.join("config.worktree"), false)?
+    {
+        return Err("operator-checkout-git-config-include-unsupported");
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
 fn reject_external_filters(checkout: &Path) -> Result<(), &'static str> {
     let worktree_config = run_git_status(
         checkout,
         &[
             "config",
             "--local",
-            "--includes",
+            "--no-includes",
             "--bool",
             "extensions.worktreeConfig",
         ],
@@ -250,7 +475,7 @@ fn reject_external_filters(checkout: &Path) -> Result<(), &'static str> {
             }
             let result = run_git_status(
                 checkout,
-                &["config", mode, "--includes", "--get-regexp", key],
+                &["config", mode, "--no-includes", "--get-regexp", key],
                 MAX_GIT_STDERR,
             )?;
             match result.0 {
@@ -272,7 +497,7 @@ fn reject_lazy_clone_config(checkout: &Path) -> Result<(), &'static str> {
         &[
             "config",
             "--local",
-            "--includes",
+            "--no-includes",
             "--bool",
             "extensions.worktreeConfig",
         ],
@@ -293,7 +518,7 @@ fn reject_lazy_clone_config(checkout: &Path) -> Result<(), &'static str> {
             }
             let result = run_git_status(
                 checkout,
-                &["config", mode, "--includes", "--get-regexp", pattern],
+                &["config", mode, "--no-includes", "--get-regexp", pattern],
                 MAX_GIT_STDERR,
             )?;
             match result.0 {
@@ -317,6 +542,24 @@ fn reject_gitlinks(checkout: &Path) -> Result<(), &'static str> {
     {
         if entry.starts_with(b"160000 ") {
             return Err("operator-checkout-submodule-unsupported");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn reject_unsafe_index_flags(checkout: &Path) -> Result<(), &'static str> {
+    let entries = run_git(
+        checkout,
+        &["ls-files", "-v", "-z", "--sparse"],
+        MAX_GIT_STDOUT,
+    )?;
+    for entry in entries
+        .split(|byte| *byte == 0)
+        .filter(|entry| !entry.is_empty())
+    {
+        if entry.len() < 3 || entry[1] != b' ' || entry[0] != b'H' {
+            return Err("operator-checkout-index-flags-unsupported");
         }
     }
     Ok(())
@@ -451,6 +694,8 @@ pub fn verify_checkout_sources(
         return Err("operator-checkout-path-invalid");
     }
 
+    reject_config_includes(&checkout)?;
+
     let prefix = git_text(&checkout, &["rev-parse", "--show-prefix"], 4096)?;
     if prefix != "\n" {
         return Err("operator-checkout-path-not-root");
@@ -465,6 +710,7 @@ pub fn verify_checkout_sources(
     reject_lazy_clone_config(&checkout)?;
     reject_external_filters(&checkout)?;
     reject_gitlinks(&checkout)?;
+    reject_unsafe_index_flags(&checkout)?;
     let revision = git_text(&checkout, &["rev-parse", "--verify", "HEAD^{commit}"], 128)?
         .trim()
         .to_owned();

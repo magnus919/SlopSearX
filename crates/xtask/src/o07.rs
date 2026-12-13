@@ -128,6 +128,14 @@ const REQUIRED_TESTS: &[&str] = &[
     #[cfg(unix)]
     "native_checkout_binds_clean_working_material_to_committed_blobs",
     #[cfg(unix)]
+    "native_checkout_accepts_clean_linked_worktree",
+    #[cfg(unix)]
+    "native_checkout_rejects_assume_unchanged_unrelated_file",
+    #[cfg(unix)]
+    "native_checkout_rejects_skip_worktree_unrelated_file",
+    #[cfg(unix)]
+    "native_checkout_config_parser_drains_output_larger_than_pipe_buffer",
+    #[cfg(unix)]
     "native_checkout_accepts_only_the_registered_frozen_source_exception",
     #[cfg(unix)]
     "native_checkout_rejects_wrong_revision_path_and_source_material",
@@ -141,6 +149,10 @@ const REQUIRED_TESTS: &[&str] = &[
     "native_checkout_rejects_dirty_and_untracked_files_without_mutating_checkout",
     #[cfg(unix)]
     "native_checkout_does_not_run_local_fsmonitor_hooks_or_clean_filters",
+    #[cfg(unix)]
+    "native_checkout_rejects_missing_config_include_before_repo_git",
+    #[cfg(unix)]
+    "native_checkout_rejects_unparseable_config_include_without_reading_target",
     #[cfg(not(unix))]
     "native_checkout_fails_closed_before_filesystem_or_git_access",
     "private_root_inspection_reports_missing_without_creating_roots",
