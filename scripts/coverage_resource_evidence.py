@@ -2425,12 +2425,16 @@ def _answer_observations(**kwargs) -> dict[str, object]:
         or result.status != terminal.get("status")
     ):
         raise ResourceEvidenceError("answer-terminal-stage-binding")
-    requests = answer_execution._make_requests(kwargs["answer_tasks"])
-    _request_manifest, actual_manifest_sha = answer_execution._request_manifest(
-        requests, endpoint_security_mode=terminal.get("endpoint_security_mode")
-    )
-    if actual_manifest_sha != kwargs["expected_manifest_sha256"]:
-        raise ResourceEvidenceError("answer-request-manifest-mismatch")
+    try:
+        requests = answer_execution._verified_requests(
+            result,
+            kwargs["answer_tasks"],
+            endpoint_security_mode=terminal.get("endpoint_security_mode"),
+            expected_manifest_sha256=kwargs["expected_manifest_sha256"],
+            native_required=kwargs.get("native_transport_sha256") is not None,
+        )
+    except answer_execution.AnswerExecutionError as exc:
+        raise ResourceEvidenceError("answer-request-manifest-mismatch") from exc
     if len(requests) != 18 or terminal.get("owned_http_calls") != 18 or result.owned_http_calls != 18:
         raise ResourceEvidenceError("answer-operation-count-invalid")
     rows = terminal.get("operations")
