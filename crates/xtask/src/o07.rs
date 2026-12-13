@@ -2,7 +2,7 @@ use crate::{Result, command, source_snapshot, write_evidence};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector and source-capture inputs, and research and W0 request compilation, archived response replay, and registered selector stage replay. Frozen collection permit and lease compatibility, request-ledger compilation from existing HTTP artifacts, and source-capture scheduling, permit verification, fixture execution, and response and context archiving are tested offline. Native frozen-pool operation, guarded transport, admission, cutoff, and terminal evidence are tested with offline fixtures. Live provider qualification remains open";
+const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector and source-capture inputs, research and W0 request compilation, archived response replay, registered selector stage replay, and read-only operator config and referenced-file integrity verification. Frozen collection permit and lease compatibility, request-ledger compilation from existing HTTP artifacts, and source-capture scheduling, permit verification, fixture execution, and response and context archiving are tested offline. Native frozen-pool operation, guarded transport, admission, cutoff, and terminal evidence are tested with offline fixtures. Operator input verification is not full Python static preflight and issues no trusted receipt or authority. Live provider qualification remains open";
 
 const REQUIRED_TESTS: &[&str] = &[
     "answer_pairs::tests::native_answer_request_schedule_preserves_python_wire_bytes",
@@ -87,6 +87,13 @@ const REQUIRED_TESTS: &[&str] = &[
     "native_w0_response_replay_binds_archives_and_preserves_v1_fallback",
     "native_coverage_response_replay_validates_distributions_and_reserves_facets",
     "native_selector_stage_binds_registered_inventory_and_paired_orders",
+    "verify_operator_inputs_real_registered_bundle_without_authority",
+    "verify_operator_inputs_refuses_config_and_registration_pin_drift",
+    "verify_operator_inputs_refuses_noncanonical_config_and_missing_artifact",
+    "verify_operator_inputs_refuses_tampered_registered_cohort",
+    #[cfg(unix)]
+    "verify_operator_inputs_refuses_nonprivate_config_and_symlink",
+    "verify_operator_inputs_help_lists_command_once",
     "native_acquisition_records_guarded_physical_dispatch_without_following_redirect",
     "collection::native_collection_permit_binds_exact_pinned_operator_receipt",
     #[cfg(unix)]
@@ -117,6 +124,8 @@ fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
             "coverage_engine_replay",
             "--test",
             "coverage_acquisition_schedule",
+            "--test",
+            "coverage_operator_inputs",
         ],
         records,
     )?;
