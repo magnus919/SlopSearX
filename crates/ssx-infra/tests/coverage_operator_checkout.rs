@@ -1,6 +1,9 @@
 //! Exercise native checkout-source and private-root checks on disposable repos.
 #[path = "../src/bin/ssx-coverage-replay/operator_checkout.rs"]
 mod operator_checkout;
+#[allow(dead_code)] // This harness consumes only the checkout source inventory.
+#[path = "../src/bin/ssx-coverage-replay/operator_frozen_data.rs"]
+mod operator_frozen_data;
 
 use operator_checkout::{PrivateRootState, inspect_private_directories, verify_checkout_sources};
 #[cfg(unix)]
