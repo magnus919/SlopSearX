@@ -130,6 +130,8 @@ const REQUIRED_TESTS: &[&str] = &[
     #[cfg(unix)]
     "native_checkout_accepts_clean_linked_worktree",
     #[cfg(unix)]
+    "native_checkout_rejects_linked_worktree_config_include",
+    #[cfg(unix)]
     "native_checkout_rejects_assume_unchanged_unrelated_file",
     #[cfg(unix)]
     "native_checkout_rejects_skip_worktree_unrelated_file",

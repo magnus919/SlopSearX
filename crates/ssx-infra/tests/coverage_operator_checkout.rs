@@ -269,6 +269,51 @@ fn native_checkout_accepts_clean_linked_worktree() {
 
 #[cfg(unix)]
 #[test]
+fn native_checkout_rejects_linked_worktree_config_include() {
+    let scratch = Scratch::new();
+    let repo = Repo::new(&scratch);
+    git(&repo.root, &["config", "extensions.worktreeConfig", "true"]);
+    let linked = scratch.0.join("linked-checkout");
+    git(
+        &repo.root,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            &linked.display().to_string(),
+            &repo.revision,
+        ],
+    );
+    let missing = scratch.0.join("missing-worktree-include.gitconfig");
+    git(
+        &linked,
+        &[
+            "config",
+            "--worktree",
+            "include.path",
+            &missing.display().to_string(),
+        ],
+    );
+    let linked_paths = repo
+        .paths
+        .iter()
+        .map(|(name, path)| {
+            (
+                name.clone(),
+                linked.join(path.strip_prefix(&repo.root).unwrap()),
+            )
+        })
+        .collect();
+
+    assert_eq!(
+        verify_checkout_sources(&linked, &repo.revision, &linked_paths, &repo.bytes, false)
+            .unwrap_err(),
+        "operator-checkout-git-config-include-unsupported"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn native_checkout_rejects_assume_unchanged_unrelated_file() {
     let scratch = Scratch::new();
     let repo = Repo::new(&scratch);
@@ -588,15 +633,16 @@ fn native_checkout_rejects_unparseable_config_include_without_reading_target() {
     let repo = Repo::new(&scratch);
     let malformed = scratch.0.join("malformed.gitconfig");
     fs::write(&malformed, b"this is not valid Git config\n").unwrap();
-    git(
-        &repo.root,
-        &[
-            "config",
-            "--local",
-            "include.path",
-            &malformed.display().to_string(),
-        ],
-    );
+    let mut config = fs::OpenOptions::new()
+        .append(true)
+        .open(repo.root.join(".git/config"))
+        .unwrap();
+    writeln!(
+        config,
+        "\n[includeIf \"gitdir:/never-matches\"]\npath = {}",
+        malformed.display()
+    )
+    .unwrap();
 
     assert_eq!(
         verify_checkout_sources(&repo.root, &repo.revision, &repo.paths, &repo.bytes, false)

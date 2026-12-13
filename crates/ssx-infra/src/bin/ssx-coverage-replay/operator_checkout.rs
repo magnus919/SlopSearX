@@ -302,14 +302,16 @@ fn parse_config_keys(bytes: &[u8]) -> Result<Vec<String>, &'static str> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| "operator-checkout-git-config-unavailable")?;
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or("operator-checkout-git-config-unavailable")?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or("operator-checkout-git-config-unavailable")?;
+    let Some(mut stdin) = child.stdin.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("operator-checkout-git-config-unavailable");
+    };
+    let Some(stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("operator-checkout-git-config-unavailable");
+    };
     let input = bytes.to_vec();
     let writer = thread::spawn(move || stdin.write_all(&input));
     let reader = read_capped_drain(stdout, MAX_GIT_CONFIG_BYTES);
