@@ -10,10 +10,10 @@ use nix::{
     sys::stat::Mode,
     unistd::geteuid,
 };
-use reqwest::{Client, header};
+use reqwest::{RequestBuilder, header};
 use serde::Deserialize;
 use serde_json::json;
-use std::{fs::File, io::Write, path::Path, time::Duration};
+use std::{fs::File, io::Write, path::Path};
 
 #[cfg(target_os = "linux")]
 const ENDPOINT: &str = "https://api.typesafe.ai/v1/systemone";
@@ -131,26 +131,33 @@ fn admit(input: &Input, root: &Path) -> Result<(), &'static str> {
 
     // A restart after claiming cannot spend a second request for the same slot.
     let marker = format!("{basename}.native-dispatch");
+    claim_dispatch(&dir, &marker, &input.permit_sha256)
+}
+
+pub(super) fn claim_dispatch(dir: &Dir, marker: &str, pin: &str) -> Result<(), &'static str> {
     let fd = openat(
-        &dir,
-        marker.as_str(),
+        dir,
+        marker,
         OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
         Mode::S_IRUSR | Mode::S_IWUSR,
     )
     .map_err(|_| "selector wire dispatch already claimed or unavailable")?;
     let mut file = File::from(fd);
-    file.write_all(input.permit_sha256.as_bytes())
+    file.write_all(pin.as_bytes())
         .and_then(|()| file.sync_all())
-        .and_then(|()| nix::unistd::fsync(&dir).map_err(std::io::Error::from))
+        .and_then(|()| nix::unistd::fsync(dir).map_err(std::io::Error::from))
         .map_err(|_| "selector wire dispatch claim persistence")
 }
 
-fn headers(input: &Input) -> Result<(header::HeaderValue, header::HeaderValue), &'static str> {
-    let mut authorization = header::HeaderValue::from_str(&format!("Bearer {}", input.key))
+pub(super) fn request_headers(
+    key: &str,
+    accept_encoding: &str,
+) -> Result<(header::HeaderValue, header::HeaderValue), &'static str> {
+    let mut authorization = header::HeaderValue::from_str(&format!("Bearer {key}"))
         .map_err(|_| "invalid selector authorization")?;
     authorization.set_sensitive(true);
-    if input.accept_encoding.len() > 64
-        || !input.accept_encoding.split(',').all(|value| {
+    if accept_encoding.len() > 64
+        || !accept_encoding.split(',').all(|value| {
             matches!(
                 value.trim(),
                 "identity" | "gzip" | "deflate" | "br" | "zstd"
@@ -159,29 +166,20 @@ fn headers(input: &Input) -> Result<(header::HeaderValue, header::HeaderValue), 
     {
         return Err("invalid selector encoding negotiation");
     }
-    let encoding = header::HeaderValue::from_str(&input.accept_encoding)
+    let encoding = header::HeaderValue::from_str(accept_encoding)
         .map_err(|_| "invalid selector encoding negotiation")?;
     Ok((authorization, encoding))
 }
 
-async fn stream(
-    client: &Client,
-    endpoint: &str,
-    credentials: (header::HeaderValue, header::HeaderValue),
-    input: Input,
+pub(super) async fn stream_response(
+    request: RequestBuilder,
+    timeout_milliseconds: Option<u64>,
     out: &mut impl Write,
 ) -> Result<(), &'static str> {
-    let (authorization, encoding) = credentials;
-    let mut response = client
-        .post(endpoint)
-        .header(header::AUTHORIZATION, authorization)
-        .header(header::CONTENT_TYPE, "application/json")
-        .header(header::ACCEPT_ENCODING, encoding)
-        .timeout(Duration::from_millis(input.milliseconds))
-        .body(input.request_json)
+    let mut response = request
         .send()
         .await
-        .map_err(|_| "selector wire send failed")?;
+        .map_err(|_| "native wire send failed")?;
     let mut encoding = Vec::new();
     for value in response.headers().get_all(header::CONTENT_ENCODING) {
         let text = value
@@ -192,7 +190,10 @@ async fn stream(
         }
         encoding.push(text);
     }
-    let metadata = json!({"status": response.status().as_u16(), "content_encoding": encoding});
+    let mut metadata = json!({"status": response.status().as_u16(), "content_encoding": encoding});
+    if let Some(timeout) = timeout_milliseconds {
+        metadata["timeout_milliseconds"] = json!(timeout);
+    }
     writeln!(out, "{metadata}")
         .and_then(|()| out.flush())
         .map_err(|_| "selector wire output failed")?;
@@ -216,7 +217,10 @@ async fn stream(
 
 #[cfg(target_os = "linux")]
 pub(super) async fn cli(root: &Path) -> Result<(), String> {
-    use std::{io::Read, time::Instant};
+    use std::{
+        io::Read,
+        time::{Duration, Instant},
+    };
     let started = Instant::now();
     let mut raw = Vec::new();
     std::io::stdin()
@@ -229,7 +233,7 @@ pub(super) async fn cli(root: &Path) -> Result<(), String> {
     }
     let mut input: Input =
         serde_json::from_slice(&raw).map_err(|_| "invalid selector wire input")?;
-    let credentials = headers(&input)?;
+    let (authorization, encoding) = request_headers(&input.key, &input.accept_encoding)?;
     let client = owned_wire::client_builder()
         .build()
         .map_err(|_| "selector wire client unavailable")?;
@@ -240,15 +244,16 @@ pub(super) async fn cli(root: &Path) -> Result<(), String> {
     if input.milliseconds == 0 {
         return Err("selector wire deadline before send".into());
     }
-    stream(
-        &client,
-        ENDPOINT,
-        credentials,
-        input,
-        &mut std::io::stdout().lock(),
-    )
-    .await
-    .map_err(str::to_owned)
+    let request = client
+        .post(ENDPOINT)
+        .header(header::AUTHORIZATION, authorization)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCEPT_ENCODING, encoding)
+        .timeout(Duration::from_millis(input.milliseconds))
+        .body(input.request_json);
+    stream_response(request, None, &mut std::io::stdout().lock())
+        .await
+        .map_err(str::to_owned)
 }
 
 #[cfg(test)]
@@ -356,15 +361,15 @@ mod tests {
             .unwrap();
         let input = fixture();
         let mut output = Vec::new();
-        stream(
-            &client,
-            &endpoint,
-            headers(&input).unwrap(),
-            input,
-            &mut output,
-        )
-        .await
-        .unwrap();
+        let (authorization, encoding) =
+            request_headers(&input.key, &input.accept_encoding).unwrap();
+        let request = client
+            .post(&endpoint)
+            .header(header::AUTHORIZATION, authorization)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT_ENCODING, encoding)
+            .body(input.request_json);
+        stream_response(request, None, &mut output).await.unwrap();
         let end = output.iter().position(|byte| *byte == b'\n').unwrap();
         let metadata: serde_json::Value = serde_json::from_slice(&output[..end]).unwrap();
         assert_eq!(

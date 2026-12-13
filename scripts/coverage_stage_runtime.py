@@ -419,9 +419,10 @@ async def _run_pinned_native_child(
         raise RuntimeWiringError(f"{label}-deadline-exceeded") from exc
 
 
-class _NativeSelectorResponse(httpx.AsyncByteStream):
-    def __init__(self, process: asyncio.subprocess.Process) -> None:
+class _FramedNativeResponse(httpx.AsyncByteStream):
+    def __init__(self, process: asyncio.subprocess.Process, label: str) -> None:
         self.process = process
+        self.label = label
 
     async def __aiter__(self):
         stream = self.process.stdout
@@ -431,13 +432,13 @@ class _NativeSelectorResponse(httpx.AsyncByteStream):
                 size = int.from_bytes(await stream.readexactly(4), "big")
                 if size == 0:
                     if await stream.read(1) or await self.process.wait() != 0:
-                        raise RuntimeWiringError("native-selector-frame-invalid")
+                        raise RuntimeWiringError(f"{self.label}-frame-invalid")
                     return
                 if size > 65_536:
-                    raise RuntimeWiringError("native-selector-frame-too-large")
+                    raise RuntimeWiringError(f"{self.label}-frame-too-large")
                 yield await stream.readexactly(size)
         except asyncio.IncompleteReadError as exc:
-            raise RuntimeWiringError("native-selector-stream-incomplete") from exc
+            raise RuntimeWiringError(f"{self.label}-stream-incomplete") from exc
 
     async def aclose(self) -> None:
         if self.process.returncode is None:
@@ -482,64 +483,142 @@ class _PinnedSelectorTransport(selector_execution.NativeSelectorTransport):
         if not authorization.startswith("Bearer "):
             raise RuntimeWiringError("native-selector-authorization-invalid")
         deadline = min(self.plan.stage_deadline_monotonic, request.extensions["selector_deadline_monotonic"])
-        label = "native-selector-wire"
-        with _pinned_native_executable(
-            self.native.executable, self.native.executable_sha256, deadline, label, maximum_bytes=256 * 1024 * 1024
-        ) as fd:
-            process = await asyncio.create_subprocess_exec(
-                str(self.native.executable),
-                "dispatch-registered-selector",
-                str(self.lease_root),
-                executable=f"/proc/self/fd/{fd}",
-                pass_fds=(fd,),
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL,
-                env={"LANG": "C.UTF-8"},
-                start_new_session=True,
-            )
-        body = _NativeSelectorResponse(process)
-        try:
-            assert process.stdin is not None and process.stdout is not None
-            milliseconds = min(1_000, int((deadline - time.monotonic()) * 1_000))
-            if milliseconds <= 0:
-                raise TimeoutError("native-selector-deadline")
-            process.stdin.write(
-                _canonical(
-                    {
-                        "permit_json": self.permit.decode("utf-8"),
-                        "permit_sha256": self.permit_pin,
-                        "request_json": request.content.decode("utf-8"),
-                        "key": authorization[len("Bearer ") :],
-                        "accept_encoding": request.headers.get("accept-encoding", "identity"),
-                        "milliseconds": milliseconds,
-                    }
-                )
-            )
-            await process.stdin.drain()
-            process.stdin.close()
-            line = await process.stdout.readline()
-            if not line.endswith(b"\n") or len(line) > 4_096:
-                raise RuntimeWiringError("native-selector-response-header-invalid")
-            metadata = orchestration._strict_json(line, label)
-            if (
-                type(metadata) is not dict
-                or set(metadata) != {"status", "content_encoding"}
-                or type(metadata["status"]) is not int
-                or not 100 <= metadata["status"] <= 599
-                or type(metadata["content_encoding"]) is not list
-                or any(type(value) is not str for value in metadata["content_encoding"])
-            ):
-                raise RuntimeWiringError("native-selector-response-header-invalid")
-            self.response_observed = True
-            return httpx.Response(
-                metadata["status"],
-                headers=[("content-encoding", value) for value in metadata["content_encoding"]],
-                stream=body,
-            )
-        except BaseException:
-            await body.aclose()
-            raise
+        response = await _open_framed_native_wire(
+            self.native,
+            "dispatch-registered-selector",
+            self.lease_root,
+            deadline,
+            1_000,
+            {
+                "permit_json": self.permit.decode("utf-8"),
+                "permit_sha256": self.permit_pin,
+                "request_json": request.content.decode("utf-8"),
+                "key": authorization[len("Bearer ") :],
+                "accept_encoding": request.headers.get("accept-encoding", "identity"),
+            },
+            "native-selector-wire",
+        )
+        self.response_observed = True
+        return response
+
+
+async def _open_framed_native_wire(
+    native: NativeFrozenCollector,
+    command: str,
+    lease_root: Path,
+    deadline: float,
+    timeout_milliseconds: int,
+    inputs: dict[str, object],
+    label: str,
+) -> httpx.Response:
+    with _pinned_native_executable(
+        native.executable, native.executable_sha256, deadline, label, maximum_bytes=256 * 1024 * 1024
+    ) as fd:
+        process = await asyncio.create_subprocess_exec(
+            str(native.executable),
+            command,
+            str(lease_root),
+            executable=f"/proc/self/fd/{fd}",
+            pass_fds=(fd,),
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+            env={"LANG": "C.UTF-8"},
+            start_new_session=True,
+        )
+    body = _FramedNativeResponse(process, label.removesuffix("-wire"))
+    try:
+        assert process.stdin is not None and process.stdout is not None
+        milliseconds = min(timeout_milliseconds, int((deadline - time.monotonic()) * 1_000))
+        if milliseconds <= 0:
+            raise TimeoutError(f"{label}-deadline")
+        process.stdin.write(_canonical({**inputs, "milliseconds": milliseconds}))
+        await process.stdin.drain()
+        process.stdin.close()
+        line = await process.stdout.readline()
+        if not line.endswith(b"\n") or len(line) > 4_096:
+            raise RuntimeWiringError(f"{label}-response-header-invalid")
+        metadata = orchestration._strict_json(line, label)
+        expected_fields = {"status", "content_encoding"}
+        if command == "dispatch-registered-answer":
+            expected_fields.add("timeout_milliseconds")
+        if (
+            type(metadata) is not dict
+            or set(metadata) != expected_fields
+            or type(metadata["status"]) is not int
+            or not 100 <= metadata["status"] <= 599
+            or type(metadata["content_encoding"]) is not list
+            or any(type(value) is not str for value in metadata["content_encoding"])
+        ):
+            raise RuntimeWiringError(f"{label}-response-header-invalid")
+        extensions = {}
+        if command == "dispatch-registered-answer":
+            applied = metadata["timeout_milliseconds"]
+            if type(applied) is not int or not 0 < applied <= milliseconds:
+                raise RuntimeWiringError(f"{label}-response-timeout-invalid")
+            extensions["native_timeout_seconds"] = applied / 1_000
+        return httpx.Response(
+            metadata["status"],
+            headers=[("content-encoding", value) for value in metadata["content_encoding"]],
+            stream=body,
+            extensions=extensions,
+        )
+    except BaseException:
+        await body.aclose()
+        raise
+
+
+class _PinnedAnswerTransport(answer_execution.NativeAnswerTransport):
+    def __init__(
+        self,
+        plan: orchestration.StagePlan,
+        native: NativeFrozenCollector,
+        endpoint: str,
+        manifest: bytes,
+        permit: bytes,
+        permit_pin: str,
+    ) -> None:
+        self.plan = plan
+        self.native = native
+        self.endpoint = endpoint
+        self.manifest = manifest
+        self.permit = permit
+        self.permit_pin = permit_pin
+
+    @property
+    def executable_sha256(self) -> str:
+        return self.native.executable_sha256
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        dispatch = request.extensions.get("native_answer_dispatch")
+        authorization = request.headers.get("authorization", "")
+        if (
+            request.method != "POST"
+            or not authorization.startswith("Bearer ")
+            or (type(dispatch) is not answer_execution.NativeAnswerDispatch)
+        ):
+            raise RuntimeWiringError("native-answer-wire-request-invalid")
+        return await _open_framed_native_wire(
+            self.native,
+            "dispatch-registered-answer",
+            self.native.lease_root,
+            min(self.plan.stage_deadline_monotonic, dispatch.deadline_monotonic),
+            int(answer_execution.REQUEST_TIMEOUT_SECONDS * 1_000),
+            {
+                "endpoint": self.endpoint,
+                "dial_url": str(request.url),
+                "host_header": dispatch.host_header,
+                "manifest_json": self.manifest.decode("utf-8"),
+                "permit_json": self.permit.decode("utf-8"),
+                "permit_sha256": self.permit_pin,
+                "operation_id": dispatch.operation_id,
+                "lease_sha256": dispatch.lease_sha256,
+                "request_json": request.content.decode("utf-8"),
+                "key": authorization[len("Bearer ") :],
+                "accept_encoding": request.headers.get("accept-encoding", "identity"),
+            },
+            "native-answer-wire",
+        )
 
 
 async def _native_capture_child(
@@ -1422,7 +1501,7 @@ def build_stage_executors(plan: orchestration.StagePlan, bindings: RuntimeBindin
                 "stage_deadline_utc",
                 "answer_manifest_sha256",
             },
-            {"allow_trusted_private_http"},
+            {"allow_trusted_private_http", "native_wire"},
             "answer",
         )
         endpoint_mode = answer_execution._chat_url(
@@ -1430,9 +1509,26 @@ def build_stage_executors(plan: orchestration.StagePlan, bindings: RuntimeBindin
             allow_trusted_private_http=authority.get("allow_trusted_private_http", False),
         )[1]
         requests = answer_execution._make_requests(tasks)
-        _manifest, manifest_sha = answer_execution._request_manifest(requests, endpoint_security_mode=endpoint_mode)
+        manifest, manifest_sha = answer_execution._request_manifest(requests, endpoint_security_mode=endpoint_mode)
         if manifest_sha != authority["answer_manifest_sha256"]:
             raise RuntimeWiringError("answer-operation-manifest-authority-mismatch")
+        native = authority.get("native_wire")
+        transport = None
+        if native is not None:
+            if (
+                sys.platform != "linux"
+                or type(native) is not NativeFrozenCollector
+                or native.lease_root != Path(authority["lease_root"])
+            ):
+                raise RuntimeWiringError("native-answer-wire-authority-invalid")
+            transport = _PinnedAnswerTransport(
+                plan,
+                native,
+                authority["endpoint"],
+                manifest,
+                authority["permit_bytes"],
+                authority["expected_permit_sha256"],
+            )
         result = await answer_execution.execute_answer_stage(
             stage_uuid=plan.stage_uuid,
             source_revision=plan.source_revision,
@@ -1452,6 +1548,7 @@ def build_stage_executors(plan: orchestration.StagePlan, bindings: RuntimeBindin
             lease_root=authority["lease_root"],
             archive_root=authority["archive_root"],
             result_root=authority["result_root"],
+            transport=transport,
         )
         archive_root = Path(authority["archive_root"])
         result_root = Path(authority["result_root"])
@@ -1474,6 +1571,7 @@ def build_stage_executors(plan: orchestration.StagePlan, bindings: RuntimeBindin
             terminal_inventory_bytes=terminal_bytes,
             archive_root=archive_root,
             result_root=result_root,
+            native_transport_sha256=transport.executable_sha256 if transport is not None else None,
         )
 
     reference_checkpoint = None

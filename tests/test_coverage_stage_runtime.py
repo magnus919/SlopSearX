@@ -220,7 +220,8 @@ def test_native_capture_handoff_binds_inventory_context_and_qualification_pins(m
 
 
 @pytest.mark.asyncio
-async def test_operator_answer_authority_consumes_bound_file_leases(tmp_path, monkeypatch):
+@pytest.mark.parametrize("native", [False, True])
+async def test_operator_answer_authority_consumes_bound_file_leases(tmp_path, monkeypatch, native):
     plan = plan_fixture()
     tasks = _tasks()
     runner = object.__new__(operator_runner.OperatorStageRunner)
@@ -274,12 +275,71 @@ async def test_operator_answer_authority_consumes_bound_file_leases(tmp_path, mo
         assert (retries, trust_env) == (0, False)
         return httpx.MockTransport(dispatch)
 
-    monkeypatch.setattr(answer_execution.httpx, "AsyncHTTPTransport", offline_transport)
+    if native:
+        runner.config["native_frozen_collection"] = {
+            "executable": "/fixture/ssx-coverage-replay",
+            "executable_sha256": "e" * 64,
+        }
+
+        async def native_child(pinned, command, lease_root, deadline, timeout, inputs, label):
+            current = requests[len(dispatches)]
+            assert pinned.executable_sha256 == "e" * 64
+            assert command == "dispatch-registered-answer"
+            assert label == "native-answer-wire" and timeout == 30_000
+            assert deadline <= plan.stage_deadline_monotonic
+            assert lease_root == runner.directories["lease_root"]
+            assert inputs["operation_id"] == current.operation_id
+            assert inputs["endpoint"] == runner.config["answer_endpoint"]
+            assert inputs["host_header"] is None
+            assert sha(inputs["permit_json"].encode()) == inputs["permit_sha256"]
+            assert sha(inputs["manifest_json"].encode()) == answer_execution._request_manifest(requests)[1]
+            lease_name = sha(
+                operator_runner.local_authority._canonical(["answer-execution", plan.stage_uuid, current.operation_id])
+            )
+            lease = (lease_root / f"{lease_name}.lease.json").read_bytes()
+            assert sha(lease) == inputs["lease_sha256"]
+            assert json.loads(lease)["request_sha256"] == sha(current.body)
+            response = await dispatch(
+                httpx.Request("POST", inputs["dial_url"], content=inputs["request_json"].encode())
+            )
+            response.extensions["native_timeout_seconds"] = 29.5
+            return response
+
+        def unexpected_transport(**_kwargs):
+            pytest.fail("registered native answers must use the pinned Rust child")
+
+        monkeypatch.setattr(runtime.sys, "platform", "linux")
+        monkeypatch.setattr(runtime, "_open_framed_native_wire", native_child)
+        monkeypatch.setattr(answer_execution.httpx, "AsyncHTTPTransport", unexpected_transport)
+    else:
+        monkeypatch.setattr(answer_execution.httpx, "AsyncHTTPTransport", offline_transport)
     stage = runtime.build_stage_executors(plan, _bindings(tmp_path, answer_authority=runner._answer_authority))
     evidence = await stage.answerer(plan, tasks)
     assert evidence.result.status == "complete-structurally-valid-not-semantically-graded"
     assert dispatches == [request.operation_id for request in requests]
     terminal = json.loads(evidence.terminal_inventory_bytes)
+    if native:
+        resource = runtime.coverage_resource_evidence
+        controls = terminal["execution_control_attestation"]
+        assert controls["native_transport_sha256"] == evidence.native_transport_sha256 == "e" * 64
+        assert controls["transport_retry_policy"] == "configured-zero-owned-reqwest-transport"
+        assert all(row["timeout_seconds_applied"] == 29.5 for row in controls["operations"])
+        bindings = {
+            "stage_uuid": plan.stage_uuid,
+            "source_revision": plan.source_revision,
+            "protocol_sha256": sha(plan.protocol_bytes),
+            "cohorts_sha256": sha(plan.cohorts_bytes),
+            "answer_result": evidence.result,
+            "answer_tasks": tasks,
+            "answer_archive_root": evidence.archive_root,
+            "answer_result_root": evidence.result_root,
+            "expected_terminal_sha256": sha(evidence.terminal_inventory_bytes),
+            "expected_manifest_sha256": terminal["answer_manifest_sha256"],
+        }
+        observed = resource._answer_observations(**bindings, native_transport_sha256=evidence.native_transport_sha256)
+        assert observed["answerer_retries"] == 0
+        with pytest.raises(resource.ResourceEvidenceError, match="answer-control-attestation-binding"):
+            resource._answer_observations(**bindings, native_transport_sha256="f" * 64)
     claims = {}
     for lease in runner.directories["lease_root"].glob("*.lease.json"):
         raw = lease.read_bytes()

@@ -2263,6 +2263,7 @@ def collect_resource_evidence(**kwargs) -> ResourceEvidenceReport:
             answer_tasks=kwargs["answer_tasks"],
             answer_archive_root=Path(kwargs["answer_archive_root"]),
             answer_result_root=Path(kwargs["answer_result_root"]),
+            native_transport_sha256=kwargs.get("expected_native_answer_transport_sha256"),
             expected_terminal_sha256=kwargs["expected_answer_terminal_sha256"],
             expected_manifest_sha256=kwargs["expected_answer_operation_manifest_sha256"],
         )
@@ -2436,6 +2437,8 @@ def _answer_observations(**kwargs) -> dict[str, object]:
     if type(rows) is not list or len(rows) != 18 or list(result.operations) != rows:
         raise ResourceEvidenceError("answer-operation-inventory-mismatch")
     control_attestation = terminal.get("execution_control_attestation")
+    if control_attestation is None and kwargs.get("native_transport_sha256") is not None:
+        raise ResourceEvidenceError("answer-native-transport-attestation-missing")
     control_operations = None
     answerer_timeout = None
     answerer_retries = None
@@ -2457,11 +2460,22 @@ def _answer_observations(**kwargs) -> dict[str, object]:
             "output_tokens_limit_applied": answer_execution.MAX_OUTPUT_TOKENS,
         }
         retry_policy = control_attestation.get("transport_retry_policy") if type(control_attestation) is dict else None
-        expected_retry_fields = (
-            {"transport_retry_policy": "configured-zero-owned-httpx-transport", "transport_retries_configured": 0}
-            if retry_policy == "configured-zero-owned-httpx-transport"
-            else {"transport_retry_policy": "unknown-injected-transport", "transport_retries_configured": None}
-        )
+        native_pin = kwargs.get("native_transport_sha256")
+        if native_pin is not None:
+            if type(native_pin) is not str or not _SHA.fullmatch(native_pin):
+                raise ResourceEvidenceError("answer-native-transport-pin-invalid")
+            expected_control_bindings["native_transport_sha256"] = native_pin
+            expected_retry_fields = {
+                "transport_retry_policy": "configured-zero-owned-reqwest-transport",
+                "transport_retries_configured": 0,
+            }
+        elif retry_policy == "configured-zero-owned-httpx-transport":
+            expected_retry_fields = {"transport_retry_policy": retry_policy, "transport_retries_configured": 0}
+        else:
+            expected_retry_fields = {
+                "transport_retry_policy": "unknown-injected-transport",
+                "transport_retries_configured": None,
+            }
         control_keys = {
             *expected_control_bindings,
             *expected_retry_fields,
@@ -2496,7 +2510,11 @@ def _answer_observations(**kwargs) -> dict[str, object]:
                 or control_row.get("sequence") != index
                 or control_row.get("request_sha256") != _sha(request.body)
                 or control_row.get("transport_dispatch_count") != 1
-                or control_row.get("timeout_seconds_applied") != answer_execution.REQUEST_TIMEOUT_SECONDS
+                or not (
+                    answer_execution._native_timeout_matches(control_row.get("timeout_seconds_applied"))
+                    if native_pin is not None
+                    else control_row.get("timeout_seconds_applied") == answer_execution.REQUEST_TIMEOUT_SECONDS
+                )
                 or len(request.body) > answer_execution.MAX_REQUEST_BYTES
             ):
                 raise ResourceEvidenceError("answer-control-operation-binding")
@@ -2508,7 +2526,7 @@ def _answer_observations(**kwargs) -> dict[str, object]:
         answerer_timeout = float(answer_execution.REQUEST_TIMEOUT_SECONDS)
         answerer_application_retries = 0
         answerer_concurrency = max_concurrency
-        if retry_policy == "configured-zero-owned-httpx-transport":
+        if retry_policy in {"configured-zero-owned-httpx-transport", "configured-zero-owned-reqwest-transport"}:
             answerer_retries = 0
     max_request = max_response = max_words = 0
     total_response = 0
