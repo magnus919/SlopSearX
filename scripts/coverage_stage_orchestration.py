@@ -192,6 +192,7 @@ class CaptureEvidence:
     context_artifacts: Mapping[str, bytes]
     receipt_sha256: str
     native_capture_pins: coverage_resource_evidence.NativeCapturePins | None = None
+    native_capture_schedule: coverage_resource_evidence.NativeCaptureSchedule | None = None
 
 
 @dataclass(frozen=True)
@@ -1929,6 +1930,9 @@ async def coordinate_coverage_stage(
                 acquisition_manifest_sha256=acq.acquisition_manifest_sha256,
                 capture_result=captured.result,
                 native_capture_pins=captured.native_capture_pins if isinstance(captured, CaptureEvidence) else None,
+                native_capture_schedule=(
+                    captured.native_capture_schedule if isinstance(captured, CaptureEvidence) else None
+                ),
                 expected_capture_manifest_sha256=capture_inventory.get("source_manifest_sha256"),
                 expected_capture_inventory_sha256=_sha(captured.inventory_bytes),
                 candidate_identity_bytes=plan.candidate_identity_bytes,

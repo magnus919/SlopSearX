@@ -91,6 +91,27 @@ class NativeCapturePins:
 
 
 @dataclass(frozen=True)
+class NativeCaptureOperation:
+    status: str
+    request_sha256: str | None
+
+    def validate_row(self, row: Mapping[str, object]) -> None:
+        if self.status != "pending" and (row["attempted"] or row.get("status") != self.status):
+            raise ResourceEvidenceError("native-capture-scheduled-skip-mismatch")
+
+
+@dataclass(frozen=True)
+class NativeCaptureSchedule:
+    manifest_sha256: str
+    operations: tuple[NativeCaptureOperation, ...]
+
+    def bind(self, manifest_sha256: str, source_count: int) -> tuple[NativeCaptureOperation, ...]:
+        if self.manifest_sha256 != manifest_sha256 or len(self.operations) != source_count:
+            raise ResourceEvidenceError("native-capture-schedule-manifest-mismatch")
+        return self.operations
+
+
+@dataclass(frozen=True)
 class StageCloseoutObservation:
     """Elapsed-time proof joined to its independently pinned final inventory."""
 
@@ -341,6 +362,7 @@ def _capture_observations(
     response_bytes_limit: int,
     producer_source_sha256: str | None = None,
     native_capture_pins: NativeCapturePins | None = None,
+    native_capture_schedule: NativeCaptureSchedule | None = None,
 ) -> dict[str, object]:
     if producer_source_sha256 is not None and (
         type(producer_source_sha256) is not str or not _SHA.fullmatch(producer_source_sha256)
@@ -359,6 +381,10 @@ def _capture_observations(
         )
     ):
         raise ResourceEvidenceError("native-capture-pins-invalid")
+    if native_capture_schedule is not None and (
+        type(native_capture_schedule) is not NativeCaptureSchedule or native_capture_pins is None
+    ):
+        raise ResourceEvidenceError("native-capture-schedule-invalid")
     root = Path(capture_result.receipt_directory)
     _require_private_directory(root)
     try:
@@ -378,13 +404,14 @@ def _capture_observations(
     ):
         raise ResourceEvidenceError("capture-artifact-not-canonical")
     try:
-        checked_manifest, checked_sources = source_capture._validate_manifest(manifest_bytes, protocol_sha256)
+        if native_capture_schedule is None:
+            checked_manifest, checked_sources = source_capture._validate_manifest(manifest_bytes, protocol_sha256)
         checked_identity = source_capture._validate_candidate_identity(
             candidate_identity_bytes, candidate_identity_sha256
         )
     except Exception as exc:
         raise ResourceEvidenceError("capture-manifest-or-identity-invalid") from exc
-    if checked_manifest != manifest or checked_sources != manifest.get("sources"):
+    if native_capture_schedule is None and (checked_manifest != manifest or checked_sources != manifest.get("sources")):
         raise ResourceEvidenceError("capture-manifest-parse-mismatch")
     expected_identity = {"runtime": checked_identity.get("runtime")}
     if (
@@ -408,6 +435,9 @@ def _capture_observations(
         raise ResourceEvidenceError("capture-source-inventory-incomplete")
     if rows != list(capture_result.private_inventory) or len(rows) != capture_result.source_count:
         raise ResourceEvidenceError("capture-source-result-mismatch")
+    native_operations = None
+    if native_capture_schedule is not None:
+        native_operations = native_capture_schedule.bind(expected_manifest_sha256, len(source_rows))
     contexts = []
     response_sizes = []
     archived_sizes = []
@@ -422,19 +452,27 @@ def _capture_observations(
         attempted = row.get("attempted")
         if type(attempted) is not bool:
             raise ResourceEvidenceError("capture-attempt-state-invalid")
+        native_operation = None if native_operations is None else native_operations[source_index - 1]
+        if native_operation is not None:
+            native_operation.validate_row(row)
         if attempted:
             scrape_attempts += 1
-            attempted_urls.add(coverage_source_capture_normalize(source["url"]))
+            if native_operation is None:
+                attempted_urls.add(coverage_source_capture_normalize(source["url"]))
+                request_pin = _sha(
+                    source_capture._canonical_json(
+                        {"url": source["url"], "formats": ["markdown"], "onlyMainContent": True}
+                    )
+                )
+            else:
+                request_pin = native_operation.request_sha256
             receipt_sha = row.get("receipt_sha256")
-            request_body = source_capture._canonical_json(
-                {"url": source["url"], "formats": ["markdown"], "onlyMainContent": True}
-            )
             receipt, response_body = _receipt_any(
                 root.parent,
                 bindings={
                     "stage_uuid": capture_result.stage_uuid,
                     "operation_id": f"source-{source_index:04d}",
-                    "request_body_sha256": _sha(request_body),
+                    "request_body_sha256": request_pin,
                     "source_revision": source_revision,
                 },
                 expected_sha256=receipt_sha,
@@ -771,12 +809,13 @@ def _capture_observations(
             capture_application_retries = 0
             capture_response_limit_applied = response_bytes_limit
             capture_concurrency_observed = max_concurrency
+    unique_attempts = scrape_attempts if native_operations is not None else len(attempted_urls)
     observed = {
         "capture_owned_http_calls": state["owned_http_calls"],
         "capture_health_calls": state["health_calls"],
         "capture_scrape_calls": state["scrape_calls"],
         "capture_attempts": scrape_attempts,
-        "capture_attempted_unique_public_urls": len(attempted_urls),
+        "capture_attempted_unique_public_urls": unique_attempts,
         "capture_max_context_characters_observed": max(contexts) if contexts else None,
         "capture_max_context_characters": max(contexts) if contexts else None,
         "capture_total_context_characters": sum(contexts),
@@ -786,7 +825,7 @@ def _capture_observations(
         "capture_max_response_bytes": max(response_sizes) if response_sizes and not observed_bytes_unknown else None,
         "capture_total_response_body_bytes": sum(response_sizes) if not observed_bytes_unknown else None,
         "capture_total_archived_response_body_bytes": sum(archived_sizes),
-        "capture_unique_public_urls": len(attempted_urls),
+        "capture_unique_public_urls": unique_attempts,
         "capture_internal_fanout": None,
         "capture_health_runtime_match_observed": state["health_runtime_match"],
         "capture_status": state["status"],
@@ -2124,7 +2163,8 @@ def collect_resource_evidence(**kwargs) -> ResourceEvidenceReport:
     prepared_references, reference_submissions, reference_closure,
     prepared_answers, answer_submissions, answer_closure, and the three grade
     closure pin hashes from their packet-preparation boundaries. Native live
-    capture additionally requires native_capture_pins from the operator.
+    capture supplies native_capture_pins from the operator and the bound
+    native_capture_schedule from its pinned executable.
     """
     deadline = kwargs.get("deadline_monotonic")
     if deadline is not None and (type(deadline) not in {int, float} or not math.isfinite(deadline) or deadline <= 0):
@@ -2188,6 +2228,7 @@ def collect_resource_evidence(**kwargs) -> ResourceEvidenceReport:
                 timeout_limit_seconds=protocol["capture"]["timeout_seconds"],
                 response_bytes_limit=protocol["capture"]["response_bytes"],
                 native_capture_pins=kwargs.get("native_capture_pins"),
+                native_capture_schedule=kwargs.get("native_capture_schedule"),
             )
             saved_provenance = None
         answer = _answer_observations(

@@ -383,6 +383,42 @@ async def test_native_capture_controls_require_independent_source_transport_and_
     pins = resource_evidence.NativeCapturePins(producer_sha, transport_sha, _sha(proof))
     observations = resource_evidence._capture_observations(**bindings, native_capture_pins=pins)
     assert observations["capture_owned_http_calls"] == 2
+    request_pin = _sha(
+        capture_module._canonical_json(
+            {"url": manifest["sources"][0]["url"], "formats": ["markdown"], "onlyMainContent": True}
+        )
+    )
+    schedule = resource_evidence.NativeCaptureSchedule(
+        _sha(manifest_bytes), (resource_evidence.NativeCaptureOperation("pending", request_pin),)
+    )
+    with monkeypatch.context() as native:
+
+        def reject_python_policy(*args):
+            pytest.fail("native resource evidence must use the verified Rust schedule")
+
+        native.setattr(capture_module, "_validate_manifest", reject_python_policy)
+        native.setattr(resource_evidence, "coverage_source_capture_normalize", reject_python_policy)
+        assert (
+            resource_evidence._capture_observations(
+                **bindings, native_capture_pins=pins, native_capture_schedule=schedule
+            )
+            == observations
+        )
+        with pytest.raises(resource_evidence.ResourceEvidenceError, match="native-capture-schedule-manifest-mismatch"):
+            resource_evidence._capture_observations(
+                **bindings,
+                native_capture_pins=pins,
+                native_capture_schedule=replace(schedule, manifest_sha256="0" * 64),
+            )
+        with pytest.raises(resource_evidence.ResourceEvidenceError, match="native-capture-scheduled-skip-mismatch"):
+            resource_evidence._capture_observations(
+                **bindings,
+                native_capture_pins=pins,
+                native_capture_schedule=replace(
+                    schedule,
+                    operations=(resource_evidence.NativeCaptureOperation("duplicate_url_not_attempted", None),),
+                ),
+            )
     assert observations["capture_retries"] == 0
     assert observations["capture_tls_verification"] == "system-default"
     assert observations["capture_ca_bundle_sha256"] is None
