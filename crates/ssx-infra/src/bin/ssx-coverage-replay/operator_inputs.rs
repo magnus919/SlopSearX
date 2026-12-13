@@ -320,6 +320,10 @@ fn validate_config(config: &Value) -> Result<&Map<String, Value>, String> {
 }
 
 fn read_file(path: &Path, limit: usize, private: bool) -> Result<Vec<u8>, String> {
+    #[cfg(not(unix))]
+    if private {
+        return Err("operator-config-private-file-validation-unavailable".into());
+    }
     let before = fs::symlink_metadata(path).map_err(|_| "operator-input-file-unavailable")?;
     if !before.is_file() || before.len() > limit as u64 {
         return Err("operator-input-file-invalid".into());
@@ -407,6 +411,8 @@ fn verify(config_path: &Path, expected_sha256: &str) -> Result<Value, String> {
     {
         return Err("operator-registration-pin-mismatch".into());
     }
+    super::capture_schedule::validate_unique_json_keys(&registration_bytes)
+        .map_err(|_| "operator-registration-json-invalid")?;
     let registration: Value = serde_json::from_slice(&registration_bytes)
         .map_err(|_| "operator-registration-json-invalid")?;
     let registration = object(&registration, "operator-registration-binding-invalid")?;
@@ -445,6 +451,8 @@ fn verify(config_path: &Path, expected_sha256: &str) -> Result<Value, String> {
         MAX_ARTIFACT_BYTES,
         false,
     )?;
+    super::capture_schedule::validate_unique_json_keys(&protocol_bytes)
+        .map_err(|_| "operator-protocol-json-invalid")?;
     let protocol: Value =
         serde_json::from_slice(&protocol_bytes).map_err(|_| "operator-protocol-json-invalid")?;
     if artifacts.get("protocol").map(String::as_str) != Some(sha256(&protocol_bytes).as_str()) {
@@ -467,6 +475,8 @@ fn verify(config_path: &Path, expected_sha256: &str) -> Result<Value, String> {
         MAX_ARTIFACT_BYTES,
         false,
     )?;
+    super::capture_schedule::validate_unique_json_keys(&closure_bytes)
+        .map_err(|_| "operator-source-closure-json-invalid")?;
     let closure: Value = serde_json::from_slice(&closure_bytes)
         .map_err(|_| "operator-source-closure-json-invalid")?;
     if artifacts

@@ -203,6 +203,7 @@ fn invoke(config: &Path, pin: &str) -> Output {
         .unwrap()
 }
 
+#[cfg(unix)]
 #[test]
 fn verify_operator_inputs_real_registered_bundle_without_authority() {
     let scratch = Scratch::new();
@@ -264,6 +265,7 @@ fn verify_operator_inputs_real_registered_bundle_without_authority() {
     assert!(!scratch.0.join("lease_root").exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn verify_operator_inputs_refuses_config_and_registration_pin_drift() {
     let scratch = Scratch::new();
@@ -284,6 +286,7 @@ fn verify_operator_inputs_refuses_config_and_registration_pin_drift() {
     assert!(output.stdout.is_empty());
 }
 
+#[cfg(unix)]
 #[test]
 fn verify_operator_inputs_refuses_noncanonical_config_and_missing_artifact() {
     let scratch = Scratch::new();
@@ -309,6 +312,7 @@ fn verify_operator_inputs_refuses_noncanonical_config_and_missing_artifact() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn verify_operator_inputs_refuses_tampered_registered_cohort() {
     let scratch = Scratch::new();
@@ -355,6 +359,89 @@ fn verify_operator_inputs_refuses_nonprivate_config_and_symlink() {
     let output = invoke(&config, &pin);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("operator-input-file-invalid"));
+    assert!(output.stdout.is_empty());
+}
+
+fn add_nested_duplicate(bytes: &[u8], object_marker: &str) -> Vec<u8> {
+    let source = std::str::from_utf8(bytes).unwrap();
+    let key = format!("\"{object_marker}\"");
+    let key_end = source.find(&key).unwrap() + key.len();
+    let colon = source[key_end..].find(':').unwrap() + key_end;
+    let object_start = source[colon + 1..].find('{').unwrap() + colon + 1;
+    let mut mutated = source.to_string();
+    mutated.insert_str(
+        object_start + 1,
+        "\"duplicate_probe\":0,\"duplicate_probe\":1,",
+    );
+    mutated.into_bytes()
+}
+
+fn repin_config_to_registration(config: &Path, registration: &Path) -> String {
+    let mut value: Value = serde_json::from_slice(&fs::read(config).unwrap()).unwrap();
+    value["initial_registration_sha256"] = json!(sha256(&fs::read(registration).unwrap()));
+    let bytes = serde_json::to_vec(&value).unwrap();
+    fs::write(config, &bytes).unwrap();
+    set_private_file_mode(config);
+    sha256(&bytes)
+}
+
+fn update_registration_pin(registration: &Path, name: &str, pin: &str) {
+    let mut value: Value = serde_json::from_slice(&fs::read(registration).unwrap()).unwrap();
+    value["pins"][name] = json!(pin);
+    fs::write(registration, serde_json::to_vec(&value).unwrap()).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_operator_inputs_refuses_nested_duplicate_keys_in_each_registered_document() {
+    for (artifact_name, nested_object, expected_error) in [
+        (
+            "initial_registration",
+            "pins",
+            "operator-registration-json-invalid",
+        ),
+        ("protocol", "capture", "operator-protocol-json-invalid"),
+        (
+            "qualified_source_closure",
+            "material_pins",
+            "operator-source-closure-json-invalid",
+        ),
+    ] {
+        let scratch = Scratch::new();
+        let (config, _, artifacts) = registered_config(&scratch);
+        let registration = &artifacts["initial_registration"];
+        let artifact = &artifacts[artifact_name];
+        let mutated = add_nested_duplicate(&fs::read(artifact).unwrap(), nested_object);
+        fs::write(artifact, &mutated).unwrap();
+        if artifact_name != "initial_registration" {
+            update_registration_pin(registration, artifact_name, &sha256(&mutated));
+        }
+        let pin = repin_config_to_registration(&config, registration);
+        let output = invoke(&config, &pin);
+        assert!(
+            !output.status.success(),
+            "{artifact_name} unexpectedly passed"
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(expected_error),
+            "{artifact_name}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[cfg(not(unix))]
+#[test]
+fn verify_operator_inputs_refuses_private_config_without_platform_guarantees() {
+    let scratch = Scratch::new();
+    let (config, pin, _) = registered_config(&scratch);
+    let output = invoke(&config, &pin);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("operator-config-private-file-validation-unavailable")
+    );
     assert!(output.stdout.is_empty());
 }
 

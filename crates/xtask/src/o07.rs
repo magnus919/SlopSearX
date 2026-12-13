@@ -87,12 +87,20 @@ const REQUIRED_TESTS: &[&str] = &[
     "native_w0_response_replay_binds_archives_and_preserves_v1_fallback",
     "native_coverage_response_replay_validates_distributions_and_reserves_facets",
     "native_selector_stage_binds_registered_inventory_and_paired_orders",
+    #[cfg(unix)]
     "verify_operator_inputs_real_registered_bundle_without_authority",
+    #[cfg(unix)]
     "verify_operator_inputs_refuses_config_and_registration_pin_drift",
+    #[cfg(unix)]
     "verify_operator_inputs_refuses_noncanonical_config_and_missing_artifact",
+    #[cfg(unix)]
     "verify_operator_inputs_refuses_tampered_registered_cohort",
     #[cfg(unix)]
+    "verify_operator_inputs_refuses_nested_duplicate_keys_in_each_registered_document",
+    #[cfg(unix)]
     "verify_operator_inputs_refuses_nonprivate_config_and_symlink",
+    #[cfg(not(unix))]
+    "verify_operator_inputs_refuses_private_config_without_platform_guarantees",
     "verify_operator_inputs_help_lists_command_once",
     "native_acquisition_records_guarded_physical_dispatch_without_following_redirect",
     "collection::native_collection_permit_binds_exact_pinned_operator_receipt",

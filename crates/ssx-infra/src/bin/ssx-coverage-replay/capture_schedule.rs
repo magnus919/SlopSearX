@@ -101,6 +101,11 @@ fn validate_protocol_json(raw: &RawValue, depth: usize) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) fn validate_unique_json_keys(bytes: &[u8]) -> Result<(), String> {
+    let raw: Box<RawValue> = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    validate_protocol_json(&raw, 0)
+}
+
 pub(super) fn archived_sources(manifest: &[u8]) -> Result<Vec<Source>, String> {
     serde_json::from_slice::<Manifest>(manifest)
         .map(|document| document.sources)
@@ -108,14 +113,12 @@ pub(super) fn archived_sources(manifest: &[u8]) -> Result<Vec<Source>, String> {
 }
 
 pub(super) fn strict_payload(body: &str) -> Result<Value, &'static str> {
-    let raw: &RawValue = serde_json::from_str(body).map_err(|_| "response-json-invalid")?;
-    validate_protocol_json(raw, 0).map_err(|_| "response-json-invalid")?;
+    validate_unique_json_keys(body.as_bytes()).map_err(|_| "response-json-invalid")?;
     serde_json::from_str(body).map_err(|_| "response-json-invalid")
 }
 
 fn protocol_cohorts(bytes: &[u8]) -> Result<String, String> {
-    let raw: Box<RawValue> = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-    validate_protocol_json(&raw, 0)?;
+    validate_unique_json_keys(bytes)?;
     let protocol: Value = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
     match protocol["schema"].as_str() {
         Some(
