@@ -117,6 +117,32 @@ impl Scratch {
             .unwrap()
     }
 
+    fn replay_intent_manifest(
+        &self,
+        manifest: &[u8],
+        stage_uuid: &str,
+        source_revision: &str,
+        archive: &Path,
+        expected_ids: &str,
+        result_pin: Option<&str>,
+    ) -> Output {
+        let path = self.0.join("intent-replay-manifest.json");
+        fs::write(&path, manifest).unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"));
+        command
+            .arg("replay-intent-ranking")
+            .arg(&path)
+            .arg(digest(manifest))
+            .arg(stage_uuid)
+            .arg(source_revision)
+            .arg(archive)
+            .arg(expected_ids);
+        if let Some(pin) = result_pin {
+            command.args(["--result-sha256", pin]);
+        }
+        command.output().unwrap()
+    }
+
     fn replay_stage(&self, index: &Value, pin: Option<&str>, snapshots: Option<&Path>) -> Output {
         self.replay_stage_command(index, pin, snapshots)
             .output()
@@ -185,6 +211,15 @@ fn accepted(output: Output) -> Value {
         String::from_utf8_lossy(&output.stderr)
     );
     serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn assert_replay_rejected(output: Output, expected_error: &str) {
+    assert!(!output.status.success(), "unexpected replay success");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(expected_error),
+        "expected {expected_error:?}, stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 fn denied(output: Output, reason: &str) {
@@ -1284,6 +1319,426 @@ fn native_coverage_response_replay_validates_distributions_and_reserves_facets()
         assert_eq!(fallback["ordered_ids"], json!(["c0", "c1"]));
         assert_eq!(fallback["audit"], json!({}));
     }
+}
+
+#[test]
+fn native_intent_ranking_manifest_replays_pinned_requests_and_archives() {
+    let scratch = Scratch::new();
+    let help = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert!(help.status.success());
+    let help = String::from_utf8(help.stdout).unwrap();
+    assert_eq!(
+        help.matches("ssx-coverage-replay replay-intent-ranking")
+            .count(),
+        1
+    );
+    let (snapshots, snapshot_pin) = selector_snapshot_fixture(&scratch);
+    let inputs = accepted(scratch.selector_inputs(&snapshots, &snapshot_pin));
+    let selector_input = inputs["operations"][0]["selector_input"].clone();
+    let compiled_receipt =
+        accepted(scratch.compile_coverage_request(&snapshots, &snapshot_pin, "C-R01"));
+    let compiled: Value =
+        serde_json::from_str(compiled_receipt["request_json"].as_str().unwrap()).unwrap();
+    let facets = selector_input["facets"].as_array().unwrap();
+    let lead = format!("facets:{}", facets[0]["id"].as_str().unwrap());
+    let candidates = compiled["state"]["candidates"].as_array().unwrap();
+    let scored: Vec<_> = candidates
+        .iter()
+        .enumerate()
+        .map(|(index, card)| (card["id"].as_str().unwrap(), 8 - index, lead.as_str()))
+        .collect();
+    let response = serde_json::to_vec(&coverage_fixture_response(&compiled, scored)).unwrap();
+
+    let archive = scratch.0.join("intent-ranking-archive");
+    let stage = archive.join(inputs["stage_uuid"].as_str().unwrap());
+    let operation_ids = ["d1-base", "d2-base"];
+    let mut rows = Vec::new();
+    let mut receipt_pins = Vec::new();
+    for operation_id in operation_ids {
+        let slot = stage.join(operation_id);
+        let receipt_pin = save_selector_archive(
+            &compiled_receipt,
+            &stage,
+            &slot,
+            operation_id,
+            &response,
+            &compiled_receipt["request_sha256"],
+        );
+        receipt_pins.push(receipt_pin.clone());
+        rows.push(json!({
+            "operation_id": operation_id,
+            "request_body_sha256": compiled_receipt["request_sha256"],
+            "receipt_sha256": receipt_pin,
+            "query": selector_input["query"],
+            "purpose": selector_input["purpose"],
+            "facets": selector_input["facets"],
+            "candidates": selector_input["candidates"],
+            "incumbent_order": selector_input["incumbent_order"],
+        }));
+    }
+    let manifest = canonical(&json!({
+        "schema": "intent-ranking-offline-replay-manifest/1",
+        "stage_uuid": inputs["stage_uuid"],
+        "source_revision": inputs["source_revision"],
+        "operations": rows,
+    }));
+    let stage_uuid = inputs["stage_uuid"].as_str().unwrap();
+    let source_revision = inputs["source_revision"].as_str().unwrap();
+    let operation_inventory = operation_ids.join(",");
+    let first = scratch.replay_intent_manifest(
+        &manifest,
+        stage_uuid,
+        source_revision,
+        &archive,
+        &operation_inventory,
+        None,
+    );
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let result: Value = serde_json::from_slice(&first.stdout).unwrap();
+    assert_eq!(result["schema"], "intent-ranking-offline-replay-result/1");
+    assert_eq!(result["status"], "diagnostic_only");
+    assert_eq!(result["manifest_sha256"], digest(&manifest));
+    assert_eq!(result["results"].as_array().unwrap().len(), 2);
+    assert_eq!(result["results"][0]["operation_id"], "d1-base");
+    assert_eq!(result["results"][1]["operation_id"], "d2-base");
+    assert!(
+        result["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["status"] == "selected")
+    );
+    // Frozen by running the legacy Python replay function against this exact
+    // fixture and archive; it guards parity independently of Rust self-checks.
+    assert_eq!(
+        result["result_sha256"],
+        "a173f99abe0a269047d9b2d1b66819271a85865cb95d08af28ddd77eb466f11b"
+    );
+    let duplicate_key_manifest = String::from_utf8(manifest.clone()).unwrap().replacen(
+        "\"schema\":",
+        "\"schema\":\"duplicate\",\"schema\":",
+        1,
+    );
+    let duplicate_key = scratch.replay_intent_manifest(
+        duplicate_key_manifest.as_bytes(),
+        stage_uuid,
+        source_revision,
+        &archive,
+        &operation_inventory,
+        None,
+    );
+    assert!(!duplicate_key.status.success());
+    assert!(String::from_utf8_lossy(&duplicate_key.stderr).contains("manifest-duplicate-key"));
+    let wrong_stage = scratch.replay_intent_manifest(
+        &manifest,
+        "00000000-0000-4000-8000-000000000001",
+        source_revision,
+        &archive,
+        &operation_inventory,
+        None,
+    );
+    assert!(!wrong_stage.status.success());
+    assert!(String::from_utf8_lossy(&wrong_stage.stderr).contains("stage-binding-mismatch"));
+    assert_eq!(result["results"][0]["receipt_sha256"], receipt_pins[0]);
+    let mut digest_input = result.clone();
+    let expected_result_sha = digest_input
+        .as_object_mut()
+        .unwrap()
+        .remove("result_sha256")
+        .unwrap();
+    let canonical_result =
+        ssx_json::canonical_json_text(&digest_input.to_string(), JsonProfile::Utf8Compact).unwrap();
+    assert_eq!(expected_result_sha, digest(&canonical_result));
+    let pinned = scratch.replay_intent_manifest(
+        &manifest,
+        stage_uuid,
+        source_revision,
+        &archive,
+        &operation_inventory,
+        Some(expected_result_sha.as_str().unwrap()),
+    );
+    assert!(
+        pinned.status.success(),
+        "{}",
+        String::from_utf8_lossy(&pinned.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&pinned.stdout).unwrap(),
+        result
+    );
+
+    let reject = |raw: &[u8], ids: &str, expected_source: &str, error: &str| {
+        assert_replay_rejected(
+            scratch.replay_intent_manifest(raw, stage_uuid, expected_source, &archive, ids, None),
+            error,
+        );
+    };
+    reject(
+        &manifest,
+        &operation_inventory,
+        &"f".repeat(40),
+        "source-revision-binding-mismatch",
+    );
+    reject(
+        &manifest,
+        "d1-base",
+        source_revision,
+        "operation-inventory-count",
+    );
+    reject(
+        &manifest,
+        "d1-base,d3-base",
+        source_revision,
+        "operation-inventory-mismatch",
+    );
+    reject(
+        &manifest,
+        "d2-base,d1-base",
+        source_revision,
+        "operation-inventory-order",
+    );
+    reject(
+        &manifest,
+        "d1-base,d1-base",
+        source_revision,
+        "expected-operation-duplicate",
+    );
+    reject(
+        &manifest,
+        "d1-base,invalid/id",
+        source_revision,
+        "expected-operation-id-invalid",
+    );
+
+    let mut wrong_schema: Value = serde_json::from_slice(&manifest).unwrap();
+    wrong_schema["schema"] = json!("intent-ranking-offline-replay-manifest/2");
+    reject(
+        &canonical(&wrong_schema),
+        &operation_inventory,
+        source_revision,
+        "manifest-schema-unsupported",
+    );
+    let mut extra_manifest_field: Value = serde_json::from_slice(&manifest).unwrap();
+    extra_manifest_field["extra"] = json!(true);
+    reject(
+        &canonical(&extra_manifest_field),
+        &operation_inventory,
+        source_revision,
+        "manifest-schema",
+    );
+    let mut extra_operation_field: Value = serde_json::from_slice(&manifest).unwrap();
+    extra_operation_field["operations"][0]["extra"] = json!(true);
+    reject(
+        &canonical(&extra_operation_field),
+        &operation_inventory,
+        source_revision,
+        "operation-schema",
+    );
+    let mut duplicate_operation: Value = serde_json::from_slice(&manifest).unwrap();
+    duplicate_operation["operations"][1]["operation_id"] = json!("d1-base");
+    reject(
+        &canonical(&duplicate_operation),
+        &operation_inventory,
+        source_revision,
+        "operation-inventory-duplicate",
+    );
+    let mut mismatched_operation: Value = serde_json::from_slice(&manifest).unwrap();
+    mismatched_operation["operations"][1]["operation_id"] = json!("d3-base");
+    reject(
+        &canonical(&mismatched_operation),
+        &operation_inventory,
+        source_revision,
+        "operation-inventory-mismatch",
+    );
+    let mut invalid_operation_input: Value = serde_json::from_slice(&manifest).unwrap();
+    invalid_operation_input["operations"][0]["query"] = json!(42);
+    reject(
+        &canonical(&invalid_operation_input),
+        &operation_inventory,
+        source_revision,
+        "operation-input-invalid",
+    );
+    reject(
+        b"{",
+        &operation_inventory,
+        source_revision,
+        "manifest-json-invalid",
+    );
+    let deeply_nested = format!("{}{}", "[".repeat(130), "]".repeat(130));
+    reject(
+        deeply_nested.as_bytes(),
+        &operation_inventory,
+        source_revision,
+        "manifest-json-invalid",
+    );
+    for (raw, error) in [
+        (&b"{\"n\":NaN}"[..], "manifest-nonfinite:NaN"),
+        (&b"{\"n\":Infinity}"[..], "manifest-nonfinite:Infinity"),
+        (&b"{\"n\":-Infinity}"[..], "manifest-nonfinite:-Infinity"),
+        (&b"{\"n\":1e9999}"[..], "manifest-nonfinite"),
+        (&b"{\"n\":-1E9999}"[..], "manifest-nonfinite"),
+    ] {
+        reject(raw, &operation_inventory, source_revision, error);
+    }
+    for malformed_key in [b"{NaN:1}".as_slice(), b"{NaN :1}".as_slice()] {
+        reject(
+            malformed_key,
+            &operation_inventory,
+            source_revision,
+            "manifest-json-invalid",
+        );
+    }
+    let mut spaced_malformed_key = b"{NaN".to_vec();
+    spaced_malformed_key.extend(std::iter::repeat_n(b' ', 50_000));
+    spaced_malformed_key.extend_from_slice(b":1}");
+    reject(
+        &spaced_malformed_key,
+        &operation_inventory,
+        source_revision,
+        "manifest-json-invalid",
+    );
+    for quoted in ["NaN", "Infinity", "-Infinity", "1e9999"] {
+        let raw = format!(r#"{{"schema":"x","marker":"{quoted}"}}"#);
+        reject(
+            raw.as_bytes(),
+            &operation_inventory,
+            source_revision,
+            "manifest-schema",
+        );
+    }
+    let mut huge_integer = b"{\"n\":".to_vec();
+    huge_integer.extend(std::iter::repeat_n(b'9', 5000));
+    huge_integer.push(b'}');
+    reject(
+        &huge_integer,
+        &operation_inventory,
+        source_revision,
+        "manifest-json-invalid",
+    );
+
+    let invalid_pin = scratch.replay_intent_manifest(
+        &manifest,
+        stage_uuid,
+        source_revision,
+        &archive,
+        &operation_inventory,
+        Some("0".repeat(64).as_str()),
+    );
+    assert!(!invalid_pin.status.success());
+    assert!(String::from_utf8_lossy(&invalid_pin.stderr).contains("result-digest-mismatch"));
+    let bad_manifest_pin = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        .arg("replay-intent-ranking")
+        .arg(scratch.0.join("intent-replay-manifest.json"))
+        .arg("bad")
+        .arg(stage_uuid)
+        .arg(source_revision)
+        .arg(&archive)
+        .arg(&operation_inventory)
+        .output()
+        .unwrap();
+    assert!(!bad_manifest_pin.status.success());
+    assert!(
+        String::from_utf8_lossy(&bad_manifest_pin.stderr)
+            .contains("expected-manifest-digest-invalid")
+    );
+
+    let mut bad_request_rows: Value = serde_json::from_slice(&manifest).unwrap();
+    bad_request_rows["operations"][0]["request_body_sha256"] = json!("0".repeat(64));
+    let bad_request_manifest = canonical(&bad_request_rows);
+    let empty_archive = scratch.0.join("empty-archive");
+    fs::create_dir(&empty_archive).unwrap();
+    let rejected_before_archive = scratch.replay_intent_manifest(
+        &bad_request_manifest,
+        stage_uuid,
+        source_revision,
+        &empty_archive,
+        &operation_inventory,
+        None,
+    );
+    assert!(!rejected_before_archive.status.success());
+    assert!(
+        String::from_utf8_lossy(&rejected_before_archive.stderr)
+            .contains("request-body-binding-mismatch")
+    );
+
+    // A receipt-valid response that cannot be parsed is a diagnostic fallback.
+    // Replacing the bytes without updating its receipt must fail as archive
+    // corruption, distinguishing untrusted storage from provider bad data.
+    let slot = archive.join(stage_uuid).join("d2-base");
+    fs::remove_dir_all(&slot).unwrap();
+    let fallback_receipt = save_selector_archive(
+        &compiled_receipt,
+        &stage,
+        &slot,
+        "d2-base",
+        b"{invalid response",
+        &compiled_receipt["request_sha256"],
+    );
+    rows[1]["receipt_sha256"] = json!(fallback_receipt);
+    let fallback_manifest = canonical(&json!({
+        "schema": "intent-ranking-offline-replay-manifest/1",
+        "stage_uuid": stage_uuid,
+        "source_revision": source_revision,
+        "operations": rows,
+    }));
+    let fallback = scratch.replay_intent_manifest(
+        &fallback_manifest,
+        stage_uuid,
+        source_revision,
+        &archive,
+        &operation_inventory,
+        None,
+    );
+    assert!(
+        fallback.status.success(),
+        "{}",
+        String::from_utf8_lossy(&fallback.stderr)
+    );
+    let fallback: Value = serde_json::from_slice(&fallback.stdout).unwrap();
+    assert_eq!(fallback["results"][1]["status"], "fallback");
+    assert_eq!(fallback["results"][1]["reason"], "invalid_response");
+    assert_eq!(
+        fallback["results"][1]["ordered_ids"],
+        selector_input["incumbent_order"]
+    );
+    assert_eq!(fallback["results"][1]["audit"], json!({}));
+    assert_eq!(
+        fallback["result_sha256"],
+        "8d4eb09ec81ed82ec84e61b816b895df585733d6800b6e13e465401413c21249"
+    );
+
+    let incomplete = archive.join(stage_uuid).join("d2-base");
+    fs::write(incomplete.join("response.json"), b"corrupted after receipt").unwrap();
+    let refused_corruption = scratch.replay_intent_manifest(
+        &fallback_manifest,
+        stage_uuid,
+        source_revision,
+        &archive,
+        &operation_inventory,
+        None,
+    );
+    assert!(!refused_corruption.status.success());
+    assert!(
+        String::from_utf8_lossy(&refused_corruption.stderr).contains("response-archive-invalid")
+    );
+    fs::remove_dir_all(incomplete).unwrap();
+    let refused = scratch.replay_intent_manifest(
+        &manifest,
+        stage_uuid,
+        source_revision,
+        &archive,
+        &operation_inventory,
+        None,
+    );
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("response-archive-invalid"));
 }
 
 #[test]
