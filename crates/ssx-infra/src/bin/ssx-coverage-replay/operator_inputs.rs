@@ -79,19 +79,6 @@ const CHECKOUT_SOURCE_PATHS: &[&str] = &[
     "production_rerank_source",
     "dependency_lock",
 ];
-const FROZEN_V4_PROTOCOL_SHA256: &str =
-    "9278fa98aa0de47fcb9a83a0f7067ef002671012e7995a6907b144ce66ecd37f";
-const FROZEN_V4_COHORTS_SHA256: &str =
-    "4ae302eaebd54d9fe2c3bbd49d243811d07ffd2135c207698db1742644355b72";
-const FROZEN_V4_COMPANION_SHA256: &str =
-    "84a536d20291749232e8a07f1f10adc66f87a5e15ac16bfad6a574dfc691fd7c";
-const INPUT_CORRECTED_FROZEN_V4_PROTOCOL_SHA256: &str =
-    "cfac29e7d406dc4c7e45030fafeb6ba466923cfeb19b34e427d344507c9d9ba9";
-const INPUT_CORRECTED_FROZEN_V4_COHORTS_SHA256: &str =
-    "ad731b5d99907242dbc7c6be0c671049e179df76d50a2148886e7e34b6b28b30";
-const INPUT_CORRECTED_FROZEN_V4_COMPANION_SHA256: &str =
-    "5b802406687af0a3c1cd318a4f5dfc6250f2643e81547d2739f7521e81740ed2";
-
 struct CheckoutInputs {
     source_revision: String,
     frozen_pool_mode: bool,
@@ -130,28 +117,8 @@ fn validate_frozen_v4_acquisition_profile(protocol: &Value) -> Result<(), &'stat
         .get("acquisition")
         .and_then(Value::as_object)
         .ok_or("operator-acquisition-execution-profile-invalid")?;
-    let expected = json!({
-        "execution_profile": "coverage-acquisition-profile/2",
-        "timeout_seconds": 30,
-        "logical_query_timeout_seconds": 30,
-        "ordinary_failure_policy": "continue-planned-operations",
-        "pool_failure": "Retain every actual provider and acquisition outcome. Admit only a complete provenance-verified natural corpus with all declared slots, registered bands and exact navigation targets. Provider availability is separate; no replacements, concatenation, trimming, padding, engine substitution or retry.",
-        "retries": 0,
-        "max_physical_http_calls": 53,
-        "per_engine_results": 20,
-        "response_bytes": 2000000,
-        "pacing_seconds": 7,
-        "arxiv_physical_pacing_seconds": 3,
-        "brave_calls": 0,
-        "brave_remaining_reserved": 2,
-        "engines": ["arxiv", "openalex", "github", "wikipedia"],
-        "categories": ["reference"],
-        "adapter_calls_maximum": {"arxiv": 2, "github": 1, "openalex": 1, "wikipedia": 2},
-        "credentials": "keyless public acquisition; no provider key loaded before admitted model phase",
-        "rate_limit_policy": "An actual dispatched HTTP 429 installs a stage-local cooldown for that engine; later suppression is reported as a rate-limited engine outcome with zero physical dispatch and a reference to the original denial, never as another HTTP response.",
-        "finalization_reserve_seconds": 300
-    });
-    let expected = expected
+    let expected = super::operator_frozen_data::data()
+        .frozen_v4_acquisition_profile
         .as_object()
         .ok_or("operator-acquisition-execution-profile-invalid")?;
     if acquisition.len() != expected.len()
@@ -1046,9 +1013,10 @@ fn verify(config_path: &Path, expected_sha256: &str) -> Result<(Value, CheckoutI
                 .ok_or("operator-source-closure-code-pin-shape")?,
             "operator-source-closure-code-pin-shape",
         )?;
-        let expected_names = super::operator_checkout::QUALIFIED_SOURCE_PINS
+        let expected_names = super::operator_frozen_data::data()
+            .qualified_source_pins
             .iter()
-            .map(|(name, _)| *name)
+            .map(|pin| pin.name.as_str())
             .collect::<BTreeSet<_>>();
         if source_pins
             .keys()
@@ -1081,21 +1049,18 @@ fn verify(config_path: &Path, expected_sha256: &str) -> Result<(Value, CheckoutI
         artifacts.get("cohorts").map(String::as_str),
         artifacts.get("band_companion").map(String::as_str),
     );
-    let frozen_v4_material_triples = [
-        (
-            Some(FROZEN_V4_PROTOCOL_SHA256),
-            Some(FROZEN_V4_COHORTS_SHA256),
-            Some(FROZEN_V4_COMPANION_SHA256),
-        ),
-        (
-            Some(INPUT_CORRECTED_FROZEN_V4_PROTOCOL_SHA256),
-            Some(INPUT_CORRECTED_FROZEN_V4_COHORTS_SHA256),
-            Some(INPUT_CORRECTED_FROZEN_V4_COMPANION_SHA256),
-        ),
-    ];
-    if pool_input_mode == "frozen-pool/1"
-        && !frozen_v4_material_triples.contains(&frozen_v4_material_triple)
-    {
+    let registered_frozen_v4_triple = super::operator_frozen_data::data()
+        .frozen_v4_materials
+        .iter()
+        .any(|materials| {
+            frozen_v4_material_triple
+                == (
+                    Some(materials.protocol_sha256.as_str()),
+                    Some(materials.cohorts_sha256.as_str()),
+                    Some(materials.companion_sha256.as_str()),
+                )
+        });
+    if pool_input_mode == "frozen-pool/1" && !registered_frozen_v4_triple {
         return Err("operator-frozen-pool-companion-binding-mismatch".into());
     }
     if pool_input_mode == "frozen-pool/1" {

@@ -37,6 +37,16 @@ shape-checked and accepted only for that frozen mode; it is never launched or
 treated as qualified dispatch. Mixed, saved-corpus, and other per-stage input
 modes remain unsupported.
 
+The native verifier's active source inventory, accepted frozen-v4 triples, and
+acquisition policy are maintained together in the versioned
+`operator_frozen_data.json` embedded into the executable. Rust integration
+fixtures consume that same file. A migration-only test in
+`tests/test_coverage_operator_runner.py` calls the existing Python stage,
+companion, input-mode, and acquisition-profile resolvers against both
+registered frozen-v4 material sets and both stage kinds, then verifies the
+source-closure inventory produced by Python. This parity test runs in the
+Python test lane; the O07 executable and its tests do not require Python.
+
 Git also reads the checkout's common/local config and, for linked worktrees,
 the per-worktree config. Before any repository-aware Git command, the verifier
 parses those bounded config files from stdin with a scrubbed environment and

@@ -392,8 +392,8 @@ fn synthetic_frozen_checkout(
             fs::copy(&artifacts[name], &target).unwrap();
         }
     }
-    for (_, relative) in QUALIFIED_SOURCE_FILES.iter().copied() {
-        let target = checkout.join(relative);
+    for (_, relative) in qualified_source_files() {
+        let target = checkout.join(&relative);
         fs::create_dir_all(target.parent().unwrap()).unwrap();
         fs::copy(root.join(relative), &target).unwrap();
     }
@@ -421,8 +421,9 @@ fn synthetic_frozen_checkout(
     ] {
         closure["material_pins"][name] = json!(sha256(&fs::read(checkout.join(relative)).unwrap()));
     }
-    for (name, relative) in QUALIFIED_SOURCE_FILES.iter().copied() {
-        closure["source_pins"][name] = json!(sha256(&fs::read(checkout.join(relative)).unwrap()));
+    for (name, relative) in qualified_source_files() {
+        closure["source_pins"][name.as_str()] =
+            json!(sha256(&fs::read(checkout.join(relative)).unwrap()));
     }
     let closure_bytes = serde_json::to_vec(&closure).unwrap();
     fs::write(closure_path, &closure_bytes).unwrap();
@@ -625,66 +626,40 @@ const FROZEN_RERANK_PATH: &str =
     "docs/experiments/evidence/coverage-first-study/w0-rerank-v1.py.txt";
 
 #[cfg(unix)]
-const QUALIFIED_SOURCE_FILES: &[(&str, &str)] = &[
-    ("coverage_study_core", "scripts/coverage_study_core.py"),
-    (
-        "coverage_gate_calculation",
-        "scripts/coverage_gate_calculation.py",
-    ),
-    (
-        "coverage_stage_orchestration",
-        "scripts/coverage_stage_orchestration.py",
-    ),
-    (
-        "coverage_stage_finalization",
-        "scripts/coverage_stage_finalization.py",
-    ),
-    (
-        "coverage_operator_runner",
-        "scripts/coverage_operator_runner.py",
-    ),
-    (
-        "coverage_operator_handoff",
-        "scripts/coverage_operator_handoff.py",
-    ),
-    ("coverage_atomic_io", "scripts/coverage_atomic_io.py"),
-    (
-        "coverage_stage_runtime",
-        "scripts/coverage_stage_runtime.py",
-    ),
-    (
-        "coverage_local_authority",
-        "scripts/coverage_local_authority.py",
-    ),
-    (
-        "coverage_frozen_pool_inputs",
-        "scripts/coverage_frozen_pool_inputs.py",
-    ),
-    (
-        "coverage_frozen_pool_collect",
-        "scripts/coverage_frozen_pool_collect.py",
-    ),
-    (
-        "coverage_resource_evidence",
-        "scripts/coverage_resource_evidence.py",
-    ),
-    (
-        "coverage_pipeline_inputs",
-        "scripts/coverage_pipeline_inputs.py",
-    ),
-    (
-        "coverage_selector_input_map",
-        "scripts/coverage_selector_input_map.py",
-    ),
-    (
-        "coverage_band_companion",
-        "scripts/coverage_band_companion.py",
-    ),
-    (
-        "coverage_late_registration",
-        "scripts/coverage_late_registration.py",
-    ),
-];
+fn qualified_source_files() -> Vec<(String, String)> {
+    let data = operator_frozen_data_fixture();
+    data["qualified_source_pins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|pin| {
+            (
+                pin["name"].as_str().unwrap().to_owned(),
+                pin["path"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+fn operator_frozen_data_fixture() -> Value {
+    serde_json::from_str(include_str!(
+        "../src/bin/ssx-coverage-replay/operator_frozen_data.json"
+    ))
+    .unwrap()
+}
+
+#[cfg(unix)]
+fn registered_frozen_material_pin(material_set: &str, field: &str) -> String {
+    operator_frozen_data_fixture()["frozen_v4_materials"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["material_set"] == material_set)
+        .and_then(|row| row[field].as_str())
+        .unwrap_or_else(|| panic!("unrecognized registered frozen material {material_set}/{field}"))
+        .to_owned()
+}
 
 #[cfg(unix)]
 fn fresh_synthetic_stage_uuid() -> String {
@@ -782,37 +757,14 @@ fn registered_frozen_v4_config_from_material_sets(
             bytes = serde_json::to_vec(&value).unwrap();
             bytes.push(b'\n');
         } else if name == "protocol" {
-            let expected = match protocol_material_set {
-                "research-task-use-method-materials" => {
-                    "9278fa98aa0de47fcb9a83a0f7067ef002671012e7995a6907b144ce66ecd37f"
-                }
-                "input-corrected-method-materials" => {
-                    "cfac29e7d406dc4c7e45030fafeb6ba466923cfeb19b34e427d344507c9d9ba9"
-                }
-                _ => panic!("unrecognized approved protocol material set"),
-            };
+            let expected = registered_frozen_material_pin(protocol_material_set, "protocol_sha256");
             assert_eq!(sha256(&bytes), expected);
         } else if name == "cohorts" {
-            let expected = match cohorts_material_set {
-                "research-task-use-method-materials" => {
-                    "4ae302eaebd54d9fe2c3bbd49d243811d07ffd2135c207698db1742644355b72"
-                }
-                "input-corrected-method-materials" => {
-                    "ad731b5d99907242dbc7c6be0c671049e179df76d50a2148886e7e34b6b28b30"
-                }
-                _ => panic!("unrecognized approved cohorts material set"),
-            };
+            let expected = registered_frozen_material_pin(cohorts_material_set, "cohorts_sha256");
             assert_eq!(sha256(&bytes), expected);
         } else if name == "band_companion" {
-            let expected = match companion_material_set {
-                "research-task-use-method-materials" => {
-                    "84a536d20291749232e8a07f1f10adc66f87a5e15ac16bfad6a574dfc691fd7c"
-                }
-                "input-corrected-method-materials" => {
-                    "5b802406687af0a3c1cd318a4f5dfc6250f2643e81547d2739f7521e81740ed2"
-                }
-                _ => panic!("unrecognized approved companion material set"),
-            };
+            let expected =
+                registered_frozen_material_pin(companion_material_set, "companion_sha256");
             assert_eq!(sha256(&bytes), expected);
         } else if matches!(
             name,
@@ -866,14 +818,9 @@ fn registered_frozen_v4_config_from_material_sets(
     let protocol_bytes = fs::read(&artifacts["protocol"]).unwrap();
     let cohorts_bytes = fs::read(&artifacts["cohorts"]).unwrap();
     let companion_bytes = fs::read(&artifacts["band_companion"]).unwrap();
-    let source_pins = QUALIFIED_SOURCE_FILES
-        .iter()
-        .map(|&(name, relative)| {
-            (
-                name.to_string(),
-                json!(sha256(&fs::read(root.join(relative)).unwrap())),
-            )
-        })
+    let source_pins = qualified_source_files()
+        .into_iter()
+        .map(|(name, relative)| (name, json!(sha256(&fs::read(root.join(relative)).unwrap()))))
         .collect::<serde_json::Map<String, Value>>();
     let closure = json!({
         "schema": "coverage-study-qualified-source-closure/2",
@@ -1287,9 +1234,9 @@ fn verify_operator_inputs_inspects_both_registered_frozen_v4_triples_for_both_st
                 checkout_report["source_sha256"].as_object().unwrap().len(),
                 19
             );
-            for (name, relative) in QUALIFIED_SOURCE_FILES.iter().copied() {
+            for (name, relative) in qualified_source_files() {
                 assert_eq!(
-                    checkout_report["source_sha256"][name],
+                    checkout_report["source_sha256"][name.as_str()],
                     sha256(&fs::read(source_checkout.join(relative)).unwrap())
                 );
             }

@@ -42,68 +42,6 @@ const SOURCES: &[(&str, &str)] = &[
     ("dependency_lock", "uv.lock"),
 ];
 
-// Exact source inventory used by coverage_operator_runner's qualified-source-closure/2.
-pub(super) const QUALIFIED_SOURCE_PINS: &[(&str, &str)] = &[
-    ("coverage_study_core", "scripts/coverage_study_core.py"),
-    (
-        "coverage_gate_calculation",
-        "scripts/coverage_gate_calculation.py",
-    ),
-    (
-        "coverage_stage_orchestration",
-        "scripts/coverage_stage_orchestration.py",
-    ),
-    (
-        "coverage_stage_finalization",
-        "scripts/coverage_stage_finalization.py",
-    ),
-    (
-        "coverage_operator_runner",
-        "scripts/coverage_operator_runner.py",
-    ),
-    (
-        "coverage_operator_handoff",
-        "scripts/coverage_operator_handoff.py",
-    ),
-    ("coverage_atomic_io", "scripts/coverage_atomic_io.py"),
-    (
-        "coverage_stage_runtime",
-        "scripts/coverage_stage_runtime.py",
-    ),
-    (
-        "coverage_local_authority",
-        "scripts/coverage_local_authority.py",
-    ),
-    (
-        "coverage_frozen_pool_inputs",
-        "scripts/coverage_frozen_pool_inputs.py",
-    ),
-    (
-        "coverage_frozen_pool_collect",
-        "scripts/coverage_frozen_pool_collect.py",
-    ),
-    (
-        "coverage_resource_evidence",
-        "scripts/coverage_resource_evidence.py",
-    ),
-    (
-        "coverage_pipeline_inputs",
-        "scripts/coverage_pipeline_inputs.py",
-    ),
-    (
-        "coverage_selector_input_map",
-        "scripts/coverage_selector_input_map.py",
-    ),
-    (
-        "coverage_band_companion",
-        "scripts/coverage_band_companion.py",
-    ),
-    (
-        "coverage_late_registration",
-        "scripts/coverage_late_registration.py",
-    ),
-];
-
 #[cfg(unix)]
 const FROZEN_RERANK_SOURCE: &str =
     "docs/experiments/evidence/coverage-first-study/w0-rerank-v1.py.txt";
@@ -717,15 +655,16 @@ fn source_paths(
         return Err("operator-checkout-source-path-mismatch");
     }
     if let Some(pins) = source_pins {
-        let expected = QUALIFIED_SOURCE_PINS
+        let expected = super::operator_frozen_data::data()
+            .qualified_source_pins
             .iter()
-            .map(|(name, _)| *name)
+            .map(|pin| pin.name.as_str())
             .collect::<BTreeSet<_>>();
         if pins.keys().map(String::as_str).collect::<BTreeSet<_>>() != expected {
             return Err("operator-checkout-qualified-source-inventory-invalid");
         }
-        for (name, relative) in QUALIFIED_SOURCE_PINS {
-            sources.insert(name, checkout.join(relative));
+        for pin in &super::operator_frozen_data::data().qualified_source_pins {
+            sources.insert(pin.name.as_str(), checkout.join(&pin.path));
         }
     }
     Ok(sources)
