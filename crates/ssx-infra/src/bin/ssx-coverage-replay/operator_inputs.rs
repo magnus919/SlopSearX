@@ -79,12 +79,91 @@ const CHECKOUT_SOURCE_PATHS: &[&str] = &[
     "production_rerank_source",
     "dependency_lock",
 ];
+const FROZEN_V4_PROTOCOL_SHA256: &str =
+    "9278fa98aa0de47fcb9a83a0f7067ef002671012e7995a6907b144ce66ecd37f";
+const FROZEN_V4_COHORTS_SHA256: &str =
+    "4ae302eaebd54d9fe2c3bbd49d243811d07ffd2135c207698db1742644355b72";
+const FROZEN_V4_COMPANION_SHA256: &str =
+    "84a536d20291749232e8a07f1f10adc66f87a5e15ac16bfad6a574dfc691fd7c";
 
 struct CheckoutInputs {
     source_revision: String,
+    frozen_pool_mode: bool,
     paths: BTreeMap<String, PathBuf>,
     material_bytes: BTreeMap<String, Vec<u8>>,
+    source_pins: Option<BTreeMap<String, String>>,
     directories: BTreeMap<String, PathBuf>,
+}
+
+fn stage_pool_input_mode(protocol: &Value) -> Result<&'static str, &'static str> {
+    let map = protocol.get("pool_input_mode_by_stage");
+    if map.is_none() || map.is_some_and(Value::is_null) {
+        return match protocol.get("pool_input_mode") {
+            None => Ok("live-acquisition/1"),
+            Some(Value::String(mode)) if mode == "live-acquisition/1" => Ok("live-acquisition/1"),
+            Some(Value::String(_)) => Err("operator-plan-input-mode-not-supported"),
+            Some(_) => Err("operator-protocol-input-mode-invalid"),
+        };
+    }
+    let modes = map
+        .and_then(Value::as_object)
+        .ok_or("operator-plan-input-mode-not-supported")?;
+    if protocol.get("schema").and_then(Value::as_str) == Some("coverage-first-study-protocol/4")
+        && protocol.get("pool_input_mode").and_then(Value::as_str) == Some("frozen-pool/1")
+        && modes.len() == 2
+        && modes.get("development").and_then(Value::as_str) == Some("frozen-pool/1")
+        && modes.get("confirmation").and_then(Value::as_str) == Some("frozen-pool/1")
+    {
+        return Ok("frozen-pool/1");
+    }
+    Err("operator-plan-input-mode-not-supported")
+}
+
+fn validate_frozen_v4_acquisition_profile(protocol: &Value) -> Result<(), &'static str> {
+    let acquisition = protocol
+        .get("acquisition")
+        .and_then(Value::as_object)
+        .ok_or("operator-acquisition-execution-profile-invalid")?;
+    let expected = json!({
+        "execution_profile": "coverage-acquisition-profile/2",
+        "timeout_seconds": 30,
+        "logical_query_timeout_seconds": 30,
+        "ordinary_failure_policy": "continue-planned-operations",
+        "pool_failure": "Retain every actual provider and acquisition outcome. Admit only a complete provenance-verified natural corpus with all declared slots, registered bands and exact navigation targets. Provider availability is separate; no replacements, concatenation, trimming, padding, engine substitution or retry.",
+        "retries": 0,
+        "max_physical_http_calls": 53,
+        "per_engine_results": 20,
+        "response_bytes": 2000000,
+        "pacing_seconds": 7,
+        "arxiv_physical_pacing_seconds": 3,
+        "brave_calls": 0,
+        "brave_remaining_reserved": 2,
+        "engines": ["arxiv", "openalex", "github", "wikipedia"],
+        "categories": ["reference"],
+        "adapter_calls_maximum": {"arxiv": 2, "github": 1, "openalex": 1, "wikipedia": 2},
+        "credentials": "keyless public acquisition; no provider key loaded before admitted model phase",
+        "rate_limit_policy": "An actual dispatched HTTP 429 installs a stage-local cooldown for that engine; later suppression is reported as a rate-limited engine outcome with zero physical dispatch and a reference to the original denial, never as another HTTP response.",
+        "finalization_reserve_seconds": 300
+    });
+    let expected = expected
+        .as_object()
+        .ok_or("operator-acquisition-execution-profile-invalid")?;
+    if acquisition.len() != expected.len()
+        || acquisition.keys().any(|key| !expected.contains_key(key))
+        || expected.iter().any(|(key, expected_value)| {
+            if matches!(
+                key.as_str(),
+                "timeout_seconds" | "logical_query_timeout_seconds" | "pacing_seconds"
+            ) {
+                acquisition.get(key).and_then(Value::as_f64) != expected_value.as_f64()
+            } else {
+                acquisition.get(key) != Some(expected_value)
+            }
+        })
+    {
+        return Err("operator-acquisition-execution-profile-invalid");
+    }
+    Ok(())
 }
 
 fn sha256(bytes: &[u8]) -> String {
@@ -300,9 +379,6 @@ fn validate_config(config: &Value) -> Result<&Map<String, Value>, String> {
     {
         return Err("operator-config-native-option-conflict".into());
     }
-    if config.contains_key("native_frozen_collection") {
-        return Err("operator-config-native-frozen-collection-mode-mismatch".into());
-    }
     if config.contains_key("saved_origin") && !config["saved_origin"].is_object() {
         return Err("operator-config-option-invalid".into());
     }
@@ -404,6 +480,7 @@ fn stage_tasks_and_plans(
     config: &Map<String, Value>,
     registration: &Map<String, Value>,
     artifacts: &BTreeMap<String, Vec<u8>>,
+    expected_pool_input_mode: &str,
 ) -> Result<(Vec<String>, Vec<String>, String, u64), String> {
     let cohort_bytes = artifacts
         .get("cohorts")
@@ -500,19 +577,8 @@ fn stage_tasks_and_plans(
         .map_err(|_| "operator-protocol-invalid")?;
     let protocol: Value =
         serde_json::from_slice(protocol_bytes).map_err(|_| "operator-protocol-json-invalid")?;
-    if protocol
-        .get("pool_input_mode_by_stage")
-        .is_some_and(|modes| !modes.is_null())
-    {
-        return Err("operator-plan-input-mode-not-supported".into());
-    }
-    let stage_mode = match protocol.get("pool_input_mode") {
-        Some(mode) => mode
-            .as_str()
-            .ok_or("operator-protocol-input-mode-invalid")?,
-        None => "live-acquisition/1",
-    };
-    if stage_mode != "live-acquisition/1" {
+    let stage_mode = stage_pool_input_mode(&protocol).map_err(str::to_string)?;
+    if stage_mode != expected_pool_input_mode {
         return Err("operator-plan-input-mode-not-supported".into());
     }
     let candidate_identity = artifacts
@@ -535,16 +601,38 @@ fn stage_tasks_and_plans(
 
     let protocol_sha256 = sha256(protocol_bytes);
     let task_id_values = task_ids.iter().map(|id| json!(id)).collect::<Vec<_>>();
-    let preacquisition_raw = serde_json::to_vec(&json!({
+    let mut preacquisition_input = json!({
         "schema": "coverage-preacquisition-input-manifest/1",
         "stage_uuid": config["stage_uuid"],
         "protocol_sha256": protocol_sha256,
         "cohorts_sha256": cohorts_sha256,
         "task_ids": task_id_values,
-    }))
-    .map_err(|_| "operator-acquisition-input-manifest-invalid")?;
-    let mut acquisition_manifest_raw = serde_json::to_vec(&json!({
-        "schema": "coverage-live-acquisition-manifest/1",
+    });
+    if let Some(companion) = artifacts.get("band_companion") {
+        preacquisition_input["band_companion_sha256"] = json!(sha256(companion));
+        let registration_bytes = artifacts
+            .get("initial_registration")
+            .ok_or("operator-registration-document-unavailable")?;
+        preacquisition_input["initial_registration_sha256"] = json!(sha256(registration_bytes));
+    }
+    let preacquisition_raw = serde_json::to_vec(&preacquisition_input)
+        .map_err(|_| "operator-acquisition-input-manifest-invalid")?;
+    let protocol: Value =
+        serde_json::from_slice(protocol_bytes).map_err(|_| "operator-protocol-json-invalid")?;
+    let profile_v2 = protocol
+        .get("acquisition")
+        .and_then(|value| value.get("execution_profile"))
+        .and_then(Value::as_str)
+        == Some("coverage-acquisition-profile/2");
+    if stage_mode == "frozen-pool/1" && !profile_v2 {
+        return Err("operator-acquisition-execution-profile-invalid".into());
+    }
+    let mut acquisition_manifest = json!({
+        "schema": if profile_v2 {
+            "coverage-live-acquisition-manifest/2"
+        } else {
+            "coverage-live-acquisition-manifest/1"
+        },
         "stage": stage_kind,
         "stage_uuid": config["stage_uuid"],
         "source_revision": config["source_revision"],
@@ -559,8 +647,12 @@ fn stage_tasks_and_plans(
         "acquisition_plan_sha256": acquisition_sha256,
         "research_cases": research_cases,
         "navigation_targets": navigation_targets,
-    }))
-    .map_err(|_| "operator-acquisition-manifest-invalid")?;
+    });
+    if profile_v2 {
+        acquisition_manifest["execution_profile"] = json!("coverage-acquisition-profile/2");
+    }
+    let mut acquisition_manifest_raw = serde_json::to_vec(&acquisition_manifest)
+        .map_err(|_| "operator-acquisition-manifest-invalid")?;
     acquisition_manifest_raw.push(b'\n');
     let acquisition_schedule = super::acquisition::prepare(
         &acquisition_manifest_raw,
@@ -819,6 +911,13 @@ fn verify(config_path: &Path, expected_sha256: &str) -> Result<(Value, CheckoutI
     if artifacts.get("protocol").map(String::as_str) != Some(sha256(protocol_bytes).as_str()) {
         return Err("operator-input-file-changed".into());
     }
+    let pool_input_mode = stage_pool_input_mode(&protocol)?;
+    if config.contains_key("native_frozen_collection") && pool_input_mode != "frozen-pool/1" {
+        return Err("operator-config-native-frozen-collection-mode-mismatch".into());
+    }
+    if pool_input_mode == "frozen-pool/1" {
+        validate_frozen_v4_acquisition_profile(&protocol).map_err(str::to_string)?;
+    }
     let protocol = object(&protocol, "operator-protocol-binding-invalid")?;
     let cohorts_digest = artifacts
         .get("cohorts")
@@ -843,6 +942,31 @@ fn verify(config_path: &Path, expected_sha256: &str) -> Result<(Value, CheckoutI
         return Err("operator-input-file-changed".into());
     }
     let closure = object(&closure, "operator-source-closure-binding-invalid")?;
+    let closure_v2 = match closure.get("schema").and_then(Value::as_str) {
+        Some("coverage-study-qualified-source-closure/1")
+            if closure.len() == 3
+                && closure.contains_key("source_revision")
+                && closure.contains_key("material_pins")
+                && !closure.contains_key("source_pins") =>
+        {
+            false
+        }
+        Some("coverage-study-qualified-source-closure/2")
+            if closure.len() == 4
+                && closure.contains_key("source_revision")
+                && closure.contains_key("material_pins")
+                && closure.contains_key("source_pins") =>
+        {
+            true
+        }
+        _ => return Err("operator-source-closure-binding-invalid".into()),
+    };
+    if closure_v2 != artifacts.contains_key("band_companion") {
+        return Err("operator-source-closure-companion-path-mismatch".into());
+    }
+    if pool_input_mode == "frozen-pool/1" && !closure_v2 {
+        return Err("operator-frozen-pool-source-closure-v2-required".into());
+    }
     if closure.get("source_revision") != config.get("source_revision") {
         return Err("operator-source-closure-revision-mismatch".into());
     }
@@ -852,6 +976,33 @@ fn verify(config_path: &Path, expected_sha256: &str) -> Result<(Value, CheckoutI
             .ok_or("operator-source-closure-binding-invalid")?,
         "operator-source-closure-binding-invalid",
     )?;
+    let has_band_companion = artifacts.contains_key("band_companion");
+    let expected_material_names: BTreeSet<&str> = if has_band_companion {
+        [
+            "coverage_source",
+            "production_rerank_source",
+            "dependency_lock",
+            "band_companion",
+        ]
+        .into_iter()
+        .collect()
+    } else {
+        [
+            "coverage_source",
+            "production_rerank_source",
+            "dependency_lock",
+        ]
+        .into_iter()
+        .collect()
+    };
+    if material_pins
+        .keys()
+        .map(String::as_str)
+        .collect::<BTreeSet<_>>()
+        != expected_material_names
+    {
+        return Err("operator-source-closure-binding-invalid".into());
+    }
     for (closure_name, artifact_name) in [
         ("coverage_source", "coverage_source"),
         ("production_rerank_source", "production_rerank_source"),
@@ -882,12 +1033,61 @@ fn verify(config_path: &Path, expected_sha256: &str) -> Result<(Value, CheckoutI
     {
         return Err("operator-band-companion-pin-mismatch".into());
     }
+    let source_pins = if closure_v2 {
+        let source_pins = object(
+            closure
+                .get("source_pins")
+                .ok_or("operator-source-closure-code-pin-shape")?,
+            "operator-source-closure-code-pin-shape",
+        )?;
+        let expected_names = super::operator_checkout::QUALIFIED_SOURCE_PINS
+            .iter()
+            .map(|(name, _)| *name)
+            .collect::<BTreeSet<_>>();
+        if source_pins
+            .keys()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>()
+            != expected_names
+            || source_pins
+                .values()
+                .any(|pin| pin.as_str().is_none_or(|value| !digest(value)))
+        {
+            return Err("operator-source-closure-code-pin-shape".into());
+        }
+        verified_bindings.insert("source_closure.source_pin_inventory".to_string());
+        Some(
+            source_pins
+                .iter()
+                .map(|(name, pin)| {
+                    Ok((
+                        name.clone(),
+                        string(pin, "operator-source-closure-code-pin-shape")?.to_string(),
+                    ))
+                })
+                .collect::<Result<BTreeMap<_, _>, String>>()?,
+        )
+    } else {
+        None
+    };
+    if pool_input_mode == "frozen-pool/1"
+        && (artifacts.get("protocol").map(String::as_str) != Some(FROZEN_V4_PROTOCOL_SHA256)
+            || artifacts.get("cohorts").map(String::as_str) != Some(FROZEN_V4_COHORTS_SHA256)
+            || artifacts.get("band_companion").map(String::as_str)
+                != Some(FROZEN_V4_COMPANION_SHA256))
+    {
+        return Err("operator-frozen-pool-companion-binding-mismatch".into());
+    }
+    if pool_input_mode == "frozen-pool/1" {
+        verified_bindings.insert("protocol.frozen_pool_both_stages".to_string());
+        verified_bindings.insert("band_companion.registered_v4_contract".to_string());
+    }
     verified_bindings.insert("config.external_sha256".to_string());
     verified_bindings.insert("config.initial_registration_sha256".to_string());
     verified_bindings.insert("registration.stage_identity".to_string());
     verified_bindings.insert("source_closure.source_revision".to_string());
     let (task_ids, operation_ids, acquisition_plan_sha256, capture_scraper_calls) =
-        stage_tasks_and_plans(config, registration, &artifact_bytes)?;
+        stage_tasks_and_plans(config, registration, &artifact_bytes, pool_input_mode)?;
     verified_bindings.insert("registration.task_ids".to_string());
     verified_bindings.insert("registration.operation_ids".to_string());
     verified_bindings.insert("registration.pins.acquisition_plan".to_string());
@@ -929,8 +1129,10 @@ fn verify(config_path: &Path, expected_sha256: &str) -> Result<(Value, CheckoutI
             "operator-config-source-revision-invalid",
         )?
         .to_string(),
+        frozen_pool_mode: pool_input_mode == "frozen-pool/1",
         paths: checkout_paths,
         material_bytes: checkout_material_bytes,
+        source_pins,
         directories,
     };
     Ok((
@@ -939,6 +1141,7 @@ fn verify(config_path: &Path, expected_sha256: &str) -> Result<(Value, CheckoutI
             "measured_unbound_artifacts": ["candidate_identity"],
             "registered_plan": {
                 "acquisition_plan_sha256": acquisition_plan_sha256,
+                "pool_input_mode": pool_input_mode,
                 "task_ids": task_ids,
                 "operation_ids": operation_ids,
                 "capture_scraper_calls": capture_scraper_calls,
@@ -983,12 +1186,13 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
     )?;
     let (mut result, checkout_inputs) = verify(&config_path, config_pin)?;
     if let Some(checkout_path) = checkout_path {
-        let checkout_report = super::operator_checkout::verify_checkout_sources(
+        let checkout_report = super::operator_checkout::verify_checkout_sources_with_pins(
             &checkout_path,
             &checkout_inputs.source_revision,
             &checkout_inputs.paths,
             &checkout_inputs.material_bytes,
-            false,
+            checkout_inputs.frozen_pool_mode,
+            checkout_inputs.source_pins.as_ref(),
         )
         .map_err(str::to_string)?;
         let private_roots =

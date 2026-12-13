@@ -361,6 +361,104 @@ fn synthetic_checkout(
 }
 
 #[cfg(unix)]
+fn synthetic_frozen_checkout(
+    config_path: &Path,
+    artifacts: &BTreeMap<String, PathBuf>,
+    scratch: &Scratch,
+) -> (PathBuf, String) {
+    let root = repository_root();
+    let checkout = scratch.0.join("frozen-source-checkout");
+    fs::create_dir(&checkout).unwrap();
+    git_fixture(&checkout, &["init", "--quiet"]);
+    git_fixture(
+        &checkout,
+        &["config", "user.name", "Frozen Checkout Fixture"],
+    );
+    git_fixture(
+        &checkout,
+        &["config", "user.email", "frozen-checkout@example.invalid"],
+    );
+    for (name, relative) in [
+        ("coverage_source", "scripts/intent_ranking_coverage.py"),
+        ("production_rerank_source", FROZEN_RERANK_PATH),
+        ("dependency_lock", "uv.lock"),
+        ("current_rerank_fixture", "slopsearx/rerank.py"),
+    ] {
+        let target = checkout.join(relative);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        if name == "current_rerank_fixture" {
+            fs::copy(root.join(relative), &target).unwrap();
+        } else {
+            fs::copy(&artifacts[name], &target).unwrap();
+        }
+    }
+    for (_, relative) in QUALIFIED_SOURCE_FILES.iter().copied() {
+        let target = checkout.join(relative);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::copy(root.join(relative), &target).unwrap();
+    }
+    git_fixture(&checkout, &["add", "--", "."]);
+    git_fixture(
+        &checkout,
+        &[
+            "commit",
+            "--quiet",
+            "-m",
+            "frozen registered source fixture",
+        ],
+    );
+    let revision = String::from_utf8_lossy(&git_fixture(&checkout, &["rev-parse", "HEAD"]).stdout)
+        .trim()
+        .to_string();
+
+    let closure_path = &artifacts["qualified_source_closure"];
+    let mut closure: Value = serde_json::from_slice(&fs::read(closure_path).unwrap()).unwrap();
+    closure["source_revision"] = json!(revision);
+    for (name, relative) in [
+        ("coverage_source", "scripts/intent_ranking_coverage.py"),
+        ("production_rerank_source", FROZEN_RERANK_PATH),
+        ("dependency_lock", "uv.lock"),
+    ] {
+        closure["material_pins"][name] = json!(sha256(&fs::read(checkout.join(relative)).unwrap()));
+    }
+    for (name, relative) in QUALIFIED_SOURCE_FILES.iter().copied() {
+        closure["source_pins"][name] = json!(sha256(&fs::read(checkout.join(relative)).unwrap()));
+    }
+    let closure_bytes = serde_json::to_vec(&closure).unwrap();
+    fs::write(closure_path, &closure_bytes).unwrap();
+
+    let registration_path = &artifacts["initial_registration"];
+    let mut registration: Value =
+        serde_json::from_slice(&fs::read(registration_path).unwrap()).unwrap();
+    registration["source_revision"] = json!(revision);
+    registration["pins"]["qualified_source_closure"] = json!(sha256(&closure_bytes));
+    for name in [
+        "coverage_source",
+        "production_rerank_source",
+        "dependency_lock",
+    ] {
+        registration["pins"][name] = closure["material_pins"][name].clone();
+    }
+    let registration_bytes = serde_json::to_vec(&registration).unwrap();
+    fs::write(registration_path, &registration_bytes).unwrap();
+
+    let mut config: Value = serde_json::from_slice(&fs::read(config_path).unwrap()).unwrap();
+    config["source_revision"] = json!(revision);
+    config["initial_registration_sha256"] = json!(sha256(&registration_bytes));
+    for (name, relative) in [
+        ("coverage_source", "scripts/intent_ranking_coverage.py"),
+        ("production_rerank_source", FROZEN_RERANK_PATH),
+        ("dependency_lock", "uv.lock"),
+    ] {
+        config["paths"][name] = json!(checkout.join(relative).to_string_lossy());
+    }
+    let config_bytes = serde_json::to_vec(&config).unwrap();
+    fs::write(config_path, &config_bytes).unwrap();
+    set_private_file_mode(config_path);
+    (checkout, sha256(&config_bytes))
+}
+
+#[cfg(unix)]
 #[test]
 fn verify_operator_inputs_refuses_historical_noncanonical_candidate_identity() {
     let scratch = Scratch::new();
@@ -520,6 +618,338 @@ fn synthetic_registered_config(scratch: &Scratch) -> (PathBuf, String, BTreeMap<
     canonicalize_candidate_identity(&artifacts["candidate_identity"]);
     let pin = repin_synthetic_acquisition_plan(&config, &artifacts["initial_registration"]);
     (config, pin, artifacts)
+}
+
+#[cfg(unix)]
+const FROZEN_RERANK_PATH: &str =
+    "docs/experiments/evidence/coverage-first-study/w0-rerank-v1.py.txt";
+
+#[cfg(unix)]
+const QUALIFIED_SOURCE_FILES: &[(&str, &str)] = &[
+    ("coverage_study_core", "scripts/coverage_study_core.py"),
+    (
+        "coverage_gate_calculation",
+        "scripts/coverage_gate_calculation.py",
+    ),
+    (
+        "coverage_stage_orchestration",
+        "scripts/coverage_stage_orchestration.py",
+    ),
+    (
+        "coverage_stage_finalization",
+        "scripts/coverage_stage_finalization.py",
+    ),
+    (
+        "coverage_operator_runner",
+        "scripts/coverage_operator_runner.py",
+    ),
+    (
+        "coverage_operator_handoff",
+        "scripts/coverage_operator_handoff.py",
+    ),
+    ("coverage_atomic_io", "scripts/coverage_atomic_io.py"),
+    (
+        "coverage_stage_runtime",
+        "scripts/coverage_stage_runtime.py",
+    ),
+    (
+        "coverage_local_authority",
+        "scripts/coverage_local_authority.py",
+    ),
+    (
+        "coverage_frozen_pool_inputs",
+        "scripts/coverage_frozen_pool_inputs.py",
+    ),
+    (
+        "coverage_frozen_pool_collect",
+        "scripts/coverage_frozen_pool_collect.py",
+    ),
+    (
+        "coverage_resource_evidence",
+        "scripts/coverage_resource_evidence.py",
+    ),
+    (
+        "coverage_pipeline_inputs",
+        "scripts/coverage_pipeline_inputs.py",
+    ),
+    (
+        "coverage_selector_input_map",
+        "scripts/coverage_selector_input_map.py",
+    ),
+    (
+        "coverage_band_companion",
+        "scripts/coverage_band_companion.py",
+    ),
+    (
+        "coverage_late_registration",
+        "scripts/coverage_late_registration.py",
+    ),
+];
+
+#[cfg(unix)]
+fn fresh_synthetic_stage_uuid() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let counter = SCRATCH_SEQUENCE.fetch_add(1, Ordering::Relaxed) as u128;
+    let value = nanos ^ (u128::from(std::process::id()) << 64) ^ counter;
+    let mut raw = format!("{value:032x}").into_bytes();
+    raw[12] = b'4';
+    raw[16] = b'8';
+    let raw = String::from_utf8(raw).unwrap();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &raw[..8],
+        &raw[8..12],
+        &raw[12..16],
+        &raw[16..20],
+        &raw[20..]
+    )
+}
+
+#[cfg(unix)]
+fn registered_frozen_v4_config(
+    scratch: &Scratch,
+    stage_kind: &str,
+) -> (PathBuf, String, BTreeMap<String, PathBuf>) {
+    let root = repository_root();
+    let evidence = root.join("docs/experiments/evidence/coverage-first-study");
+    let materials = evidence.join("research-task-use-method-materials");
+    let stage = evidence
+        .join("prospective-2026-10-13-band-companion-v3")
+        .join(stage_kind);
+    let (config_path, _, mut artifacts) = registered_config(scratch);
+    let mut config: Value = serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+    let fixture_registration = stage.join("initial-registration.json");
+    let mut registration: Value =
+        serde_json::from_slice(&fs::read(fixture_registration).unwrap()).unwrap();
+    let stage_uuid = fresh_synthetic_stage_uuid();
+    let source_revision =
+        String::from_utf8_lossy(&git_fixture(&root, &["rev-parse", "HEAD"]).stdout)
+            .trim()
+            .to_string();
+
+    let inputs = scratch.0.join("frozen-inputs");
+    fs::create_dir_all(&inputs).unwrap();
+    let fixture_paths = [
+        ("protocol", materials.join("protocol.json")),
+        ("cohorts", materials.join("cohorts.json")),
+        (
+            "band_companion",
+            materials.join("band-companion-contract.json"),
+        ),
+        (
+            "candidate_identity",
+            evidence
+                .join("prospective-2026-10-13-band-companion-v3")
+                .join("candidate-runtime-identity.json"),
+        ),
+        (
+            "reference_manifest",
+            stage.join("reference-manifest-shell.json"),
+        ),
+        (
+            "answer_assessment_plan",
+            stage.join("answer-assessment-plan-shell.json"),
+        ),
+        ("capture_plan", stage.join("capture-plan.json")),
+    ];
+    for (name, source) in fixture_paths {
+        let target = inputs.join(name);
+        let mut bytes = fs::read(source).unwrap();
+        if name == "candidate_identity" {
+            let value: Value = serde_json::from_slice(&bytes).unwrap();
+            bytes = serde_json::to_vec(&value).unwrap();
+            bytes.push(b'\n');
+        } else if matches!(
+            name,
+            "reference_manifest" | "answer_assessment_plan" | "capture_plan"
+        ) {
+            let mut value: Value = serde_json::from_slice(&bytes).unwrap();
+            value["stage_uuid"] = json!(stage_uuid);
+            if name == "capture_plan" {
+                let cohorts: Value =
+                    serde_json::from_slice(&fs::read(materials.join("cohorts.json")).unwrap())
+                        .unwrap();
+                let stage_row = cohorts["stages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row["stage"] == stage_kind)
+                    .unwrap();
+                let ids = stage_row["research_cases"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| row["task_id"].clone())
+                    .chain(
+                        stage_row["navigation_targets"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|row| row["target_id"].clone()),
+                    )
+                    .collect::<Vec<_>>();
+                for (row, id) in value["tasks"].as_array_mut().unwrap().iter_mut().zip(ids) {
+                    row["task_id"] = id;
+                }
+            }
+            bytes = serde_json::to_vec(&value).unwrap();
+        }
+        fs::write(&target, bytes).unwrap();
+        artifacts.insert(name.to_string(), target);
+    }
+    let coverage_source = root.join("scripts/intent_ranking_coverage.py");
+    let rerank_source = evidence.join("w0-rerank-v1.py.txt");
+    let dependency_lock = root.join("uv.lock");
+    artifacts.insert("coverage_source".to_string(), coverage_source.clone());
+    artifacts.insert(
+        "production_rerank_source".to_string(),
+        rerank_source.clone(),
+    );
+    artifacts.insert("dependency_lock".to_string(), dependency_lock.clone());
+
+    let protocol_bytes = fs::read(&artifacts["protocol"]).unwrap();
+    let cohorts_bytes = fs::read(&artifacts["cohorts"]).unwrap();
+    let companion_bytes = fs::read(&artifacts["band_companion"]).unwrap();
+    let source_pins = QUALIFIED_SOURCE_FILES
+        .iter()
+        .map(|&(name, relative)| {
+            (
+                name.to_string(),
+                json!(sha256(&fs::read(root.join(relative)).unwrap())),
+            )
+        })
+        .collect::<serde_json::Map<String, Value>>();
+    let closure = json!({
+        "schema": "coverage-study-qualified-source-closure/2",
+        "source_revision": source_revision,
+        "material_pins": {
+            "coverage_source": sha256(&fs::read(&coverage_source).unwrap()),
+            "production_rerank_source": sha256(&fs::read(&rerank_source).unwrap()),
+            "dependency_lock": sha256(&fs::read(&dependency_lock).unwrap()),
+            "band_companion": sha256(&companion_bytes),
+        },
+        "source_pins": source_pins,
+    });
+    let closure_path = inputs.join("qualified_source_closure");
+    let closure_bytes = serde_json::to_vec(&closure).unwrap();
+    fs::write(&closure_path, &closure_bytes).unwrap();
+    artifacts.insert("qualified_source_closure".to_string(), closure_path);
+
+    let cohorts: Value = serde_json::from_slice(&cohorts_bytes).unwrap();
+    let stage_row = cohorts["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["stage"] == stage_kind)
+        .unwrap();
+    let mut task_ids = stage_row["research_cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["task_id"].clone())
+        .chain(
+            stage_row["navigation_targets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["target_id"].clone()),
+        )
+        .collect::<Vec<_>>();
+    let mut acquisition_tasks = Vec::with_capacity(task_ids.len());
+    for row in stage_row["research_cases"].as_array().unwrap() {
+        let engines = row["pool_plan"]["engines"].as_array().unwrap();
+        let engine_calls = ["wikipedia", "arxiv", "github", "openalex"]
+            .into_iter()
+            .map(|engine| {
+                let count = if engines.iter().any(|value| value == engine) {
+                    if engine == "wikipedia" { 2 } else { 1 }
+                } else {
+                    0
+                };
+                (engine.to_string(), json!(count))
+            })
+            .collect::<serde_json::Map<_, _>>();
+        acquisition_tasks.push(json!({"task_id": row["task_id"], "engine_calls": engine_calls}));
+    }
+    for row in stage_row["navigation_targets"].as_array().unwrap() {
+        acquisition_tasks.push(json!({
+            "task_id": row["target_id"],
+            "engine_calls": {"wikipedia": 0, "arxiv": 0, "github": 1, "openalex": 0}
+        }));
+    }
+    let acquisition_plan = serde_json::to_vec(&json!({
+        "schema": "coverage-study-acquisition-plan/1",
+        "stage_uuid": stage_uuid,
+        "tasks": acquisition_tasks,
+    }))
+    .unwrap();
+    let capture_bytes = fs::read(&artifacts["capture_plan"]).unwrap();
+    let coverage_bytes = fs::read(&coverage_source).unwrap();
+    let rerank_bytes = fs::read(&rerank_source).unwrap();
+    let dependency_bytes = fs::read(&dependency_lock).unwrap();
+    let reference_bytes = fs::read(&artifacts["reference_manifest"]).unwrap();
+    let answer_bytes = fs::read(&artifacts["answer_assessment_plan"]).unwrap();
+    let static_pins = [
+        ("protocol", protocol_bytes.as_slice()),
+        ("qualified_source_closure", closure_bytes.as_slice()),
+        ("coverage_source", coverage_bytes.as_slice()),
+        ("production_rerank_source", rerank_bytes.as_slice()),
+        ("dependency_lock", dependency_bytes.as_slice()),
+        ("reference_manifest", reference_bytes.as_slice()),
+        ("answer_assessment_plan", answer_bytes.as_slice()),
+        ("acquisition_plan", acquisition_plan.as_slice()),
+        ("capture_plan", capture_bytes.as_slice()),
+    ];
+    let mut pins = serde_json::Map::new();
+    for (name, bytes) in static_pins {
+        pins.insert(name.to_string(), json!(sha256(bytes)));
+    }
+    pins.insert("task_input_manifest".to_string(), json!("b".repeat(64)));
+    pins.insert("source_capture_manifest".to_string(), json!("c".repeat(64)));
+    registration["stage_uuid"] = json!(stage_uuid);
+    registration["stage_kind"] = json!(stage_kind);
+    registration["source_revision"] = json!(source_revision);
+    registration["pins"] = Value::Object(pins);
+    registration["task_ids"] = Value::Array(std::mem::take(&mut task_ids));
+    registration["band_companion_sha256"] = json!(sha256(&companion_bytes));
+    let registration_bytes = serde_json::to_vec(&registration).unwrap();
+    fs::write(&artifacts["initial_registration"], &registration_bytes).unwrap();
+
+    config["stage_uuid"] = json!(stage_uuid);
+    config["stage_kind"] = json!(stage_kind);
+    config["source_revision"] = json!(source_revision);
+    config["initial_registration_sha256"] = json!(sha256(&registration_bytes));
+    let paths = config["paths"].as_object_mut().unwrap();
+    for name in [
+        "coverage_source",
+        "production_rerank_source",
+        "dependency_lock",
+    ] {
+        paths.insert(name.to_string(), json!(artifacts[name].to_string_lossy()));
+    }
+    paths.insert(
+        "band_companion".to_string(),
+        json!(artifacts["band_companion"].to_string_lossy()),
+    );
+    for name in [
+        "protocol",
+        "cohorts",
+        "qualified_source_closure",
+        "candidate_identity",
+        "reference_manifest",
+        "answer_assessment_plan",
+        "capture_plan",
+        "initial_registration",
+    ] {
+        paths.insert(name.to_string(), json!(artifacts[name].to_string_lossy()));
+    }
+    let config_bytes = serde_json::to_vec(&config).unwrap();
+    fs::write(&config_path, &config_bytes).unwrap();
+    set_private_file_mode(&config_path);
+    (config_path, sha256(&config_bytes), artifacts)
 }
 
 #[cfg(unix)]
@@ -751,6 +1181,238 @@ fn verify_operator_inputs_checkout_mode_binds_synthetic_registered_revision() {
     let output = invoke_with_checkout(&config, &wrong_pin, Some(&checkout));
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("operator-config-pin-mismatch"));
+    assert!(output.stdout.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_operator_inputs_inspects_registered_frozen_v4_for_both_stage_kinds() {
+    for stage_kind in ["development", "confirmation"] {
+        let scratch = Scratch::new();
+        let (config, _, artifacts) = registered_frozen_v4_config(&scratch, stage_kind);
+        let (source_checkout, pin) = synthetic_frozen_checkout(&config, &artifacts, &scratch);
+        let output = invoke_with_checkout(&config, &pin, Some(&source_checkout));
+        assert!(
+            output.status.success(),
+            "{stage_kind}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.stderr.is_empty());
+        let summary: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(summary["status"], "operator-inputs-inspected");
+        assert_eq!(
+            summary["registered_plan"]["pool_input_mode"],
+            "frozen-pool/1"
+        );
+        assert_eq!(
+            summary["registered_plan"]["task_ids"]
+                .as_array()
+                .unwrap()
+                .len(),
+            13
+        );
+        assert_eq!(
+            summary["registered_plan"]["operation_ids"]
+                .as_array()
+                .unwrap()
+                .len(),
+            39
+        );
+        let checkout_report = &summary["checkout_verification"];
+        assert_eq!(checkout_report["status"], "checkout-inputs-inspected");
+        assert_eq!(
+            checkout_report["source_sha256"].as_object().unwrap().len(),
+            19
+        );
+        for (name, relative) in QUALIFIED_SOURCE_FILES.iter().copied() {
+            assert_eq!(
+                checkout_report["source_sha256"][name],
+                sha256(&fs::read(source_checkout.join(relative)).unwrap())
+            );
+        }
+        assert_eq!(
+            checkout_report["source_sha256"]["production_rerank_source"],
+            sha256(&fs::read(source_checkout.join(FROZEN_RERANK_PATH)).unwrap())
+        );
+        assert!(!scratch.0.join("stage_inventory").exists());
+        assert!(!scratch.0.join("lease_root").exists());
+        assert!(!scratch.0.join("operator_handoff").exists());
+
+        // Python preflight accepts this optional config shape only for the
+        // frozen-pool mode. The named artifact is deliberately non-executable;
+        // this command validates config and pins without launching it.
+        let native_artifact = scratch.0.join("unexecuted-native-collector");
+        let native_bytes = b"static verifier fixture; never execute";
+        fs::write(&native_artifact, native_bytes).unwrap();
+        let mut config_value: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+        config_value["native_frozen_collection"] = json!({
+            "executable": native_artifact.to_string_lossy(),
+            "executable_sha256": sha256(native_bytes),
+        });
+        let config_bytes = serde_json::to_vec(&config_value).unwrap();
+        fs::write(&config, &config_bytes).unwrap();
+        set_private_file_mode(&config);
+        let output = invoke_with_checkout(&config, &sha256(&config_bytes), Some(&source_checkout));
+        assert!(
+            output.status.success(),
+            "{stage_kind} with frozen collector config: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout).unwrap()["status"],
+            "operator-inputs-inspected"
+        );
+        assert_eq!(fs::read(&native_artifact).unwrap(), native_bytes);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_operator_inputs_frozen_v4_refuses_mode_companion_and_source_pin_drift() {
+    for (mutation, expected) in [
+        ("mixed", "operator-plan-input-mode-not-supported"),
+        ("saved", "operator-plan-input-mode-not-supported"),
+    ] {
+        let scratch = Scratch::new();
+        let (config, _, artifacts) = registered_frozen_v4_config(&scratch, "development");
+        let mut protocol: Value =
+            serde_json::from_slice(&fs::read(&artifacts["protocol"]).unwrap()).unwrap();
+        if mutation == "mixed" {
+            protocol["pool_input_mode_by_stage"]["confirmation"] = json!("live-acquisition/1");
+        } else {
+            protocol["pool_input_mode_by_stage"]["development"] = json!("saved-corpus/1");
+        }
+        let bytes = serde_json::to_vec(&protocol).unwrap();
+        fs::write(&artifacts["protocol"], &bytes).unwrap();
+        let registration = &artifacts["initial_registration"];
+        update_registration_pin(registration, "protocol", &sha256(&bytes));
+        let pin = repin_config_to_registration(&config, registration);
+        let output = invoke(&config, &pin);
+        assert!(
+            !output.status.success(),
+            "{mutation} mode unexpectedly passed"
+        );
+        assert!(String::from_utf8_lossy(&output.stderr).contains(expected));
+        assert!(output.stdout.is_empty());
+    }
+
+    let scratch = Scratch::new();
+    let (config, _, artifacts) = registered_frozen_v4_config(&scratch, "development");
+    let mut config_value: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    config_value["paths"]
+        .as_object_mut()
+        .unwrap()
+        .remove("band_companion");
+    let config_bytes = serde_json::to_vec(&config_value).unwrap();
+    fs::write(&config, &config_bytes).unwrap();
+    set_private_file_mode(&config);
+    let output = invoke(&config, &sha256(&config_bytes));
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("operator-source-closure-companion-path-mismatch")
+    );
+    assert!(output.stdout.is_empty());
+    assert!(artifacts["band_companion"].exists());
+
+    let scratch = Scratch::new();
+    let (config, _, artifacts) = registered_frozen_v4_config(&scratch, "development");
+    let mut closure: Value =
+        serde_json::from_slice(&fs::read(&artifacts["qualified_source_closure"]).unwrap()).unwrap();
+    closure["source_pins"]
+        .as_object_mut()
+        .unwrap()
+        .remove("coverage_band_companion");
+    let closure_bytes = serde_json::to_vec(&closure).unwrap();
+    fs::write(&artifacts["qualified_source_closure"], &closure_bytes).unwrap();
+    let registration = &artifacts["initial_registration"];
+    update_registration_pin(
+        registration,
+        "qualified_source_closure",
+        &sha256(&closure_bytes),
+    );
+    let pin = repin_config_to_registration(&config, registration);
+    let output = invoke(&config, &pin);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("operator-source-closure-code-pin-shape")
+    );
+    assert!(output.stdout.is_empty());
+
+    let scratch = Scratch::new();
+    let (config, _, artifacts) = registered_frozen_v4_config(&scratch, "development");
+    let mut companion = fs::read(&artifacts["band_companion"]).unwrap();
+    companion[0] = if companion[0] == b'{' { b'[' } else { b'{' };
+    let companion_sha = sha256(&companion);
+    fs::write(&artifacts["band_companion"], &companion).unwrap();
+    let closure_path = &artifacts["qualified_source_closure"];
+    let mut closure: Value = serde_json::from_slice(&fs::read(closure_path).unwrap()).unwrap();
+    closure["material_pins"]["band_companion"] = json!(companion_sha);
+    let closure_bytes = serde_json::to_vec(&closure).unwrap();
+    fs::write(closure_path, &closure_bytes).unwrap();
+    let registration = &artifacts["initial_registration"];
+    update_registration_pin(
+        registration,
+        "qualified_source_closure",
+        &sha256(&closure_bytes),
+    );
+    let mut registration_value: Value =
+        serde_json::from_slice(&fs::read(registration).unwrap()).unwrap();
+    registration_value["band_companion_sha256"] = json!(companion_sha);
+    fs::write(
+        registration,
+        serde_json::to_vec(&registration_value).unwrap(),
+    )
+    .unwrap();
+    let pin = repin_config_to_registration(&config, registration);
+    let output = invoke(&config, &pin);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("operator-frozen-pool-companion-binding-mismatch")
+    );
+    assert!(output.stdout.is_empty());
+
+    let scratch = Scratch::new();
+    let (config, _, artifacts) = registered_frozen_v4_config(&scratch, "development");
+    let (checkout, _) = synthetic_frozen_checkout(&config, &artifacts, &scratch);
+    let closure_path = &artifacts["qualified_source_closure"];
+    let mut closure: Value = serde_json::from_slice(&fs::read(closure_path).unwrap()).unwrap();
+    closure["source_pins"]["coverage_band_companion"] = json!("0".repeat(64));
+    let closure_bytes = serde_json::to_vec(&closure).unwrap();
+    fs::write(closure_path, &closure_bytes).unwrap();
+    let registration = &artifacts["initial_registration"];
+    update_registration_pin(
+        registration,
+        "qualified_source_closure",
+        &sha256(&closure_bytes),
+    );
+    let pin = repin_config_to_registration(&config, registration);
+    let output = invoke_with_checkout(&config, &pin, Some(&checkout));
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("operator-checkout-qualified-source-pin-mismatch")
+    );
+    assert!(output.stdout.is_empty());
+
+    let scratch = Scratch::new();
+    let (config, _, artifacts) = registered_frozen_v4_config(&scratch, "development");
+    let (checkout, _) = synthetic_frozen_checkout(&config, &artifacts, &scratch);
+    let mut config_value: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    config_value["native_frozen_collection"] = json!({
+        "executable": "/not-executed/native-collector",
+        "executable_sha256": "0".repeat(64),
+        "unexpected": true,
+    });
+    let config_bytes = serde_json::to_vec(&config_value).unwrap();
+    fs::write(&config, &config_bytes).unwrap();
+    set_private_file_mode(&config);
+    let output = invoke_with_checkout(&config, &sha256(&config_bytes), Some(&checkout));
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("operator-config-native-option-invalid")
+    );
     assert!(output.stdout.is_empty());
 }
 
