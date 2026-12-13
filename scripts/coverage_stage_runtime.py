@@ -829,6 +829,72 @@ async def _run_native_private_input(
     return pin, output
 
 
+async def _compile_native_answer_requests(
+    plan: orchestration.StagePlan,
+    native: NativeFrozenCollector,
+    tasks: tuple[answer_execution.AnswerTask, ...],
+) -> tuple[answer_execution._Request, ...]:
+    label = "native-answer-requests"
+    expected: list[
+        tuple[str, str, str, str | None, consumer.AnswerInput | None, answer_execution.AnswerTask | None]
+    ] = [
+        ("readiness-1", "readiness", "neutral-1", None, None, None),
+        ("readiness-2", "readiness", "neutral-2", None, None, None),
+    ]
+    inputs = []
+    for task in tasks:
+        arms = {answer.arm: answer for answer in task.answers}
+        if len(task.answers) != 2 or arms.keys() != {"w0", "candidate"}:
+            raise RuntimeWiringError(f"{label}-arms")
+        if _sha(task.catalog_bytes) != task.catalog_sha256:
+            raise RuntimeWiringError(f"{label}-catalog-pin")
+        inputs.append(
+            {
+                "task": {
+                    "task_id": task.task_id,
+                    "kind": task.kind,
+                    "query": task.query,
+                    "purpose": task.purpose,
+                    "critical_checks": list(task.critical_checks),
+                },
+                "answers": [
+                    {"arm": arm, "body_json": arms[arm].body.decode("utf-8"), "body_sha256": arms[arm].body_sha256}
+                    for arm in ("w0", "candidate")
+                ],
+            }
+        )
+        for arm in ("w0", "candidate"):
+            expected.append((f"answer-{task.task_id}-{arm}", "answer", task.task_id, arm, arms[arm], task))
+    pin, output = await _run_native_private_input(
+        plan,
+        native,
+        raw=_canonical({"prompt": answer_execution._prompt_bytes().decode("utf-8"), "tasks": inputs}),
+        command="prepare-answer-requests",
+        label=label,
+    )
+    document = orchestration._strict_json(output, label)
+    if (
+        type(document) is not dict
+        or document.get("schema") != "slopsearx-coverage-answer-request-schedule/1"
+        or document.get("input_sha256") != pin
+        or type(document.get("provider_requests")) is not int
+        or document["provider_requests"] != 0
+        or type(document.get("operations")) is not list
+        or len(document["operations"]) != len(expected)
+        or len(expected) != answer_execution.MAX_CALLS
+    ):
+        raise RuntimeWiringError(f"{label}-binding")
+    requests = []
+    for row, (operation_id, kind, task_id, arm, answer, task) in zip(document["operations"], expected, strict=True):
+        if type(row) is not dict or row.get("operation_id") != operation_id or type(row.get("request_json")) is not str:
+            raise RuntimeWiringError(f"{label}-operation")
+        body = row["request_json"].encode("utf-8")
+        if not 0 < len(body) <= answer_execution.MAX_REQUEST_BYTES or _sha(body) != row.get("request_sha256"):
+            raise RuntimeWiringError(f"{label}-request-digest")
+        requests.append(answer_execution._Request(operation_id, kind, task_id, arm, body, answer, task))
+    return tuple(requests)
+
+
 async def _replay_native_answer(
     plan: orchestration.StagePlan,
     native: NativeFrozenCollector,
@@ -1608,11 +1674,8 @@ def build_stage_executors(plan: orchestration.StagePlan, bindings: RuntimeBindin
             authority["endpoint"],
             allow_trusted_private_http=authority.get("allow_trusted_private_http", False),
         )[1]
-        requests = answer_execution._make_requests(tasks)
-        manifest, manifest_sha = answer_execution._request_manifest(requests, endpoint_security_mode=endpoint_mode)
-        if manifest_sha != authority["answer_manifest_sha256"]:
-            raise RuntimeWiringError("answer-operation-manifest-authority-mismatch")
         native = authority.get("native_wire")
+        native_requests = None
         transport = None
         if native is not None:
             if (
@@ -1621,6 +1684,12 @@ def build_stage_executors(plan: orchestration.StagePlan, bindings: RuntimeBindin
                 or native.lease_root != Path(authority["lease_root"])
             ):
                 raise RuntimeWiringError("native-answer-wire-authority-invalid")
+            native_requests = await _compile_native_answer_requests(plan, native, tasks)
+        requests = native_requests if native_requests is not None else answer_execution._make_requests(tasks)
+        manifest, manifest_sha = answer_execution._request_manifest(requests, endpoint_security_mode=endpoint_mode)
+        if manifest_sha != authority["answer_manifest_sha256"]:
+            raise RuntimeWiringError("answer-operation-manifest-authority-mismatch")
+        if native is not None:
             transport = _PinnedAnswerTransport(
                 plan,
                 native,
@@ -1649,6 +1718,7 @@ def build_stage_executors(plan: orchestration.StagePlan, bindings: RuntimeBindin
             archive_root=authority["archive_root"],
             result_root=authority["result_root"],
             transport=transport,
+            native_requests=native_requests,
             native_replay=partial(_replay_native_answer, plan, native) if transport is not None else None,
         )
         archive_root = Path(authority["archive_root"])

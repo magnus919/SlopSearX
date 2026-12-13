@@ -309,8 +309,38 @@ async def test_operator_answer_authority_consumes_bound_file_leases(tmp_path, mo
         def unexpected_transport(**_kwargs):
             pytest.fail("registered native answers must use the pinned Rust child")
 
-        async def native_replay(pinned_plan, executor, *, raw, command, label, trailing_args):
+        async def native_offline(pinned_plan, executor, *, raw, command, label, trailing_args=()):
             assert pinned_plan is plan and executor.executable_sha256 == "e" * 64
+            if command == "prepare-answer-requests":
+                assert label == "native-answer-requests"
+                assert trailing_args == ()
+                compilations.append(command)
+                doc = json.loads(raw)
+                assert [entry["task"]["task_id"] for entry in doc["tasks"]] == [task.task_id for task in tasks]
+                if binary := os.environ.get("SLOPSEARX_TEST_ANSWER_REPLAY_BINARY"):
+                    input_path = tmp_path / "request-compiler-input.json"
+                    input_path.write_bytes(raw)
+                    input_path.chmod(0o600)
+                    compiled = json.loads(subprocess.check_output([binary, command, str(input_path), sha(raw)]))
+                else:
+                    compiled = {
+                        "schema": "slopsearx-coverage-answer-request-schedule/1",
+                        "input_sha256": sha(raw),
+                        "provider_requests": 0,
+                        "operations": [
+                            {
+                                "operation_id": row.operation_id,
+                                "request_json": row.body.decode(),
+                                "request_sha256": sha(row.body),
+                            }
+                            for row in requests
+                        ],
+                    }
+                if drift:
+                    row = compiled["operations"][-1]
+                    row["request_json"] += " "
+                    row["request_sha256"] = sha(row["request_json"].encode())
+                return sha(raw), orchestration._canonical(compiled)
             assert (command, label) == ("replay-registered-answer", "native-answer-replay")
             assert trailing_args == (str(runner.directories["answer_archive"]),)
             doc = json.loads(raw)
@@ -358,10 +388,11 @@ async def test_operator_answer_authority_consumes_bound_file_leases(tmp_path, mo
         def unexpected_parser(*_args, **_kwargs):
             pytest.fail("registered native answers must reuse the pinned archive replay")
 
+        compilations = []
         replays = []
         monkeypatch.setattr(runtime.sys, "platform", "linux")
         monkeypatch.setattr(runtime, "_open_framed_native_wire", native_child)
-        monkeypatch.setattr(runtime, "_run_native_private_input", native_replay)
+        monkeypatch.setattr(runtime, "_run_native_private_input", native_offline)
         monkeypatch.setattr(answer_execution, "_observe_legacy_answer", unexpected_parser)
         monkeypatch.setattr(answer_execution.consumer, "validate_answer", unexpected_parser)
         monkeypatch.setattr(answer_execution.consumer, "restore_answer_citations", unexpected_parser)
@@ -369,11 +400,22 @@ async def test_operator_answer_authority_consumes_bound_file_leases(tmp_path, mo
     else:
         monkeypatch.setattr(answer_execution.httpx, "AsyncHTTPTransport", offline_transport)
     stage = runtime.build_stage_executors(plan, _bindings(tmp_path, answer_authority=runner._answer_authority))
-    evidence = await stage.answerer(plan, tasks)
+    if native:
+        drift = True
+        with pytest.raises(runtime.RuntimeWiringError, match="answer-operation-manifest-authority-mismatch"):
+            await stage.answerer(plan, tasks)
+        assert not dispatches and not list(runner.directories["lease_root"].iterdir())
+        compilations.clear()
+    drift = False
+    with mock.patch.object(answer_execution, "_make_requests", wraps=answer_execution._make_requests) as reference:
+        evidence = await stage.answerer(plan, tasks)
+        if native:
+            reference.assert_called_once_with(tasks)
     assert evidence.result.status == "complete-structurally-valid-not-semantically-graded"
     assert dispatches == [request.operation_id for request in requests]
     terminal = json.loads(evidence.terminal_inventory_bytes)
     if native:
+        assert compilations == ["prepare-answer-requests"]
         resource = runtime.coverage_resource_evidence
         controls = terminal["execution_control_attestation"]
         assert controls["native_transport_sha256"] == evidence.native_transport_sha256 == "e" * 64

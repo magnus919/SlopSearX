@@ -267,9 +267,204 @@ pub(super) fn cli(input: &Path, input_sha256: &str) -> Result<(), String> {
     stdout.write_all(b"\n").map_err(|error| error.to_string())
 }
 
+const ANSWER_PROMPT_SHA256: &str =
+    "6b32ce442150ee69531ed5f440619b616ed08187d89dac7d756acadedbace425";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RequestSchedule {
+    prompt: String,
+    tasks: Vec<RequestTask>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RequestTask {
+    task: Value,
+    answers: [RequestAnswer; 2],
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RequestAnswer {
+    arm: String,
+    body_json: String,
+    body_sha256: String,
+}
+
+fn wire_body(system: &str, user: &str) -> Result<String, String> {
+    serde_json::to_string(&json!({
+        "model": "free",
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        "max_tokens": 8192,
+        "temperature": 0,
+        "response_format": {"type": "json_object"},
+    }))
+    .map_err(|_| "answer request serialization failed".into())
+}
+
+fn wire_operation(operation_id: &str, request: String) -> Result<Value, String> {
+    if !identifier(operation_id) || operation_id.len() > 64 || request.len() > MAX_ANSWER_BYTES {
+        return Err("answer request operation ID or byte bound invalid".into());
+    }
+    Ok(json!({
+        "operation_id": operation_id,
+        "request_sha256": digest(request.as_bytes()),
+        "request_json": request,
+    }))
+}
+
+fn compile_request_operations(input: &RequestSchedule) -> Result<Vec<Value>, String> {
+    if digest(input.prompt.as_bytes()) != ANSWER_PROMPT_SHA256 || input.tasks.len() != MAX_TASKS {
+        return Err("answer request prompt pin or task count invalid".into());
+    }
+    let readiness = wire_body(
+        r#"Return exactly the JSON object {"ready":true}."#,
+        "This is a synthetic endpoint readiness check, not study evidence.",
+    )?;
+    let mut operations = vec![
+        wire_operation("readiness-1", readiness.clone())?,
+        wire_operation("readiness-2", readiness)?,
+    ];
+    let mut seen = BTreeSet::new();
+    for entry in &input.tasks {
+        let metadata = entry
+            .task
+            .as_object()
+            .ok_or("answer request task invalid")?;
+        let task_id = metadata
+            .get("task_id")
+            .and_then(Value::as_str)
+            .ok_or("answer request task ID invalid")?;
+        if metadata.len() != 5
+            || !["kind", "query", "purpose", "critical_checks"]
+                .into_iter()
+                .all(|key| metadata.contains_key(key))
+            || !identifier(task_id)
+            || !seen.insert(task_id.to_owned())
+        {
+            return Err("answer request task metadata invalid".into());
+        }
+        for (expected_arm, answer) in ARMS.into_iter().zip(&entry.answers) {
+            if answer.arm != expected_arm
+                || answer.body_json.len() > MAX_ANSWER_BYTES
+                || digest(answer.body_json.as_bytes()) != answer.body_sha256
+            {
+                return Err("answer request arm or input digest invalid".into());
+            }
+            let body: Value = serde_json::from_str(&answer.body_json)
+                .map_err(|_| "answer request input JSON invalid")?;
+            if bytes(&body)? != answer.body_json.as_bytes() {
+                return Err("answer request input JSON is not canonical".into());
+            }
+            let mut body = body
+                .as_object()
+                .cloned()
+                .ok_or("answer request input invalid")?;
+            if body.len() != 5 || body.remove("task").as_ref() != Some(&entry.task) {
+                return Err("answer request task binding invalid".into());
+            }
+            let mut user = metadata.clone();
+            for (source, output) in [
+                ("cards", "cards"),
+                ("opening_outcomes", "outcomes"),
+                ("delivered_sources", "sources"),
+                ("output_schema", "schema"),
+            ] {
+                user.insert(
+                    output.into(),
+                    body.remove(source)
+                        .ok_or("answer request input shape invalid")?,
+                );
+            }
+            let user = serde_json::to_string(&user).map_err(|_| "answer user payload invalid")?;
+            let request = wire_body(&input.prompt, &user)?;
+            operations.push(wire_operation(
+                &format!("answer-{task_id}-{expected_arm}"),
+                request,
+            )?);
+        }
+    }
+    Ok(operations)
+}
+
+pub(super) fn request_cli(input: &Path, input_sha256: &str) -> Result<(), String> {
+    let raw = read_bounded(input, MAX_INPUT_BYTES)?;
+    if digest(&raw) != input_sha256 {
+        return Err("answer request input digest mismatch".into());
+    }
+    let input: RequestSchedule =
+        serde_json::from_slice(&raw).map_err(|_| "answer request input JSON invalid")?;
+    let operations = compile_request_operations(&input)?;
+    let output = json!({
+        "schema": "slopsearx-coverage-answer-request-schedule/1",
+        "input_sha256": input_sha256,
+        "provider_requests": 0,
+        "operations": operations,
+    });
+    let mut stdout = std::io::stdout().lock();
+    serde_json::to_writer(&mut stdout, &output).map_err(|error| error.to_string())?;
+    stdout.write_all(b"\n").map_err(|error| error.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_answer_request_schedule_preserves_python_wire_bytes() {
+        let prompt =
+            include_str!("../../../../../docs/experiments/evidence/EXP-100/answerer-prompt.txt");
+        let tasks = (1..=8).map(|index| {
+            let task = json!({
+                "task_id": format!("R{index}"), "kind": "research", "query": "naïve 🦀",
+                "purpose": "evidence", "critical_checks": [{"check_id": "F01", "description": "What?"}],
+            });
+            let body = json!({
+                "task": task, "cards": ["c0"], "opening_outcomes": [],
+                "delivered_sources": [{"passage": "a\nβ"}], "output_schema": {"ready": false},
+            });
+            let body_json = body.to_string();
+            let answers = ARMS.map(|arm| RequestAnswer {
+                arm: arm.into(),
+                body_sha256: digest(body_json.as_bytes()),
+                body_json: body_json.clone(),
+            });
+            RequestTask { task, answers }
+        }).collect();
+        let mut schedule = RequestSchedule {
+            prompt: prompt.into(),
+            tasks,
+        };
+        let operations =
+            compile_request_operations(&schedule).expect("compile valid registered requests");
+        let mut expected = vec!["readiness-1".to_owned(), "readiness-2".to_owned()];
+        expected.extend(
+            (1..=8).flat_map(|index| ARMS.map(move |arm| format!("answer-R{index}-{arm}"))),
+        );
+        assert_eq!(
+            operations
+                .iter()
+                .map(|row| row["operation_id"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(
+            operations[0]["request_sha256"],
+            "5559b7fb68cae191abb0865e379441d939ee5b3436c184a88ada7c7620e506d3"
+        );
+        assert_eq!(operations[0]["request_json"], operations[1]["request_json"]);
+        assert_eq!(
+            operations[2]["request_sha256"],
+            "d103b80e90611e8b79454f216df7502739ede241daa868655abb00aaa6a47a12"
+        );
+        assert_eq!(operations[2]["request_json"], operations[3]["request_json"]);
+        schedule.tasks[7].answers.swap(0, 1);
+        assert!(compile_request_operations(&schedule).is_err());
+        schedule.tasks[7].answers.swap(0, 1);
+        schedule.tasks[7].answers[1].body_json.push(' ');
+        assert!(compile_request_operations(&schedule).is_err());
+    }
 
     fn task() -> Task {
         let cards: Vec<_> = (0..12).map(|index| format!("c{index}")).collect();
