@@ -22,9 +22,6 @@ from urllib.parse import urlsplit
 
 from scripts.coverage_live_acquire import LiveAcquisitionError, verify_pool_snapshot_index
 from scripts.coverage_study_acquire import ALLOWED_ENGINES
-from slopsearx.merger import _normalise_url
-from slopsearx.rerank import MAX_SNIPPET_BYTES, MAX_TITLE_BYTES
-from slopsearx.service import _rerank_text, _rerank_url
 
 CAPTURE_SCHEMA = "coverage-source-capture-manifest/1"
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
@@ -90,7 +87,21 @@ def _plain(value: object) -> object:
     raise PipelineInputError("card-metadata-type-invalid")
 
 
+def _rerank_text(value: str, limit: int) -> str:
+    from slopsearx.service import _rerank_text as historical_rerank_text
+
+    return historical_rerank_text(value, limit)
+
+
+def _rerank_url(value: str) -> str:
+    from slopsearx.service import _rerank_url as historical_rerank_url
+
+    return historical_rerank_url(value)
+
+
 def _canonical_public_url(value: object) -> tuple[str, str]:
+    from slopsearx.merger import _normalise_url
+
     if type(value) is not str or not value:
         raise PipelineInputError("card-url-invalid")
     try:
@@ -379,6 +390,9 @@ def build_pipeline_inputs(
         ):
             raise PipelineInputError("native-selector-inputs-research-binding")
         card_rows: list[dict[str, object]] = []
+        if native_projection is None:
+            from slopsearx.rerank import MAX_SNIPPET_BYTES, MAX_TITLE_BYTES
+
         projection_rows: list[dict[str, str]] = []
         native_order: list[str] = []
         source_id_by_card_id: dict[str, str] = {}

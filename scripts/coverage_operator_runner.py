@@ -47,7 +47,6 @@ from scripts import coverage_stage_runtime as runtime
 from scripts import coverage_study_core as core
 from scripts import intent_ranking_coverage as coverage_impl
 from scripts.coverage_late_registration import request_late_registration
-from slopsearx import rerank as production_rerank_impl
 
 CONFIG_SCHEMA = "coverage-operator-stage-config/1"
 _BATCH_SCHEMA = "coverage-selector-permit-batch/1"
@@ -167,7 +166,7 @@ _SAFE_PREFLIGHT_ERRORS = {
 _REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 _CHECKOUT_SOURCE_PATHS = {
     "coverage_source": Path(coverage_impl.__file__).resolve(),
-    "production_rerank_source": Path(production_rerank_impl.__file__).resolve(),
+    "production_rerank_source": _REPOSITORY_ROOT / "slopsearx" / "rerank.py",
     "dependency_lock": _REPOSITORY_ROOT / "uv.lock",
 }
 
@@ -648,9 +647,12 @@ def _verify_checkout_sources(
             raise OperatorRunnerError(f"checkout-source-material-mismatch:{name}")
     critical_modules = (
         (coverage_impl, _CHECKOUT_SOURCE_PATHS["coverage_source"]),
-        (production_rerank_impl, _CHECKOUT_SOURCE_PATHS["production_rerank_source"]),
         (native_host_dispatch, _REPOSITORY_ROOT / "scripts" / "coverage_native_host_dispatch.py"),
     )
+    if not native_selector:
+        from slopsearx import rerank as production_rerank_impl
+
+        critical_modules += ((production_rerank_impl, _CHECKOUT_SOURCE_PATHS["production_rerank_source"]),)
     for module, expected_path in critical_modules:
         try:
             module_path = Path(module.__file__).resolve(strict=True)

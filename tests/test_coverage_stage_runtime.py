@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -26,6 +27,24 @@ from tests.test_coverage_answer_execution import _tasks
 from tests.test_coverage_assessment_packets import _fixture as prepared_assessment_fixture
 from tests.test_coverage_source_capture import _manifest, _source
 from tests.test_coverage_stage_orchestration import plan_fixture
+
+
+def test_operator_and_issuer_start_without_python_backend_imports():
+    # A fresh interpreter detects even import-time dependencies loaded before a fixture runs.
+    program = """
+import importlib.abc
+import sys
+
+class DenyBackend(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.partition(".")[0] in {"slopsearx", "engines"}:
+            raise AssertionError(f"unexpected Python backend import: {fullname}")
+
+sys.meta_path.insert(0, DenyBackend())
+from scripts import coverage_operator_runner, coverage_external_issuer, coverage_frozen_pool_collect
+"""
+    root = Path(__file__).resolve().parents[1]
+    subprocess.run([sys.executable, "-B", "-c", program], cwd=root, check=True)
 
 
 def test_native_capture_handoff_binds_inventory_context_and_qualification_pins():

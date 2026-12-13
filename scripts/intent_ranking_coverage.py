@@ -12,7 +12,8 @@ from dataclasses import dataclass
 from decimal import Decimal
 from itertools import combinations
 
-from slopsearx.rerank import MODEL
+# The coverage-study wire contract is pinned independently of runtime routing.
+MODEL = "jev-1.13.0"
 
 MAX_CARDS = 80
 MAX_QUESTIONS = 160

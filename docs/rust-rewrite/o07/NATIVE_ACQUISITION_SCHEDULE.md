@@ -170,6 +170,16 @@ tail appended. An absent response, unavailable input, or replay fallback
 makes the stage inconclusive. Every operation runs offline, including both
 pinned neutral requests.
 
+### Start the native operator and issuer
+
+The operator runner, independent issuer, and frozen collection verifier load
+without importing the Python search service or engine packages. Acquisition
+profiles, snapshots, and native card assembly share the existing verified
+wire data. Historical acquisition and projection still load their original
+Python implementations when called. Source verification continues to bind the
+historical reranker file by path and bytes. Only the historical executor also
+checks the imported reranker module.
+
 ### Project source contexts for assessment packets
 
 Run the offline command with a digest-bound private input.
