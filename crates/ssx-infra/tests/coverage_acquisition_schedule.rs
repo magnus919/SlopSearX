@@ -1595,6 +1595,15 @@ fn native_intent_ranking_manifest_replays_pinned_requests_and_archives() {
             "manifest-json-invalid",
         );
     }
+    let mut spaced_malformed_key = b"{NaN".to_vec();
+    spaced_malformed_key.extend(std::iter::repeat(b' ').take(50_000));
+    spaced_malformed_key.extend_from_slice(b":1}");
+    reject(
+        &spaced_malformed_key,
+        &operation_inventory,
+        source_revision,
+        "manifest-json-invalid",
+    );
     for quoted in ["NaN", "Infinity", "-Infinity", "1e9999"] {
         let raw = format!(r#"{{"schema":"x","marker":"{quoted}"}}"#);
         reject(

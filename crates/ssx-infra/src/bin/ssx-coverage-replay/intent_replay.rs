@@ -111,14 +111,14 @@ fn nonfinite_at_parser_error(raw: &[u8], through: usize) -> Option<String> {
                 (&b"NaN"[..], "manifest-nonfinite:NaN"),
             ] {
                 let end = offset + token.len();
+                if raw.get(offset..end) != Some(token) {
+                    continue;
+                }
                 let mut after = end;
                 while raw.get(after).is_some_and(u8::is_ascii_whitespace) {
                     after += 1;
                 }
-                if raw.get(offset..end) == Some(token)
-                    && value_boundary_after(raw.get(end).copied())
-                    && raw.get(after) != Some(&b':')
-                {
+                if value_boundary_after(raw.get(end).copied()) && raw.get(after) != Some(&b':') {
                     return Some(error.to_owned());
                 }
             }
