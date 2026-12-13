@@ -340,6 +340,14 @@ at most 640 scrape requests, with the protocol's response and timeout bounds.
 The command writes a `slopsearx-coverage-source-capture-schedule/1` receipt to
 standard output. It reports zero provider requests and zero quality credit.
 Capture execution still requires its own authority and one-shot lease.
+The native stage coordinator derives this schedule from the same pinned
+executable and manifest before capture dispatch. It binds the ordered
+operations to the resulting inventory and uses the scheduled request digests
+to verify archived responses. An attempted slot must be the first eligible
+occurrence of its URL. Duplicate and unsupported slots retain their skip
+status. Historical inventory verification can still use the Python reference
+path when no native schedule is present.
+
 `cargo xtask check O07` requires both scheduling regression cases.
 
 Add `--permit RECEIPT SHA256 CANDIDATE_IDENTITY` to check the operator receipt

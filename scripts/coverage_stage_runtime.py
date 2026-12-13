@@ -100,6 +100,7 @@ def read_native_capture_evidence(
     receipt_root: Path,
     summary_bytes: bytes,
     pins: coverage_resource_evidence.NativeCapturePins,
+    schedule: coverage_resource_evidence.NativeCaptureSchedule,
 ) -> orchestration.CaptureEvidence:
     """Read the private artifacts named by one already-qualified native process."""
     if type(summary_bytes) is not bytes or len(summary_bytes) > 4_096:
@@ -124,7 +125,8 @@ def read_native_capture_evidence(
     if manifest != source_manifest_bytes:
         raise RuntimeWiringError("native-capture-manifest-binding")
     protocol_pin = _sha(plan.protocol_bytes)
-    _, registered = coverage_source_capture._validate_manifest(manifest, protocol_pin)
+    registered = read_json(manifest, "native-capture-manifest")["sources"]
+    operations = schedule.bind(_sha(manifest), len(registered))
     inventory = read_json(inventory_bytes, "native-capture-inventory")
     expected = {
         "schema": "coverage-source-capture-inventory/1",
@@ -147,7 +149,7 @@ def read_native_capture_evidence(
     if type(rows) is not list or len(rows) != len(registered):
         raise RuntimeWiringError("native-capture-source-inventory-invalid")
     captured = failures = unattempted = 0
-    for source, row in zip(registered, rows, strict=True):
+    for source, row, operation in zip(registered, rows, operations, strict=True):
         if (
             type(row) is not dict
             or type(row.get("attempted")) is not bool
@@ -155,6 +157,7 @@ def read_native_capture_evidence(
             or any(row.get(key) != value for key, value in source.items())
         ):
             raise RuntimeWiringError("native-capture-source-binding")
+        operation.validate_row(row)
         captured += row["status"] == "captured"
         failures += row["status"] in {"source_response_failure", "terminal_capture_failure"}
         unattempted += not row["attempted"]
@@ -180,7 +183,7 @@ def read_native_capture_evidence(
         context_rows += name is not None
     if len(contexts) != context_rows:
         raise RuntimeWiringError("native-capture-context-binding")
-    return orchestration.CaptureEvidence(result, inventory_bytes, contexts, summary["inventory_sha256"], pins)
+    return orchestration.CaptureEvidence(result, inventory_bytes, contexts, summary["inventory_sha256"], pins, schedule)
 
 
 @dataclass(frozen=True)
@@ -197,6 +200,64 @@ class NativeCaptureAuthority:
     qualification: bytes
     clock: bytes
     pins: coverage_resource_evidence.NativeCapturePins
+
+
+def _read_native_capture_schedule(
+    plan: orchestration.StagePlan, manifest: bytes, raw: bytes
+) -> coverage_resource_evidence.NativeCaptureSchedule:
+    read_json = coverage_resource_evidence._strict_json
+    document = read_json(raw, "native-capture-schedule")
+    manifest_sha = _sha(manifest)
+    expected = {
+        "schema": "slopsearx-coverage-source-capture-schedule/1",
+        "source_manifest_sha256": manifest_sha,
+        "protocol_sha256": _sha(plan.protocol_bytes),
+        "cohorts_sha256": _sha(plan.cohorts_bytes),
+        "candidate_identity_sha256": _sha(plan.candidate_identity_bytes),
+        "candidate_endpoint_sha256": plan.candidate_endpoint_sha256,
+        "source_revision": plan.source_revision,
+        "stage_uuid": plan.stage_uuid,
+        "stage": plan.stage_kind,
+    }
+    if (
+        type(document) is not dict
+        or any(document.get(key) != value for key, value in expected.items())
+        or document.get("execution_authorized") is not False
+        or document.get("quality_credit") is not False
+        or type(document.get("provider_requests")) is not int
+        or document["provider_requests"] != 0
+    ):
+        raise RuntimeWiringError("native-capture-schedule-binding-invalid")
+    registered = read_json(manifest, "native-capture-manifest")["sources"]
+    rows = document.get("operations")
+    if type(rows) is not list or len(rows) != len(registered):
+        raise RuntimeWiringError("native-capture-schedule-operations-invalid")
+    operations = []
+    for sequence, (row, source) in enumerate(zip(rows, registered, strict=True), start=1):
+        if (
+            type(row) is not dict
+            or type(row.get("sequence")) is not int
+            or row["sequence"] != sequence
+            or row.get("operation_id") != f"source-{sequence:04d}"
+            or any(row.get(key) != source[key] for key in ("task_id", "source_id"))
+        ):
+            raise RuntimeWiringError("native-capture-schedule-operation-binding")
+        status, request = row.get("status"), row.get("request")
+        request_pin = None
+        if status == "pending":
+            if (
+                type(request) is not dict
+                or request.get("method") != "POST"
+                or request.get("path") != "/v2/scrape"
+                or type(request.get("body_json")) is not str
+                or _sha(request["body_json"].encode("utf-8")) != request.get("body_sha256")
+            ):
+                raise RuntimeWiringError("native-capture-schedule-request-invalid")
+            request_pin = request["body_sha256"]
+        elif request is not None or status not in ("duplicate_url_not_attempted", "unsupported_url_not_attempted"):
+            raise RuntimeWiringError("native-capture-schedule-status-invalid")
+        operations.append(coverage_resource_evidence.NativeCaptureOperation(status, request_pin))
+    return coverage_resource_evidence.NativeCaptureSchedule(manifest_sha, tuple(operations))
 
 
 async def _run_native_capture(
@@ -247,8 +308,17 @@ async def _run_native_capture(
             "--token-file",
             str(authority.token_file),
         )
+        schedule_exit, schedule_bytes = await _native_capture_child(
+            plan.stage_deadline_monotonic,
+            authority,
+            ("prepare-source-capture", *arguments[1:5]),
+            output_limit=8 * 1024 * 1024,
+        )
+        if schedule_exit != 0:
+            raise RuntimeWiringError("native-capture-schedule-failed")
+        schedule = _read_native_capture_schedule(plan, manifest, schedule_bytes)
         exit_code, summary = await _native_capture_child(plan.stage_deadline_monotonic, authority, arguments)
-    evidence = read_native_capture_evidence(plan, manifest, authority.receipt_root, summary, authority.pins)
+    evidence = read_native_capture_evidence(plan, manifest, authority.receipt_root, summary, authority.pins, schedule)
     expected_exit = 1 if evidence.result.status == "terminal-incomplete" else 0
     if exit_code != expected_exit:
         raise RuntimeWiringError("native-capture-result-exit-mismatch")
@@ -473,11 +543,17 @@ class _PinnedSelectorTransport(selector_execution.NativeSelectorTransport):
 
 
 async def _native_capture_child(
-    deadline_monotonic: float, authority: NativeCaptureAuthority, arguments: tuple[str, ...]
+    deadline_monotonic: float,
+    authority: NativeCaptureAuthority,
+    arguments: tuple[str, ...],
+    *,
+    output_limit: int = 4_096,
 ) -> tuple[int, bytes]:
     label = "native-capture"
     with _pinned_native_executable(authority.executable, authority.executable_sha256, deadline_monotonic, label) as fd:
-        return await _run_pinned_native_child(fd, authority.executable, arguments, deadline_monotonic, label)
+        return await _run_pinned_native_child(
+            fd, authority.executable, arguments, deadline_monotonic, label, output_limit=output_limit
+        )
 
 
 async def _publish_native_terminal(

@@ -47,7 +47,7 @@ from scripts import coverage_operator_runner, coverage_external_issuer, coverage
     subprocess.run([sys.executable, "-B", "-c", program], cwd=root, check=True)
 
 
-def test_native_capture_handoff_binds_inventory_context_and_qualification_pins():
+def test_native_capture_handoff_binds_inventory_context_and_qualification_pins(monkeypatch):
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         plan = plan_fixture()
@@ -64,6 +64,51 @@ def test_native_capture_handoff_binds_inventory_context_and_qualification_pins()
         )
         manifest.update(stage_uuid=plan.stage_uuid, source_revision=plan.source_revision)
         manifest_bytes = canonical(manifest)
+        schedule_document = {
+            **{key: value for key, value in manifest.items() if key not in {"schema", "sources"}},
+            "schema": "slopsearx-coverage-source-capture-schedule/1",
+            "source_manifest_sha256": sha(manifest_bytes),
+            "execution_authorized": False,
+            "quality_credit": False,
+            "provider_requests": 0,
+        }
+        request = canonical({"url": source["url"], "formats": ["markdown"], "onlyMainContent": True})
+        operation = {
+            "sequence": 1,
+            "operation_id": "source-0001",
+            "task_id": source["task_id"],
+            "source_id": source["source_id"],
+            "status": "pending",
+            "request": {
+                "method": "POST",
+                "path": "/v2/scrape",
+                "body_json": request.decode(),
+                "body_sha256": sha(request),
+            },
+        }
+        schedule_document["operations"] = [operation]
+        schedule_bytes = canonical(schedule_document)
+        schedule = runtime._read_native_capture_schedule(plan, manifest_bytes, schedule_bytes)
+        with pytest.raises(runtime.RuntimeWiringError, match="native-capture-schedule-operation-binding"):
+            runtime._read_native_capture_schedule(
+                plan, manifest_bytes, canonical({**schedule_document, "operations": [{**operation, "sequence": 2}]})
+            )
+        with pytest.raises(runtime.RuntimeWiringError, match="native-capture-schedule-request-invalid"):
+            runtime._read_native_capture_schedule(
+                plan,
+                manifest_bytes,
+                canonical(
+                    {
+                        **schedule_document,
+                        "operations": [{**operation, "request": {**operation["request"], "body_sha256": "0" * 64}}],
+                    }
+                ),
+            )
+        monkeypatch.setattr(
+            runtime.coverage_source_capture,
+            "_eligible_public_url",
+            mock.Mock(side_effect=AssertionError("Python URL policy")),
+        )
         directory = root / plan.stage_uuid
         directory.mkdir(mode=0o700)
         context = canonical({"context": "An offline fixture."})
@@ -104,14 +149,14 @@ def test_native_capture_handoff_binds_inventory_context_and_qualification_pins()
             "inventory_sha256": sha(data),
         }
         pins = runtime.coverage_resource_evidence.NativeCapturePins("1" * 64, "2" * 64, "3" * 64)
-        evidence = runtime.read_native_capture_evidence(plan, manifest_bytes, root, canonical(summary), pins)
+        evidence = runtime.read_native_capture_evidence(plan, manifest_bytes, root, canonical(summary), pins, schedule)
         assert evidence.native_capture_pins == pins
         assert evidence.result.captured_count == 1
         assert evidence.context_artifacts == {"context-0001.json": context}
         assert evidence.receipt_sha256 == sha(data)
         with unittest.TestCase().assertRaisesRegex(runtime.RuntimeWiringError, "native-capture-inventory-pin-mismatch"):
             runtime.read_native_capture_evidence(
-                plan, manifest_bytes, root, canonical({**summary, "inventory_sha256": "0" * 64}), pins
+                plan, manifest_bytes, root, canonical({**summary, "inventory_sha256": "0" * 64}), pins, schedule
             )
 
         runner = object.__new__(operator_runner.OperatorStageRunner)
@@ -127,9 +172,16 @@ def test_native_capture_handoff_binds_inventory_context_and_qualification_pins()
         runner._request = mock.AsyncMock(side_effect=[(qualification, sha(qualification)), (permit, sha(permit))])
         issued_pins = runtime.coverage_resource_evidence.NativeCapturePins("1" * 64, sha(transport), sha(qualification))
 
-        async def capture_child(deadline, authority, arguments):
+        async def capture_child(deadline, authority, arguments, *, output_limit=4096):
             assert deadline == plan.stage_deadline_monotonic and authority.pins == issued_pins
-            assert arguments[0] == "capture-sources"
+            if arguments[0] == "prepare-source-capture":
+                assert output_limit > 4096 and len(arguments) == 5
+                assert Path(arguments[1]).read_bytes() == manifest_bytes
+                assert arguments[2] == sha(manifest_bytes)
+                assert Path(arguments[3]).read_bytes() == plan.protocol_bytes
+                assert arguments[4] == sha(plan.protocol_bytes)
+                return 0, schedule_bytes
+            assert output_limit == 4096 and arguments[0] == "capture-sources"
             assert arguments[-2:] == ("--token-file", str(root / "operator-token"))
             staged = Path(arguments[1]).parent
             assert staged.parent == root
@@ -149,10 +201,12 @@ def test_native_capture_handoff_binds_inventory_context_and_qualification_pins()
             mock.patch.object(runtime.sys, "platform", "linux"),
             mock.patch.object(coverage_external_issuer, "native_capture_source_sha256", return_value="1" * 64),
             mock.patch.object(operator_runner.subprocess, "check_output", return_value=transport),
-            mock.patch.object(runtime, "_native_capture_child", side_effect=capture_child),
+            mock.patch.object(runtime, "_native_capture_child", side_effect=capture_child) as child,
         ):
             adopted = asyncio.run(executors.capture(plan, {"capture_manifest_bytes": manifest_bytes}))
+        assert [call.args[2][0] for call in child.await_args_list] == ["prepare-source-capture", "capture-sources"]
         assert adopted.native_capture_pins == issued_pins
+        assert adopted.native_capture_schedule == schedule
         first_request, second_request = runner._request.await_args_list
         assert first_request.args[0] == "protected-source-capture"
         assert first_request.args[2]["capture_module_sha256"] == issued_pins.producer_sha256
@@ -161,7 +215,7 @@ def test_native_capture_handoff_binds_inventory_context_and_qualification_pins()
 
         (directory / "context-0001.json").write_bytes(b"changed context")
         with unittest.TestCase().assertRaisesRegex(runtime.RuntimeWiringError, "native-capture-context-binding"):
-            runtime.read_native_capture_evidence(plan, manifest_bytes, root, canonical(summary), pins)
+            runtime.read_native_capture_evidence(plan, manifest_bytes, root, canonical(summary), pins, schedule)
 
 
 def test_native_terminal_publication_passes_pins_and_removes_private_clock(tmp_path):
