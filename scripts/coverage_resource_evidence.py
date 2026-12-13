@@ -23,7 +23,7 @@ from collections import Counter
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping
+from typing import TYPE_CHECKING, Mapping
 
 from scripts import coverage_answer_execution as answer_execution
 from scripts import coverage_execution_controls as execution_controls
@@ -32,6 +32,9 @@ from scripts import coverage_local_authority as local_authority
 from scripts import coverage_source_capture as source_capture
 from scripts import coverage_study_acquire as offline_acquisition
 from scripts import intent_ranking_receipts as receipts
+
+if TYPE_CHECKING:
+    from scripts.coverage_jev_execution import NativeSelectorUsage
 
 _SHA = re.compile(r"[0-9a-f]{64}\Z")
 _REVISION = re.compile(r"[0-9a-f]{40}\Z")
@@ -868,6 +871,7 @@ def _selector_observations(
     selector_input_map_bytes: bytes | None = None,
     expected_selector_input_map_sha256: str | None = None,
     expected_saved_import_map_bindings: Mapping[str, object] | None = None,
+    native_usage: Mapping[str, NativeSelectorUsage] | None = None,
 ) -> dict[str, object]:
     """Consume selector measurements only from a pinned terminal/result/archive chain.
 
@@ -1076,6 +1080,8 @@ def _selector_observations(
     ):
         raise ResourceEvidenceError("selector-terminal-observation-inventory-mismatch")
 
+    if native_usage is not None and set(native_usage) != set(expected_operation_ids):
+        raise ResourceEvidenceError("native-selector-usage-inventory-mismatch")
     usage_rows: list[dict[str, object]] = []
     transaction_proofs: list[dict[str, object]] = []
     provenance_states: list[bool] = []
@@ -1090,6 +1096,8 @@ def _selector_observations(
         if type(observation) is not dict:
             raise ResourceEvidenceError("selector-terminal-observation-shape")
         if observation == {"operation_id": operation_id, "status": "not-observed"}:
+            if native_usage is not None:
+                raise ResourceEvidenceError("native-selector-usage-observation-missing")
             usage_rows.append({"operation_id": operation_id, "status": "unknown"})
             continue
         required_keys = {
@@ -1311,7 +1319,22 @@ def _selector_observations(
         # Token counts are measurements from the archived provider body. The
         # terminal and result receipts duplicate these fields for auditability,
         # but neither duplicate is an independent source of truth.
-        if result.get("parser_mode") == "coverage":
+        if native_usage is not None:
+            from scripts.coverage_jev_execution import NativeSelectorUsage
+
+            replay = native_usage[operation_id]
+            if (
+                type(replay) is not NativeSelectorUsage
+                or provenance is None
+                or provenance["transport_kind"] != "native-registered"
+                or replay.operation_input_sha256 != provenance["operation_input_sha256"]
+                or replay.request_sha256 != receipt["request_body_sha256"]
+                or replay.response_sha256 != receipt["response_body_sha256"]
+                or replay.archive_receipt_sha256 != archive_sha
+            ):
+                raise ResourceEvidenceError("native-selector-usage-binding-mismatch")
+            body_usage = replay.counts
+        elif result.get("parser_mode") == "coverage":
             from scripts import coverage_jev_execution as jev_execution
 
             body_usage = jev_execution._observed_usage(response)
@@ -2259,6 +2282,7 @@ def collect_resource_evidence(**kwargs) -> ResourceEvidenceReport:
             ),
             expected_operation_ids=tuple(kwargs.get("selector_expected_operation_ids", ())),
             operation_rows=tuple(kwargs.get("selector_operation_rows", ())),
+            native_usage=kwargs.get("native_selector_usage"),
             expected_registration_sha256=kwargs.get("selector_registration_sha256"),
             expected_primary_control=protocol.get("primary_control") if type(protocol) is dict else None,
             expected_candidate_source_sha256=(

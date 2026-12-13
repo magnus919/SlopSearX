@@ -81,6 +81,13 @@ provider requests.
 
 In `native_frozen_collection` mode, the operator compiles every scheduled request with the pinned Rust executable and builds the registered map from those input and request bytes. It checks the canonical inputs against the registered fixtures and task material, then carries the verified Rust bytes through admission and dispatch. The native W0 path binds its projected cards directly to the registration and uses the sealed candidate count to restore the untouched pool tail. Its permit artifact index has an empty `legacy_controls` list. Historical operator modes still submit the original replay materials. Before issuing selector map admission or operation permits, the external issuer independently reopens the retained collection, runs the pinned Rust compiler, and reconstructs the map from its own result. A mismatch stops the stage before dispatch. The operator sends the admitted Rust request bytes and uses the same pinned executable to parse the response after it is durably archived. Before authorizing paired answers, the external issuer independently compiles the requests again and replays each response used for the answer catalog. It verifies the recorded order, response identity, and token observations against the replay.
 
+The registered operator carries the Rust replay's token counts through to
+resource verification. The resource reader checks the operation input, request,
+response, and archive receipt digests before comparing those counts to the
+terminal and result receipts. Native selector execution and verification can
+complete with Python backend imports blocked. The historical path continues
+to derive usage from the original response bytes.
+
 ```sh
 ssx-coverage-replay replay-collected-selector-response COLLECTION \
   "$manifest_sha256" "$admission_sha256" "$evidence_sha256" C-R01 coverage base \

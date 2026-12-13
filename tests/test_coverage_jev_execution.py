@@ -489,23 +489,26 @@ async def test_external_permit_mismatch_precedes_claim_and_dispatch() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("native_outcome", [None, "applied", "selected", "wrong-request"])
+@pytest.mark.parametrize("native_outcome", [None, "applied", "selected", "fallback", "wrong-request", "wrong-archive"])
 async def test_registered_map_accepts_matching_actual_request(native_outcome, monkeypatch) -> None:
+    import builtins
+
     from scripts.coverage_selector_admission import VerifiedSelectorAdmission
 
     schema = "coverage-selector-input-map/2-registered" if native_outcome else "coverage-selector-input-map/2-draft"
     prepared = replace(prepared_stage(), selector_input_map_required=True, selector_input_map_schema=schema)
     ledger = core.StudyRun(prepared)
     roots = PrivateRoots()
-    candidate = native_outcome == "selected"
+    candidate = native_outcome in {"selected", "fallback"}
     operation_id = prepared.operation_ids[1 if candidate else 0]
     if candidate:
         first = prepared.operation_ids[0]
         ledger.begin(first)
         ledger.complete(first, input_tokens=1, output_tokens=1)
     calls = []
+    body = b'{"usage":{"input_tokens":123,"output_tokens":12}}' if native_outcome == "fallback" else b"{}"
     transport = httpx.MockTransport(
-        lambda request: calls.append(request) or httpx.Response(200, content=b"{}", request=request)
+        lambda request: calls.append(request) or httpx.Response(200, content=body, request=request)
     )
     kwargs = (
         invoke_kwargs(prepared, ledger, roots, compile_small(), operation_id, b"{}", transport)
@@ -568,13 +571,14 @@ async def test_registered_map_accepts_matching_actual_request(native_outcome, mo
             receipt = archive / prepared.stage_uuid / operation_id / "receipt.json"
             assert receipt.is_file() and sha(receipt.read_bytes()) == receipt_pin
             return {
-                "status": "selected" if candidate else "applied",
-                "reason": "facet_leads_reserved",
+                "status": native_outcome if candidate else "applied",
+                "reason": "invalid_response" if native_outcome == "fallback" else "facet_leads_reserved",
                 "audit": {"usage": {"input_tokens": 123, "output_tokens": 12}},
                 "operation_input_sha256": sha(kwargs["operation_input_bytes"]),
                 "request_sha256": sha(request_body) if native_outcome != "wrong-request" else "b" * 64,
-                "response_sha256": sha(b"{}"),
-                "response_bytes": 2,
+                "response_sha256": sha(body),
+                "response_bytes": len(body),
+                "archive_receipt_sha256": receipt_pin if native_outcome != "wrong-archive" else "0" * 64,
                 "ordered_ids": ["c1", "c0"] if candidate else ["c3", "c2", "c1", "c0"],
                 "current_strict_json_compatible": True,
                 "current_strict_json_reason": "strict_current_parser_accepts",
@@ -589,7 +593,19 @@ async def test_registered_map_accepts_matching_actual_request(native_outcome, mo
         monkeypatch.setattr(coverage, "parse_response", unexpected_legacy)
         kwargs.update(native_request_body=request_body, native_response_replay=replay, legacy_control=None)
     execution._bind_selector_input_map(prepared, map_bytes, sha(map_bytes), admission=admission)
-    result = await execution.execute_registered_selector_call(**kwargs)
+    original_import = builtins.__import__
+
+    def deny_backend(name, globals=None, locals=None, fromlist=(), level=0):
+        if name.startswith(("slopsearx", "engines")) or (
+            name == "scripts" and fromlist and set(fromlist) & {"intent_ranking_coverage", "coverage_legacy_control"}
+        ):
+            pytest.fail(f"native selector imported a backend-dependent module: {name}")
+        return original_import(name, globals, locals, fromlist, level)
+
+    with monkeypatch.context() as imports:
+        if native_outcome is not None:
+            imports.setattr(builtins, "__import__", deny_backend)
+        result = await execution.execute_registered_selector_call(**kwargs)
     assert result.operation_id == operation_id
     assert len(calls) == 1
     assert calls[0].content == request_body
@@ -599,12 +615,21 @@ async def test_registered_map_accepts_matching_actual_request(native_outcome, mo
         result_document = json.loads((roots.result / f"{prepared.stage_uuid}.{operation_id}.result.json").read_bytes())
         assert result_document["execution_provenance"]["ranking_strategy"] == "presence"
         assert (result.input_tokens_observed, result.output_tokens_observed) == (123, 12)
-    elif candidate:
+    elif native_outcome == "selected":
         assert result.status == "selected"
         assert result.ranking.ordered_ids == ("c1", "c0")
         assert result.ranking.audit["usage"] == {"input_tokens": 123, "output_tokens": 12}
-    elif native_outcome == "wrong-request":
+    elif native_outcome == "fallback":
+        assert result.terminal_reason == "invalid-complete-response"
+        assert (result.input_tokens_observed, result.output_tokens_observed) == (123, 12)
+        assert result.native_usage is None
+    elif native_outcome in {"wrong-request", "wrong-archive"}:
         assert result.terminal_reason == "native-selector-response-replay-failed"
+        assert result.native_usage is None
+    if native_outcome in {"applied", "selected"}:
+        assert result.native_usage == execution.NativeSelectorUsage(
+            sha(kwargs["operation_input_bytes"]), sha(request_body), sha(body), result.archive_receipt_sha256, (123, 12)
+        )
     assert (roots.lease / f"{prepared.stage_uuid}.{operation_id}.claim.json").exists()
     roots.close()
 

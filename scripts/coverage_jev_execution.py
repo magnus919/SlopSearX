@@ -155,6 +155,25 @@ def _bound_selector_admission_sha256(prepared: core.PreparedStage) -> str | None
 
 
 @dataclass(frozen=True)
+class NativeSelectorRanking:
+    ordered_ids: tuple[str, ...]
+    status: str
+    reason: str
+    audit: dict[str, object]
+
+
+@dataclass(frozen=True)
+class NativeSelectorUsage:
+    """Counts emitted by the pinned replay of one exact registered response."""
+
+    operation_input_sha256: str
+    request_sha256: str
+    response_sha256: str
+    archive_receipt_sha256: str
+    counts: tuple[int, int]
+
+
+@dataclass(frozen=True)
 class CallResult:
     operation_id: str
     status: str
@@ -163,7 +182,7 @@ class CallResult:
     response_bytes: int
     archive_receipt_sha256: str | None
     result_receipt_sha256: str | None
-    ranking: coverage.RankingResult | None
+    ranking: coverage.RankingResult | NativeSelectorRanking | None
     terminal_reason: str | None
     native_status: str | None = None
     native_ordered_ids: tuple[str, ...] | None = None
@@ -176,6 +195,7 @@ class CallResult:
     output_tokens_observed: int | None = None
     serialized_operation_sequence: int | None = None
     max_concurrent_operations_observed: int | None = None
+    native_usage: NativeSelectorUsage | None = None
 
 
 class NativeSelectorTransport(httpx.AsyncBaseTransport):
@@ -756,11 +776,9 @@ def _unique_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 
 def _observed_usage(body: bytes) -> tuple[int, int] | None:
-    from scripts import intent_ranking_coverage as coverage
-
     try:
-        document = coverage._strict_json(body)
-    except (coverage.CoverageError, RecursionError):
+        document = core._strict_json(body, "selector-response")
+    except core.StudyError:
         return None
     usage = document.get("usage") if type(document) is dict else None
     if (
@@ -1217,7 +1235,8 @@ async def _execute_selector_call_once(
     archived: dict[str, object] | None = None
     state = "transport-or-http-failure"
     status = "transport-error"
-    ranking: coverage.RankingResult | None = None
+    ranking: coverage.RankingResult | NativeSelectorRanking | None = None
+    native_usage = None
     native_status: str | None = None
     native_ordered_ids: tuple[str, ...] | None = None
     native_strict_json_compatible: bool | None = None
@@ -1229,7 +1248,7 @@ async def _execute_selector_call_once(
 
     async def exchange() -> None:
         nonlocal http_status, raw_body, archived, state, status, ranking, terminal_reason
-        nonlocal timed_out, usage
+        nonlocal timed_out, usage, native_usage
         nonlocal native_status, native_ordered_ids, native_strict_json_compatible, native_strict_json_reason
         nonlocal response_stream_complete
         async with httpx.AsyncClient(
@@ -1297,11 +1316,14 @@ async def _execute_selector_call_once(
             return
         if native_response_replay is not None:
             try:
-                replay = await native_response_replay(operation_id, archives, cast(str, archived["receipt_sha256"]))
+                archive_pin = cast(str, archived["receipt_sha256"])
+                response_pin = cast(str, archived["response_body_sha256"])
+                replay = await native_response_replay(operation_id, archives, archive_pin)
                 if (
                     replay.get("operation_input_sha256") != input_sha
                     or replay.get("request_sha256") != request_sha
-                    or replay.get("response_sha256") != _sha(bytes(raw_body))
+                    or replay.get("archive_receipt_sha256") != archive_pin
+                    or replay.get("response_sha256") != response_pin
                     or type(replay.get("response_bytes")) is not int
                     or replay["response_bytes"] != len(raw_body)
                 ):
@@ -1317,9 +1339,7 @@ async def _execute_selector_call_once(
                         usage = _native_usage(audit["usage"])
                         if usage is None:
                             raise JevExecutionError("native-selector-response-usage-invalid")
-                        from scripts import intent_ranking_coverage as coverage
-
-                        ranking = coverage.RankingResult(
+                        ranking = NativeSelectorRanking(
                             order,
                             "selected",
                             reason,
@@ -1356,6 +1376,8 @@ async def _execute_selector_call_once(
                     else:
                         state = status = "complete-invalid-response"
                         terminal_reason = "original-v1-fallback-terminal"
+                if terminal_reason is None and usage is not None:
+                    native_usage = NativeSelectorUsage(input_sha, request_sha, response_pin, archive_pin, usage)
             except Exception:
                 state = status = "complete-invalid-response"
                 terminal_reason = "native-selector-response-replay-failed"
@@ -1631,6 +1653,7 @@ async def _execute_selector_call_once(
         usage[1] if usage is not None else None,
         serialized_operation_sequence,
         max_concurrent_operations_observed,
+        native_usage if terminal_reason is None else None,
     )
 
 

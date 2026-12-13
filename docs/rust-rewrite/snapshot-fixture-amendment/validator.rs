@@ -338,8 +338,8 @@ const O07_RESOURCE_READER_SUCCESSOR: SourceSuccessor = SourceSuccessor {
     old_blob: "0ec65f35cb2fae6e7fedfb9898a71b7d677f4806",
     old_sha: "713af4d33909246d6ca879d34b3cfcc90d7783f052f8d94aad6ca38366217165",
     old_size: 152131,
-    new_sha: "5cc209c86e0f09c9b306c6ea57f77bb94ddb71c52ed440fe9841bd94121d9f54",
-    new_size: 158048,
+    new_sha: "efefa89d7654b6638caddf192bcc570b9965ad816d647dfc97e404f1f72a3aeb",
+    new_size: 159364,
 };
 
 const O07_RESOURCE_TEST_SUCCESSOR: SourceSuccessor = SourceSuccessor {
@@ -347,8 +347,8 @@ const O07_RESOURCE_TEST_SUCCESSOR: SourceSuccessor = SourceSuccessor {
     old_blob: "a4ab27588ae01d85902cb7fbd9d6509bbd77669f",
     old_sha: "12d4a10ff1e1b776727c2a11850f5e2152eb4c65c575e41daa8c318081a729fd",
     old_size: 82229,
-    new_sha: "b08a627b9f18b6a758261404a1b7a3c183f0fb349065bb38a6e7907374a0f076",
-    new_size: 93284,
+    new_sha: "f5ade563afc43f041da1bc018bc81fc205a089e886ebae291c020f9d7058bd20",
+    new_size: 96333,
 };
 
 const O07_OPERATOR_SCRIPTS: [SourceSuccessor; 13] = [
@@ -397,8 +397,8 @@ const O07_OPERATOR_SCRIPTS: [SourceSuccessor; 13] = [
         old_blob: "006f35e2fb60bc94e8289c4a82d8e5b0f4f9b02c",
         old_sha: "7cc85c149b2c9fde612f1581a9db51c173d0291e684215822bf0edff706ddd04",
         old_size: 76064,
-        new_sha: "7887a9fcdafc279f0a37efeaaa1c38f105e56aa2a3cf7a0ff7a6bdc3abdba9f2",
-        new_size: 84851,
+        new_sha: "cd625440522cc624346ea7fc68f9be8c07cb52147cd298ecd567205fea71ea31",
+        new_size: 85683,
     },
     SourceSuccessor {
         path: "scripts/coverage_frozen_pool_inputs.py",
@@ -453,8 +453,8 @@ const O07_OPERATOR_SCRIPTS: [SourceSuccessor; 13] = [
         old_blob: "13997a6df6173dcf043ffc02d76319f4dfc2294e",
         old_sha: "a0674ef1400fef78d6f2e92143b252c24c7d3999389d5ae1819895abdd54542d",
         old_size: 109843,
-        new_sha: "74730b6af9569afc6d9bf05cc4270b9e5a407d2b4684ffb222abf3e80ca266a3",
-        new_size: 115434,
+        new_sha: "fe7771625a26cb98521e2b77655086fcae9770edd366f6af707a144b523c0db3",
+        new_size: 116080,
     },
 ];
 
@@ -482,8 +482,8 @@ const O07_OPERATOR_TESTS: [SourceSuccessor; 4] = [
         old_blob: "aa46d521e27663a15b00782d7659e673aa28fd73",
         old_sha: "61a8120b10003c062b45bfdab36fcf9c958e86aa559e4ffd7fedeec6363f5eb5",
         old_size: 38368,
-        new_sha: "4f02f4cc0790e2fa4425fe07dca8eb32f7c9a6b9403e7fadd78787c369f1e2fc",
-        new_size: 43378,
+        new_sha: "b3389499ad2a701ab7fdc40a198ed116b5ad887ce90648bcdc8c35363df2a353",
+        new_size: 44912,
     },
     O07_STAGE_ORCHESTRATION_TEST_SUCCESSOR,
     O07_FROZEN_POOL_TEST_SUCCESSOR,
