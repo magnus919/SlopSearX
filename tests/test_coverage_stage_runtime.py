@@ -244,6 +244,11 @@ async def test_operator_answer_authority_consumes_bound_file_leases(tmp_path, mo
     async def issue_permit(scope, request_id, bindings, *, artifacts):
         assert (scope, request_id) == ("answer-execution", "permit")
         assert sha(artifacts["answer-request-manifest"]) == bindings["operation_manifest_sha256"]
+        expected_manifest, _ = answer_execution._request_manifest(requests)
+        if artifacts["answer-request-manifest"] != expected_manifest:
+            raise operator_runner.local_authority.LocalAuthorityError(
+                "phase-artifact-answer-manifest-recomputation-mismatch"
+            )
         raw = orchestration._canonical(
             {
                 "schema": "coverage-operator-authority-receipt/1",
@@ -399,18 +404,39 @@ async def test_operator_answer_authority_consumes_bound_file_leases(tmp_path, mo
         monkeypatch.setattr(answer_execution.httpx, "AsyncHTTPTransport", unexpected_transport)
     else:
         monkeypatch.setattr(answer_execution.httpx, "AsyncHTTPTransport", offline_transport)
-    stage = runtime.build_stage_executors(plan, _bindings(tmp_path, answer_authority=runner._answer_authority))
+    change_after_approval = False
+
+    async def answer_authority(registered_plan, registered_tasks):
+        issued = await runner._answer_authority(registered_plan, registered_tasks)
+        if change_after_approval:
+            schedule = issued["native_answer"]
+            last = schedule.requests[-1]
+            issued["native_answer"] = replace(
+                schedule, requests=(*schedule.requests[:-1], replace(last, body=last.body + b" "))
+            )
+        return issued
+
+    stage = runtime.build_stage_executors(plan, _bindings(tmp_path, answer_authority=answer_authority))
     if native:
         drift = True
+        with pytest.raises(
+            operator_runner.local_authority.LocalAuthorityError,
+            match="phase-artifact-answer-manifest-recomputation-mismatch",
+        ):
+            await stage.answerer(plan, tasks)
+        assert not dispatches and not list(runner.directories["lease_root"].iterdir())
+        drift = False
+        change_after_approval = True
         with pytest.raises(runtime.RuntimeWiringError, match="answer-operation-manifest-authority-mismatch"):
             await stage.answerer(plan, tasks)
         assert not dispatches and not list(runner.directories["lease_root"].iterdir())
         compilations.clear()
     drift = False
+    change_after_approval = False
     with mock.patch.object(answer_execution, "_make_requests", wraps=answer_execution._make_requests) as reference:
         evidence = await stage.answerer(plan, tasks)
         if native:
-            reference.assert_called_once_with(tasks)
+            reference.assert_not_called()
     assert evidence.result.status == "complete-structurally-valid-not-semantically-graded"
     assert dispatches == [request.operation_id for request in requests]
     terminal = json.loads(evidence.terminal_inventory_bytes)

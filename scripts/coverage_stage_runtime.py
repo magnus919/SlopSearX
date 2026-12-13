@@ -829,7 +829,15 @@ async def _run_native_private_input(
     return pin, output
 
 
-async def _compile_native_answer_requests(
+@dataclass(frozen=True)
+class NativeAnswerSchedule:
+    """Keep the operator's approved request bytes with their pinned executable."""
+
+    collector: NativeFrozenCollector
+    requests: tuple[answer_execution._Request, ...]
+
+
+async def compile_native_answer_requests(
     plan: orchestration.StagePlan,
     native: NativeFrozenCollector,
     tasks: tuple[answer_execution.AnswerTask, ...],
@@ -1667,24 +1675,29 @@ def build_stage_executors(plan: orchestration.StagePlan, bindings: RuntimeBindin
                 "stage_deadline_utc",
                 "answer_manifest_sha256",
             },
-            {"allow_trusted_private_http", "native_wire"},
+            {"allow_trusted_private_http", "native_answer"},
             "answer",
         )
         endpoint_mode = answer_execution._chat_url(
             authority["endpoint"],
             allow_trusted_private_http=authority.get("allow_trusted_private_http", False),
         )[1]
-        native = authority.get("native_wire")
+        schedule = authority.get("native_answer")
+        native = None
         native_requests = None
         transport = None
-        if native is not None:
+        if schedule is not None:
             if (
                 sys.platform != "linux"
-                or type(native) is not NativeFrozenCollector
-                or native.lease_root != Path(authority["lease_root"])
+                or type(schedule) is not NativeAnswerSchedule
+                or type(schedule.collector) is not NativeFrozenCollector
+                or schedule.collector.lease_root != Path(authority["lease_root"])
+                or tuple(row.task for row in schedule.requests[2::2]) != tasks
+                or tuple(row.task for row in schedule.requests[3::2]) != tasks
             ):
                 raise RuntimeWiringError("native-answer-wire-authority-invalid")
-            native_requests = await _compile_native_answer_requests(plan, native, tasks)
+            native = schedule.collector
+            native_requests = schedule.requests
         requests = native_requests if native_requests is not None else answer_execution._make_requests(tasks)
         manifest, manifest_sha = answer_execution._request_manifest(requests, endpoint_security_mode=endpoint_mode)
         if manifest_sha != authority["answer_manifest_sha256"]:
