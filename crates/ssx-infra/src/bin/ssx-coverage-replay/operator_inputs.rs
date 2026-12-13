@@ -1,8 +1,8 @@
 //! Read-only verification of a coverage operator config and its public input files.
 //!
 //! This intentionally does not claim `OperatorStageRunner.preflight_from_file`:
-//! it checks named registration/protocol/closure pins but not full source
-//! checkout/closure semantics, the Python environment, registration schema,
+//! it checks the registered stage's input and plan contract but not live source
+//! checkout/closure semantics, the Python environment, confirmation receipts,
 //! admissions, credentials, or configured private roots.
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -319,6 +319,305 @@ fn validate_config(config: &Value) -> Result<&Map<String, Value>, String> {
     Ok(config)
 }
 
+const OPERATOR_TASK_ENGINES: [&str; 4] = ["wikipedia", "arxiv", "github", "openalex"];
+
+fn task_id(value: &Value) -> Result<&str, String> {
+    let value = string(value, "operator-cohort-task-inventory-invalid")?;
+    let mut bytes = value.bytes();
+    if value.len() > 95
+        || !bytes
+            .next()
+            .is_some_and(|byte| byte.is_ascii_alphanumeric())
+        || !bytes.all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+    {
+        return Err("operator-cohort-task-inventory-invalid".into());
+    }
+    Ok(value)
+}
+
+fn build_acquisition_plan(
+    stage_uuid: &str,
+    research_cases: &[Value],
+    navigation_targets: &[Value],
+) -> Result<Vec<u8>, String> {
+    let mut tasks = Vec::with_capacity(research_cases.len() + navigation_targets.len());
+    for (row, navigation) in research_cases
+        .iter()
+        .map(|row| (row, false))
+        .chain(navigation_targets.iter().map(|row| (row, true)))
+    {
+        let id_key = if navigation { "target_id" } else { "task_id" };
+        let id = task_id(&row[id_key])?;
+        let mut selected = BTreeSet::new();
+        if navigation {
+            selected.insert("github");
+        } else {
+            let engines = row["pool_plan"]["engines"]
+                .as_array()
+                .ok_or("operator-cohort-pool-plan-invalid")?;
+            for engine in engines {
+                let engine = string(engine, "operator-cohort-pool-plan-invalid")?;
+                if !OPERATOR_TASK_ENGINES.contains(&engine) || !selected.insert(engine) {
+                    return Err("operator-cohort-pool-plan-invalid".into());
+                }
+            }
+        }
+        let mut calls = Map::new();
+        for engine in OPERATOR_TASK_ENGINES {
+            let count = if selected.contains(engine) {
+                if engine == "wikipedia" { 2 } else { 1 }
+            } else {
+                0
+            };
+            calls.insert(engine.to_string(), json!(count));
+        }
+        tasks.push(json!({"task_id": id, "engine_calls": calls}));
+    }
+    serde_json::to_vec(&json!({
+        "schema": "coverage-study-acquisition-plan/1",
+        "stage_uuid": stage_uuid,
+        "tasks": tasks,
+    }))
+    .map_err(|_| "operator-acquisition-plan-invalid".into())
+}
+
+fn stage_tasks_and_plans(
+    config: &Map<String, Value>,
+    registration: &Map<String, Value>,
+    artifacts: &BTreeMap<String, Vec<u8>>,
+) -> Result<(Vec<String>, Vec<String>, String, u64), String> {
+    let cohort_bytes = artifacts
+        .get("cohorts")
+        .ok_or("operator-cohort-document-unavailable")?;
+    super::capture_schedule::validate_unique_json_keys(cohort_bytes)
+        .map_err(|_| "operator-cohort-json-invalid")?;
+    let cohorts: Value =
+        serde_json::from_slice(cohort_bytes).map_err(|_| "operator-cohort-json-invalid")?;
+    let stages = cohorts["stages"]
+        .as_array()
+        .ok_or("operator-cohort-stage-inventory-invalid")?;
+    let stage_kind = string(&config["stage_kind"], "operator-stage-identity-invalid")?;
+    let matching = stages
+        .iter()
+        .filter(|row| row.get("stage").and_then(Value::as_str) == Some(stage_kind))
+        .collect::<Vec<_>>();
+    if matching.len() != 1 {
+        return Err("operator-cohort-stage-inventory-invalid".into());
+    }
+    let stage = matching[0];
+    let research_cases = stage["research_cases"]
+        .as_array()
+        .filter(|rows| rows.len() == 8)
+        .ok_or("operator-cohort-task-inventory-invalid")?;
+    let navigation_targets = stage["navigation_targets"]
+        .as_array()
+        .filter(|rows| rows.len() == 5)
+        .ok_or("operator-cohort-task-inventory-invalid")?;
+    let mut task_ids = Vec::with_capacity(13);
+    let mut unique_ids = BTreeSet::new();
+    for value in research_cases
+        .iter()
+        .map(|row| &row["task_id"])
+        .chain(navigation_targets.iter().map(|row| &row["target_id"]))
+    {
+        let id = task_id(value)?.to_string();
+        if !unique_ids.insert(id.clone()) {
+            return Err("operator-cohort-task-inventory-invalid".into());
+        }
+        task_ids.push(id);
+    }
+    let registered_tasks = registration["task_ids"]
+        .as_array()
+        .ok_or("operator-registration-task-inventory-mismatch")?
+        .iter()
+        .map(|value| {
+            value
+                .as_str()
+                .ok_or("operator-registration-task-inventory-mismatch")
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if registered_tasks != task_ids.iter().map(String::as_str).collect::<Vec<_>>() {
+        return Err("operator-registration-task-inventory-mismatch".into());
+    }
+
+    let skips = registration["navigation_skip_reasons"]
+        .as_array()
+        .filter(|rows| rows.len() == navigation_targets.len())
+        .ok_or("operator-registration-operation-inventory-mismatch")?
+        .iter()
+        .map(|value| match value {
+            Value::Null => Ok(None),
+            Value::String(value) => Ok(Some(value.clone())),
+            _ => Err("operator-registration-operation-inventory-mismatch"),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let operation_ids =
+        super::selector_stage::expected_registered_operation_ids(research_cases.len(), &skips)
+            .map_err(|_| "operator-registration-operation-inventory-mismatch")?;
+    let registered_operations = registration["operation_ids"]
+        .as_array()
+        .ok_or("operator-registration-operation-inventory-mismatch")?
+        .iter()
+        .map(|value| {
+            value
+                .as_str()
+                .ok_or("operator-registration-operation-inventory-mismatch")
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if registered_operations != operation_ids.iter().map(String::as_str).collect::<Vec<_>>() {
+        return Err("operator-registration-operation-inventory-mismatch".into());
+    }
+
+    let protocol_bytes = artifacts
+        .get("protocol")
+        .ok_or("operator-protocol-document-unavailable")?;
+    let pinned_cohorts = super::capture_schedule::protocol_cohorts(protocol_bytes)
+        .map_err(|_| "operator-protocol-invalid")?;
+    let cohorts_sha256 = sha256(cohort_bytes);
+    if pinned_cohorts != cohorts_sha256 {
+        return Err("operator-protocol-cohort-pin-mismatch".into());
+    }
+    super::capture_schedule::validate_unique_json_keys(protocol_bytes)
+        .map_err(|_| "operator-protocol-invalid")?;
+    let protocol: Value =
+        serde_json::from_slice(protocol_bytes).map_err(|_| "operator-protocol-json-invalid")?;
+    let stage_mode = protocol
+        .get("pool_input_mode_by_stage")
+        .and_then(|modes| modes.get(stage_kind))
+        .and_then(Value::as_str)
+        .or_else(|| protocol.get("pool_input_mode").and_then(Value::as_str))
+        .unwrap_or("live-acquisition/1");
+    if stage_mode != "live-acquisition/1" {
+        return Err("operator-plan-input-mode-not-supported".into());
+    }
+    let candidate_identity = artifacts
+        .get("candidate_identity")
+        .ok_or("operator-candidate-identity-unavailable")?;
+    super::capture_schedule::validate_candidate_identity(
+        candidate_identity,
+        &sha256(candidate_identity),
+    )
+    .map_err(|_| "operator-candidate-identity-invalid")?;
+    let acquisition_plan = build_acquisition_plan(
+        canonical_uuid(&config["stage_uuid"]).map_err(|_| "operator-stage-identity-invalid")?,
+        research_cases,
+        navigation_targets,
+    )?;
+    let acquisition_sha256 = sha256(&acquisition_plan);
+    if registration["pins"]["acquisition_plan"].as_str() != Some(&acquisition_sha256) {
+        return Err("operator-acquisition-plan-pin-mismatch".into());
+    }
+
+    let protocol_sha256 = sha256(protocol_bytes);
+    let task_id_values = task_ids.iter().map(|id| json!(id)).collect::<Vec<_>>();
+    let preacquisition_raw = serde_json::to_vec(&json!({
+        "schema": "coverage-preacquisition-input-manifest/1",
+        "stage_uuid": config["stage_uuid"],
+        "protocol_sha256": protocol_sha256,
+        "cohorts_sha256": cohorts_sha256,
+        "task_ids": task_id_values,
+    }))
+    .map_err(|_| "operator-acquisition-input-manifest-invalid")?;
+    let mut acquisition_manifest_raw = serde_json::to_vec(&json!({
+        "schema": "coverage-live-acquisition-manifest/1",
+        "stage": stage_kind,
+        "stage_uuid": config["stage_uuid"],
+        "source_revision": config["source_revision"],
+        "source_closure_sha256": sha256(
+            artifacts
+                .get("qualified_source_closure")
+                .ok_or("operator-source-closure-document-unavailable")?,
+        ),
+        "protocol_sha256": protocol_sha256,
+        "cohorts_sha256": cohorts_sha256,
+        "input_manifest_sha256": sha256(&preacquisition_raw),
+        "acquisition_plan_sha256": acquisition_sha256,
+        "research_cases": research_cases,
+        "navigation_targets": navigation_targets,
+    }))
+    .map_err(|_| "operator-acquisition-manifest-invalid")?;
+    acquisition_manifest_raw.push(b'\n');
+    let acquisition_schedule = super::acquisition::prepare(
+        &acquisition_manifest_raw,
+        &sha256(&acquisition_manifest_raw),
+        &acquisition_plan,
+    )
+    .map_err(|_| "operator-acquisition-schedule-invalid")?;
+    let acquisition_operations = acquisition_schedule["operations"]
+        .as_array()
+        .ok_or("operator-acquisition-schedule-invalid")?;
+    let acquisition_task_ids = acquisition_operations
+        .iter()
+        .map(|row| row["operation_id"].as_str())
+        .collect::<Option<Vec<_>>>();
+    if acquisition_task_ids.as_deref()
+        != Some(
+            task_ids
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .as_slice(),
+        )
+    {
+        return Err("operator-acquisition-task-inventory-mismatch".into());
+    }
+
+    let capture_plan = artifacts
+        .get("capture_plan")
+        .ok_or("operator-capture-plan-unavailable")?;
+    super::capture_schedule::validate_unique_json_keys(capture_plan)
+        .map_err(|_| "operator-capture-plan-json-invalid")?;
+    let capture: Value =
+        serde_json::from_slice(capture_plan).map_err(|_| "operator-capture-plan-json-invalid")?;
+    let capture_fields = object(&capture, "operator-capture-plan-schema-invalid")?;
+    if capture_fields.len() != 4
+        || ["schema", "stage_uuid", "tasks", "health_calls"]
+            .iter()
+            .any(|field| !capture_fields.contains_key(*field))
+        || capture["schema"] != "coverage-study-capture-plan/1"
+    {
+        return Err("operator-capture-plan-schema-invalid".into());
+    }
+    if capture["stage_uuid"] != config["stage_uuid"] {
+        return Err("operator-capture-plan-stage-mismatch".into());
+    }
+    if capture["health_calls"].as_u64() != Some(1) {
+        return Err("operator-capture-plan-health-calls-invalid".into());
+    }
+    let capture_rows = capture["tasks"]
+        .as_array()
+        .filter(|rows| rows.len() == task_ids.len())
+        .ok_or("operator-capture-plan-task-inventory-mismatch")?;
+    let mut capture_ids = Vec::with_capacity(capture_rows.len());
+    let mut capture_calls = 0u64;
+    for row in capture_rows {
+        let fields = object(row, "operator-capture-plan-task-schema-invalid")?;
+        if fields.len() != 2
+            || !fields.contains_key("task_id")
+            || !fields.contains_key("scraper_calls")
+        {
+            return Err("operator-capture-plan-task-schema-invalid".into());
+        }
+        let id = task_id(&row["task_id"])
+            .map_err(|_| "operator-capture-plan-task-inventory-mismatch")?;
+        let calls = row["scraper_calls"]
+            .as_u64()
+            .ok_or("operator-capture-plan-call-count-invalid")?;
+        capture_ids.push(id);
+        capture_calls = capture_calls
+            .checked_add(calls)
+            .ok_or("operator-capture-plan-call-count-invalid")?;
+    }
+    if capture_ids != task_ids.iter().map(String::as_str).collect::<Vec<_>>() {
+        return Err("operator-capture-plan-task-inventory-mismatch".into());
+    }
+    if capture_calls > 640 {
+        return Err("operator-capture-plan-stage-limit-exceeded".into());
+    }
+
+    Ok((task_ids, operation_ids, acquisition_sha256, capture_calls))
+}
+
 fn read_file(path: &Path, limit: usize, private: bool) -> Result<Vec<u8>, String> {
     #[cfg(not(unix))]
     if private {
@@ -388,6 +687,7 @@ fn verify(config_path: &Path, expected_sha256: &str) -> Result<Value, String> {
         .as_object()
         .ok_or("operator-config-path-inventory-invalid")?;
     let mut artifacts = BTreeMap::new();
+    let mut artifact_bytes = BTreeMap::new();
     for (name, path) in paths {
         let bytes = read_file(
             Path::new(string(path, "operator-config-path-invalid")?),
@@ -395,27 +695,42 @@ fn verify(config_path: &Path, expected_sha256: &str) -> Result<Value, String> {
             false,
         )?;
         artifacts.insert(name.clone(), sha256(&bytes));
+        artifact_bytes.insert(name.clone(), bytes);
     }
-    let registration_bytes = read_file(
-        Path::new(string(
-            &paths["initial_registration"],
-            "operator-config-path-invalid",
-        )?),
-        MAX_ARTIFACT_BYTES,
-        false,
-    )?;
+    let registration_bytes = artifact_bytes
+        .get("initial_registration")
+        .ok_or("operator-registration-document-unavailable")?;
     if artifacts.get("initial_registration").map(String::as_str)
         != config["initial_registration_sha256"].as_str()
         || artifacts.get("initial_registration").map(String::as_str)
-            != Some(sha256(&registration_bytes).as_str())
+            != Some(sha256(registration_bytes).as_str())
     {
         return Err("operator-registration-pin-mismatch".into());
     }
-    super::capture_schedule::validate_unique_json_keys(&registration_bytes)
+    super::capture_schedule::validate_unique_json_keys(registration_bytes)
         .map_err(|_| "operator-registration-json-invalid")?;
-    let registration: Value = serde_json::from_slice(&registration_bytes)
+    let registration: Value = serde_json::from_slice(registration_bytes)
         .map_err(|_| "operator-registration-json-invalid")?;
     let registration = object(&registration, "operator-registration-binding-invalid")?;
+    let registration_required = [
+        "schema",
+        "stage_uuid",
+        "stage_kind",
+        "source_revision",
+        "pins",
+        "operation_ids",
+        "navigation_skip_reasons",
+        "task_ids",
+    ];
+    if registration_required
+        .iter()
+        .any(|key| !registration.contains_key(*key))
+        || registration.keys().any(|key| {
+            !registration_required.contains(&key.as_str()) && key != "band_companion_sha256"
+        })
+    {
+        return Err("operator-registration-schema-invalid".into());
+    }
     if registration.get("schema").and_then(Value::as_str)
         != Some("coverage-study-stage-registration/1")
         || registration.get("stage_uuid") != config.get("stage_uuid")
@@ -430,6 +745,29 @@ fn verify(config_path: &Path, expected_sha256: &str) -> Result<Value, String> {
             .ok_or("operator-registration-binding-invalid")?,
         "operator-registration-binding-invalid",
     )?;
+    let required_pin_names = [
+        "protocol",
+        "qualified_source_closure",
+        "coverage_source",
+        "production_rerank_source",
+        "dependency_lock",
+        "task_input_manifest",
+        "source_capture_manifest",
+        "reference_manifest",
+        "answer_assessment_plan",
+        "acquisition_plan",
+        "capture_plan",
+    ];
+    if pins.len() != required_pin_names.len()
+        || pins
+            .keys()
+            .any(|key| !required_pin_names.contains(&key.as_str()))
+        || pins
+            .values()
+            .any(|value| value.as_str().is_none_or(|pin| !digest(pin)))
+    {
+        return Err("operator-registration-pin-inventory-invalid".into());
+    }
     let mut verified_bindings = BTreeSet::new();
     for name in [
         "protocol",
@@ -446,16 +784,14 @@ fn verify(config_path: &Path, expected_sha256: &str) -> Result<Value, String> {
         }
         verified_bindings.insert(format!("registration.pins.{name}"));
     }
-    let protocol_bytes = read_file(
-        Path::new(string(&paths["protocol"], "operator-config-path-invalid")?),
-        MAX_ARTIFACT_BYTES,
-        false,
-    )?;
-    super::capture_schedule::validate_unique_json_keys(&protocol_bytes)
+    let protocol_bytes = artifact_bytes
+        .get("protocol")
+        .ok_or("operator-protocol-document-unavailable")?;
+    super::capture_schedule::validate_unique_json_keys(protocol_bytes)
         .map_err(|_| "operator-protocol-json-invalid")?;
     let protocol: Value =
-        serde_json::from_slice(&protocol_bytes).map_err(|_| "operator-protocol-json-invalid")?;
-    if artifacts.get("protocol").map(String::as_str) != Some(sha256(&protocol_bytes).as_str()) {
+        serde_json::from_slice(protocol_bytes).map_err(|_| "operator-protocol-json-invalid")?;
+    if artifacts.get("protocol").map(String::as_str) != Some(sha256(protocol_bytes).as_str()) {
         return Err("operator-input-file-changed".into());
     }
     let protocol = object(&protocol, "operator-protocol-binding-invalid")?;
@@ -467,22 +803,17 @@ fn verify(config_path: &Path, expected_sha256: &str) -> Result<Value, String> {
     }
     verified_bindings.insert("protocol.cohorts_sha256".to_string());
 
-    let closure_bytes = read_file(
-        Path::new(string(
-            &paths["qualified_source_closure"],
-            "operator-config-path-invalid",
-        )?),
-        MAX_ARTIFACT_BYTES,
-        false,
-    )?;
-    super::capture_schedule::validate_unique_json_keys(&closure_bytes)
+    let closure_bytes = artifact_bytes
+        .get("qualified_source_closure")
+        .ok_or("operator-source-closure-document-unavailable")?;
+    super::capture_schedule::validate_unique_json_keys(closure_bytes)
         .map_err(|_| "operator-source-closure-json-invalid")?;
-    let closure: Value = serde_json::from_slice(&closure_bytes)
+    let closure: Value = serde_json::from_slice(closure_bytes)
         .map_err(|_| "operator-source-closure-json-invalid")?;
     if artifacts
         .get("qualified_source_closure")
         .map(String::as_str)
-        != Some(sha256(&closure_bytes).as_str())
+        != Some(sha256(closure_bytes).as_str())
     {
         return Err("operator-input-file-changed".into());
     }
@@ -530,12 +861,27 @@ fn verify(config_path: &Path, expected_sha256: &str) -> Result<Value, String> {
     verified_bindings.insert("config.initial_registration_sha256".to_string());
     verified_bindings.insert("registration.stage_identity".to_string());
     verified_bindings.insert("source_closure.source_revision".to_string());
+    let (task_ids, operation_ids, acquisition_plan_sha256, capture_scraper_calls) =
+        stage_tasks_and_plans(config, registration, &artifact_bytes)?;
+    verified_bindings.insert("registration.task_ids".to_string());
+    verified_bindings.insert("registration.operation_ids".to_string());
+    verified_bindings.insert("registration.pins.acquisition_plan".to_string());
+    verified_bindings.insert("capture_plan.stage_task_inventory".to_string());
+    verified_bindings.insert("candidate_identity.canonical_schema".to_string());
+    verified_bindings.insert("protocol.capture_bounds".to_string());
     Ok(json!({
         "measured_artifact_sha256": artifacts,
         "measured_unbound_artifacts": ["candidate_identity"],
+        "registered_plan": {
+            "acquisition_plan_sha256": acquisition_plan_sha256,
+            "task_ids": task_ids,
+            "operation_ids": operation_ids,
+            "capture_scraper_calls": capture_scraper_calls,
+            "capture_health_calls": 1,
+        },
         "config_sha256": config_sha256,
         "initial_registration_sha256": config["initial_registration_sha256"],
-        "scope": "config-and-registered-input-pin-checks-only",
+        "scope": "config-registered-input-and-plan-checks-only",
         "status": "operator-inputs-inspected",
         "verified_pin_bindings": verified_bindings,
     }))

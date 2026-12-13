@@ -88,7 +88,13 @@ const REQUIRED_TESTS: &[&str] = &[
     "native_coverage_response_replay_validates_distributions_and_reserves_facets",
     "native_selector_stage_binds_registered_inventory_and_paired_orders",
     #[cfg(unix)]
-    "verify_operator_inputs_real_registered_bundle_without_authority",
+    "verify_operator_inputs_refuses_historical_noncanonical_candidate_identity",
+    #[cfg(unix)]
+    "verify_operator_inputs_reconstructs_registered_plans_without_authority",
+    #[cfg(unix)]
+    "verify_operator_inputs_refuses_tampered_registered_plan_components",
+    #[cfg(unix)]
+    "verify_operator_inputs_refuses_historical_pretty_acquisition_plan_pin",
     #[cfg(unix)]
     "verify_operator_inputs_refuses_config_and_registration_pin_drift",
     #[cfg(unix)]

@@ -13,6 +13,8 @@ use std::{
 };
 
 static SCRATCH_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+const LEGACY_COMPACT_ACQUISITION_PLAN_SHA256: &str =
+    "ba891f165859d7262ae3e691c8fe9512755ee06039524b5dc159c5dbd218fb51";
 
 struct Scratch(PathBuf);
 impl Scratch {
@@ -205,64 +207,15 @@ fn invoke(config: &Path, pin: &str) -> Output {
 
 #[cfg(unix)]
 #[test]
-fn verify_operator_inputs_real_registered_bundle_without_authority() {
+fn verify_operator_inputs_refuses_historical_noncanonical_candidate_identity() {
     let scratch = Scratch::new();
-    let (config, pin, artifacts) = registered_config(&scratch);
+    let (config, pin, _artifacts) = registered_config(&scratch);
     let output = invoke(&config, &pin);
+    assert!(!output.status.success());
     assert!(
-        output.status.success(),
-        "stderr={}",
-        String::from_utf8_lossy(&output.stderr)
+        String::from_utf8_lossy(&output.stderr).contains("operator-candidate-identity-invalid")
     );
-    assert!(output.stderr.is_empty());
-    let summary: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(summary["status"], "operator-inputs-inspected");
-    assert_eq!(
-        summary["scope"],
-        "config-and-registered-input-pin-checks-only"
-    );
-    assert_eq!(summary["config_sha256"], pin);
-    assert_eq!(
-        summary["measured_artifact_sha256"]
-            .as_object()
-            .unwrap()
-            .len(),
-        artifacts.len()
-    );
-    for (name, path) in &artifacts {
-        assert_eq!(
-            summary["measured_artifact_sha256"][name],
-            sha256(&fs::read(path).unwrap())
-        );
-    }
-    let registration: Value =
-        serde_json::from_slice(&fs::read(&artifacts["initial_registration"]).unwrap()).unwrap();
-    assert_eq!(
-        summary["initial_registration_sha256"],
-        sha256(&fs::read(&artifacts["initial_registration"]).unwrap())
-    );
-    assert_eq!(registration["stage_kind"], "development");
-    assert_ne!(summary["status"], "static-preflight-passed");
-    assert_eq!(
-        summary["measured_unbound_artifacts"],
-        json!(["candidate_identity"])
-    );
-    assert!(
-        summary["verified_pin_bindings"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|value| value == "protocol.cohorts_sha256")
-    );
-    assert!(
-        summary["verified_pin_bindings"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|value| value == "registration.pins.capture_plan")
-    );
-    assert!(!scratch.0.join("stage_inventory").exists());
-    assert!(!scratch.0.join("lease_root").exists());
+    assert!(output.stdout.is_empty());
 }
 
 #[cfg(unix)]
@@ -389,6 +342,235 @@ fn update_registration_pin(registration: &Path, name: &str, pin: &str) {
     let mut value: Value = serde_json::from_slice(&fs::read(registration).unwrap()).unwrap();
     value["pins"][name] = json!(pin);
     fs::write(registration, serde_json::to_vec(&value).unwrap()).unwrap();
+}
+
+fn canonicalize_candidate_identity(path: &Path) {
+    let value: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let mut bytes = serde_json::to_vec(&value).unwrap();
+    bytes.push(b'\n');
+    fs::write(path, bytes).unwrap();
+}
+
+fn repin_synthetic_acquisition_plan(config: &Path, registration: &Path) -> String {
+    update_registration_pin(
+        registration,
+        "acquisition_plan",
+        LEGACY_COMPACT_ACQUISITION_PLAN_SHA256,
+    );
+    repin_config_to_registration(config, registration)
+}
+
+fn synthetic_registered_config(scratch: &Scratch) -> (PathBuf, String, BTreeMap<String, PathBuf>) {
+    let (config, _, artifacts) = registered_config(scratch);
+    canonicalize_candidate_identity(&artifacts["candidate_identity"]);
+    let pin = repin_synthetic_acquisition_plan(&config, &artifacts["initial_registration"]);
+    (config, pin, artifacts)
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_operator_inputs_reconstructs_registered_plans_without_authority() {
+    let scratch = Scratch::new();
+    let (config, pin, artifacts) = synthetic_registered_config(&scratch);
+    let output = invoke(&config, &pin);
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty());
+    let summary: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(summary["status"], "operator-inputs-inspected");
+    assert_eq!(
+        summary["scope"],
+        "config-registered-input-and-plan-checks-only"
+    );
+    assert_eq!(summary["config_sha256"], pin);
+    assert_eq!(
+        summary["measured_artifact_sha256"]
+            .as_object()
+            .unwrap()
+            .len(),
+        artifacts.len()
+    );
+    for (name, path) in &artifacts {
+        assert_eq!(
+            summary["measured_artifact_sha256"][name],
+            sha256(&fs::read(path).unwrap())
+        );
+    }
+    assert_eq!(
+        summary["registered_plan"]["acquisition_plan_sha256"],
+        LEGACY_COMPACT_ACQUISITION_PLAN_SHA256
+    );
+    assert_eq!(summary["registered_plan"]["capture_scraper_calls"], 640);
+    assert_eq!(summary["registered_plan"]["capture_health_calls"], 1);
+    assert_eq!(
+        summary["registered_plan"]["task_ids"]
+            .as_array()
+            .unwrap()
+            .len(),
+        13
+    );
+    assert_eq!(
+        summary["registered_plan"]["operation_ids"]
+            .as_array()
+            .unwrap()
+            .len(),
+        39
+    );
+    for binding in [
+        "registration.pins.acquisition_plan",
+        "registration.task_ids",
+        "registration.operation_ids",
+        "capture_plan.stage_task_inventory",
+        "candidate_identity.canonical_schema",
+        "protocol.capture_bounds",
+    ] {
+        assert!(
+            summary["verified_pin_bindings"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(binding))
+        );
+    }
+    assert_eq!(
+        summary["measured_unbound_artifacts"],
+        json!(["candidate_identity"])
+    );
+    assert!(!scratch.0.join("stage_inventory").exists());
+    assert!(!scratch.0.join("lease_root").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_operator_inputs_refuses_tampered_registered_plan_components() {
+    for (mutation, expected_error) in [
+        ("candidate", "operator-candidate-identity-invalid"),
+        ("candidate-duplicate", "operator-candidate-identity-invalid"),
+        ("protocol", "operator-protocol-invalid"),
+        (
+            "cohort-task",
+            "operator-registration-task-inventory-mismatch",
+        ),
+        ("cohort-duplicate", "operator-cohort-json-invalid"),
+        (
+            "operation-order",
+            "operator-registration-operation-inventory-mismatch",
+        ),
+        (
+            "capture-order",
+            "operator-capture-plan-task-inventory-mismatch",
+        ),
+        ("capture-duplicate", "operator-capture-plan-json-invalid"),
+    ] {
+        let scratch = Scratch::new();
+        let (config, _pin, artifacts) = synthetic_registered_config(&scratch);
+        let registration_path = &artifacts["initial_registration"];
+        match mutation {
+            "candidate" => {
+                let mut identity: Value =
+                    serde_json::from_slice(&fs::read(&artifacts["candidate_identity"]).unwrap())
+                        .unwrap();
+                identity["runtime"]["model"] = json!("unregistered-model");
+                let mut bytes = serde_json::to_vec(&identity).unwrap();
+                bytes.push(b'\n');
+                fs::write(&artifacts["candidate_identity"], bytes).unwrap();
+            }
+            "candidate-duplicate" => {
+                let bytes = add_nested_duplicate(
+                    &fs::read(&artifacts["candidate_identity"]).unwrap(),
+                    "runtime",
+                );
+                fs::write(&artifacts["candidate_identity"], bytes).unwrap();
+            }
+            "protocol" => {
+                let mut protocol: Value =
+                    serde_json::from_slice(&fs::read(&artifacts["protocol"]).unwrap()).unwrap();
+                protocol["capture"]["response_bytes"] = json!(17);
+                let bytes = serde_json::to_vec(&protocol).unwrap();
+                fs::write(&artifacts["protocol"], &bytes).unwrap();
+                update_registration_pin(registration_path, "protocol", &sha256(&bytes));
+            }
+            "cohort-task" => {
+                let mut cohorts: Value =
+                    serde_json::from_slice(&fs::read(&artifacts["cohorts"]).unwrap()).unwrap();
+                cohorts["stages"][0]["research_cases"][0]["task_id"] = json!("D-R99");
+                let cohort_bytes = serde_json::to_vec(&cohorts).unwrap();
+                fs::write(&artifacts["cohorts"], &cohort_bytes).unwrap();
+                let mut protocol: Value =
+                    serde_json::from_slice(&fs::read(&artifacts["protocol"]).unwrap()).unwrap();
+                protocol["cohorts_sha256"] = json!(sha256(&cohort_bytes));
+                let protocol_bytes = serde_json::to_vec(&protocol).unwrap();
+                fs::write(&artifacts["protocol"], &protocol_bytes).unwrap();
+                update_registration_pin(registration_path, "protocol", &sha256(&protocol_bytes));
+            }
+            "cohort-duplicate" => {
+                let bytes = add_nested_duplicate(
+                    &fs::read(&artifacts["cohorts"]).unwrap(),
+                    "decision_context",
+                );
+                fs::write(&artifacts["cohorts"], &bytes).unwrap();
+                let mut protocol: Value =
+                    serde_json::from_slice(&fs::read(&artifacts["protocol"]).unwrap()).unwrap();
+                protocol["cohorts_sha256"] = json!(sha256(&bytes));
+                let protocol_bytes = serde_json::to_vec(&protocol).unwrap();
+                fs::write(&artifacts["protocol"], &protocol_bytes).unwrap();
+                update_registration_pin(registration_path, "protocol", &sha256(&protocol_bytes));
+            }
+            "operation-order" => {
+                let mut registration: Value =
+                    serde_json::from_slice(&fs::read(registration_path).unwrap()).unwrap();
+                registration["operation_ids"][0] = json!("wrong-operation");
+                fs::write(
+                    registration_path,
+                    serde_json::to_vec(&registration).unwrap(),
+                )
+                .unwrap();
+            }
+            "capture-order" => {
+                let mut capture: Value =
+                    serde_json::from_slice(&fs::read(&artifacts["capture_plan"]).unwrap()).unwrap();
+                capture["tasks"].as_array_mut().unwrap().swap(0, 1);
+                let bytes = serde_json::to_vec(&capture).unwrap();
+                fs::write(&artifacts["capture_plan"], &bytes).unwrap();
+                update_registration_pin(registration_path, "capture_plan", &sha256(&bytes));
+            }
+            "capture-duplicate" => {
+                let bytes =
+                    add_nested_duplicate(&fs::read(&artifacts["capture_plan"]).unwrap(), "tasks");
+                fs::write(&artifacts["capture_plan"], &bytes).unwrap();
+                update_registration_pin(registration_path, "capture_plan", &sha256(&bytes));
+            }
+            _ => unreachable!(),
+        }
+        let pin = repin_config_to_registration(&config, registration_path);
+        let output = invoke(&config, &pin);
+        assert!(!output.status.success(), "{mutation} unexpectedly passed");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(expected_error),
+            "{mutation}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.stdout.is_empty());
+        assert!(!scratch.0.join("stage_inventory").exists());
+        assert!(!scratch.0.join("lease_root").exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_operator_inputs_refuses_historical_pretty_acquisition_plan_pin() {
+    let scratch = Scratch::new();
+    let (config, _pin, artifacts) = registered_config(&scratch);
+    canonicalize_candidate_identity(&artifacts["candidate_identity"]);
+    let pin = repin_config_to_registration(&config, &artifacts["initial_registration"]);
+    let output = invoke(&config, &pin);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("operator-acquisition-plan-pin-mismatch")
+    );
+    assert!(output.stdout.is_empty());
 }
 
 #[cfg(unix)]
