@@ -6,28 +6,40 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, OpenOptions},
-    io::{self, Read},
+    fs, io,
     path::{Path, PathBuf},
+};
+
+#[cfg(unix)]
+use std::{
+    fs::OpenOptions,
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+};
+#[cfg(unix)]
+use std::{
+    io::Read,
     process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
 
 #[cfg(unix)]
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
-
 const MAX_SOURCE_BYTES: usize = 64_000_000;
+#[cfg(unix)]
 const MAX_GIT_STDOUT: usize = MAX_SOURCE_BYTES + 1;
+#[cfg(unix)]
 const MAX_GIT_STDERR: usize = 1_000_000;
+#[cfg(unix)]
 const GIT_TIMEOUT: Duration = Duration::from_secs(5);
 
+#[cfg(unix)]
 const SOURCES: &[(&str, &str)] = &[
     ("coverage_source", "scripts/intent_ranking_coverage.py"),
     ("production_rerank_source", "slopsearx/rerank.py"),
     ("dependency_lock", "uv.lock"),
 ];
 
+#[cfg(unix)]
 const FROZEN_RERANK_SOURCE: &str =
     "docs/experiments/evidence/coverage-first-study/w0-rerank-v1.py.txt";
 
@@ -71,6 +83,7 @@ pub struct PrivateRootsReport {
     pub roots: BTreeMap<String, PrivateRootState>,
 }
 
+#[cfg(unix)]
 fn valid_revision(value: &str) -> bool {
     value.len() == 40
         && value
@@ -78,6 +91,7 @@ fn valid_revision(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
+#[cfg(unix)]
 fn sha256(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
 
@@ -87,6 +101,7 @@ fn sha256(bytes: &[u8]) -> String {
         .collect()
 }
 
+#[cfg(unix)]
 fn git_command(checkout: &Path, args: &[&str]) -> Command {
     let mut command = Command::new("git");
     command
@@ -122,6 +137,7 @@ fn git_command(checkout: &Path, args: &[&str]) -> Command {
     command
 }
 
+#[cfg(unix)]
 fn read_limited<R: Read + Send + 'static>(
     reader: R,
     limit: usize,
@@ -133,6 +149,7 @@ fn read_limited<R: Read + Send + 'static>(
     })
 }
 
+#[cfg(unix)]
 fn run_git_status(
     checkout: &Path,
     args: &[&str],
@@ -191,6 +208,7 @@ fn run_git_status(
     ))
 }
 
+#[cfg(unix)]
 fn run_git(checkout: &Path, args: &[&str], stdout_limit: usize) -> Result<Vec<u8>, &'static str> {
     let (code, stdout) = run_git_status(checkout, args, stdout_limit)?;
     if code != 0 {
@@ -199,11 +217,13 @@ fn run_git(checkout: &Path, args: &[&str], stdout_limit: usize) -> Result<Vec<u8
     Ok(stdout)
 }
 
+#[cfg(unix)]
 fn git_text(checkout: &Path, args: &[&str], limit: usize) -> Result<String, &'static str> {
     String::from_utf8(run_git(checkout, args, limit)?)
         .map_err(|_| "operator-checkout-git-output-invalid")
 }
 
+#[cfg(unix)]
 fn reject_external_filters(checkout: &Path) -> Result<(), &'static str> {
     let worktree_config = run_git_status(
         checkout,
@@ -245,6 +265,7 @@ fn reject_external_filters(checkout: &Path) -> Result<(), &'static str> {
     Ok(())
 }
 
+#[cfg(unix)]
 fn reject_lazy_clone_config(checkout: &Path) -> Result<(), &'static str> {
     let worktree_config = run_git_status(
         checkout,
@@ -287,6 +308,7 @@ fn reject_lazy_clone_config(checkout: &Path) -> Result<(), &'static str> {
     Ok(())
 }
 
+#[cfg(unix)]
 fn reject_gitlinks(checkout: &Path) -> Result<(), &'static str> {
     let entries = run_git(checkout, &["ls-files", "--stage", "-z"], MAX_GIT_STDOUT)?;
     for entry in entries
@@ -300,6 +322,7 @@ fn reject_gitlinks(checkout: &Path) -> Result<(), &'static str> {
     Ok(())
 }
 
+#[cfg(unix)]
 fn read_working_source(path: &Path, limit: usize) -> Result<(Vec<u8>, u64), &'static str> {
     let before =
         fs::symlink_metadata(path).map_err(|_| "operator-checkout-source-path-unavailable")?;
@@ -350,6 +373,7 @@ fn read_working_source(path: &Path, limit: usize) -> Result<(Vec<u8>, u64), &'st
     }
 }
 
+#[cfg(unix)]
 fn source_paths(
     checkout: &Path,
     configured_paths: &BTreeMap<String, PathBuf>,
@@ -388,6 +412,18 @@ fn source_paths(
 /// working tree and committed Git objects. All Git commands are fixed built-ins;
 /// configured hooks, fsmonitor, filters, submodule helpers, and external diffs
 /// are not run.
+#[cfg(not(unix))]
+pub fn verify_checkout_sources(
+    _checkout: &Path,
+    _expected_revision: &str,
+    _configured_paths: &BTreeMap<String, PathBuf>,
+    _material_bytes: &BTreeMap<String, Vec<u8>>,
+    _frozen_pool_mode: bool,
+) -> Result<CheckoutReport, &'static str> {
+    Err("operator-checkout-verification-unavailable")
+}
+
+#[cfg(unix)]
 pub fn verify_checkout_sources(
     checkout: &Path,
     expected_revision: &str,

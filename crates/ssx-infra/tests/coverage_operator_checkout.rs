@@ -3,16 +3,19 @@
 mod operator_checkout;
 
 use operator_checkout::{PrivateRootState, inspect_private_directories, verify_checkout_sources};
+#[cfg(unix)]
+use std::process::{Command, Output};
 use std::{
     collections::BTreeMap,
+    ffi::OsString,
     fs,
     path::{Path, PathBuf},
-    process::{Command, Output},
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 static SCRATCH_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+#[cfg(unix)]
 const SOURCE_FILES: &[(&str, &str, &[u8])] = &[
     (
         "coverage_source",
@@ -26,6 +29,7 @@ const SOURCE_FILES: &[(&str, &str, &[u8])] = &[
     ),
     ("dependency_lock", "uv.lock", b"sentinel lock material\n"),
 ];
+#[cfg(unix)]
 const FROZEN_SOURCE: &str = "docs/experiments/evidence/coverage-first-study/w0-rerank-v1.py.txt";
 const ROOT_NAMES: &[&str] = &[
     "answer_archive",
@@ -41,11 +45,24 @@ const ROOT_NAMES: &[&str] = &[
 
 struct Scratch(PathBuf);
 
+fn configured_scratch_root(value: Option<OsString>) -> Result<PathBuf, &'static str> {
+    let message = "SLOPSEARX_TEST_TEMP_ROOT must be non-empty, absolute, and an existing non-symlink directory";
+    let raw = value.filter(|value| !value.is_empty()).ok_or(message)?;
+    let root = PathBuf::from(raw);
+    if !root.is_absolute() {
+        return Err(message);
+    }
+    let info = fs::symlink_metadata(&root).map_err(|_| message)?;
+    if !info.is_dir() || info.file_type().is_symlink() {
+        return Err(message);
+    }
+    Ok(root)
+}
+
 impl Scratch {
     fn new() -> Self {
-        let base = std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT")
-            .map(PathBuf::from)
-            .expect("SLOPSEARX_TEST_TEMP_ROOT must be configured for checkout tests");
+        let base = configured_scratch_root(std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT"))
+            .expect("configure SLOPSEARX_TEST_TEMP_ROOT for checkout tests");
         let unique = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -66,12 +83,39 @@ impl Drop for Scratch {
     }
 }
 
+#[test]
+fn checkout_scratch_root_requires_absolute_existing_real_directory() {
+    assert!(configured_scratch_root(None).is_err());
+    assert!(configured_scratch_root(Some(OsString::new())).is_err());
+    assert!(configured_scratch_root(Some(OsString::from("relative-root"))).is_err());
+    let configured = std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT").unwrap();
+    assert!(configured_scratch_root(Some(configured.clone())).is_ok());
+    let missing = PathBuf::from(configured).join("missing-checkout-temp-root");
+    assert!(configured_scratch_root(Some(missing.into_os_string())).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn checkout_scratch_root_rejects_symlink_directory() {
+    let scratch = Scratch::new();
+    let link = scratch.0.join("temp-root-link");
+    symlink(&scratch.0, &link);
+    assert!(configured_scratch_root(Some(link.into_os_string())).is_err());
+}
+
+#[cfg(unix)]
 fn git(root: &Path, args: &[&str]) -> Output {
+    let test_path = if cfg!(windows) {
+        std::env::var_os("PATH").unwrap_or_default()
+    } else {
+        OsString::from("/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin")
+    };
+    let global_config = if cfg!(windows) { "NUL" } else { "/dev/null" };
     let output = Command::new("git")
         .env_clear()
-        .env("PATH", "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin")
+        .env("PATH", test_path)
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", global_config)
         .env("GIT_OPTIONAL_LOCKS", "0")
         .arg("-C")
         .arg(root)
@@ -87,6 +131,7 @@ fn git(root: &Path, args: &[&str]) -> Output {
     output
 }
 
+#[cfg(unix)]
 struct Repo {
     root: PathBuf,
     revision: String,
@@ -96,6 +141,7 @@ struct Repo {
     filter_marker: PathBuf,
 }
 
+#[cfg(unix)]
 impl Repo {
     fn new(scratch: &Scratch) -> Self {
         Self::create(scratch, false)
@@ -165,6 +211,7 @@ impl Repo {
 }
 
 #[test]
+#[cfg(unix)]
 fn native_checkout_binds_clean_working_material_to_committed_blobs() {
     let scratch = Scratch::new();
     let repo = Repo::new(&scratch);
@@ -188,6 +235,7 @@ fn native_checkout_binds_clean_working_material_to_committed_blobs() {
 }
 
 #[test]
+#[cfg(unix)]
 fn native_checkout_accepts_only_the_registered_frozen_source_exception() {
     let scratch = Scratch::new();
     let mut repo = Repo::new_with_frozen_source(&scratch);
@@ -208,6 +256,7 @@ fn native_checkout_accepts_only_the_registered_frozen_source_exception() {
 }
 
 #[test]
+#[cfg(unix)]
 fn native_checkout_rejects_wrong_revision_path_and_source_material() {
     let scratch = Scratch::new();
     let repo = Repo::new(&scratch);
@@ -238,6 +287,7 @@ fn native_checkout_rejects_wrong_revision_path_and_source_material() {
 }
 
 #[test]
+#[cfg(unix)]
 fn native_checkout_uses_original_blobs_not_replace_refs() {
     let scratch = Scratch::new();
     let repo = Repo::new(&scratch);
@@ -270,6 +320,7 @@ fn native_checkout_uses_original_blobs_not_replace_refs() {
 }
 
 #[test]
+#[cfg(unix)]
 fn native_checkout_rejects_partial_clone_configuration_without_fetching() {
     let scratch = Scratch::new();
     let repo = Repo::new(&scratch);
@@ -281,8 +332,8 @@ fn native_checkout_rejects_partial_clone_configuration_without_fetching() {
     );
 }
 
-#[test]
 #[cfg(unix)]
+#[test]
 fn native_checkout_rejects_gitlinks_without_invoking_submodule_helpers() {
     let scratch = Scratch::new();
     let repo = Repo::new(&scratch);
@@ -321,6 +372,7 @@ fn native_checkout_rejects_gitlinks_without_invoking_submodule_helpers() {
 }
 
 #[test]
+#[cfg(unix)]
 fn native_checkout_rejects_dirty_and_untracked_files_without_mutating_checkout() {
     let scratch = Scratch::new();
     let repo = Repo::new(&scratch);
@@ -410,6 +462,22 @@ fn native_checkout_does_not_run_local_fsmonitor_hooks_or_clean_filters() {
     assert!(
         !marker.exists(),
         "checkout verification ran configured fsmonitor"
+    );
+}
+
+#[cfg(not(unix))]
+#[test]
+fn native_checkout_fails_closed_before_filesystem_or_git_access() {
+    assert_eq!(
+        verify_checkout_sources(
+            Path::new("relative-checkout"),
+            "invalid-revision",
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            false,
+        )
+        .unwrap_err(),
+        "operator-checkout-verification-unavailable"
     );
 }
 
