@@ -27,7 +27,6 @@ from scripts import coverage_live_acquire as live
 from scripts import coverage_study_acquire as offline
 from scripts import coverage_study_core as core
 from scripts.coverage_study_acquire import AcquisitionOperation
-from slopsearx.service import AppContext, SearchRequest, SearchService
 
 POOL_INPUT_MODE = "frozen-pool/1"
 COLLECTION_ADMISSION_SCHEMA = "coverage-frozen-collection-admission/1"
@@ -411,10 +410,10 @@ def _operation_failure_reasons(operation: AcquisitionOperation, response) -> lis
         if not in_band:
             reasons.append("natural_pool_band_mismatch")
     else:
-        target = offline._normalise_url(operation.target_url) if operation.target_url else ""
-        operation.target_found_at_rank1 = bool(
-            response.results and offline._normalise_url(response.results[0].url) == target
-        )
+        from slopsearx.merger import _normalise_url
+
+        target = _normalise_url(operation.target_url) if operation.target_url else ""
+        operation.target_found_at_rank1 = bool(response.results and _normalise_url(response.results[0].url) == target)
         if not operation.target_found_at_rank1:
             reasons.append("exact_target_not_rank1")
     return reasons
@@ -614,6 +613,8 @@ async def collect_frozen_pool_stage(
     )
     adapters = live._build_adapters(transport, offline.CONTINUE_ACQUISITION_PROFILE)
     cooldown = _StageCooldown()
+    from slopsearx.service import AppContext, SearchRequest, SearchService
+
     service = SearchService(
         AppContext(
             active_engines=dict(adapters),

@@ -17,7 +17,6 @@ from scripts import coverage_live_acquire
 from scripts import coverage_pipeline_inputs as pipeline
 from scripts import coverage_study_acquire as acquisition
 from scripts import coverage_study_core as core
-from scripts.intent_ranking_coverage import compile_request
 
 _SHA = re.compile(r"[0-9a-f]{64}\Z")
 _LATE_MATERIALS = frozenset({"task_input_manifest", "source_capture_manifest"})
@@ -226,6 +225,8 @@ def _historical_task_input_manifest(plan, pipeline_inputs, operations) -> bytes:
     tasks = pipeline_inputs.get("tasks")
     if type(tasks) is not list or len(tasks) != 8:
         raise LateRegistrationError("postacquisition-task-inventory")
+    from scripts.intent_ranking_coverage import compile_request
+
     research_tasks = []
     for task in tasks:
         if type(task) is not dict:

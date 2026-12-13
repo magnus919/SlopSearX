@@ -21,15 +21,16 @@ import hashlib
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 from urllib.parse import parse_qsl, urljoin, urlsplit
 
 import httpx
 
 from scripts import coverage_study_core as core
-from slopsearx.adapter import EngineAdapter
-from slopsearx.merger import _normalise_url
-from slopsearx.service import AppContext, SearchRequest, SearchResponse, SearchService
+
+if TYPE_CHECKING:
+    from slopsearx.adapter import EngineAdapter
+    from slopsearx.service import SearchResponse
 
 ALLOWED_ENGINES = frozenset({"arxiv", "github", "openalex", "wikipedia"})
 ENGINE_HOSTS = {
@@ -663,6 +664,9 @@ async def _acquire_coverage_stage(
     )
     if reserved > MAX_PHYSICAL_REQUESTS_PER_STAGE:
         raise ValueError("stage worst-case request reservation exceeds 53; stop before acquisition")
+
+    from slopsearx.merger import _normalise_url
+    from slopsearx.service import AppContext, SearchRequest, SearchService
 
     service = SearchService(
         AppContext(

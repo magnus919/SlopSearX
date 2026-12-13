@@ -19,19 +19,17 @@ from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields, is_dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 import httpx
 
-from engines.arxiv import ArxivAdapter
-from engines.github import GitHubAdapter
-from engines.openalex import OpenAlexAdapter
-from engines.wikipedia import WikipediaAdapter
 from scripts import coverage_execution_controls
 from scripts import coverage_study_acquire as offline
 from scripts import coverage_study_core as core
 from scripts.coverage_study_acquire import StageAcquisition
-from slopsearx.adapter import EngineAdapter
+
+if TYPE_CHECKING:
+    from slopsearx.adapter import EngineAdapter
 
 MAX_RESPONSE_BYTES = 2_000_000
 MAX_PHYSICAL_REQUESTS = 53
@@ -1034,6 +1032,11 @@ def _build_adapters(
     transport: httpx.AsyncBaseTransport,
     execution_profile: offline.AcquisitionExecutionProfile = offline.LEGACY_ACQUISITION_PROFILE,
 ) -> dict[str, EngineAdapter]:
+    from engines.arxiv import ArxivAdapter
+    from engines.github import GitHubAdapter
+    from engines.openalex import OpenAlexAdapter
+    from engines.wikipedia import WikipediaAdapter
+
     classes = {
         "arxiv": ArxivAdapter,
         "github": GitHubAdapter,
