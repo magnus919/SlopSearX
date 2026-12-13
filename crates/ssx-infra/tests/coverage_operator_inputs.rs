@@ -1429,6 +1429,362 @@ fn verify_operator_inputs_rejects_cross_mixed_registered_frozen_v4_triples() {
 
 #[cfg(unix)]
 #[test]
+fn offline_stage_process_rejects_pinned_invalid_fixture_before_output_creation() {
+    let scratch = Scratch::new();
+    let (config, config_pin, _) = registered_frozen_v4_config(&scratch, "development");
+    let fixture_path = scratch.0.join("offline-fixture.json");
+    let fixture = br#"{"schema":"not-a-stage-fixture"}"#;
+    fs::write(&fixture_path, fixture).unwrap();
+    let fixture_pin = sha256(fixture);
+    let output = scratch.0.join("offline-output");
+    let result = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        .args(["replay-registered-frozen-stage", "--config"])
+        .arg(&config)
+        .args(["--config-sha256", &config_pin, "--checkout"])
+        .arg(repository_root())
+        .args(["--fixture"])
+        .arg(&fixture_path)
+        .args(["--fixture-sha256", &fixture_pin, "--output-directory"])
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("offline stage fixture schema invalid")
+    );
+    assert!(!output.exists());
+}
+
+#[cfg(unix)]
+fn offline_inconclusive_fixture(
+    scratch: &Scratch,
+    config_path: &Path,
+    artifacts: &BTreeMap<String, PathBuf>,
+) -> (PathBuf, String, PathBuf) {
+    let root = scratch.0.join("offline-stage-fixture");
+    fs::create_dir(&root).unwrap();
+    let config: Value = serde_json::from_slice(&fs::read(config_path).unwrap()).unwrap();
+    let stage_uuid = config["stage_uuid"].as_str().unwrap();
+    let source_revision = config["source_revision"].as_str().unwrap();
+    let stage_kind = config["stage_kind"].as_str().unwrap();
+    let protocol_bytes = fs::read(&artifacts["protocol"]).unwrap();
+    let cohorts_bytes = fs::read(&artifacts["cohorts"]).unwrap();
+    let closure_bytes = fs::read(&artifacts["qualified_source_closure"]).unwrap();
+    let registration_bytes = fs::read(&artifacts["initial_registration"]).unwrap();
+    let protocol_sha256 = sha256(&protocol_bytes);
+    let cohorts_sha256 = sha256(&cohorts_bytes);
+    let registration: Value = serde_json::from_slice(&registration_bytes).unwrap();
+    let cohorts: Value = serde_json::from_slice(&cohorts_bytes).unwrap();
+    let cohort_stage = cohorts["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["stage"] == stage_kind)
+        .unwrap();
+    let task_ids = registration["task_ids"].as_array().unwrap().clone();
+
+    let mut plan_tasks = Vec::new();
+    for row in cohort_stage["research_cases"].as_array().unwrap() {
+        let engines = row["pool_plan"]["engines"].as_array().unwrap();
+        let calls = ["github", "arxiv", "openalex", "wikipedia"]
+            .into_iter()
+            .map(|engine| {
+                let count = if engines.iter().any(|value| value == engine) {
+                    if engine == "wikipedia" { 2 } else { 1 }
+                } else {
+                    0
+                };
+                (engine.to_string(), json!(count))
+            })
+            .collect::<serde_json::Map<_, _>>();
+        plan_tasks.push(json!({"task_id": row["task_id"], "engine_calls": calls}));
+    }
+    for row in cohort_stage["navigation_targets"].as_array().unwrap() {
+        plan_tasks.push(json!({
+            "task_id": row["target_id"],
+            "engine_calls": {"github": 1, "arxiv": 0, "openalex": 0, "wikipedia": 0}
+        }));
+    }
+    let acquisition_plan = json!({
+        "schema": "coverage-study-acquisition-plan/1",
+        "stage_uuid": stage_uuid,
+        "tasks": plan_tasks,
+    });
+    let acquisition_plan_bytes = serde_json::to_vec(&acquisition_plan).unwrap();
+    assert_eq!(
+        sha256(&acquisition_plan_bytes),
+        registration["pins"]["acquisition_plan"]
+    );
+
+    let preacquisition = json!({
+        "schema": "coverage-preacquisition-input-manifest/1",
+        "stage_uuid": stage_uuid,
+        "protocol_sha256": protocol_sha256,
+        "cohorts_sha256": cohorts_sha256,
+        "task_ids": task_ids,
+        "band_companion_sha256": sha256(&fs::read(&artifacts["band_companion"]).unwrap()),
+        "initial_registration_sha256": sha256(&registration_bytes),
+    });
+    let preacquisition_bytes = serde_json::to_vec(&preacquisition).unwrap();
+    let preview_path = repository_root()
+        .join("docs/experiments/evidence/coverage-first-study/prospective-2026-10-13-band-companion-v3")
+        .join(stage_kind)
+        .join("acquisition-manifest-v2-preview.json");
+    let mut acquisition_manifest: Value =
+        serde_json::from_slice(&fs::read(preview_path).unwrap()).unwrap();
+    acquisition_manifest["stage"] = json!(stage_kind);
+    acquisition_manifest["stage_uuid"] = json!(stage_uuid);
+    acquisition_manifest["source_revision"] = json!(source_revision);
+    acquisition_manifest["source_closure_sha256"] = json!(sha256(&closure_bytes));
+    acquisition_manifest["protocol_sha256"] = json!(protocol_sha256);
+    acquisition_manifest["cohorts_sha256"] = json!(cohorts_sha256);
+    acquisition_manifest["input_manifest_sha256"] = json!(sha256(&preacquisition_bytes));
+    acquisition_manifest["acquisition_plan_sha256"] = json!(sha256(&acquisition_plan_bytes));
+    acquisition_manifest["research_cases"] = cohort_stage["research_cases"].clone();
+    acquisition_manifest["navigation_targets"] = cohort_stage["navigation_targets"].clone();
+    let mut acquisition_manifest_bytes = serde_json::to_vec(&acquisition_manifest).unwrap();
+    acquisition_manifest_bytes.push(b'\n');
+    let manifest_sha256 = sha256(&acquisition_manifest_bytes);
+    let manifest_path = root.join("acquisition-manifest.json");
+    fs::write(&manifest_path, &acquisition_manifest_bytes).unwrap();
+    let plan_path = root.join("acquisition-plan.json");
+    fs::write(&plan_path, &acquisition_plan_bytes).unwrap();
+
+    let bundle_bytes = serde_json::to_vec(&json!({
+        "schema": "slopsearx-coverage-engine-replay/1",
+        "mode": "synthetic-scenario",
+        "scenarios": [],
+    }))
+    .unwrap();
+    let bundle_sha256 = sha256(&bundle_bytes);
+    fs::write(root.join(format!("{bundle_sha256}.json")), &bundle_bytes).unwrap();
+    let acquisition_operations = task_ids
+        .iter()
+        .map(|id| json!({"operation_id": id, "bundle_sha256": bundle_sha256}))
+        .collect::<Vec<_>>();
+    let replay_index = json!({
+        "schema": "slopsearx-coverage-acquisition-replay-index/1",
+        "stage_uuid": stage_uuid,
+        "manifest_sha256": manifest_sha256,
+        "operations": acquisition_operations,
+    });
+    let replay_index_bytes = serde_json::to_vec(&replay_index).unwrap();
+    let replay_index_sha256 = sha256(&replay_index_bytes);
+    let replay_index_path = root.join("acquisition-replay-index.json");
+    fs::write(&replay_index_path, &replay_index_bytes).unwrap();
+    let preview_snapshots = root.join("preview-snapshots");
+    let preview = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        .args(["replay-acquisition-stage"])
+        .arg(&manifest_path)
+        .arg(&manifest_sha256)
+        .arg(&plan_path)
+        .arg(&replay_index_path)
+        .arg(&replay_index_sha256)
+        .args(["--snapshots"])
+        .arg(&preview_snapshots)
+        .output()
+        .unwrap();
+    assert!(
+        !preview.status.success(),
+        "the empty replay fixture should remain inconclusive"
+    );
+    let preview_receipt: Value = serde_json::from_slice(&preview.stdout).unwrap();
+    assert_eq!(preview_receipt["provider_requests"], 0);
+    let snapshot_index_sha256 = preview_receipt["snapshot_index"]["sha256"]
+        .as_str()
+        .unwrap();
+
+    let selector_archive = root.join("selector-archive");
+    fs::create_dir(&selector_archive).unwrap();
+    let selector_template = json!({
+        "schema": "slopsearx-coverage-offline-selector-archive-template/1",
+        "stage_uuid": stage_uuid,
+        "source_revision": source_revision,
+        "registration_sha256": sha256(&registration_bytes),
+        "operations": registration["operation_ids"].as_array().unwrap().iter().map(|id| json!({
+            "operation_id": id,
+            "receipt_sha256": null,
+        })).collect::<Vec<_>>(),
+    });
+    let selector_template_bytes = serde_json::to_vec(&selector_template).unwrap();
+    let selector_template_sha256 = sha256(&selector_template_bytes);
+    let selector_template_path = root.join("selector-archive-template.json");
+    fs::write(&selector_template_path, selector_template_bytes).unwrap();
+
+    let identity_bytes = fs::read(&artifacts["candidate_identity"]).unwrap();
+    let capture_manifest = json!({
+        "candidate_endpoint_sha256": sha256(b"registered synthetic offline endpoint fixture"),
+        "candidate_identity_sha256": sha256(&identity_bytes),
+        "cohorts_sha256": cohorts_sha256,
+        "protocol_sha256": protocol_sha256,
+        "schema": "coverage-source-capture-manifest/1",
+        "source_revision": source_revision,
+        "sources": [],
+        "stage": stage_kind,
+        "stage_uuid": stage_uuid,
+    });
+    let mut capture_manifest_bytes = serde_json::to_vec(&capture_manifest).unwrap();
+    capture_manifest_bytes.push(b'\n');
+    let capture_manifest_sha256 = sha256(&capture_manifest_bytes);
+    let capture_manifest_path = root.join("capture-manifest.json");
+    fs::write(&capture_manifest_path, &capture_manifest_bytes).unwrap();
+    let identity: Value = serde_json::from_slice(&identity_bytes).unwrap();
+    let health_body = serde_json::to_string(&json!({
+        "status": "ok",
+        "runtime": identity["runtime"],
+    }))
+    .unwrap();
+    let capture_fixture = json!({
+        "schema": "slopsearx-coverage-source-capture-fixture/1",
+        "stage_uuid": stage_uuid,
+        "manifest_sha256": capture_manifest_sha256,
+        "health": {
+            "operation_id": "health",
+            "request_body_sha256": sha256(b""),
+            "result": {"kind": "response", "status": 200, "body": health_body},
+        },
+        "scrapes": [],
+    });
+    let capture_fixture_bytes = serde_json::to_vec(&capture_fixture).unwrap();
+    let capture_fixture_sha256 = sha256(&capture_fixture_bytes);
+    let capture_fixture_path = root.join("capture-fixture.json");
+    fs::write(&capture_fixture_path, capture_fixture_bytes).unwrap();
+
+    let pairs_input = cohort_stage["research_cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            json!({
+                "task_id": row["task_id"],
+                "source_id_by_card_id": {},
+            })
+        })
+        .collect::<Vec<_>>();
+    let pairs_input_bytes = serde_json::to_vec(&pairs_input).unwrap();
+    let pairs_input_sha256 = sha256(&pairs_input_bytes);
+    let pairs_input_path = root.join("answer-pairs-input.json");
+    fs::write(&pairs_input_path, pairs_input_bytes).unwrap();
+    let answer_archive = root.join("answer-archive");
+    fs::create_dir(&answer_archive).unwrap();
+
+    let fixture = json!({
+        "schema": "slopsearx-coverage-offline-stage-fixture/1",
+        "stage_uuid": stage_uuid,
+        "source_revision": source_revision,
+        "acquisition": {
+            "replay_index": {"path": "acquisition-replay-index.json", "sha256": replay_index_sha256},
+            "replay_index_sha256": replay_index_sha256,
+        },
+        "selector": {
+            "archive": "selector-archive",
+            "archive_template": {"path": "selector-archive-template.json", "sha256": selector_template_sha256},
+            "archive_template_sha256": selector_template_sha256,
+        },
+        "capture": {
+            "manifest": {"path": "capture-manifest.json", "sha256": capture_manifest_sha256},
+            "fixture": {"path": "capture-fixture.json", "sha256": capture_fixture_sha256},
+            "fixture_sha256": capture_fixture_sha256,
+        },
+        "answers": {
+            "pairs_input": {"path": "answer-pairs-input.json", "sha256": pairs_input_sha256},
+            "pairs_input_sha256": pairs_input_sha256,
+            "archive": "answer-archive",
+            "response_receipt_sha256": {},
+        },
+    });
+    let fixture_bytes = serde_json::to_vec(&fixture).unwrap();
+    let fixture_sha256 = sha256(&fixture_bytes);
+    let fixture_path = root.join("offline-stage-fixture.json");
+    fs::write(&fixture_path, fixture_bytes).unwrap();
+    let _ = snapshot_index_sha256;
+    (fixture_path, fixture_sha256, root)
+}
+
+#[cfg(unix)]
+#[test]
+fn offline_stage_process_replays_registered_acquisition_to_inconclusive_selector() {
+    let scratch = Scratch::new();
+    let (config, _, artifacts) = registered_frozen_v4_config(&scratch, "development");
+    let (checkout, config_pin) = synthetic_frozen_checkout(&config, &artifacts, &scratch);
+    let (fixture_path, fixture_pin, fixture_root) =
+        offline_inconclusive_fixture(&scratch, &config, &artifacts);
+    let output = scratch.0.join("offline-output");
+    let result = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        .args(["replay-registered-frozen-stage", "--config"])
+        .arg(&config)
+        .args(["--config-sha256", &config_pin, "--checkout"])
+        .arg(&checkout)
+        .args(["--fixture"])
+        .arg(&fixture_path)
+        .args(["--fixture-sha256", &fixture_pin, "--output-directory"])
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let receipt: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(receipt["status"], "offline-replay-inconclusive");
+    assert_eq!(receipt["provider_requests"], 0);
+    assert_eq!(receipt["fresh_execution_authorized"], false);
+    assert_eq!(receipt["quality_credit"], false);
+    assert_eq!(receipt["product_authorized"], false);
+    assert_eq!(receipt["acquisition"]["receipt"]["status"], "inconclusive");
+    assert_eq!(
+        receipt["selector_replay"]["receipt"]["status"],
+        "inconclusive"
+    );
+    assert_eq!(
+        receipt["downstream"]["status"],
+        "not-run-after-inconclusive-selector"
+    );
+    assert!(output.join("offline-stage-replay.json").is_file());
+    assert!(fixture_root.join("preview-snapshots").is_dir());
+
+    let manifest_path = fixture_root.join("capture-manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+    manifest["sources"] = json!([{"url": "https://example.invalid/extra"}]);
+    let mut manifest_bytes = serde_json::to_vec(&manifest).unwrap();
+    manifest_bytes.push(b'\n');
+    let manifest_pin = sha256(&manifest_bytes);
+    fs::write(&manifest_path, &manifest_bytes).unwrap();
+
+    let capture_fixture_path = fixture_root.join("capture-fixture.json");
+    let mut capture_fixture: Value =
+        serde_json::from_slice(&fs::read(&capture_fixture_path).unwrap()).unwrap();
+    capture_fixture["manifest_sha256"] = json!(manifest_pin);
+    let capture_fixture_bytes = serde_json::to_vec(&capture_fixture).unwrap();
+    let capture_fixture_pin = sha256(&capture_fixture_bytes);
+    fs::write(&capture_fixture_path, &capture_fixture_bytes).unwrap();
+
+    let mut outer: Value = serde_json::from_slice(&fs::read(&fixture_path).unwrap()).unwrap();
+    outer["capture"]["manifest"]["sha256"] = json!(manifest_pin);
+    outer["capture"]["fixture"]["sha256"] = json!(capture_fixture_pin);
+    outer["capture"]["fixture_sha256"] = json!(capture_fixture_pin);
+    let outer_bytes = serde_json::to_vec(&outer).unwrap();
+    let outer_pin = sha256(&outer_bytes);
+    fs::write(&fixture_path, &outer_bytes).unwrap();
+    let tampered_output = scratch.0.join("tampered-offline-output");
+    let tampered = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        .args(["replay-registered-frozen-stage", "--config"])
+        .arg(&config)
+        .args(["--config-sha256", &config_pin, "--checkout"])
+        .arg(&checkout)
+        .args(["--fixture"])
+        .arg(&fixture_path)
+        .args(["--fixture-sha256", &outer_pin, "--output-directory"])
+        .arg(&tampered_output)
+        .output()
+        .unwrap();
+    assert!(!tampered.status.success());
+    assert!(
+        String::from_utf8_lossy(&tampered.stderr)
+            .contains("offline capture inventory differs from frozen result count")
+    );
+    assert!(!tampered_output.join("offline-stage-replay.json").exists());
+}
+
+#[cfg(unix)]
+#[test]
 fn verify_operator_inputs_frozen_v4_refuses_mode_companion_and_source_pin_drift() {
     for (mutation, expected) in [
         ("mixed", "operator-plan-input-mode-not-supported"),

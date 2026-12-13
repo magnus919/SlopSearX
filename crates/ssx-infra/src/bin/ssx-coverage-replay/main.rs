@@ -43,6 +43,7 @@ mod frozen_pools;
 #[cfg(unix)]
 mod frozen_request_ledger;
 mod intent_replay;
+mod offline_stage;
 mod operator_checkout;
 mod operator_frozen_data;
 mod operator_inputs;
@@ -425,8 +426,15 @@ fn finish_replay(complete: bool) -> Result<(), String> {
 async fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() == 1 && args[0] == OsStr::new("--help") {
-        println!("{USAGE}");
+        println!(
+            "{USAGE}\n       ssx-coverage-replay replay-registered-frozen-stage --config PATH --config-sha256 SHA256 --checkout PATH --fixture PATH --fixture-sha256 SHA256 --output-directory PATH"
+        );
         return Ok(());
+    }
+    if let [command, options @ ..] = args.as_slice()
+        && command == OsStr::new("replay-registered-frozen-stage")
+    {
+        return offline_stage::cli(options);
     }
     if let [command, options @ ..] = args.as_slice()
         && command == OsStr::new("verify-operator-inputs")

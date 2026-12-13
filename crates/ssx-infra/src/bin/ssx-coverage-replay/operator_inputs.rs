@@ -79,13 +79,24 @@ const CHECKOUT_SOURCE_PATHS: &[&str] = &[
     "production_rerank_source",
     "dependency_lock",
 ];
-struct CheckoutInputs {
-    source_revision: String,
-    frozen_pool_mode: bool,
-    paths: BTreeMap<String, PathBuf>,
-    material_bytes: BTreeMap<String, Vec<u8>>,
-    source_pins: Option<BTreeMap<String, String>>,
-    directories: BTreeMap<String, PathBuf>,
+pub(super) struct CheckoutInputs {
+    pub(super) source_revision: String,
+    pub(super) frozen_pool_mode: bool,
+    pub(super) paths: BTreeMap<String, PathBuf>,
+    pub(super) material_bytes: BTreeMap<String, Vec<u8>>,
+    pub(super) source_pins: Option<BTreeMap<String, String>>,
+    pub(super) directories: BTreeMap<String, PathBuf>,
+}
+
+pub(super) struct VerifiedOperatorInputs {
+    pub(super) config: Value,
+    pub(super) report: Value,
+    pub(super) checkout: CheckoutInputs,
+    pub(super) artifacts: BTreeMap<String, Vec<u8>>,
+    pub(super) artifact_sha256: BTreeMap<String, String>,
+    pub(super) acquisition_manifest: Vec<u8>,
+    pub(super) acquisition_plan: Vec<u8>,
+    pub(super) config_sha256: String,
 }
 
 fn stage_pool_input_mode(protocol: &Value) -> Result<&'static str, &'static str> {
@@ -454,7 +465,7 @@ fn stage_tasks_and_plans(
     registration: &Map<String, Value>,
     artifacts: &BTreeMap<String, Vec<u8>>,
     expected_pool_input_mode: &str,
-) -> Result<(Vec<String>, Vec<String>, String, u64), String> {
+) -> Result<(Vec<String>, Vec<String>, String, u64, Vec<u8>, Vec<u8>), String> {
     let cohort_bytes = artifacts
         .get("cohorts")
         .ok_or("operator-cohort-document-unavailable")?;
@@ -705,7 +716,14 @@ fn stage_tasks_and_plans(
         return Err("operator-capture-plan-stage-limit-exceeded".into());
     }
 
-    Ok((task_ids, operation_ids, acquisition_sha256, capture_calls))
+    Ok((
+        task_ids,
+        operation_ids,
+        acquisition_sha256,
+        capture_calls,
+        acquisition_manifest_raw,
+        acquisition_plan,
+    ))
 }
 
 fn read_file(path: &Path, limit: usize, private: bool) -> Result<Vec<u8>, String> {
@@ -758,7 +776,10 @@ fn read_file(path: &Path, limit: usize, private: bool) -> Result<Vec<u8>, String
     Ok(bytes)
 }
 
-fn verify(config_path: &Path, expected_sha256: &str) -> Result<(Value, CheckoutInputs), String> {
+pub(super) fn verify(
+    config_path: &Path,
+    expected_sha256: &str,
+) -> Result<VerifiedOperatorInputs, String> {
     if !digest(expected_sha256) {
         return Err("operator-config-pin-invalid".into());
     }
@@ -1071,8 +1092,14 @@ fn verify(config_path: &Path, expected_sha256: &str) -> Result<(Value, CheckoutI
     verified_bindings.insert("config.initial_registration_sha256".to_string());
     verified_bindings.insert("registration.stage_identity".to_string());
     verified_bindings.insert("source_closure.source_revision".to_string());
-    let (task_ids, operation_ids, acquisition_plan_sha256, capture_scraper_calls) =
-        stage_tasks_and_plans(config, registration, &artifact_bytes, pool_input_mode)?;
+    let (
+        task_ids,
+        operation_ids,
+        acquisition_plan_sha256,
+        capture_scraper_calls,
+        acquisition_manifest,
+        acquisition_plan,
+    ) = stage_tasks_and_plans(config, registration, &artifact_bytes, pool_input_mode)?;
     verified_bindings.insert("registration.task_ids".to_string());
     verified_bindings.insert("registration.operation_ids".to_string());
     verified_bindings.insert("registration.pins.acquisition_plan".to_string());
@@ -1120,8 +1147,7 @@ fn verify(config_path: &Path, expected_sha256: &str) -> Result<(Value, CheckoutI
         source_pins,
         directories,
     };
-    Ok((
-        json!({
+    let report = json!({
             "measured_artifact_sha256": artifacts,
             "measured_unbound_artifacts": ["candidate_identity"],
             "registered_plan": {
@@ -1137,9 +1163,17 @@ fn verify(config_path: &Path, expected_sha256: &str) -> Result<(Value, CheckoutI
             "scope": "config-registered-input-and-plan-checks-only",
             "status": "operator-inputs-inspected",
             "verified_pin_bindings": verified_bindings,
-        }),
-        checkout_inputs,
-    ))
+        });
+    Ok(VerifiedOperatorInputs {
+        config: Value::Object(config.clone()),
+        report,
+        checkout: checkout_inputs,
+        artifacts: artifact_bytes,
+        artifact_sha256: artifacts,
+        acquisition_manifest,
+        acquisition_plan,
+        config_sha256,
+    })
 }
 
 pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
@@ -1169,19 +1203,20 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
     let config_pin = config_pin.ok_or(
         "usage: verify-operator-inputs --config PATH --config-sha256 SHA256 [--checkout PATH]",
     )?;
-    let (mut result, checkout_inputs) = verify(&config_path, config_pin)?;
+    let verified = verify(&config_path, config_pin)?;
+    let mut result = verified.report;
     if let Some(checkout_path) = checkout_path {
         let checkout_report = super::operator_checkout::verify_checkout_sources_with_pins(
             &checkout_path,
-            &checkout_inputs.source_revision,
-            &checkout_inputs.paths,
-            &checkout_inputs.material_bytes,
-            checkout_inputs.frozen_pool_mode,
-            checkout_inputs.source_pins.as_ref(),
+            &verified.checkout.source_revision,
+            &verified.checkout.paths,
+            &verified.checkout.material_bytes,
+            verified.checkout.frozen_pool_mode,
+            verified.checkout.source_pins.as_ref(),
         )
         .map_err(str::to_string)?;
         let private_roots =
-            super::operator_checkout::inspect_private_directories(&checkout_inputs.directories)
+            super::operator_checkout::inspect_private_directories(&verified.checkout.directories)
                 .map_err(str::to_string)?;
         let private_roots = private_roots
             .roots
