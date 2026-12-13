@@ -10,6 +10,7 @@ import tempfile
 import time
 import unittest
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -23,7 +24,7 @@ from scripts import coverage_operator_runner as operator_runner
 from scripts import coverage_stage_orchestration as orchestration
 from scripts import coverage_stage_runtime as runtime
 from scripts.coverage_native_grader_handoff import NativeGraderHandoff
-from tests.test_coverage_answer_execution import _tasks
+from tests.test_coverage_answer_execution import _answer_content, _response, _tasks
 from tests.test_coverage_assessment_packets import _fixture as prepared_assessment_fixture
 from tests.test_coverage_source_capture import _manifest, _source
 from tests.test_coverage_stage_orchestration import plan_fixture
@@ -216,6 +217,85 @@ def test_native_capture_handoff_binds_inventory_context_and_qualification_pins(m
         (directory / "context-0001.json").write_bytes(b"changed context")
         with unittest.TestCase().assertRaisesRegex(runtime.RuntimeWiringError, "native-capture-context-binding"):
             runtime.read_native_capture_evidence(plan, manifest_bytes, root, canonical(summary), pins, schedule)
+
+
+@pytest.mark.asyncio
+async def test_operator_answer_authority_consumes_bound_file_leases(tmp_path, monkeypatch):
+    plan = plan_fixture()
+    tasks = _tasks()
+    runner = object.__new__(operator_runner.OperatorStageRunner)
+    runner.config = {"answer_endpoint": "https://answer.invalid/v1"}
+    runner.started_utc = datetime.now(timezone.utc) - timedelta(seconds=1)
+    runner.deadline_utc = runner.started_utc + timedelta(hours=8)
+    runner.directories = {}
+    for name in ("lease_root", "answer_archive", "answer_results"):
+        directory = tmp_path / name
+        directory.mkdir(mode=0o700)
+        runner.directories[name] = directory
+    key = tmp_path / "answer-key"
+    key.write_bytes(b"fixture-exclusive-answer-key")
+    key.chmod(0o600)
+    runner.private_paths = {"answer_api_key": str(key)}
+
+    sha = runtime._sha
+
+    async def issue_permit(scope, request_id, bindings, *, artifacts):
+        assert (scope, request_id) == ("answer-execution", "permit")
+        assert sha(artifacts["answer-request-manifest"]) == bindings["operation_manifest_sha256"]
+        raw = orchestration._canonical(
+            {
+                "schema": "coverage-operator-authority-receipt/1",
+                "scope": scope,
+                "decision": "allow",
+                "bindings": bindings,
+                "evidence": {
+                    "max_calls": answer_execution.MAX_CALLS,
+                    "request_bytes_maximum": answer_execution.MAX_REQUEST_BYTES,
+                    "response_bytes_maximum": answer_execution.MAX_RESPONSE_BYTES,
+                },
+            }
+        )
+        return raw, sha(raw)
+
+    runner._request = issue_permit
+    requests = answer_execution._make_requests(tasks)
+    dispatches = []
+
+    async def dispatch(request):
+        expected = requests[len(dispatches)]
+        assert request.url == httpx.URL("https://answer.invalid/v1/chat/completions")
+        assert request.content == expected.body
+        dispatches.append(expected.operation_id)
+        if expected.kind == "readiness":
+            return _response('{"ready":true}')
+        return _response(_answer_content(expected.task))
+
+    def offline_transport(*, retries, trust_env):
+        assert (retries, trust_env) == (0, False)
+        return httpx.MockTransport(dispatch)
+
+    monkeypatch.setattr(answer_execution.httpx, "AsyncHTTPTransport", offline_transport)
+    stage = runtime.build_stage_executors(plan, _bindings(tmp_path, answer_authority=runner._answer_authority))
+    evidence = await stage.answerer(plan, tasks)
+    assert evidence.result.status == "complete-structurally-valid-not-semantically-graded"
+    assert dispatches == [request.operation_id for request in requests]
+    terminal = json.loads(evidence.terminal_inventory_bytes)
+    claims = {}
+    for lease in runner.directories["lease_root"].glob("*.lease.json"):
+        raw = lease.read_bytes()
+        row = json.loads(raw)
+        claims[row["operation_id"]] = (row, sha(raw))
+    assert len(claims) == answer_execution.MAX_CALLS
+    for request, receipt_pin in zip(requests, terminal["operation_lease_receipt_sha256"], strict=True):
+        claim, claim_pin = claims[request.operation_id]
+        assert receipt_pin == claim_pin
+        assert claim["stage_uuid"] == plan.stage_uuid
+        assert claim["permit_sha256"] == terminal["permit_sha256"]
+        assert claim["request_sha256"] == sha(request.body)
+
+    with pytest.raises(answer_execution.AnswerExecutionError, match="answer-stage-slot-already-consumed"):
+        await stage.answerer(plan, tasks)
+    assert len(dispatches) == answer_execution.MAX_CALLS
 
 
 def test_native_terminal_publication_passes_pins_and_removes_private_clock(tmp_path):
