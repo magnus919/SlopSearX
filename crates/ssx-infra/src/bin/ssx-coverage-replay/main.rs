@@ -46,6 +46,8 @@ mod response_archive;
 mod saved_package;
 mod selector_inputs;
 mod selector_stage;
+#[cfg(all(unix, any(target_os = "linux", test)))]
+mod selector_wire;
 mod transport;
 mod w0_request;
 mod w0_response;
@@ -424,6 +426,12 @@ async fn main() -> Result<(), String> {
         && !matches!(options, [pin, _] if pin.to_str().is_some_and(transport::is_digest))
     {
         return replay_command(options).await;
+    }
+    #[cfg(target_os = "linux")]
+    if let [command, root] = args.as_slice()
+        && command == OsStr::new("dispatch-registered-selector")
+    {
+        return selector_wire::cli(Path::new(root)).await;
     }
     if let [command, input, pin] = args.as_slice()
         && command == OsStr::new("project-capture-contexts")
