@@ -7,7 +7,7 @@ use serde::{
     Deserialize, Deserializer, Serialize,
     de::{self, MapAccess, Visitor},
 };
-use serde_json::value::RawValue;
+use serde_json::{Value, value::RawValue};
 use ssx_application::rerank::MODEL;
 use ssx_json::{Map, Number};
 use std::{
@@ -401,6 +401,29 @@ fn select<'a>(body: &[u8], input: &'a SelectionInput) -> Option<Selection<'a>> {
             usage: response.usage,
         },
     })
+}
+
+pub(super) fn diagnostic_result(body: &[u8], input: &SelectionInput) -> Result<Value, String> {
+    let (status, reason, ordered_ids, audit) = match select(body, input) {
+        Some(selected) => (
+            "selected",
+            selected.reason,
+            selected.ordered_ids,
+            serde_json::to_value(selected.audit).map_err(|error| error.to_string())?,
+        ),
+        None => (
+            "fallback",
+            "invalid_response",
+            input.incumbent_order.iter().map(String::as_str).collect(),
+            Value::Object(Default::default()),
+        ),
+    };
+    Ok(serde_json::json!({
+        "status": status,
+        "reason": reason,
+        "ordered_ids": ordered_ids,
+        "audit": audit,
+    }))
 }
 
 #[derive(Serialize)]

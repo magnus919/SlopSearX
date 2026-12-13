@@ -64,6 +64,7 @@ const REQUIRED_TESTS: &[&str] = &[
     "acquisition_stage::tests::admitted_stage_stops_after_a_terminal_engine_outcome",
     "native_registered_stage_refuses_unverified_index_or_bundle_before_execution",
     "native_frozen_replay_snapshots_preserve_order_and_bind_every_artifact",
+    "native_intent_ranking_manifest_replays_pinned_requests_and_archives",
     #[cfg(unix)]
     "frozen_request_ledger::tests::indexes_actual_private_receipts_and_response_bytes",
     #[cfg(unix)]
