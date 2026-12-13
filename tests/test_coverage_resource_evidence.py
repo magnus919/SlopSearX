@@ -1566,6 +1566,60 @@ async def test_selector_resources_replay_terminal_result_and_archive_chain(monke
     assert observed["selector_provider_dispatches"] == len(prepared.operation_ids)
     assert observed["stage_elapsed_seconds"] is None
 
+    # Provision the same archive and terminal chain as a native selector run.
+    # Each witness stands for a pinned replay over the original archived bytes.
+    native_terminal = json.loads(terminal_bytes)
+    native_usage = {}
+    historical_results = {}
+    for row in native_terminal["resource_observations"]:
+        operation_id = row["operation_id"]
+        result_path = roots.result / f"{prepared.stage_uuid}.{operation_id}.result.json"
+        historical_results[result_path] = result_path.read_bytes()
+        result = json.loads(historical_results[result_path])
+        result["execution_provenance"]["transport_kind"] = "native-registered"
+        result_bytes = execution._canonical(result)
+        result_path.write_bytes(result_bytes)
+        row["result_receipt_sha256"] = _sha(result_bytes)
+        native_usage[operation_id] = execution.NativeSelectorUsage(
+            result["operation_input_sha256"],
+            result["request_body_sha256"],
+            result["response_sha256"],
+            row["archive_receipt_sha256"],
+            (123, 12) if "-w0" in operation_id else (17, 6),
+        )
+    native_terminal_bytes = execution._canonical(native_terminal)
+    terminal_path = roots.result / f"{prepared.stage_uuid}.terminal-inventory.json"
+    terminal_path.write_bytes(native_terminal_bytes)
+    native_kwargs = {
+        **kwargs,
+        "expected_terminal_sha256": _sha(native_terminal_bytes),
+        "terminal_inventory_bytes": native_terminal_bytes,
+    }
+    from scripts import coverage_legacy_control
+
+    def reject_python_parser(_body):
+        pytest.fail("native selector resource evidence used the historical body parser")
+
+    with monkeypatch.context() as native:
+        native.setattr(coverage_legacy_control, "_usage_observation", reject_python_parser)
+        native.setattr(execution, "_observed_usage", reject_python_parser)
+        rechecked = resource_evidence._selector_observations(**native_kwargs, native_usage=native_usage)
+        assert rechecked["selector_usage"] == observed["selector_usage"]
+        first_id = prepared.operation_ids[0]
+        with pytest.raises(resource_evidence.ResourceEvidenceError, match="native-selector-usage-inventory-mismatch"):
+            resource_evidence._selector_observations(**native_kwargs, native_usage={})
+        for field, value, reason in (
+            ("counts", (1234, 5678), "selector-usage-archive-mismatch"),
+            ("archive_receipt_sha256", "0" * 64, "native-selector-usage-binding-mismatch"),
+            ("operation_input_sha256", "0" * 64, "native-selector-usage-binding-mismatch"),
+        ):
+            wrong = {**native_usage, first_id: replace(native_usage[first_id], **{field: value})}
+            with pytest.raises(resource_evidence.ResourceEvidenceError, match=reason):
+                resource_evidence._selector_observations(**native_kwargs, native_usage=wrong)
+    for result_path, result_bytes in historical_results.items():
+        result_path.write_bytes(result_bytes)
+    terminal_path.write_bytes(terminal_bytes)
+
     # A changed but self-canonical terminal body cannot replace the external pin.
     altered_doc = json.loads(terminal_bytes)
     altered_doc["resource_observations"][0]["elapsed_ms_through_final_receipt_fsync"] += 1

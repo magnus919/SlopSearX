@@ -18,9 +18,9 @@ import re
 import stat
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, Sequence
 
 from scripts import coverage_answer_execution as answer_execution
 from scripts import coverage_assessment_packets as packets
@@ -35,6 +35,9 @@ from scripts import coverage_study_core as core
 from scripts import intent_ranking_receipts as receipts
 from scripts.coverage_atomic_io import write_new as _atomic_write_new
 from scripts.coverage_selector_admission import VerifiedSelectorAdmission
+
+if TYPE_CHECKING:
+    from scripts.coverage_jev_execution import NativeSelectorUsage
 
 SCHEMA = "coverage-stage-orchestration-inventory/1"
 MAX_STAGE_WALL_SECONDS = 28_800.0
@@ -217,6 +220,7 @@ class SelectorEvidence:
     terminal_inventory_bytes: bytes | None = None
     result_root: Path | None = None
     archive_root: Path | None = None
+    native_usage: Mapping[str, NativeSelectorUsage] | None = None
 
 
 class RegisteredSelectorStageExecutor:
@@ -317,7 +321,14 @@ class RegisteredSelectorStageExecutor:
             or evidence.reference_grade_receipt_sha256 != getattr(reference_closure, "receipt_sha256", None)
         ):
             raise OrchestrationError("registered-selector-evidence-binding-invalid")
-        return evidence
+        native_usage = None
+        if native_replay is not None:
+            native_usage = {
+                result.operation_id: result.native_usage for result in results if result.native_usage is not None
+            }
+            if tuple(native_usage) != prepared.operation_ids:
+                raise OrchestrationError("registered-native-selector-usage-incomplete")
+        return replace(evidence, native_usage=native_usage)
 
 
 def registered_selector_executor_factory(**kwargs: Any) -> RegisteredSelectorStageExecutor:
@@ -1961,6 +1972,7 @@ async def coordinate_coverage_stage(
                 selector_archive_root=selector.archive_root,
                 selector_expected_operation_ids=prepared.operation_ids,
                 selector_operation_rows=selector.operation_rows,
+                native_selector_usage=selector.native_usage,
                 selector_registration_sha256=prepared.registration_sha256,
                 selector_input_map_bytes=(selector_input_map_bytes if verified_selector_map is not None else None),
                 expected_selector_input_map_sha256=(
