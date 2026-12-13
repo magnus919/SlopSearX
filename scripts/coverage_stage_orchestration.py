@@ -843,6 +843,12 @@ def _validate_answer_evidence(
     )
     if terminal.get("answer_manifest_sha256") != expected_manifest_sha:
         raise OrchestrationError("answerer-operation-manifest-mismatch")
+    try:
+        native = answer_execution._native_response_index(
+            result, requests, required=evidence.native_transport_sha256 is not None
+        )
+    except answer_execution.AnswerExecutionError as exc:
+        raise OrchestrationError("answerer-native-response-inventory") from exc
     rows = terminal.get("operations")
     if type(rows) is not list or len(rows) != answer_execution.MAX_CALLS or len(requests) != answer_execution.MAX_CALLS:
         raise OrchestrationError("answerer-operation-count")
@@ -897,31 +903,42 @@ def _validate_answer_evidence(
             or len(response_bytes) != row.get("response_bytes")
         ):
             raise OrchestrationError("answerer-response-archive-incomplete")
-        envelope = answer_execution._strict_json(response_bytes)
-        choices = envelope.get("choices") if type(envelope) is dict else None
-        if type(choices) is not list or len(choices) != 1 or type(choices[0]) is not dict:
-            raise OrchestrationError("answerer-archived-choice-invalid")
-        message = choices[0].get("message")
-        if type(message) is not dict or type(message.get("content")) is not str:
-            raise OrchestrationError("answerer-archived-content-invalid")
-        if request.kind == "readiness":
-            if answer_execution._strict_json(message["content"].encode("utf-8")) != {"ready": True}:
-                raise OrchestrationError("answerer-readiness-content-invalid")
-            continue
-        assert request.task is not None and request.answer_input is not None and request.arm is not None
-        parsed = answer_execution._strict_json(message["content"].encode("utf-8"))
-        check_ids = [check["id"] for check in request.task.critical_checks]
-        try:
-            restored = consumer.restore_answer_citations(
-                parsed,
-                request.answer_input,
-                critical_check_ids=check_ids,
-                catalog_bytes=request.task.catalog_bytes,
-                expected_catalog_sha256=request.task.catalog_sha256,
-            )
-        except Exception as exc:
-            raise OrchestrationError("answerer-archived-answer-invalid") from exc
-        restored_bytes = _canonical(restored)
+        if native is not None:
+            replay = native[request.operation_id]
+            if not replay.matches_receipt(row):
+                raise OrchestrationError("answerer-native-response-binding")
+            if request.kind == "readiness":
+                continue
+            restored_bytes = replay.answer_bytes
+            if restored_bytes is None:
+                raise OrchestrationError("answerer-native-answer-missing")
+            assert request.task is not None and request.arm is not None
+        else:
+            envelope = answer_execution._strict_json(response_bytes)
+            choices = envelope.get("choices") if type(envelope) is dict else None
+            if type(choices) is not list or len(choices) != 1 or type(choices[0]) is not dict:
+                raise OrchestrationError("answerer-archived-choice-invalid")
+            message = choices[0].get("message")
+            if type(message) is not dict or type(message.get("content")) is not str:
+                raise OrchestrationError("answerer-archived-content-invalid")
+            if request.kind == "readiness":
+                if answer_execution._strict_json(message["content"].encode("utf-8")) != {"ready": True}:
+                    raise OrchestrationError("answerer-readiness-content-invalid")
+                continue
+            assert request.task is not None and request.answer_input is not None and request.arm is not None
+            parsed = answer_execution._strict_json(message["content"].encode("utf-8"))
+            check_ids = [check["id"] for check in request.task.critical_checks]
+            try:
+                restored = consumer.restore_answer_citations(
+                    parsed,
+                    request.answer_input,
+                    critical_check_ids=check_ids,
+                    catalog_bytes=request.task.catalog_bytes,
+                    expected_catalog_sha256=request.task.catalog_sha256,
+                )
+            except Exception as exc:
+                raise OrchestrationError("answerer-archived-answer-invalid") from exc
+            restored_bytes = _canonical(restored)
         if row.get("answer_sha256") != _sha(restored_bytes):
             raise OrchestrationError("answerer-restored-answer-hash-mismatch")
         answer_path = evidence.result_root / f"{stage_uuid}.{request.operation_id}.answer.json"

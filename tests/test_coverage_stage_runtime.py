@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -308,8 +309,62 @@ async def test_operator_answer_authority_consumes_bound_file_leases(tmp_path, mo
         def unexpected_transport(**_kwargs):
             pytest.fail("registered native answers must use the pinned Rust child")
 
+        async def native_replay(pinned_plan, executor, *, raw, command, label, trailing_args):
+            assert pinned_plan is plan and executor.executable_sha256 == "e" * 64
+            assert (command, label) == ("replay-registered-answer", "native-answer-replay")
+            assert trailing_args == (str(runner.directories["answer_archive"]),)
+            doc = json.loads(raw)
+            current = requests[len(replays)]
+            assert doc["operation_id"] == current.operation_id
+            slot = Path(trailing_args[0]) / plan.stage_uuid / current.operation_id
+            archive = (slot / "receipt.json").read_bytes()
+            assert sha(archive) == doc["archive_receipt_sha256"]
+            body = (slot / "response.bin").read_bytes()
+            replays.append(current.operation_id)
+            if binary := os.environ.get("SLOPSEARX_TEST_ANSWER_REPLAY_BINARY"):
+                input_path = tmp_path / "replay-input.json"
+                input_path.write_bytes(raw)
+                input_path.chmod(0o600)
+                return sha(raw), subprocess.check_output([binary, command, str(input_path), sha(raw), trailing_args[0]])
+            observation = {
+                "status": "readiness-complete",
+                "usage_status": "reported",
+                "provider_usage": {"prompt_tokens": "12"},
+                "answer_json": None,
+                "structural_receipt_sha256": None,
+                "words": None,
+            }
+            if current.kind != "readiness":
+                answer = answer_execution._canonical(json.loads(_answer_content(current.task)))
+                observation.update(
+                    status="answer-structurally-valid",
+                    answer_json=answer.decode(),
+                    structural_receipt_sha256=sha(answer),
+                    words=3 * len(current.task.critical_checks),
+                )
+            doc.pop("assignment")
+            return sha(raw), orchestration._canonical(
+                {
+                    **doc,
+                    "schema": "slopsearx-coverage-answer-replay/1",
+                    "input_sha256": sha(raw),
+                    "response_sha256": sha(body),
+                    "response_bytes": len(body),
+                    "provider_requests": 0,
+                    "observations": observation,
+                }
+            )
+
+        def unexpected_parser(*_args, **_kwargs):
+            pytest.fail("registered native answers must reuse the pinned archive replay")
+
+        replays = []
         monkeypatch.setattr(runtime.sys, "platform", "linux")
         monkeypatch.setattr(runtime, "_open_framed_native_wire", native_child)
+        monkeypatch.setattr(runtime, "_run_native_private_input", native_replay)
+        monkeypatch.setattr(answer_execution, "_observe_legacy_answer", unexpected_parser)
+        monkeypatch.setattr(answer_execution.consumer, "validate_answer", unexpected_parser)
+        monkeypatch.setattr(answer_execution.consumer, "restore_answer_citations", unexpected_parser)
         monkeypatch.setattr(answer_execution.httpx, "AsyncHTTPTransport", unexpected_transport)
     else:
         monkeypatch.setattr(answer_execution.httpx, "AsyncHTTPTransport", offline_transport)
@@ -338,6 +393,30 @@ async def test_operator_answer_authority_consumes_bound_file_leases(tmp_path, mo
         }
         observed = resource._answer_observations(**bindings, native_transport_sha256=evidence.native_transport_sha256)
         assert observed["answerer_retries"] == 0
+        assert replays == dispatches
+        assert (
+            len(
+                orchestration._validate_answer_evidence(
+                    evidence,
+                    tasks,
+                    expected_inputs=evidence.answer_inputs,
+                    stage_uuid=plan.stage_uuid,
+                    source_revision=plan.source_revision,
+                )
+            )
+            == 64
+        )
+        stale = replace(evidence.result.native_responses[0], response_sha256="0" * 64)
+        with pytest.raises(resource.ResourceEvidenceError, match="answer-native-response-binding"):
+            resource._answer_observations(
+                **{
+                    **bindings,
+                    "answer_result": replace(
+                        evidence.result, native_responses=(stale, *evidence.result.native_responses[1:])
+                    ),
+                },
+                native_transport_sha256=evidence.native_transport_sha256,
+            )
         with pytest.raises(resource.ResourceEvidenceError, match="answer-control-attestation-binding"):
             resource._answer_observations(**bindings, native_transport_sha256="f" * 64)
     claims = {}
