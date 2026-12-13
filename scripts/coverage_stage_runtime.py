@@ -990,6 +990,7 @@ async def _replay_native_answer(
         raise RuntimeWiringError(f"{label}-unexpected-answer")
     return answer_execution.NativeAnswerReplay(
         request.operation_id,
+        receipt["request_sha256"],
         archive_pin,
         response_digest,
         response_bytes,
@@ -1692,8 +1693,6 @@ def build_stage_executors(plan: orchestration.StagePlan, bindings: RuntimeBindin
                 or type(schedule) is not NativeAnswerSchedule
                 or type(schedule.collector) is not NativeFrozenCollector
                 or schedule.collector.lease_root != Path(authority["lease_root"])
-                or tuple(row.task for row in schedule.requests[2::2]) != tasks
-                or tuple(row.task for row in schedule.requests[3::2]) != tasks
             ):
                 raise RuntimeWiringError("native-answer-wire-authority-invalid")
             native = schedule.collector

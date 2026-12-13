@@ -244,8 +244,11 @@ for approval. The independent issuer reopens the retained acquisition, capture,
 and selector evidence, rebuilds the paired tasks, and runs the pinned compiler
 on that material. It approves only a byte-for-byte manifest match. The
 operator then dispatches the compiled bytes against the approved digest.
-Historical authority paths and the evidence readers retain the Python reference.
-The compiler makes zero provider requests.
+The stage verifier and resource reader use the approved request bytes from
+the executor. They check the schedule against the permit-bound manifest and
+match each request digest to its Rust replay and durable response archive.
+Historical execution and evidence retain the Python reference. The compiler
+makes zero provider requests.
 
 ### Dispatch admitted paired-answer requests
 

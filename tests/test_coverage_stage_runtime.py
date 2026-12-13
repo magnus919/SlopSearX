@@ -459,21 +459,57 @@ async def test_operator_answer_authority_consumes_bound_file_leases(tmp_path, mo
             "expected_terminal_sha256": sha(evidence.terminal_inventory_bytes),
             "expected_manifest_sha256": terminal["answer_manifest_sha256"],
         }
-        observed = resource._answer_observations(**bindings, native_transport_sha256=evidence.native_transport_sha256)
-        assert observed["answerer_retries"] == 0
-        assert replays == dispatches
-        assert (
-            len(
-                orchestration._validate_answer_evidence(
-                    evidence,
-                    tasks,
-                    expected_inputs=evidence.answer_inputs,
-                    stage_uuid=plan.stage_uuid,
-                    source_revision=plan.source_revision,
-                )
+
+        def verify_stage(result):
+            return orchestration._validate_answer_evidence(
+                replace(evidence, result=result),
+                tasks,
+                expected_inputs=evidence.answer_inputs,
+                stage_uuid=plan.stage_uuid,
+                source_revision=plan.source_revision,
             )
-            == 64
-        )
+
+        def observe_resources(result):
+            return resource._answer_observations(
+                **{**bindings, "answer_result": result}, native_transport_sha256=evidence.native_transport_sha256
+            )
+
+        with mock.patch.object(answer_execution, "_make_requests", side_effect=unexpected_parser):
+            observed = observe_resources(evidence.result)
+            assert observed["answerer_retries"] == 0
+            assert observed["answerer_request_bytes_total"] == sum(len(row.body) for row in requests)
+            assert replays == dispatches
+            assert len(verify_stage(evidence.result)) == 64
+
+            approved = evidence.result.native_request_evidence
+            assert approved is not None and approved.manifest_sha256 == terminal["answer_manifest_sha256"]
+            changed = replace(
+                approved,
+                operations=(
+                    *approved.operations[:-1],
+                    replace(approved.operations[-1], body=approved.operations[-1].body + b" "),
+                ),
+            )
+            reassigned = replace(
+                approved,
+                operations=(
+                    *approved.operations[:-1],
+                    replace(approved.operations[-1], answer_input=approved.operations[-2].answer_input),
+                ),
+            )
+            for proof in (None, changed, reassigned):
+                invalid = replace(evidence.result, native_request_evidence=proof)
+                with pytest.raises(orchestration.OrchestrationError, match="answerer-operation-manifest-mismatch"):
+                    verify_stage(invalid)
+                with pytest.raises(resource.ResourceEvidenceError, match="answer-request-manifest-mismatch"):
+                    observe_resources(invalid)
+
+            stale_request = replace(evidence.result.native_responses[0], request_sha256="0" * 64)
+            invalid = replace(evidence.result, native_responses=(stale_request, *evidence.result.native_responses[1:]))
+            with pytest.raises(orchestration.OrchestrationError, match="answerer-native-response-inventory"):
+                verify_stage(invalid)
+            with pytest.raises(resource.ResourceEvidenceError, match="answer-native-response-inventory"):
+                observe_resources(invalid)
         stale = replace(evidence.result.native_responses[0], response_sha256="0" * 64)
         with pytest.raises(resource.ResourceEvidenceError, match="answer-native-response-binding"):
             resource._answer_observations(

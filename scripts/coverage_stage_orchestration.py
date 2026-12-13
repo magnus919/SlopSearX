@@ -834,19 +834,32 @@ def _validate_answer_evidence(
         or terminal.get("operations") != list(result.operations)
     ):
         raise OrchestrationError("answerer-terminal-inventory-binding")
-    requests = answer_execution._make_requests(tasks)
+    native_pin = evidence.native_transport_sha256
+    if native_pin is not None:
+        controls = terminal.get("execution_control_attestation")
+        if (
+            type(native_pin) is not str
+            or not _SHA256.fullmatch(native_pin)
+            or type(controls) is not dict
+            or controls.get("native_transport_sha256") != native_pin
+            or controls.get("operation_plan_sha256") != terminal.get("answer_manifest_sha256")
+        ):
+            raise OrchestrationError("answerer-native-transport-binding")
     security_mode = terminal.get("endpoint_security_mode")
     if security_mode not in {"https-required", "trusted-private-http"}:
         raise OrchestrationError("answerer-endpoint-security-mode-invalid")
-    _manifest_bytes, expected_manifest_sha = answer_execution._request_manifest(
-        requests, endpoint_security_mode=security_mode
-    )
-    if terminal.get("answer_manifest_sha256") != expected_manifest_sha:
-        raise OrchestrationError("answerer-operation-manifest-mismatch")
     try:
-        native = answer_execution._native_response_index(
-            result, requests, required=evidence.native_transport_sha256 is not None
+        requests = answer_execution._verified_requests(
+            result,
+            tasks,
+            endpoint_security_mode=security_mode,
+            expected_manifest_sha256=terminal.get("answer_manifest_sha256"),
+            native_required=native_pin is not None,
         )
+    except answer_execution.AnswerExecutionError as exc:
+        raise OrchestrationError("answerer-operation-manifest-mismatch") from exc
+    try:
+        native = answer_execution._native_response_index(result, requests, required=native_pin is not None)
     except answer_execution.AnswerExecutionError as exc:
         raise OrchestrationError("answerer-native-response-inventory") from exc
     rows = terminal.get("operations")
