@@ -1596,7 +1596,7 @@ fn native_intent_ranking_manifest_replays_pinned_requests_and_archives() {
         );
     }
     let mut spaced_malformed_key = b"{NaN".to_vec();
-    spaced_malformed_key.extend(std::iter::repeat(b' ').take(50_000));
+    spaced_malformed_key.extend(std::iter::repeat_n(b' ', 50_000));
     spaced_malformed_key.extend_from_slice(b":1}");
     reject(
         &spaced_malformed_key,
@@ -1614,7 +1614,7 @@ fn native_intent_ranking_manifest_replays_pinned_requests_and_archives() {
         );
     }
     let mut huge_integer = b"{\"n\":".to_vec();
-    huge_integer.extend(std::iter::repeat(b'9').take(5000));
+    huge_integer.extend(std::iter::repeat_n(b'9', 5000));
     huge_integer.push(b'}');
     reject(
         &huge_integer,
