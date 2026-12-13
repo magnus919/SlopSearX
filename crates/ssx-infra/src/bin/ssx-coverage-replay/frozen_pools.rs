@@ -332,7 +332,10 @@ impl FrozenPools {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    static SCRATCH_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
     #[test]
     fn eligibility_checks_partial_outcomes_and_replay_integrity_independently() {
@@ -404,8 +407,9 @@ pub(super) mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
+        let sequence = SCRATCH_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         Scratch(root.join(format!(
-            "ssx-frozen-index-test-{}-{nonce}",
+            "ssx-frozen-index-test-{}-{nonce}-{sequence}",
             std::process::id()
         )))
     }
