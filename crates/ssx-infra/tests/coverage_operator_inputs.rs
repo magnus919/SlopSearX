@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 use std::os::unix::fs::PermissionsExt;
 use std::{
     collections::BTreeMap,
+    ffi::OsString,
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
@@ -16,12 +17,18 @@ static SCRATCH_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 const LEGACY_COMPACT_ACQUISITION_PLAN_SHA256: &str =
     "ba891f165859d7262ae3e691c8fe9512755ee06039524b5dc159c5dbd218fb51";
 
+fn configured_scratch_root(value: Option<OsString>) -> Result<PathBuf, &'static str> {
+    value
+        .filter(|root| !root.is_empty())
+        .map(PathBuf::from)
+        .ok_or("SLOPSEARX_TEST_TEMP_ROOT must be set to a non-empty task-owned path")
+}
+
 struct Scratch(PathBuf);
 impl Scratch {
     fn new() -> Self {
-        let root = std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir);
+        let root = configured_scratch_root(std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT"))
+            .expect("configure SLOPSEARX_TEST_TEMP_ROOT for this test run");
         let unique = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -34,6 +41,16 @@ impl Scratch {
         fs::create_dir(&path).unwrap();
         Self(path)
     }
+}
+
+#[test]
+fn scratch_root_requires_explicit_nonempty_configuration() {
+    assert!(configured_scratch_root(None).is_err());
+    assert!(configured_scratch_root(Some(OsString::new())).is_err());
+    assert_eq!(
+        configured_scratch_root(Some(OsString::from("/task/tmp"))).unwrap(),
+        PathBuf::from("/task/tmp")
+    );
 }
 impl Drop for Scratch {
     fn drop(&mut self) {
@@ -365,6 +382,106 @@ fn synthetic_registered_config(scratch: &Scratch) -> (PathBuf, String, BTreeMap<
     canonicalize_candidate_identity(&artifacts["candidate_identity"]);
     let pin = repin_synthetic_acquisition_plan(&config, &artifacts["initial_registration"]);
     (config, pin, artifacts)
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_operator_inputs_refuses_malformed_or_per_stage_input_modes() {
+    let scratch = Scratch::new();
+    let (config, _pin, artifacts) = synthetic_registered_config(&scratch);
+    let protocol_path = &artifacts["protocol"];
+    let mut protocol: Value = serde_json::from_slice(&fs::read(protocol_path).unwrap()).unwrap();
+    protocol["pool_input_mode"] = json!("live-acquisition/1");
+    protocol["pool_input_mode_by_stage"] = Value::Null;
+    let bytes = serde_json::to_vec(&protocol).unwrap();
+    fs::write(protocol_path, &bytes).unwrap();
+    let registration_path = &artifacts["initial_registration"];
+    update_registration_pin(registration_path, "protocol", &sha256(&bytes));
+    let pin = repin_config_to_registration(&config, registration_path);
+    let output = invoke(&config, &pin);
+    assert!(
+        output.status.success(),
+        "explicit live input mode rejected: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    for (mutation, expected_error) in [
+        (
+            "incomplete-stage-map",
+            "operator-plan-input-mode-not-supported",
+        ),
+        (
+            "malformed-stage-map",
+            "operator-plan-input-mode-not-supported",
+        ),
+        (
+            "malformed-global-mode",
+            "operator-protocol-input-mode-invalid",
+        ),
+    ] {
+        let scratch = Scratch::new();
+        let (config, _pin, artifacts) = synthetic_registered_config(&scratch);
+        let protocol_path = &artifacts["protocol"];
+        let mut protocol: Value =
+            serde_json::from_slice(&fs::read(protocol_path).unwrap()).unwrap();
+        match mutation {
+            "incomplete-stage-map" => {
+                protocol["pool_input_mode_by_stage"] = json!({"development": "live-acquisition/1"});
+            }
+            "malformed-stage-map" => {
+                protocol["pool_input_mode_by_stage"] = json!("live-acquisition/1")
+            }
+            "malformed-global-mode" => protocol["pool_input_mode"] = json!(null),
+            _ => unreachable!(),
+        }
+        let bytes = serde_json::to_vec(&protocol).unwrap();
+        fs::write(protocol_path, &bytes).unwrap();
+        let registration_path = &artifacts["initial_registration"];
+        update_registration_pin(registration_path, "protocol", &sha256(&bytes));
+        let pin = repin_config_to_registration(&config, registration_path);
+        let output = invoke(&config, &pin);
+        assert!(!output.status.success(), "{mutation} unexpectedly passed");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(expected_error),
+            "{mutation}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_operator_inputs_refuses_frozen_or_saved_sources_for_live_mode() {
+    for (field, value, expected_error) in [
+        (
+            "saved_origin",
+            json!({}),
+            "operator-config-saved-origin-mode-mismatch",
+        ),
+        (
+            "native_frozen_collection",
+            json!({"executable":"/bin/true","executable_sha256":"0000000000000000000000000000000000000000000000000000000000000000"}),
+            "operator-config-native-frozen-collection-mode-mismatch",
+        ),
+    ] {
+        let scratch = Scratch::new();
+        let (config, _, _) = synthetic_registered_config(&scratch);
+        let mut config_value: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+        config_value[field] = value;
+        let bytes = serde_json::to_vec(&config_value).unwrap();
+        fs::write(&config, &bytes).unwrap();
+        set_private_file_mode(&config);
+        let pin = sha256(&bytes);
+        let output = invoke(&config, &pin);
+        assert!(!output.status.success(), "{field} unexpectedly passed");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(expected_error),
+            "{field}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.stdout.is_empty());
+    }
 }
 
 #[cfg(unix)]

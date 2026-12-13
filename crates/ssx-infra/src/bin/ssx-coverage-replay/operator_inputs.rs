@@ -287,8 +287,14 @@ fn validate_config(config: &Value) -> Result<&Map<String, Value>, String> {
     {
         return Err("operator-config-native-option-conflict".into());
     }
+    if config.contains_key("native_frozen_collection") {
+        return Err("operator-config-native-frozen-collection-mode-mismatch".into());
+    }
     if config.contains_key("saved_origin") && !config["saved_origin"].is_object() {
         return Err("operator-config-option-invalid".into());
+    }
+    if config.contains_key("saved_origin") {
+        return Err("operator-config-saved-origin-mode-mismatch".into());
     }
 
     let receipt_binding = [
@@ -481,12 +487,18 @@ fn stage_tasks_and_plans(
         .map_err(|_| "operator-protocol-invalid")?;
     let protocol: Value =
         serde_json::from_slice(protocol_bytes).map_err(|_| "operator-protocol-json-invalid")?;
-    let stage_mode = protocol
+    if protocol
         .get("pool_input_mode_by_stage")
-        .and_then(|modes| modes.get(stage_kind))
-        .and_then(Value::as_str)
-        .or_else(|| protocol.get("pool_input_mode").and_then(Value::as_str))
-        .unwrap_or("live-acquisition/1");
+        .is_some_and(|modes| !modes.is_null())
+    {
+        return Err("operator-plan-input-mode-not-supported".into());
+    }
+    let stage_mode = match protocol.get("pool_input_mode") {
+        Some(mode) => mode
+            .as_str()
+            .ok_or("operator-protocol-input-mode-invalid")?,
+        None => "live-acquisition/1",
+    };
     if stage_mode != "live-acquisition/1" {
         return Err("operator-plan-input-mode-not-supported".into());
     }

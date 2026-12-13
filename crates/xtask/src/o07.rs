@@ -105,9 +105,14 @@ const REQUIRED_TESTS: &[&str] = &[
     #[cfg(unix)]
     "verify_operator_inputs_refuses_nested_duplicate_keys_in_each_registered_document",
     #[cfg(unix)]
+    "verify_operator_inputs_refuses_malformed_or_per_stage_input_modes",
+    #[cfg(unix)]
+    "verify_operator_inputs_refuses_frozen_or_saved_sources_for_live_mode",
+    #[cfg(unix)]
     "verify_operator_inputs_refuses_nonprivate_config_and_symlink",
     #[cfg(not(unix))]
     "verify_operator_inputs_refuses_private_config_without_platform_guarantees",
+    "scratch_root_requires_explicit_nonempty_configuration",
     "verify_operator_inputs_help_lists_command_once",
     "native_acquisition_records_guarded_physical_dispatch_without_following_redirect",
     "collection::native_collection_permit_binds_exact_pinned_operator_receipt",
