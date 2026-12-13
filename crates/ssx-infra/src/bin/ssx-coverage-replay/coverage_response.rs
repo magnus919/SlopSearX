@@ -24,7 +24,7 @@ const UNIT_MASS: i32 = 1000;
 
 #[derive(Serialize)]
 #[serde(transparent)]
-struct UniqueMap<V>(Map<String, V>);
+pub(super) struct UniqueMap<V>(pub(super) Map<String, V>);
 
 impl<'de, V: Deserialize<'de>> Deserialize<'de> for UniqueMap<V> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {

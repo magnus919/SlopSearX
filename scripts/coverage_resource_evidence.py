@@ -2528,6 +2528,12 @@ def _answer_observations(**kwargs) -> dict[str, object]:
         answerer_concurrency = max_concurrency
         if retry_policy in {"configured-zero-owned-httpx-transport", "configured-zero-owned-reqwest-transport"}:
             answerer_retries = 0
+    try:
+        native = answer_execution._native_response_index(
+            result, requests, required=kwargs.get("native_transport_sha256") is not None
+        )
+    except answer_execution.AnswerExecutionError as exc:
+        raise ResourceEvidenceError("answer-native-response-inventory") from exc
     max_request = max_response = max_words = 0
     total_response = 0
     for request, row in zip(requests, rows, strict=True):
@@ -2552,6 +2558,14 @@ def _answer_observations(**kwargs) -> dict[str, object]:
         max_request = max(max_request, len(request.body))
         max_response = max(max_response, len(body))
         total_response += len(body)
+        if native is not None:
+            replay = native[request.operation_id]
+            expected_status = "readiness-complete" if request.kind == "readiness" else "answer-structurally-valid"
+            if not replay.matches_receipt(row) or replay.status != expected_status:
+                raise ResourceEvidenceError("answer-native-response-binding")
+            if replay.words is not None:
+                max_words = max(max_words, replay.words)
+            continue
         envelope = answer_execution._strict_json(body)
         message = envelope["choices"][0]["message"]["content"]
         if request.kind == "answer":

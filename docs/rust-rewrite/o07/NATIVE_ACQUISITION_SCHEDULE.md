@@ -244,8 +244,14 @@ of an explicitly authorized private HTTP endpoint. Private HTTP retains the
 original Host authority and accepts only loopback, RFC 1918, or IPv6 ULA
 destinations. The child disables proxy inheritance, redirects, and retries
 and reports the applied timeout within the stage budget. Credentials pass
-through the private input pipe. The operator retains the existing bounded
-response archive and structural answer checks. Resource evidence binds the
+through the private input pipe. The operator retains the existing bounded response archive. It passes the
+archived request and response pins, ordered facet IDs, delivered citation IDs,
+and pinned catalog to the same executable's offline
+`replay-registered-answer` command. The replay checks the archive, validates the
+structure and word count, and restores citation identities without changing
+the prose. It reports provider usage when the response supplies valid counts.
+Dispatch verification and resource evidence reopen the archived bytes and check
+them against the Rust replay observations. Resource evidence also binds the
 transport receipt to the independently configured executable digest.
 
 ### Qualify physical request controls

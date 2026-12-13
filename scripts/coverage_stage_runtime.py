@@ -801,6 +801,7 @@ async def _run_native_private_input(
     raw: bytes,
     command: str,
     label: str,
+    trailing_args: tuple[str, ...] = (),
 ) -> tuple[str, bytes]:
     """Run a pinned offline compiler on an invocation-private input."""
     pin = _sha(raw)
@@ -818,7 +819,7 @@ async def _run_native_private_input(
             exit_code, output = await _run_pinned_native_child(
                 fd,
                 native.executable,
-                (command, str(input_path), pin),
+                (command, str(input_path), pin, *trailing_args),
                 plan.stage_deadline_monotonic,
                 label,
                 output_limit=48 * 1024 * 1024,
@@ -826,6 +827,105 @@ async def _run_native_private_input(
     if exit_code != 0 or not output:
         raise RuntimeWiringError(f"{label}-failed")
     return pin, output
+
+
+async def _replay_native_answer(
+    plan: orchestration.StagePlan,
+    native: NativeFrozenCollector,
+    request: answer_execution._Request,
+    archive_root: Path,
+    archive_pin: str,
+) -> answer_execution.NativeAnswerReplay:
+    label = "native-answer-replay"
+    assignment = None
+    if request.answer_input is not None and request.task is not None:
+        assignment = {
+            "critical_check_ids": [check["id"] for check in request.task.critical_checks],
+            "delivered_source_ids": request.answer_input.delivered_source_ids,
+            "delivered_evidence_ids": request.answer_input.delivered_evidence_ids,
+            "catalog_json": request.task.catalog_bytes.decode("utf-8"),
+            "catalog_sha256": request.task.catalog_sha256,
+        }
+    bindings = {
+        "stage_uuid": plan.stage_uuid,
+        "source_revision": plan.source_revision,
+        "operation_id": request.operation_id,
+        "request_sha256": _sha(request.body),
+        "archive_receipt_sha256": archive_pin,
+    }
+    pin, output = await _run_native_private_input(
+        plan,
+        native,
+        raw=_canonical({**bindings, "assignment": assignment}),
+        command="replay-registered-answer",
+        label=label,
+        trailing_args=(str(archive_root),),
+    )
+    receipt = orchestration._strict_json(output, label)
+    expected = {
+        **bindings,
+        "schema": "slopsearx-coverage-answer-replay/1",
+        "input_sha256": pin,
+        "provider_requests": 0,
+    }
+    if type(receipt) is not dict or any(
+        type(receipt.get(key)) is not type(value) or receipt[key] != value for key, value in expected.items()
+    ):
+        raise RuntimeWiringError(f"{label}-binding-invalid")
+    response_digest = receipt.get("response_sha256")
+    response_bytes = receipt.get("response_bytes")
+    observation = receipt.get("observations")
+    if (
+        type(response_digest) is not str
+        or not re.fullmatch("[0-9a-f]{64}", response_digest)
+        or type(response_bytes) is not int
+        or not 0 <= response_bytes <= answer_execution.MAX_RESPONSE_BYTES
+        or type(observation) is not dict
+    ):
+        raise RuntimeWiringError(f"{label}-response-invalid")
+    status = observation.get("status")
+    usage_status = observation.get("usage_status")
+    usage = observation.get("provider_usage")
+    if (
+        status
+        not in {"invalid-answer-output", "readiness-complete" if assignment is None else "answer-structurally-valid"}
+        or usage_status not in {"reported", "unavailable", "invalid"}
+        or type(usage) is not dict
+        or bool(usage) != (usage_status == "reported")
+        or any(
+            name not in {"prompt_tokens", "completion_tokens", "total_tokens"}
+            or type(count) is not str
+            or not re.fullmatch(r"0|[1-9][0-9]{0,4299}", count)
+            for name, count in usage.items()
+        )
+    ):
+        raise RuntimeWiringError(f"{label}-observation-invalid")
+    answer = observation.get("answer_json")
+    structural_pin = observation.get("structural_receipt_sha256")
+    words = observation.get("words")
+    if status == "answer-structurally-valid":
+        if (
+            type(answer) is not str
+            or type(structural_pin) is not str
+            or not re.fullmatch("[0-9a-f]{64}", structural_pin)
+            or type(words) is not int
+            or not 0 <= words <= 800
+        ):
+            raise RuntimeWiringError(f"{label}-answer-invalid")
+    elif answer is not None or structural_pin is not None or words is not None:
+        raise RuntimeWiringError(f"{label}-unexpected-answer")
+    return answer_execution.NativeAnswerReplay(
+        request.operation_id,
+        archive_pin,
+        response_digest,
+        response_bytes,
+        status,
+        usage_status,
+        tuple((name, int(count)) for name, count in usage.items()),
+        answer.encode("utf-8") if answer is not None else None,
+        structural_pin,
+        words,
+    )
 
 
 async def project_native_capture_contexts(
@@ -1549,6 +1649,7 @@ def build_stage_executors(plan: orchestration.StagePlan, bindings: RuntimeBindin
             archive_root=authority["archive_root"],
             result_root=authority["result_root"],
             transport=transport,
+            native_replay=partial(_replay_native_answer, plan, native) if transport is not None else None,
         )
         archive_root = Path(authority["archive_root"])
         result_root = Path(authority["result_root"])

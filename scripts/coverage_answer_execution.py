@@ -23,7 +23,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import AsyncIterator, Callable, Mapping, Protocol, Sequence
+from typing import AsyncIterator, Awaitable, Callable, Mapping, Protocol, Sequence
 from urllib.parse import urlsplit
 
 import httpx
@@ -112,6 +112,33 @@ class AnswerStageResult:
     terminal_receipt_sha256: str
     usage_status: str = "unavailable"
     semantic_grade: bool = False
+    native_responses: tuple[NativeAnswerReplay, ...] = ()
+
+
+@dataclass(frozen=True)
+class NativeAnswerReplay:
+    operation_id: str
+    archive_sha256: str
+    response_sha256: str
+    response_bytes: int
+    status: str
+    usage_status: str
+    provider_usage: tuple[tuple[str, int], ...]
+    answer_bytes: bytes | None
+    structural_sha256: str | None
+    words: int | None
+
+    def matches_receipt(self, row: Mapping[str, object]) -> bool:
+        return (
+            self.operation_id == row.get("operation_id")
+            and self.archive_sha256 == row.get("archive_receipt_sha256")
+            and self.response_sha256 == row.get("response_sha256")
+            and self.response_bytes == row.get("response_bytes")
+            and self.status == row.get("status")
+            and self.usage_status == row.get("usage_status")
+            and dict(self.provider_usage) == row.get("provider_usage", {})
+            and self.structural_sha256 == row.get("structural_receipt_sha256")
+        )
 
 
 @dataclass(frozen=True)
@@ -496,6 +523,18 @@ def _request_manifest(
     return raw, _sha(raw)
 
 
+def _native_response_index(
+    result: AnswerStageResult, requests: Sequence[_Request], *, required: bool
+) -> dict[str, NativeAnswerReplay] | None:
+    if not required and not result.native_responses:
+        return None
+    if not required or tuple(row.operation_id for row in result.native_responses) != tuple(
+        request.operation_id for request in requests
+    ):
+        raise AnswerExecutionError("native-answer-replay-inventory-mismatch")
+    return {row.operation_id: row for row in result.native_responses}
+
+
 def _reported_usage(payload: Mapping[str, object]) -> tuple[str, dict[str, int]]:
     usage = payload.get("usage")
     if usage is None:
@@ -631,6 +670,50 @@ def _mark_uninvoked(rows: list[dict[str, object]], requests: Sequence[_Request],
         )
 
 
+def _observe_legacy_answer(
+    request: _Request, body: bytes, row: dict[str, object], results: Path, stage_uuid: str
+) -> None:
+    payload = _strict_json(body)
+    if type(payload) is not dict:
+        raise AnswerExecutionError("answer-envelope-shape")
+    usage_status, provider_usage = _reported_usage(payload)
+    row["usage_status"] = usage_status
+    if provider_usage:
+        row["provider_usage"] = provider_usage
+    choices = payload.get("choices")
+    if type(choices) is not list or len(choices) != 1 or type(choices[0]) is not dict:
+        raise AnswerExecutionError("answer-choice-shape")
+    message = choices[0].get("message")
+    if type(message) is not dict or type(message.get("content")) is not str:
+        raise AnswerExecutionError("answer-content-shape")
+    content = message["content"].encode("utf-8")
+    if request.kind == "readiness":
+        if _strict_json(content) != {"ready": True}:
+            raise AnswerExecutionError("answer-readiness-rejected")
+        row["status"] = "readiness-complete"
+    else:
+        assert request.answer_input is not None and request.task is not None
+        parsed = _strict_json(content)
+        if type(parsed) is not dict:
+            raise AnswerExecutionError("answer-output-shape")
+        critical_ids = [check["id"] for check in request.task.critical_checks]
+        structurally_valid = consumer.validate_answer(parsed, request.answer_input, critical_check_ids=critical_ids)
+        restored = consumer.restore_answer_citations(
+            parsed,
+            request.answer_input,
+            critical_check_ids=critical_ids,
+            catalog_bytes=request.task.catalog_bytes,
+            expected_catalog_sha256=request.task.catalog_sha256,
+        )
+        answer_bytes = _canonical(restored)
+        answer_sha = _write_once(results, f"{stage_uuid}.{request.operation_id}.answer.json", answer_bytes)
+        row.update(
+            status="answer-structurally-valid",
+            answer_sha256=answer_sha,
+            structural_receipt_sha256=structurally_valid["answer_sha256"],
+        )
+
+
 async def execute_answer_stage(
     *,
     stage_uuid: str,
@@ -652,6 +735,7 @@ async def execute_answer_stage(
     archive_root: str | os.PathLike[str],
     result_root: str | os.PathLike[str],
     transport: httpx.AsyncBaseTransport | None = None,
+    native_replay: Callable[[_Request, Path, str], Awaitable[NativeAnswerReplay]] | None = None,
     resolver=None,
 ) -> AnswerStageResult:
     """Execute 2 neutral checks and 16 paired answers once, in fixed order.
@@ -724,6 +808,9 @@ async def execute_answer_stage(
     if key_bytes in operation_manifest or any(key_bytes in request.body for request in requests):
         raise AnswerExecutionError("answer-key-in-request-material")
 
+    native_transport = transport if isinstance(transport, NativeAnswerTransport) else None
+    if (native_transport is None) != (native_replay is None):
+        raise AnswerExecutionError("native-answer-transport-and-replay-required")
     leases = _safe_root(lease_root)
     archives = _safe_root(archive_root)
     results = _safe_root(result_root)
@@ -744,7 +831,7 @@ async def execute_answer_stage(
     lease_receipts: list[str] = []
     owned_http_calls = 0
     owned_transport = transport is None
-    native_transport = transport if isinstance(transport, NativeAnswerTransport) else None
+    native_responses: list[NativeAnswerReplay] = []
     inner_transport = transport or httpx.AsyncHTTPTransport(retries=0, trust_env=False)
     observed_transport = _AnswerControlTransport(inner_transport)
     client = httpx.AsyncClient(
@@ -925,47 +1012,25 @@ async def execute_answer_stage(
                 "usage_status": "unavailable",
             }
             try:
-                payload = _strict_json(bytes(body))
-                if type(payload) is not dict:
-                    raise AnswerExecutionError("answer-envelope-shape")
-                usage_status, provider_usage = _reported_usage(payload)
-                row["usage_status"] = usage_status
-                if provider_usage:
-                    row["provider_usage"] = provider_usage
-                choices = payload.get("choices")
-                if type(choices) is not list or len(choices) != 1 or type(choices[0]) is not dict:
-                    raise AnswerExecutionError("answer-choice-shape")
-                message = choices[0].get("message")
-                if type(message) is not dict or type(message.get("content")) is not str:
-                    raise AnswerExecutionError("answer-content-shape")
-                content = message["content"].encode("utf-8")
-                if request.kind == "readiness":
-                    if _strict_json(content) != {"ready": True}:
-                        raise AnswerExecutionError("answer-readiness-rejected")
-                    row["status"] = "readiness-complete"
+                if native_replay is None:
+                    _observe_legacy_answer(request, bytes(body), row, results, stage_uuid)
                 else:
-                    assert request.answer_input is not None and request.task is not None
-                    parsed = _strict_json(content)
-                    if type(parsed) is not dict:
-                        raise AnswerExecutionError("answer-output-shape")
-                    critical_ids = [check["id"] for check in request.task.critical_checks]
-                    structurally_valid = consumer.validate_answer(
-                        parsed, request.answer_input, critical_check_ids=critical_ids
-                    )
-                    restored = consumer.restore_answer_citations(
-                        parsed,
-                        request.answer_input,
-                        critical_check_ids=critical_ids,
-                        catalog_bytes=request.task.catalog_bytes,
-                        expected_catalog_sha256=request.task.catalog_sha256,
-                    )
-                    answer_bytes = _canonical(restored)
-                    answer_sha = _write_once(results, f"{stage_uuid}.{request.operation_id}.answer.json", answer_bytes)
-                    row.update(
-                        status="answer-structurally-valid",
-                        answer_sha256=answer_sha,
-                        structural_receipt_sha256=structurally_valid["answer_sha256"],
-                    )
+                    replay = await native_replay(request, archives, archived["receipt_sha256"])
+                    row["usage_status"] = replay.usage_status
+                    if replay.provider_usage:
+                        row["provider_usage"] = dict(replay.provider_usage)
+                    if replay.status == "invalid-answer-output":
+                        raise AnswerExecutionError("native-answer-output-invalid")
+                    row["status"] = replay.status
+                    if replay.answer_bytes is not None:
+                        row["structural_receipt_sha256"] = replay.structural_sha256
+                    if not replay.matches_receipt(row):
+                        raise AnswerExecutionError("native-answer-replay-receipt-binding")
+                    if replay.answer_bytes is not None:
+                        row["answer_sha256"] = _write_once(
+                            results, f"{stage_uuid}.{request.operation_id}.answer.json", replay.answer_bytes
+                        )
+                    native_responses.append(replay)
                 if time.monotonic() >= deadline:
                     raise AnswerExecutionError("answer-completed-after-stage-deadline")
             except Exception as exc:
@@ -1077,4 +1142,5 @@ async def execute_answer_stage(
         operations=tuple(rows),
         terminal_receipt_sha256=final_sha,
         usage_status=usage_status,
+        native_responses=tuple(native_responses),
     )
