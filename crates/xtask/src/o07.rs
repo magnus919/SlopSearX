@@ -2,7 +2,7 @@ use crate::{Result, command, source_snapshot, write_evidence};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector and source-capture inputs, research and W0 request compilation, archived response replay, registered selector stage replay, and read-only operator config and referenced-file integrity verification. Frozen collection permit and lease compatibility, request-ledger compilation from existing HTTP artifacts, and source-capture scheduling, permit verification, fixture execution, and response and context archiving are tested offline. Native frozen-pool operation, guarded transport, admission, cutoff, and terminal evidence are tested with offline fixtures. Operator input verification is not full Python static preflight and issues no trusted receipt or authority. Live provider qualification remains open";
+const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector and source-capture inputs, research and W0 request compilation, archived response replay, registered selector stage replay, and read-only operator config, referenced-file, explicit source-checkout, and private-root metadata verification. Frozen collection permit and lease compatibility, request-ledger compilation from existing HTTP artifacts, and source-capture scheduling, permit verification, fixture execution, and response and context archiving are tested offline. Native frozen-pool operation, guarded transport, admission, cutoff, and terminal evidence are tested with offline fixtures. Operator input verification is not full Python static preflight and issues no trusted receipt or authority. Live provider qualification remains open";
 
 const REQUIRED_TESTS: &[&str] = &[
     "answer_pairs::tests::native_answer_request_schedule_preserves_python_wire_bytes",
@@ -112,8 +112,61 @@ const REQUIRED_TESTS: &[&str] = &[
     "verify_operator_inputs_refuses_nonprivate_config_and_symlink",
     #[cfg(not(unix))]
     "verify_operator_inputs_refuses_private_config_without_platform_guarantees",
+    #[cfg(unix)]
+    "verify_operator_inputs_checkout_mode_binds_synthetic_registered_revision",
+    #[cfg(unix)]
+    "verify_operator_inputs_checkout_mode_rejects_unsafe_private_root_without_creation",
+    #[cfg(unix)]
+    "verify_operator_inputs_checkout_mode_rejects_wrong_revision_dirty_and_untracked",
+    #[cfg(unix)]
+    "verify_operator_inputs_checkout_mode_rejects_include_before_helper_execution",
     "scratch_root_requires_explicit_nonempty_configuration",
     "verify_operator_inputs_help_lists_command_once",
+    "checkout_scratch_root_requires_absolute_existing_real_directory",
+    #[cfg(unix)]
+    "checkout_scratch_root_rejects_symlink_directory",
+    #[cfg(unix)]
+    "native_checkout_binds_clean_working_material_to_committed_blobs",
+    #[cfg(unix)]
+    "native_checkout_accepts_clean_linked_worktree",
+    #[cfg(unix)]
+    "native_checkout_rejects_linked_worktree_config_include",
+    #[cfg(unix)]
+    "native_checkout_rejects_assume_unchanged_unrelated_file",
+    #[cfg(unix)]
+    "native_checkout_rejects_skip_worktree_unrelated_file",
+    #[cfg(unix)]
+    "native_checkout_config_parser_drains_output_larger_than_pipe_buffer",
+    #[cfg(unix)]
+    "native_checkout_accepts_only_the_registered_frozen_source_exception",
+    #[cfg(unix)]
+    "native_checkout_rejects_wrong_revision_path_and_source_material",
+    #[cfg(unix)]
+    "native_checkout_uses_original_blobs_not_replace_refs",
+    #[cfg(unix)]
+    "native_checkout_rejects_partial_clone_configuration_without_fetching",
+    #[cfg(unix)]
+    "native_checkout_rejects_gitlinks_without_invoking_submodule_helpers",
+    #[cfg(unix)]
+    "native_checkout_rejects_dirty_and_untracked_files_without_mutating_checkout",
+    #[cfg(unix)]
+    "native_checkout_does_not_run_local_fsmonitor_hooks_or_clean_filters",
+    #[cfg(unix)]
+    "native_checkout_rejects_missing_config_include_before_repo_git",
+    #[cfg(unix)]
+    "native_checkout_rejects_unparseable_config_include_without_reading_target",
+    #[cfg(not(unix))]
+    "native_checkout_fails_closed_before_filesystem_or_git_access",
+    "private_root_inspection_reports_missing_without_creating_roots",
+    #[cfg(unix)]
+    "private_root_inspection_accepts_owned_mode_0700_roots",
+    #[cfg(unix)]
+    "private_root_inspection_rejects_symlink_file_and_wrong_mode",
+    #[cfg(unix)]
+    "private_root_inspection_rejects_unsafe_parent_without_creating_roots",
+    "private_root_inspection_rejects_missing_or_non_directory_parent",
+    #[cfg(not(unix))]
+    "private_root_inspection_fails_closed_when_owner_cannot_be_verified",
     "native_acquisition_records_guarded_physical_dispatch_without_following_redirect",
     "collection::native_collection_permit_binds_exact_pinned_operator_receipt",
     #[cfg(unix)]
@@ -146,6 +199,8 @@ fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
             "coverage_acquisition_schedule",
             "--test",
             "coverage_operator_inputs",
+            "--test",
+            "coverage_operator_checkout",
         ],
         records,
     )?;

@@ -18,10 +18,19 @@ const LEGACY_COMPACT_ACQUISITION_PLAN_SHA256: &str =
     "ba891f165859d7262ae3e691c8fe9512755ee06039524b5dc159c5dbd218fb51";
 
 fn configured_scratch_root(value: Option<OsString>) -> Result<PathBuf, &'static str> {
-    value
+    let message = "SLOPSEARX_TEST_TEMP_ROOT must be non-empty, absolute, and an existing non-symlink directory";
+    let root = value
         .filter(|root| !root.is_empty())
         .map(PathBuf::from)
-        .ok_or("SLOPSEARX_TEST_TEMP_ROOT must be set to a non-empty task-owned path")
+        .ok_or(message)?;
+    if !root.is_absolute() {
+        return Err(message);
+    }
+    let info = fs::symlink_metadata(&root).map_err(|_| message)?;
+    if !info.is_dir() || info.file_type().is_symlink() {
+        return Err(message);
+    }
+    Ok(root)
 }
 
 struct Scratch(PathBuf);
@@ -47,10 +56,14 @@ impl Scratch {
 fn scratch_root_requires_explicit_nonempty_configuration() {
     assert!(configured_scratch_root(None).is_err());
     assert!(configured_scratch_root(Some(OsString::new())).is_err());
+    assert!(configured_scratch_root(Some(OsString::from("relative-root"))).is_err());
+    let current = std::env::current_dir().unwrap();
     assert_eq!(
-        configured_scratch_root(Some(OsString::from("/task/tmp"))).unwrap(),
-        PathBuf::from("/task/tmp")
+        configured_scratch_root(Some(current.clone().into_os_string())).unwrap(),
+        current
     );
+    let missing = current.join(format!("missing-test-root-{}", std::process::id()));
+    assert!(configured_scratch_root(Some(missing.into_os_string())).is_err());
 }
 impl Drop for Scratch {
     fn drop(&mut self) {
@@ -214,12 +227,137 @@ fn registered_config(scratch: &Scratch) -> (PathBuf, String, BTreeMap<String, Pa
 }
 
 fn invoke(config: &Path, pin: &str) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+    invoke_with_checkout(config, pin, None)
+}
+
+fn invoke_with_checkout(config: &Path, pin: &str, checkout: Option<&Path>) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"));
+    command
         .args(["verify-operator-inputs", "--config"])
         .arg(config)
-        .args(["--config-sha256", pin])
+        .args(["--config-sha256", pin]);
+    if let Some(checkout) = checkout {
+        command.arg("--checkout").arg(checkout);
+    }
+    command.output().unwrap()
+}
+
+#[cfg(unix)]
+fn git_fixture(root: &Path, args: &[&str]) -> Output {
+    let output = Command::new("git")
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("GIT_AUTHOR_DATE", "2000-01-01T00:00:00Z")
+        .env("GIT_COMMITTER_DATE", "2000-01-01T00:00:00Z")
+        .arg("--no-pager")
+        .arg("-c")
+        .arg("core.hooksPath=/dev/null")
+        .arg("-c")
+        .arg("core.fsmonitor=false")
+        .arg("-C")
+        .arg(root)
+        .args(args)
         .output()
-        .unwrap()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "Git scratch fixture failed for {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+}
+
+#[cfg(unix)]
+fn synthetic_checkout(
+    config_path: &Path,
+    artifacts: &BTreeMap<String, PathBuf>,
+    scratch: &Scratch,
+) -> (PathBuf, String) {
+    let checkout = scratch.0.join("source-checkout");
+    fs::create_dir(&checkout).unwrap();
+    git_fixture(&checkout, &["init", "--quiet"]);
+    git_fixture(&checkout, &["config", "user.name", "Checkout Fixture"]);
+    git_fixture(
+        &checkout,
+        &["config", "user.email", "checkout-fixture@example.invalid"],
+    );
+    for (name, relative) in [
+        ("coverage_source", "scripts/intent_ranking_coverage.py"),
+        ("production_rerank_source", "slopsearx/rerank.py"),
+        ("dependency_lock", "uv.lock"),
+    ] {
+        let target = checkout.join(relative);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::copy(&artifacts[name], &target).unwrap();
+    }
+    fs::write(
+        checkout.join("filter-probe.py"),
+        b"tracked unrelated filter probe\n",
+    )
+    .unwrap();
+    git_fixture(&checkout, &["add", "--", "."]);
+    git_fixture(
+        &checkout,
+        &["commit", "--quiet", "-m", "registered checkout fixture"],
+    );
+    let revision = String::from_utf8_lossy(&git_fixture(&checkout, &["rev-parse", "HEAD"]).stdout)
+        .trim()
+        .to_string();
+
+    let closure_path = &artifacts["qualified_source_closure"];
+    let mut closure: Value = serde_json::from_slice(&fs::read(closure_path).unwrap()).unwrap();
+    closure["source_revision"] = json!(revision);
+    for name in [
+        "coverage_source",
+        "production_rerank_source",
+        "dependency_lock",
+    ] {
+        closure["material_pins"][name] = json!(sha256(
+            &fs::read(checkout.join(match name {
+                "coverage_source" => "scripts/intent_ranking_coverage.py",
+                "production_rerank_source" => "slopsearx/rerank.py",
+                "dependency_lock" => "uv.lock",
+                _ => unreachable!(),
+            }))
+            .unwrap()
+        ));
+    }
+    let closure_bytes = serde_json::to_vec(&closure).unwrap();
+    fs::write(closure_path, &closure_bytes).unwrap();
+
+    let registration_path = &artifacts["initial_registration"];
+    let mut registration: Value =
+        serde_json::from_slice(&fs::read(registration_path).unwrap()).unwrap();
+    registration["source_revision"] = json!(revision);
+    registration["pins"]["qualified_source_closure"] = json!(sha256(&closure_bytes));
+    for name in [
+        "coverage_source",
+        "production_rerank_source",
+        "dependency_lock",
+    ] {
+        registration["pins"][name] = closure["material_pins"][name].clone();
+    }
+    let registration_bytes = serde_json::to_vec(&registration).unwrap();
+    fs::write(registration_path, &registration_bytes).unwrap();
+
+    let mut config: Value = serde_json::from_slice(&fs::read(config_path).unwrap()).unwrap();
+    config["source_revision"] = json!(revision);
+    config["initial_registration_sha256"] = json!(sha256(&registration_bytes));
+    for (name, relative) in [
+        ("coverage_source", "scripts/intent_ranking_coverage.py"),
+        ("production_rerank_source", "slopsearx/rerank.py"),
+        ("dependency_lock", "uv.lock"),
+    ] {
+        config["paths"][name] = json!(checkout.join(relative).to_string_lossy());
+    }
+    let config_bytes = serde_json::to_vec(&config).unwrap();
+    fs::write(config_path, &config_bytes).unwrap();
+    set_private_file_mode(config_path);
+    (checkout, sha256(&config_bytes))
 }
 
 #[cfg(unix)]
@@ -561,6 +699,185 @@ fn verify_operator_inputs_reconstructs_registered_plans_without_authority() {
 
 #[cfg(unix)]
 #[test]
+fn verify_operator_inputs_checkout_mode_binds_synthetic_registered_revision() {
+    let scratch = Scratch::new();
+    let (config, _, artifacts) = synthetic_registered_config(&scratch);
+    let (checkout, pin) = synthetic_checkout(&config, &artifacts, &scratch);
+    let output = invoke_with_checkout(&config, &pin, Some(&checkout));
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty());
+    let summary: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(summary["status"], "operator-inputs-inspected");
+    let checkout_summary = &summary["checkout_verification"];
+    assert_eq!(checkout_summary["status"], "checkout-inputs-inspected");
+    let checkout_revision =
+        String::from_utf8_lossy(&git_fixture(&checkout, &["rev-parse", "HEAD"]).stdout)
+            .trim()
+            .to_string();
+    assert_eq!(checkout_summary["source_revision"], checkout_revision);
+    assert_eq!(
+        checkout_summary["scope"],
+        "registered-source-checkout-and-private-root-metadata-only"
+    );
+    for (name, relative) in [
+        ("coverage_source", "scripts/intent_ranking_coverage.py"),
+        ("production_rerank_source", "slopsearx/rerank.py"),
+        ("dependency_lock", "uv.lock"),
+    ] {
+        assert_eq!(
+            checkout_summary["source_sha256"][name],
+            sha256(&fs::read(checkout.join(relative)).unwrap())
+        );
+    }
+    assert_eq!(
+        checkout_summary["private_roots"].as_object().unwrap().len(),
+        9
+    );
+    assert!(
+        checkout_summary["private_roots"]
+            .as_object()
+            .unwrap()
+            .values()
+            .all(|state| state == "missing")
+    );
+    assert!(artifacts["answer_assessment_plan"].exists());
+    assert!(!scratch.0.join("answer_archive").exists());
+
+    let wrong_pin = "0".repeat(64);
+    let output = invoke_with_checkout(&config, &wrong_pin, Some(&checkout));
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("operator-config-pin-mismatch"));
+    assert!(output.stdout.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_operator_inputs_checkout_mode_rejects_unsafe_private_root_without_creation() {
+    let scratch = Scratch::new();
+    let (config, _, artifacts) = synthetic_registered_config(&scratch);
+    let (checkout, _) = synthetic_checkout(&config, &artifacts, &scratch);
+    let target = scratch.0.join("private-root-target");
+    fs::create_dir(&target).unwrap();
+    let link = scratch.0.join("answer_archive");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+
+    let mut config_value: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    config_value["directories"]["answer_archive"] = json!(link.to_string_lossy());
+    let bytes = serde_json::to_vec(&config_value).unwrap();
+    fs::write(&config, &bytes).unwrap();
+    set_private_file_mode(&config);
+    let pin = sha256(&bytes);
+    let output = invoke_with_checkout(&config, &pin, Some(&checkout));
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("operator-private-root-unsafe"));
+    assert!(output.stdout.is_empty());
+    assert!(target.is_dir());
+    assert!(!link.join("new-root").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_operator_inputs_checkout_mode_rejects_wrong_revision_dirty_and_untracked() {
+    for mutation in ["wrong-revision", "dirty-tracked", "untracked"] {
+        let scratch = Scratch::new();
+        let (config, _, artifacts) = synthetic_registered_config(&scratch);
+        let (checkout, pin) = synthetic_checkout(&config, &artifacts, &scratch);
+        let (expected, path) = match mutation {
+            "wrong-revision" => {
+                git_fixture(
+                    &checkout,
+                    &["commit", "--quiet", "--allow-empty", "-m", "wrong revision"],
+                );
+                ("operator-checkout-revision-mismatch", None)
+            }
+            "dirty-tracked" => {
+                fs::write(
+                    checkout.join("filter-probe.py"),
+                    b"modified tracked fixture\n",
+                )
+                .unwrap();
+                ("operator-checkout-not-clean", None)
+            }
+            "untracked" => {
+                let untracked = checkout.join("untracked.py");
+                fs::write(&untracked, b"untracked fixture\n").unwrap();
+                ("operator-checkout-not-clean", Some(untracked))
+            }
+            _ => unreachable!(),
+        };
+        let output = invoke_with_checkout(&config, &pin, Some(&checkout));
+        assert!(
+            !output.status.success(),
+            "{mutation} checkout unexpectedly passed"
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(expected),
+            "{mutation}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.stdout.is_empty());
+        if let Some(path) = path {
+            assert!(path.exists());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_operator_inputs_checkout_mode_rejects_include_before_helper_execution() {
+    let scratch = Scratch::new();
+    let (config, _, artifacts) = synthetic_registered_config(&scratch);
+    let (checkout, pin) = synthetic_checkout(&config, &artifacts, &scratch);
+    let marker = scratch.0.join("filter-helper-invoked");
+    let helper = scratch.0.join("configured-filter");
+    fs::write(
+        &helper,
+        format!("#!/bin/sh\nprintf called > '{}'\ncat\n", marker.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(
+        checkout.join(".git/info/attributes"),
+        b"filter-probe.py filter=operator-test\n",
+    )
+    .unwrap();
+    fs::write(
+        checkout.join(".git/filter-config"),
+        format!(
+            "[filter \"operator-test\"]\nclean = {}\nsmudge = cat\n",
+            helper.display()
+        ),
+    )
+    .unwrap();
+    git_fixture(
+        &checkout,
+        &["config", "--local", "include.path", "filter-config"],
+    );
+    fs::write(
+        checkout.join("filter-probe.py"),
+        b"changed tracked fixture\n",
+    )
+    .unwrap();
+
+    let output = invoke_with_checkout(&config, &pin, Some(&checkout));
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("operator-checkout-git-config-include-unsupported")
+    );
+    assert!(output.stdout.is_empty());
+    assert!(
+        !marker.exists(),
+        "configured Git filter helper was executed"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn verify_operator_inputs_refuses_tampered_registered_plan_components() {
     for (mutation, expected_error) in [
         ("candidate", "operator-candidate-identity-invalid"),
@@ -755,6 +1072,13 @@ fn verify_operator_inputs_help_lists_command_once() {
     assert_eq!(
         help.matches(
             "ssx-coverage-replay verify-operator-inputs --config PATH --config-sha256 SHA256"
+        )
+        .count(),
+        1
+    );
+    assert_eq!(
+        help.matches(
+            "ssx-coverage-replay verify-operator-inputs --config PATH --config-sha256 SHA256 [--checkout PATH]"
         )
         .count(),
         1
