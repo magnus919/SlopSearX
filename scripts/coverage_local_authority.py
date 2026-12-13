@@ -2705,4 +2705,7 @@ class FileOneShotLease:
             os.fsync(directory_fd)
         finally:
             os.close(directory_fd)
-        return {"status": "consumed", "stage_uuid": stage_uuid, "receipt_sha256": _sha(raw)}
+        receipt = {"status": "consumed", "stage_uuid": stage_uuid, "receipt_sha256": _sha(raw)}
+        if operation_id is not None and request_sha256 is not None:
+            receipt.update(operation_id=operation_id, request_sha256=request_sha256)
+        return receipt

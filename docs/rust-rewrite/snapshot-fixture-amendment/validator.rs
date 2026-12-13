@@ -299,8 +299,8 @@ const O07_AUTHORITY_SUCCESSORS: [SourceSuccessor; 2] = [
         old_blob: "742b7b88f21a196de1a72457f41c34a004dd01d9",
         old_sha: "388e240e7042c03e46f9df97f12d03ab693501a78036ac8f0d0083c9f0d59f91",
         old_size: 130844,
-        new_sha: "69d1d29fb7434e3c1aafaf7f9a8d93ebbc8a19c08bb5e902e1cbd32c091e030e",
-        new_size: 135731,
+        new_sha: "81769362b4720bc9d73c2ef4167118caab8ade8da90e1c544953217fa2d667a0",
+        new_size: 135910,
     },
 ];
 
@@ -492,8 +492,8 @@ const O07_OPERATOR_TESTS: [SourceSuccessor; 4] = [
         old_blob: "8afea2673a7874b8848ce05486efb6d60a9593ec",
         old_sha: "df3f81a39e305851ad5c08941f54c77fb63ab3ec30af2c451871b2de7a794e50",
         old_size: 15835,
-        new_sha: "c0ee6d332ea22141e73934c11d1c568e71975434d1ffe13725ed64be88fbc780",
-        new_size: 45445,
+        new_sha: "d0271a71e5f89ded86f38a70d6c79b2fa68f8cfdd17445a07a5b9b3e47ddb255",
+        new_size: 49140,
     },
 ];
 
