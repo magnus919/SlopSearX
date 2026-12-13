@@ -17,6 +17,7 @@ from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest import mock
 
 from scripts import coverage_answer_execution as answer
@@ -24,8 +25,10 @@ from scripts import (
     coverage_band_companion,
     coverage_frozen_pool_inputs,
     coverage_live_acquire,
+    coverage_runtime_environment,
     coverage_saved_corpus,
     coverage_study_acquire,
+    coverage_study_core,
 )
 from scripts import coverage_local_authority as local_authority
 from scripts import coverage_operator_runner as runner
@@ -536,7 +539,7 @@ class OperatorRunnerConfigTests(unittest.TestCase):
             self.assertEqual(instance.preflight_validation["band_companion_sha256"], digest(companion_bytes))
             self.assertEqual(instance.preflight_validation["initial_registration_sha256"], digest(registration_bytes))
 
-    def test_registered_v4_frozen_pool_preflight_accepts_both_fresh_stage_kinds(self):
+    def test_registered_v4_frozen_pool_preflight_accepts_both_fresh_stage_kinds(self) -> None:
         for stage_kind in ("development", "confirmation"):
             with self.subTest(stage_kind=stage_kind), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
@@ -544,23 +547,27 @@ class OperatorRunnerConfigTests(unittest.TestCase):
                 with (
                     mock.patch.object(runner, "_verify_checkout_sources"),
                     mock.patch.object(runner, "_require_source_bootstrap"),
-                    mock.patch.object(runner.runtime_environment, "verify_active_environment", return_value=b"{}"),
+                    mock.patch.object(coverage_runtime_environment, "verify_active_environment", return_value=b"{}"),
                 ):
                     instance = runner.OperatorStageRunner.preflight_from_file(config_path, config_sha)
 
                 self.assertEqual(instance.plan.stage_kind, stage_kind)
                 self.assertEqual(instance.plan.pool_input_mode, "frozen-pool/1")
                 self.assertIsNone(instance.saved_origin)
-                closure = runner.core._strict_json(
-                    instance.static_materials["qualified_source_closure"], "test-v4-source-closure"
+                closure = cast(
+                    dict[str, Any],
+                    coverage_study_core._strict_json(
+                        instance.static_materials["qualified_source_closure"], "test-v4-source-closure"
+                    ),
                 )
                 self.assertEqual(closure["schema"], "coverage-study-qualified-source-closure/2")
                 self.assertEqual(len(closure["source_pins"]), 16)
 
-    def test_native_operator_data_matches_python_resolvers_for_both_registered_frozen_v4_sets(self):
+    def test_native_operator_data_matches_python_resolvers_for_both_registered_frozen_v4_sets(self) -> None:
         repo = Path(__file__).parents[1]
-        native_data = json.loads(
-            (repo / "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_frozen_data.json").read_bytes()
+        native_data = cast(
+            dict[str, Any],
+            json.loads((repo / "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_frozen_data.json").read_bytes()),
         )
         self.assertEqual(native_data["schema"], "slopsearx-operator-frozen-data/1")
         self.assertEqual(len(native_data["frozen_v4_materials"]), 2)
@@ -582,8 +589,12 @@ class OperatorRunnerConfigTests(unittest.TestCase):
                     coverage_band_companion.contract_sha256_for(protocol_sha, cohorts_sha),
                     companion_sha,
                 )
-                protocol = runner.core._strict_json(protocol_bytes, "native-data-parity-protocol")
-                contract = runner.core._strict_json(companion_bytes, "native-data-parity-companion")
+                protocol = cast(
+                    dict[str, Any], coverage_study_core._strict_json(protocol_bytes, "native-data-parity-protocol")
+                )
+                contract = cast(
+                    dict[str, Any], coverage_study_core._strict_json(companion_bytes, "native-data-parity-companion")
+                )
                 self.assertEqual(protocol["acquisition"], native_data["frozen_v4_acquisition_profile"])
 
                 for stage_kind in ("development", "confirmation"):
@@ -615,7 +626,7 @@ class OperatorRunnerConfigTests(unittest.TestCase):
                                 mock.patch.object(runner, "_verify_checkout_sources"),
                                 mock.patch.object(runner, "_require_source_bootstrap"),
                                 mock.patch.object(
-                                    runner.runtime_environment,
+                                    coverage_runtime_environment,
                                     "verify_active_environment",
                                     return_value=b"{}",
                                 ),
@@ -623,9 +634,12 @@ class OperatorRunnerConfigTests(unittest.TestCase):
                                 instance = runner.OperatorStageRunner.preflight_from_file(config_path, config_sha)
                             self.assertEqual(instance.plan.stage_kind, stage_kind)
                             self.assertEqual(instance.plan.pool_input_mode, mode)
-                            closure = runner.core._strict_json(
-                                instance.static_materials["qualified_source_closure"],
-                                "native-data-parity-source-closure",
+                            closure = cast(
+                                dict[str, Any],
+                                coverage_study_core._strict_json(
+                                    instance.static_materials["qualified_source_closure"],
+                                    "native-data-parity-source-closure",
+                                ),
                             )
                             self.assertEqual(
                                 set(closure["source_pins"]),
