@@ -26,12 +26,18 @@ archives. The native test executable does not invoke Python.
 
 ## Migration state and rollback
 
-The old Python replay command remains available during the transition. Use the
-native command and compare its externally pinned result digest with the legacy
-command when qualifying an existing manifest/archive set. O03's command map
-should point this operation at `ssx-coverage-replay replay-intent-ranking`
-when its shared mapping update is integrated. The Python implementation and
-its receipt format remain the rollback path until that mapping and downstream
-qualification have landed. Revert this change by reverting the native replay
-module, CLI dispatch, integration coverage, and O07 required-test entry; retain
-existing Python scripts and evidence unchanged.
+The legacy surface is the callable
+`scripts.intent_ranking_replay.replay_manifest`; it is a Python function, not a
+standalone CLI command. O03 currently records the generic successor
+`ssx experiment replay --plan <id> --input <path> --output <path>`. Its mapping
+should be updated to the specific
+`ssx-coverage-replay replay-intent-ranking MANIFEST SHA256 STAGE_UUID SOURCE_REVISION ARCHIVE_ROOT OP1[,OP2...]`
+command when the shared inventory owner integrates that contract change.
+
+Until then, call the Python function directly and compare its externally
+pinned result digest with the native output when qualifying an existing
+manifest/archive set. Keep the Python implementation and receipt format as the
+rollback path until the O03 mapping and downstream qualification land. Revert
+this change by reverting the native replay module, CLI dispatch, integration
+coverage, and O07 required-test entry; retain existing Python scripts and
+evidence unchanged.
