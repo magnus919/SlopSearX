@@ -20,7 +20,7 @@ import socket
 import stat
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import AsyncIterator, Awaitable, Callable, Mapping, Protocol, Sequence
@@ -113,11 +113,13 @@ class AnswerStageResult:
     usage_status: str = "unavailable"
     semantic_grade: bool = False
     native_responses: tuple[NativeAnswerReplay, ...] = ()
+    native_request_evidence: NativeAnswerRequestEvidence | None = None
 
 
 @dataclass(frozen=True)
 class NativeAnswerReplay:
     operation_id: str
+    request_sha256: str
     archive_sha256: str
     response_sha256: str
     response_bytes: int
@@ -150,6 +152,12 @@ class _Request:
     body: bytes
     answer_input: consumer.AnswerInput | None
     task: AnswerTask | None
+
+
+@dataclass(frozen=True)
+class NativeAnswerRequestEvidence:
+    manifest_sha256: str
+    operations: tuple[_Request, ...] = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -523,13 +531,72 @@ def _request_manifest(
     return raw, _sha(raw)
 
 
+def _require_native_request_bindings(requests: tuple[_Request, ...], tasks: Sequence[AnswerTask]) -> None:
+    if (
+        type(requests) is not tuple
+        or len(requests) != MAX_CALLS
+        or len(tasks) != 8
+        or any(
+            type(row) is not _Request or type(row.body) is not bytes or not 0 < len(row.body) <= MAX_REQUEST_BYTES
+            for row in requests
+        )
+        or any(type(task) is not AnswerTask for task in tasks)
+        or len({task.task_id for task in tasks}) != len(tasks)
+    ):
+        raise AnswerExecutionError("native-answer-request-inventory-mismatch")
+    for index, row in enumerate(requests[:2], start=1):
+        if (
+            (row.operation_id, row.kind, row.task_id, row.arm)
+            != (f"readiness-{index}", "readiness", f"neutral-{index}", None)
+            or row.task is not None
+            or row.answer_input is not None
+        ):
+            raise AnswerExecutionError("native-answer-readiness-binding")
+    for task, w0, candidate in zip(tasks, requests[2::2], requests[3::2], strict=True):
+        arms = {item.arm: item for item in task.answers}
+        if len(task.answers) != 2 or arms.keys() != {"w0", "candidate"}:
+            raise AnswerExecutionError("native-answer-request-arms")
+        for arm, row in (("w0", w0), ("candidate", candidate)):
+            if (
+                (row.operation_id, row.kind, row.task_id, row.arm)
+                != (f"answer-{task.task_id}-{arm}", "answer", task.task_id, arm)
+                or row.task != task
+                or row.answer_input != arms[arm]
+            ):
+                raise AnswerExecutionError("native-answer-request-task-binding")
+
+
+def _verified_requests(
+    result: AnswerStageResult,
+    tasks: Sequence[AnswerTask],
+    *,
+    endpoint_security_mode: str,
+    expected_manifest_sha256: str,
+    native_required: bool,
+) -> tuple[_Request, ...]:
+    evidence = result.native_request_evidence
+    if native_required:
+        if type(evidence) is not NativeAnswerRequestEvidence or evidence.manifest_sha256 != expected_manifest_sha256:
+            raise AnswerExecutionError("native-answer-request-evidence-binding")
+        requests = evidence.operations
+        _require_native_request_bindings(requests, tasks)
+    else:
+        if evidence is not None:
+            raise AnswerExecutionError("unexpected-native-answer-request-evidence")
+        requests = _make_requests(tasks)
+    _, manifest_sha = _request_manifest(requests, endpoint_security_mode=endpoint_security_mode)
+    if manifest_sha != expected_manifest_sha256:
+        raise AnswerExecutionError("answer-operation-manifest-pin-mismatch")
+    return requests
+
+
 def _native_response_index(
     result: AnswerStageResult, requests: Sequence[_Request], *, required: bool
 ) -> dict[str, NativeAnswerReplay] | None:
     if not required and not result.native_responses:
         return None
-    if not required or tuple(row.operation_id for row in result.native_responses) != tuple(
-        request.operation_id for request in requests
+    if not required or tuple((row.operation_id, row.request_sha256) for row in result.native_responses) != tuple(
+        (request.operation_id, _sha(request.body)) for request in requests
     ):
         raise AnswerExecutionError("native-answer-replay-inventory-mismatch")
     return {row.operation_id: row for row in result.native_responses}
@@ -767,6 +834,8 @@ async def execute_answer_stage(
     native_transport = transport if isinstance(transport, NativeAnswerTransport) else None
     if (native_transport is None) != (native_replay is None) or (native_transport is None) != (native_requests is None):
         raise AnswerExecutionError("native-answer-compiler-transport-and-replay-required")
+    if native_requests is not None:
+        _require_native_request_bindings(native_requests, tasks)
     requests = native_requests if native_requests is not None else _make_requests(tasks)
     endpoint_url, endpoint_security_mode = _chat_url(endpoint, allow_trusted_private_http=allow_trusted_private_http)
     host_header = None
@@ -1017,6 +1086,8 @@ async def execute_answer_stage(
                     _observe_legacy_answer(request, bytes(body), row, results, stage_uuid)
                 else:
                     replay = await native_replay(request, archives, archived["receipt_sha256"])
+                    if replay.request_sha256 != bindings_for_receipt["request_body_sha256"]:
+                        raise AnswerExecutionError("native-answer-replay-request-binding")
                     row["usage_status"] = replay.usage_status
                     if replay.provider_usage:
                         row["provider_usage"] = dict(replay.provider_usage)
@@ -1144,4 +1215,9 @@ async def execute_answer_stage(
         terminal_receipt_sha256=final_sha,
         usage_status=usage_status,
         native_responses=tuple(native_responses),
+        native_request_evidence=(
+            NativeAnswerRequestEvidence(permit.operation_manifest_sha256, native_requests)
+            if native_requests is not None
+            else None
+        ),
     )
