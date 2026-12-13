@@ -1324,6 +1324,17 @@ fn native_coverage_response_replay_validates_distributions_and_reserves_facets()
 #[test]
 fn native_intent_ranking_manifest_replays_pinned_requests_and_archives() {
     let scratch = Scratch::new();
+    let help = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert!(help.status.success());
+    let help = String::from_utf8(help.stdout).unwrap();
+    assert_eq!(
+        help.matches("ssx-coverage-replay replay-intent-ranking")
+            .count(),
+        1
+    );
     let (snapshots, snapshot_pin) = selector_snapshot_fixture(&scratch);
     let inputs = accepted(scratch.selector_inputs(&snapshots, &snapshot_pin));
     let selector_input = inputs["operations"][0]["selector_input"].clone();
@@ -1567,13 +1578,37 @@ fn native_intent_ranking_manifest_replays_pinned_requests_and_archives() {
         source_revision,
         "manifest-json-invalid",
     );
-    let nonfinite = String::from_utf8(manifest.clone()).unwrap().replacen(
-        "\"schema\":",
-        "\"schema\":NaN,\"discarded\":",
-        1,
-    );
+    for (raw, error) in [
+        (&b"{\"n\":NaN}"[..], "manifest-nonfinite:NaN"),
+        (&b"{\"n\":Infinity}"[..], "manifest-nonfinite:Infinity"),
+        (&b"{\"n\":-Infinity}"[..], "manifest-nonfinite:-Infinity"),
+        (&b"{\"n\":1e9999}"[..], "manifest-nonfinite"),
+        (&b"{\"n\":-1E9999}"[..], "manifest-nonfinite"),
+    ] {
+        reject(raw, &operation_inventory, source_revision, error);
+    }
+    for malformed_key in [b"{NaN:1}".as_slice(), b"{NaN :1}".as_slice()] {
+        reject(
+            malformed_key,
+            &operation_inventory,
+            source_revision,
+            "manifest-json-invalid",
+        );
+    }
+    for quoted in ["NaN", "Infinity", "-Infinity", "1e9999"] {
+        let raw = format!(r#"{{"schema":"x","marker":"{quoted}"}}"#);
+        reject(
+            raw.as_bytes(),
+            &operation_inventory,
+            source_revision,
+            "manifest-schema",
+        );
+    }
+    let mut huge_integer = b"{\"n\":".to_vec();
+    huge_integer.extend(std::iter::repeat(b'9').take(5000));
+    huge_integer.push(b'}');
     reject(
-        nonfinite.as_bytes(),
+        &huge_integer,
         &operation_inventory,
         source_revision,
         "manifest-json-invalid",

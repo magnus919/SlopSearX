@@ -422,9 +422,7 @@ fn finish_replay(complete: bool) -> Result<(), String> {
 async fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() == 1 && args[0] == OsStr::new("--help") {
-        println!(
-            "{USAGE}\n       ssx-coverage-replay replay-intent-ranking MANIFEST SHA256 STAGE_UUID SOURCE_REVISION ARCHIVE_ROOT OP1[,OP2...] [--result-sha256 SHA256]"
-        );
+        println!("{USAGE}");
         return Ok(());
     }
     if let [command, options @ ..] = args.as_slice()

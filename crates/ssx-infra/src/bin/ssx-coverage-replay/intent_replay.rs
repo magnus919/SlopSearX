@@ -45,9 +45,93 @@ fn inspect(raw: &RawValue, depth: usize) -> Result<(), String> {
                 inspect(value, depth + 1)?;
             }
         }
+        Some(b'-' | b'0'..=b'9') if text.bytes().any(|byte| matches!(byte, b'.' | b'e' | b'E')) => {
+            let number = text.parse::<f64>().map_err(|_| "manifest-nonfinite")?;
+            if !number.is_finite() {
+                return Err("manifest-nonfinite".into());
+            }
+        }
         _ => {}
     }
     Ok(())
+}
+
+fn parser_error_offset(raw: &[u8], error: &serde_json::Error) -> Option<usize> {
+    let line = error.line();
+    if line == 0 {
+        return None;
+    }
+    let mut seen_line = 1;
+    let mut offset = 0;
+    while seen_line < line && offset < raw.len() {
+        if raw[offset] == b'\n' {
+            seen_line += 1;
+        }
+        offset += 1;
+    }
+    Some(offset.saturating_add(error.column()).min(raw.len()))
+}
+
+fn value_boundary_before(byte: Option<u8>) -> bool {
+    byte.is_none_or(|byte| byte.is_ascii_whitespace() || matches!(byte, b':' | b',' | b'[' | b'{'))
+}
+
+fn value_boundary_after(byte: Option<u8>) -> bool {
+    byte.is_none_or(|byte| byte.is_ascii_whitespace() || matches!(byte, b',' | b']' | b'}'))
+}
+
+fn nonfinite_at_parser_error(raw: &[u8], through: usize) -> Option<String> {
+    let mut offset = 0;
+    while offset <= through && offset < raw.len() {
+        if raw[offset] == b'"' {
+            // Skip quoted strings, honoring JSON escapes so token lookalikes in
+            // values or object keys never acquire parser-error semantics.
+            offset += 1;
+            while offset < raw.len() {
+                match raw[offset] {
+                    b'\\' => offset = (offset + 2).min(raw.len()),
+                    b'"' => {
+                        offset += 1;
+                        break;
+                    }
+                    _ => offset += 1,
+                }
+            }
+            continue;
+        }
+
+        if value_boundary_before(
+            offset
+                .checked_sub(1)
+                .and_then(|index| raw.get(index).copied()),
+        ) {
+            for (token, error) in [
+                (&b"-Infinity"[..], "manifest-nonfinite:-Infinity"),
+                (&b"Infinity"[..], "manifest-nonfinite:Infinity"),
+                (&b"NaN"[..], "manifest-nonfinite:NaN"),
+            ] {
+                let end = offset + token.len();
+                let mut after = end;
+                while raw.get(after).is_some_and(u8::is_ascii_whitespace) {
+                    after += 1;
+                }
+                if raw.get(offset..end) == Some(token)
+                    && value_boundary_after(raw.get(end).copied())
+                    && raw.get(after) != Some(&b':')
+                {
+                    return Some(error.to_owned());
+                }
+            }
+        }
+        offset += 1;
+    }
+    None
+}
+
+fn json_parse_error(raw: &[u8], error: &serde_json::Error) -> String {
+    parser_error_offset(raw, error)
+        .and_then(|offset| nonfinite_at_parser_error(raw, offset))
+        .unwrap_or_else(|| "manifest-json-invalid".into())
 }
 
 fn parse_manifest(raw: &[u8], pin: &str) -> Result<Value, String> {
@@ -60,7 +144,8 @@ fn parse_manifest(raw: &[u8], pin: &str) -> Result<Value, String> {
     if digest(raw) != pin {
         return Err("manifest-digest-mismatch".into());
     }
-    let root: &RawValue = serde_json::from_slice(raw).map_err(|_| "manifest-json-invalid")?;
+    let root: &RawValue =
+        serde_json::from_slice(raw).map_err(|error| json_parse_error(raw, &error))?;
     inspect(root, 0)?;
     let value: Value = serde_json::from_str(root.get()).map_err(|_| "manifest-json-invalid")?;
     let object = value.as_object().ok_or("manifest-schema")?;
