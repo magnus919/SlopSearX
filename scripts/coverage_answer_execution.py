@@ -735,6 +735,7 @@ async def execute_answer_stage(
     archive_root: str | os.PathLike[str],
     result_root: str | os.PathLike[str],
     transport: httpx.AsyncBaseTransport | None = None,
+    native_requests: tuple[_Request, ...] | None = None,
     native_replay: Callable[[_Request, Path, str], Awaitable[NativeAnswerReplay]] | None = None,
     resolver=None,
 ) -> AnswerStageResult:
@@ -763,7 +764,10 @@ async def execute_answer_stage(
     except UnicodeEncodeError as exc:
         raise AnswerExecutionError("explicit-answer-key-invalid") from exc
 
-    requests = _make_requests(tasks)
+    native_transport = transport if isinstance(transport, NativeAnswerTransport) else None
+    if (native_transport is None) != (native_replay is None) or (native_transport is None) != (native_requests is None):
+        raise AnswerExecutionError("native-answer-compiler-transport-and-replay-required")
+    requests = native_requests if native_requests is not None else _make_requests(tasks)
     endpoint_url, endpoint_security_mode = _chat_url(endpoint, allow_trusted_private_http=allow_trusted_private_http)
     host_header = None
     resolved_destination_sha = _sha(_canonical({"mode": "https-required"}))
@@ -808,9 +812,6 @@ async def execute_answer_stage(
     if key_bytes in operation_manifest or any(key_bytes in request.body for request in requests):
         raise AnswerExecutionError("answer-key-in-request-material")
 
-    native_transport = transport if isinstance(transport, NativeAnswerTransport) else None
-    if (native_transport is None) != (native_replay is None):
-        raise AnswerExecutionError("native-answer-transport-and-replay-required")
     leases = _safe_root(lease_root)
     archives = _safe_root(archive_root)
     results = _safe_root(result_root)

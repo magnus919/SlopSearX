@@ -230,6 +230,21 @@ collections. The coordinator and the independent answer issuer run the
 same pinned executable on inputs assembled from their verified sources.
 Historical and saved-corpus preparation retain their existing interfaces.
 
+### Compile the registered answer requests
+
+Run `ssx-coverage-replay prepare-answer-requests INPUT SHA256` with the
+operator's invocation-private input. The input contains the pinned frozen
+answer prompt and all eight ordered tasks, each with its sealed W0 and
+candidate input bytes. The command checks the prompt, task bindings, and input
+digests, then returns the two readiness requests followed by 16 paired answer
+requests. Each row carries its exact JSON text and SHA-256.
+
+The operator uses these bytes to assemble the registered manifest. It compares
+the manifest with the independently approved digest before creating a lease or
+starting the transport. The current authority and receipt readers can still
+reconstruct the historical Python reference bytes. The compiler makes zero
+provider requests.
+
 ### Dispatch admitted paired-answer requests
 
 A registered operator configured with `native_frozen_collection` sends both

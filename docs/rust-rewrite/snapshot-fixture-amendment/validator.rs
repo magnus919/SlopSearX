@@ -357,8 +357,8 @@ const O07_OPERATOR_SCRIPTS: [SourceSuccessor; 14] = [
         old_blob: "7b840fd852562b0f7a879c2544b53ca999911ea5",
         old_sha: "7ba670f9465a1dc892f979437bb3f5ac0f2f5785108947133c65e544e55858a3",
         old_size: 43279,
-        new_sha: "ecd814a98824f16d5370515b817e981208c0f8eebac21581a6c9fffada4c3717",
-        new_size: 47937,
+        new_sha: "db1d35620416968aa434c2f1ccc8fa5d6e8c1a21db07c0d67121244482ca50fc",
+        new_size: 48114,
     },
     SourceSuccessor {
         path: "scripts/coverage_study_core.py",
@@ -453,8 +453,8 @@ const O07_OPERATOR_SCRIPTS: [SourceSuccessor; 14] = [
         old_blob: "69988f15e53ab87c114ff8fbb195849f9ad2c3b8",
         old_sha: "fabf95a1a2a58c356cf03e0fad32d8c609c9c404972be17d8e05b84ad0a8dea8",
         old_size: 24203,
-        new_sha: "d547e332915986f20083218dd4b8d4b22ca082caa4adfdef88fdd3bc50ab38be",
-        new_size: 77436,
+        new_sha: "d11bc2cb3a8ee4c5e1e48e58412e4d9bb8a505eb0f5b7712c079949e1dbeb8fc",
+        new_size: 80762,
     },
     SourceSuccessor {
         path: "scripts/coverage_stage_orchestration.py",
@@ -500,8 +500,8 @@ const O07_OPERATOR_TESTS: [SourceSuccessor; 4] = [
         old_blob: "8afea2673a7874b8848ce05486efb6d60a9593ec",
         old_sha: "df3f81a39e305851ad5c08941f54c77fb63ab3ec30af2c451871b2de7a794e50",
         old_size: 15835,
-        new_sha: "aed45a4a286900453b4d85e207f70f91c0564c054c5c911fe07b9346b8009975",
-        new_size: 56449,
+        new_sha: "4ac2913c2ec619ad89e08c64035f04f72f719a459d1041547384b24115f835f8",
+        new_size: 58670,
     },
 ];
 
