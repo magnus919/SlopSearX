@@ -130,6 +130,39 @@ fn pair<'a>(
     }));
 }
 
+pub(super) fn expected_registered_operation_ids(
+    research_count: usize,
+    navigation_skip_reasons: &[Option<String>],
+) -> Result<Vec<String>, String> {
+    if research_count != 8 || navigation_skip_reasons.len() != 5 {
+        return Err("invalid registered selector operation inventory".into());
+    }
+    let mut ids = vec![
+        w0_request::NEUTRAL_ID.to_string(),
+        coverage_request::NEUTRAL_ID.to_string(),
+    ];
+    for ordinal in 1..=research_count {
+        ids.push(format!("research-{ordinal:02}-base-w0"));
+        ids.push(format!("research-{ordinal:02}-base-candidate"));
+    }
+    for ordinal in STABILITY_CASES {
+        for variant in ["repeat", "rotate"] {
+            ids.push(format!("research-{ordinal:02}-{variant}-w0"));
+            ids.push(format!("research-{ordinal:02}-{variant}-candidate"));
+        }
+    }
+    for (index, skip) in navigation_skip_reasons.iter().enumerate() {
+        match skip.as_deref() {
+            None => ids.push(format!("navigation-{:02}-w0", index + 1)),
+            Some(
+                "production-arity-lt-2" | "production-sensitive-query" | "production-too-long",
+            ) => {}
+            _ => return Err("invalid registered navigation skip reason".into()),
+        }
+    }
+    Ok(ids)
+}
+
 fn schedule<'a>(
     inputs: &'a Value,
     manifest: &Value,
@@ -209,10 +242,13 @@ fn schedule<'a>(
             _ => return Err("invalid registered navigation skip reason".into()),
         }
     }
+    let expected_ids =
+        expected_registered_operation_ids(research.len(), &registration.navigation_skip_reasons)?;
     if !operations
         .iter()
-        .map(|op| &op.id)
-        .eq(&registration.operation_ids)
+        .map(|op| op.id.as_str())
+        .eq(expected_ids.iter().map(String::as_str))
+        || expected_ids != registration.operation_ids
     {
         return Err("selector registration operation inventory mismatch".into());
     }
