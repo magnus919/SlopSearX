@@ -54,6 +54,13 @@ pub(super) struct SelectionInput {
     pub(super) options: BTreeSet<String>,
 }
 
+pub(super) fn compile_manifest_input(input: Value) -> Result<(Vec<u8>, SelectionInput), String> {
+    let input: Input =
+        serde_json::from_value(input).map_err(|_| "invalid intent ranking operation input")?;
+    let request = compile(input)?;
+    Ok((request.body, request.selection))
+}
+
 struct Request {
     body: Vec<u8>,
     state_bytes: usize,
