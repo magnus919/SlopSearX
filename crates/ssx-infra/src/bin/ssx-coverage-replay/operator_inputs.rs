@@ -1,9 +1,10 @@
 //! Read-only verification of a coverage operator config and its public input files.
 //!
 //! This intentionally does not claim `OperatorStageRunner.preflight_from_file`:
-//! it checks the registered stage's input and plan contract but not live source
-//! checkout/closure semantics, the Python environment, confirmation receipts,
-//! admissions, credentials, or configured private roots.
+//! it checks the registered stage's input and plan contract and optionally
+//! verifies an explicitly supplied source checkout and private-root metadata,
+//! but not the Python environment, confirmation receipts, admissions,
+//! credentials, or live authority.
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 #[cfg(unix)]
@@ -73,6 +74,18 @@ const DIRECTORY_PATHS: &[&str] = &[
     "answer_results",
     "grader_handoff",
 ];
+const CHECKOUT_SOURCE_PATHS: &[&str] = &[
+    "coverage_source",
+    "production_rerank_source",
+    "dependency_lock",
+];
+
+struct CheckoutInputs {
+    source_revision: String,
+    paths: BTreeMap<String, PathBuf>,
+    material_bytes: BTreeMap<String, Vec<u8>>,
+    directories: BTreeMap<String, PathBuf>,
+}
 
 fn sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
@@ -680,7 +693,7 @@ fn read_file(path: &Path, limit: usize, private: bool) -> Result<Vec<u8>, String
     Ok(bytes)
 }
 
-fn verify(config_path: &Path, expected_sha256: &str) -> Result<Value, String> {
+fn verify(config_path: &Path, expected_sha256: &str) -> Result<(Value, CheckoutInputs), String> {
     if !digest(expected_sha256) {
         return Err("operator-config-pin-invalid".into());
     }
@@ -881,27 +894,70 @@ fn verify(config_path: &Path, expected_sha256: &str) -> Result<Value, String> {
     verified_bindings.insert("capture_plan.stage_task_inventory".to_string());
     verified_bindings.insert("candidate_identity.canonical_schema".to_string());
     verified_bindings.insert("protocol.capture_bounds".to_string());
-    Ok(json!({
-        "measured_artifact_sha256": artifacts,
-        "measured_unbound_artifacts": ["candidate_identity"],
-        "registered_plan": {
-            "acquisition_plan_sha256": acquisition_plan_sha256,
-            "task_ids": task_ids,
-            "operation_ids": operation_ids,
-            "capture_scraper_calls": capture_scraper_calls,
-            "capture_health_calls": 1,
-        },
-        "config_sha256": config_sha256,
-        "initial_registration_sha256": config["initial_registration_sha256"],
-        "scope": "config-registered-input-and-plan-checks-only",
-        "status": "operator-inputs-inspected",
-        "verified_pin_bindings": verified_bindings,
-    }))
+    let mut checkout_paths = BTreeMap::new();
+    let mut checkout_material_bytes = BTreeMap::new();
+    for name in CHECKOUT_SOURCE_PATHS {
+        let path = PathBuf::from(string(
+            paths
+                .get(*name)
+                .ok_or("operator-config-path-inventory-invalid")?,
+            "operator-config-path-invalid",
+        )?);
+        let bytes = artifact_bytes
+            .get(*name)
+            .ok_or("operator-input-file-unavailable")?;
+        checkout_paths.insert((*name).to_string(), path);
+        checkout_material_bytes.insert((*name).to_string(), bytes.clone());
+    }
+    let configured_directories = object(
+        &config["directories"],
+        "operator-config-directory-inventory-invalid",
+    )?;
+    let mut directories = BTreeMap::new();
+    for name in DIRECTORY_PATHS {
+        let path = absolute_path(
+            configured_directories
+                .get(*name)
+                .ok_or("operator-config-directory-inventory-invalid")?,
+            "operator-config-directory-path-invalid",
+        )?;
+        directories.insert((*name).to_string(), path);
+    }
+    let checkout_inputs = CheckoutInputs {
+        source_revision: string(
+            &config["source_revision"],
+            "operator-config-source-revision-invalid",
+        )?
+        .to_string(),
+        paths: checkout_paths,
+        material_bytes: checkout_material_bytes,
+        directories,
+    };
+    Ok((
+        json!({
+            "measured_artifact_sha256": artifacts,
+            "measured_unbound_artifacts": ["candidate_identity"],
+            "registered_plan": {
+                "acquisition_plan_sha256": acquisition_plan_sha256,
+                "task_ids": task_ids,
+                "operation_ids": operation_ids,
+                "capture_scraper_calls": capture_scraper_calls,
+                "capture_health_calls": 1,
+            },
+            "config_sha256": config_sha256,
+            "initial_registration_sha256": config["initial_registration_sha256"],
+            "scope": "config-registered-input-and-plan-checks-only",
+            "status": "operator-inputs-inspected",
+            "verified_pin_bindings": verified_bindings,
+        }),
+        checkout_inputs,
+    ))
 }
 
 pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
     let mut config_path = None;
     let mut config_pin = None;
+    let mut checkout_path = None;
     let mut iter = args.iter();
     while let Some(flag) = iter.next() {
         let value = iter
@@ -911,17 +967,58 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
             config_path = Some(PathBuf::from(value));
         } else if flag == OsStr::new("--config-sha256") && config_pin.is_none() {
             config_pin = Some(value.to_str().ok_or("operator-config-pin-invalid")?);
+        } else if flag == OsStr::new("--checkout") && checkout_path.is_none() {
+            checkout_path = Some(PathBuf::from(value));
         } else {
             return Err(
-                "usage: verify-operator-inputs --config PATH --config-sha256 SHA256".into(),
+                "usage: verify-operator-inputs --config PATH --config-sha256 SHA256 [--checkout PATH]".into(),
             );
         }
     }
-    let config_path =
-        config_path.ok_or("usage: verify-operator-inputs --config PATH --config-sha256 SHA256")?;
-    let config_pin =
-        config_pin.ok_or("usage: verify-operator-inputs --config PATH --config-sha256 SHA256")?;
-    let result = verify(&config_path, config_pin)?;
+    let config_path = config_path.ok_or(
+        "usage: verify-operator-inputs --config PATH --config-sha256 SHA256 [--checkout PATH]",
+    )?;
+    let config_pin = config_pin.ok_or(
+        "usage: verify-operator-inputs --config PATH --config-sha256 SHA256 [--checkout PATH]",
+    )?;
+    let (mut result, checkout_inputs) = verify(&config_path, config_pin)?;
+    if let Some(checkout_path) = checkout_path {
+        let checkout_report = super::operator_checkout::verify_checkout_sources(
+            &checkout_path,
+            &checkout_inputs.source_revision,
+            &checkout_inputs.paths,
+            &checkout_inputs.material_bytes,
+            false,
+        )
+        .map_err(str::to_string)?;
+        let private_roots =
+            super::operator_checkout::inspect_private_directories(&checkout_inputs.directories)
+                .map_err(str::to_string)?;
+        let private_roots = private_roots
+            .roots
+            .into_iter()
+            .map(|(name, state)| {
+                let state = match state {
+                    super::operator_checkout::PrivateRootState::Missing => "missing",
+                    super::operator_checkout::PrivateRootState::Verified => "verified",
+                };
+                (name, state)
+            })
+            .collect::<BTreeMap<_, _>>();
+        result
+            .as_object_mut()
+            .ok_or("operator-inputs-output-failed")?
+            .insert(
+                "checkout_verification".to_string(),
+                json!({
+                    "scope": "registered-source-checkout-and-private-root-metadata-only",
+                    "source_revision": checkout_report.source_revision,
+                    "source_sha256": checkout_report.source_sha256,
+                    "private_roots": private_roots,
+                    "status": "checkout-inputs-inspected",
+                }),
+            );
+    }
     let mut stdout = std::io::stdout().lock();
     serde_json::to_writer(&mut stdout, &result).map_err(|_| "operator-inputs-output-failed")?;
     use std::io::Write;
