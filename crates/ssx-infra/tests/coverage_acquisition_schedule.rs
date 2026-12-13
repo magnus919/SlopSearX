@@ -213,6 +213,15 @@ fn accepted(output: Output) -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
+fn assert_replay_rejected(output: Output, expected_error: &str) {
+    assert!(!output.status.success(), "unexpected replay success");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(expected_error),
+        "expected {expected_error:?}, stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 fn denied(output: Output, reason: &str) {
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
@@ -1452,6 +1461,122 @@ fn native_intent_ranking_manifest_replays_pinned_requests_and_archives() {
     assert_eq!(
         serde_json::from_slice::<Value>(&pinned.stdout).unwrap(),
         result
+    );
+
+    let reject = |raw: &[u8], ids: &str, expected_source: &str, error: &str| {
+        assert_replay_rejected(
+            scratch.replay_intent_manifest(raw, stage_uuid, expected_source, &archive, ids, None),
+            error,
+        );
+    };
+    reject(
+        &manifest,
+        &operation_inventory,
+        &"f".repeat(40),
+        "source-revision-binding-mismatch",
+    );
+    reject(
+        &manifest,
+        "d1-base",
+        source_revision,
+        "operation-inventory-count",
+    );
+    reject(
+        &manifest,
+        "d1-base,d3-base",
+        source_revision,
+        "operation-inventory-mismatch",
+    );
+    reject(
+        &manifest,
+        "d2-base,d1-base",
+        source_revision,
+        "operation-inventory-order",
+    );
+    reject(
+        &manifest,
+        "d1-base,d1-base",
+        source_revision,
+        "expected-operation-duplicate",
+    );
+    reject(
+        &manifest,
+        "d1-base,invalid/id",
+        source_revision,
+        "expected-operation-id-invalid",
+    );
+
+    let mut wrong_schema: Value = serde_json::from_slice(&manifest).unwrap();
+    wrong_schema["schema"] = json!("intent-ranking-offline-replay-manifest/2");
+    reject(
+        &canonical(&wrong_schema),
+        &operation_inventory,
+        source_revision,
+        "manifest-schema-unsupported",
+    );
+    let mut extra_manifest_field: Value = serde_json::from_slice(&manifest).unwrap();
+    extra_manifest_field["extra"] = json!(true);
+    reject(
+        &canonical(&extra_manifest_field),
+        &operation_inventory,
+        source_revision,
+        "manifest-schema",
+    );
+    let mut extra_operation_field: Value = serde_json::from_slice(&manifest).unwrap();
+    extra_operation_field["operations"][0]["extra"] = json!(true);
+    reject(
+        &canonical(&extra_operation_field),
+        &operation_inventory,
+        source_revision,
+        "operation-schema",
+    );
+    let mut duplicate_operation: Value = serde_json::from_slice(&manifest).unwrap();
+    duplicate_operation["operations"][1]["operation_id"] = json!("d1-base");
+    reject(
+        &canonical(&duplicate_operation),
+        &operation_inventory,
+        source_revision,
+        "operation-inventory-duplicate",
+    );
+    let mut mismatched_operation: Value = serde_json::from_slice(&manifest).unwrap();
+    mismatched_operation["operations"][1]["operation_id"] = json!("d3-base");
+    reject(
+        &canonical(&mismatched_operation),
+        &operation_inventory,
+        source_revision,
+        "operation-inventory-mismatch",
+    );
+    let mut invalid_operation_input: Value = serde_json::from_slice(&manifest).unwrap();
+    invalid_operation_input["operations"][0]["query"] = json!(42);
+    reject(
+        &canonical(&invalid_operation_input),
+        &operation_inventory,
+        source_revision,
+        "operation-input-invalid",
+    );
+    reject(
+        b"{",
+        &operation_inventory,
+        source_revision,
+        "manifest-json-invalid",
+    );
+    let deeply_nested = format!("{}{}", "[".repeat(130), "]".repeat(130));
+    reject(
+        deeply_nested.as_bytes(),
+        &operation_inventory,
+        source_revision,
+        "manifest-json-invalid",
+    );
+    let nonfinite = String::from_utf8(manifest.clone()).unwrap().replacen(
+        "\"schema\":",
+        "\"schema\":NaN,\"discarded\":",
+        1,
+    );
+    reject(
+        nonfinite.as_bytes(),
+        &operation_inventory,
+        source_revision,
+        "manifest-json-invalid",
     );
 
     let invalid_pin = scratch.replay_intent_manifest(
