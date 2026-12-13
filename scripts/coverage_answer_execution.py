@@ -125,6 +125,20 @@ class _Request:
     task: AnswerTask | None
 
 
+@dataclass(frozen=True)
+class NativeAnswerDispatch:
+    operation_id: str
+    lease_sha256: str
+    host_header: str | None
+    deadline_monotonic: float
+
+
+class NativeAnswerTransport(httpx.AsyncBaseTransport):
+    @property
+    def executable_sha256(self) -> str:
+        raise NotImplementedError
+
+
 class _ObservedAnswerStream(httpx.AsyncByteStream):
     def __init__(self, inner: httpx.AsyncByteStream, release: Callable[[], None]) -> None:
         self._inner = inner
@@ -163,8 +177,10 @@ class _AnswerControlTransport(httpx.AsyncBaseTransport):
         timeout = execution_controls.request_timeout_seconds(request)
         if timeout != REQUEST_TIMEOUT_SECONDS:
             raise AnswerExecutionError("answer-httpx-timeout-observation-unavailable")
-        operation["timeout_seconds_applied"] = timeout
-        operation["transport_dispatch_count"] = 1
+        native = isinstance(self.inner, NativeAnswerTransport)
+        if not native:
+            operation["timeout_seconds_applied"] = timeout
+            operation["transport_dispatch_count"] = 1
         self.active += 1
         self.max_active = max(self.max_active, self.active)
 
@@ -176,6 +192,16 @@ class _AnswerControlTransport(httpx.AsyncBaseTransport):
         except BaseException:
             release()
             raise
+        if native:
+            observed = response.extensions.get("native_timeout_seconds")
+            if not _native_timeout_matches(observed):
+                try:
+                    await response.aclose()
+                finally:
+                    release()
+                raise AnswerExecutionError("answer-native-timeout-observation-invalid")
+            operation["timeout_seconds_applied"] = observed
+            operation["transport_dispatch_count"] = 1
         stream = _ObservedAnswerStream(response.stream, release)
         return httpx.Response(
             response.status_code,
@@ -198,6 +224,10 @@ def _timeout_matches(value: object, expected: float) -> bool:
         return False
     number = float(value)
     return math.isfinite(number) and number == expected
+
+
+def _native_timeout_matches(value: object) -> bool:
+    return type(value) in {int, float} and 0 < value <= REQUEST_TIMEOUT_SECONDS
 
 
 def _canonical(value: object) -> bytes:
@@ -714,6 +744,7 @@ async def execute_answer_stage(
     lease_receipts: list[str] = []
     owned_http_calls = 0
     owned_transport = transport is None
+    native_transport = transport if isinstance(transport, NativeAnswerTransport) else None
     inner_transport = transport or httpx.AsyncHTTPTransport(retries=0, trust_env=False)
     observed_transport = _AnswerControlTransport(inner_transport)
     client = httpx.AsyncClient(
@@ -801,6 +832,15 @@ async def execute_answer_stage(
                             "Content-Type": "application/json",
                             **({"Host": host_header} if host_header is not None else {}),
                         },
+                        extensions=(
+                            {
+                                "native_answer_dispatch": NativeAnswerDispatch(
+                                    request.operation_id, lease_receipt_sha, host_header, deadline
+                                )
+                            }
+                            if native_transport is not None
+                            else None
+                        ),
                     ) as response:
                         status_code = response.status_code
                         async for chunk in response.aiter_bytes(65_536):
@@ -956,7 +996,12 @@ async def execute_answer_stage(
     all_observed_dispatches = (
         len(execution_operations) == len(requests)
         and all(row.get("transport_dispatch_count") == 1 for row in execution_operations)
-        and all(_timeout_matches(value, REQUEST_TIMEOUT_SECONDS) for value in timeouts)
+        and all(
+            _native_timeout_matches(value)
+            if native_transport is not None
+            else _timeout_matches(value, REQUEST_TIMEOUT_SECONDS)
+            for value in timeouts
+        )
     )
     execution_control_attestation = {
         "schema": "coverage-answer-execution-controls/1",
@@ -972,13 +1017,19 @@ async def execute_answer_stage(
         "request_bytes_limit_applied": MAX_REQUEST_BYTES,
         "output_tokens_limit_applied": MAX_OUTPUT_TOKENS,
         "transport_retry_policy": (
-            "configured-zero-owned-httpx-transport" if owned_transport else "unknown-injected-transport"
+            "configured-zero-owned-reqwest-transport"
+            if native_transport is not None
+            else "configured-zero-owned-httpx-transport"
+            if owned_transport
+            else "unknown-injected-transport"
         ),
-        "transport_retries_configured": 0 if owned_transport else None,
+        "transport_retries_configured": 0 if owned_transport or native_transport is not None else None,
         "application_retries_observed": 0 if all_observed_dispatches else None,
         "max_concurrent_requests_observed": observed_transport.max_active if execution_operations else None,
         "operations": execution_operations,
     }
+    if native_transport is not None:
+        execution_control_attestation["native_transport_sha256"] = native_transport.executable_sha256
     result_doc = {
         "schema": RESULT_SCHEMA,
         "status": "complete-structurally-valid-not-semantically-graded" if successful else "terminal-incomplete",

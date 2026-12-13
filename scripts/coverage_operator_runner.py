@@ -2053,7 +2053,7 @@ class OperatorStageRunner:
                 }
             )
         receipt, pin = await self._request("answer-execution", "permit", bindings, artifacts=answer_artifacts)
-        return {
+        authority = {
             # The permit binds the configured endpoint string. The executor
             # canonicalizes it with the same helper before dispatch; returning
             # that value here would make its endpoint digest differ for a
@@ -2074,6 +2074,11 @@ class OperatorStageRunner:
             "stage_deadline_utc": self.deadline_utc.isoformat().replace("+00:00", "Z"),
             "answer_manifest_sha256": manifest_sha,
         }
+        if native := self.config.get("native_frozen_collection"):
+            authority["native_wire"] = runtime.NativeFrozenCollector(
+                Path(native["executable"]), native["executable_sha256"], Path(self.directories["lease_root"])
+            )
+        return authority
 
     def runtime_bindings(self) -> runtime.RuntimeBindings:
         if getattr(self, "preflight_only", False):

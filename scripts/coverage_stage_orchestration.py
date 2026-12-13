@@ -344,6 +344,7 @@ class AnswerEvidence:
     terminal_inventory_bytes: bytes
     archive_root: Path
     result_root: Path
+    native_transport_sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1953,6 +1954,7 @@ async def coordinate_coverage_stage(
                 answer_tasks=answer_tasks,
                 answer_archive_root=answer_evidence.archive_root,
                 answer_result_root=answer_evidence.result_root,
+                expected_native_answer_transport_sha256=answer_evidence.native_transport_sha256,
                 expected_answer_terminal_sha256=_sha(answer_evidence.terminal_inventory_bytes),
                 expected_answer_operation_manifest_sha256=answer_terminal.get("answer_manifest_sha256"),
                 prepared_references=prepared_references,

@@ -6,6 +6,10 @@ const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full
 
 const REQUIRED_TESTS: &[&str] = &[
     #[cfg(unix)]
+    "answer_wire::tests::answer_wire_refuses_changed_endpoint_or_request",
+    #[cfg(unix)]
+    "answer_wire::tests::answer_wire_binds_private_destination_and_spends_one_lease",
+    #[cfg(unix)]
     "selector_wire::tests::selector_wire_requires_the_matching_permit_and_consumes_one_dispatch",
     #[cfg(unix)]
     "selector_wire::tests::selector_wire_streams_encoded_response_without_following_redirect",

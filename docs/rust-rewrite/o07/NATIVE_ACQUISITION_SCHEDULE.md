@@ -230,6 +230,24 @@ collections. The coordinator and the independent answer issuer run the
 same pinned executable on inputs assembled from their verified sources.
 Historical and saved-corpus preparation retain their existing interfaces.
 
+### Dispatch admitted paired-answer requests
+
+A registered operator configured with `native_frozen_collection` sends both
+readiness calls and all sixteen paired-answer calls through the same pinned
+Linux `ssx-coverage-replay` executable. The `dispatch-registered-answer`
+subcommand checks the independently pinned answer permit, the original request
+manifest, and the durable stage and operation claims. It verifies each request
+digest and byte count and takes an exclusive dispatch marker before sending.
+
+The request uses the configured HTTPS endpoint or the pinned numeric destination
+of an explicitly authorized private HTTP endpoint. Private HTTP retains the
+original Host authority and accepts only loopback, RFC 1918, or IPv6 ULA
+destinations. The child disables proxy inheritance, redirects, and retries
+and reports the applied timeout within the stage budget. Credentials pass
+through the private input pipe. The operator retains the existing bounded
+response archive and structural answer checks. Resource evidence binds the
+transport receipt to the independently configured executable digest.
+
 ### Qualify physical request controls
 
 The native acquisition replay applies the registered HTTPS host and path,
