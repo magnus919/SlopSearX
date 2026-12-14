@@ -1,6 +1,9 @@
 //! Verify the exact byte inventory of a legacy saved collection and capture package.
 
-use super::transport::{digest, is_digest};
+use super::{
+    MAX_ARTIFACT_INVENTORY_TOTAL_BYTES,
+    transport::{digest, is_digest},
+};
 use super::{acquisition::valid_uuid, operator_checkout::valid_revision};
 use nix::{
     NixPath,
@@ -23,7 +26,6 @@ const PLAN_NAME: &str = "acquisition-plan.json";
 const MAX_ORIGIN_ENTRIES: usize = 8_192;
 const MAX_ORIGIN_DIRECTORIES: usize = 1_024;
 const MAX_ORIGIN_DEPTH: usize = 32;
-const MAX_ORIGIN_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
 const REGISTERED_ORIGIN_PROTOCOL_SHA256: &str =
     "647d1a09b9594f04798a9b891e609ed710c37111da62ecbf3e8e34d1b183c2bb";
 const REGISTERED_ORIGIN_PROTOCOL: &[u8] = include_bytes!(
@@ -142,7 +144,7 @@ const REGISTERED_ORIGIN_LIMITS: OriginTraversalLimits = OriginTraversalLimits {
     entries: MAX_ORIGIN_ENTRIES,
     directories: MAX_ORIGIN_DIRECTORIES,
     depth: MAX_ORIGIN_DEPTH,
-    total_bytes: MAX_ORIGIN_TOTAL_BYTES,
+    total_bytes: MAX_ARTIFACT_INVENTORY_TOTAL_BYTES,
 };
 
 #[derive(Default)]
@@ -622,7 +624,7 @@ fn inspect_origin_package(
             "directories": MAX_ORIGIN_DIRECTORIES,
             "depth": MAX_ORIGIN_DEPTH,
             "file_bytes": MAX_FILE_BYTES,
-            "total_bytes": MAX_ORIGIN_TOTAL_BYTES,
+            "total_bytes": MAX_ARTIFACT_INVENTORY_TOTAL_BYTES,
         },
         "files": rows,
         "target_stage_eligible": false,
@@ -948,7 +950,7 @@ mod tests {
         assert_eq!(report["traversal_limits"]["entries"], MAX_ORIGIN_ENTRIES);
         assert_eq!(
             report["traversal_limits"]["total_bytes"],
-            MAX_ORIGIN_TOTAL_BYTES
+            MAX_ARTIFACT_INVENTORY_TOTAL_BYTES
         );
         assert_eq!(report["current_search_calls"], 0);
         assert_eq!(report["current_capture_calls"], 0);

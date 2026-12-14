@@ -3,7 +3,7 @@ use std::{ffi::OsString, fs, path::PathBuf};
 const ERROR: &str =
     "SLOPSEARX_TEST_TEMP_ROOT must be non-empty, absolute, and an existing non-symlink directory";
 
-pub fn configured_scratch_root(value: Option<OsString>) -> Result<PathBuf, &'static str> {
+pub(super) fn configured_scratch_root(value: Option<OsString>) -> Result<PathBuf, &'static str> {
     let raw = value.filter(|root| !root.is_empty()).ok_or(ERROR)?;
     let root = PathBuf::from(raw);
     if !root.is_absolute() {

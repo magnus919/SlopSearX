@@ -1,4 +1,7 @@
 //! Native coverage-study replay and operator-qualified source capture.
+// Shared per-inventory aggregate cap for offline-stage outputs and saved-origin packages.
+const MAX_ARTIFACT_INVENTORY_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
+
 mod acquisition;
 mod acquisition_archive;
 mod acquisition_authority;
