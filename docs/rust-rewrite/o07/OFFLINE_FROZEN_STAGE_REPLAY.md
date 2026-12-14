@@ -89,7 +89,8 @@ contract requires two. A valid receipt therefore reaches receipt status
 `verified` and then fails closed at the cohort check-count boundary; no
 coordinator success receipt is produced for these registered confirmation
 inputs. The matching process test also reseals a protocol-mismatched receipt
-and confirms refusal at the receipt-binding boundary.
+and confirms refusal at the receipt-binding boundary; a unit test separately
+asserts that the matching receipt verifier returns `verified`.
 
 ## Results and evidence boundary
 
