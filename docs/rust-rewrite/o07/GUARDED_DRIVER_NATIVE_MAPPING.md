@@ -1,8 +1,9 @@
 # Guarded driver native mapping
 
 This is a prospective O07 mapping for the guarded-driver slice. It supplements
-the frozen exact O03 inventory at `c9da5356`; it does not rewrite that
-snapshot or establish that any Python entrypoint can retire.
+the frozen exact [O03 inventory](../inventory/o03-active-tooling.json), whose
+`baseline_sha` is `cfd7a0af61a22cfd040a7fcd41ad950f82005959`; it does not rewrite
+that snapshot or establish that any Python entrypoint can retire.
 
 | Legacy entrypoint | Native replacement | Evidence boundary |
 | --- | --- | --- |
@@ -28,7 +29,12 @@ contract with synthetic receipt bytes; those fixtures are not authority or
 study evidence.
 
 The durable artifacts preserve the legacy Python schemas and canonical bytes.
-Independent golden digests pin both files. The tests also cover mismatched
+The expected lease and terminal digests were generated independently from the
+expected artifact values using the legacy Python JSON byte profile:
+`json.dumps(sort_keys=True, separators=(",", ":"), ensure_ascii=False)`. The
+test compares the Rust-produced artifact bytes to those digests.
+This checks canonical serialization parity only; it does not execute the
+Python driver or establish runtime behavior. The tests also cover mismatched
 facts refusal, a terminal create failure that preserves the exclusive lease,
 and fail-closed behavior on platforms that cannot guarantee private directory
 semantics. A rejected API call creates no files; a failed terminal create

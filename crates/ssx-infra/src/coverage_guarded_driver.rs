@@ -615,12 +615,20 @@ mod tests {
                 .map(std::path::PathBuf::from)
                 .filter(|path| path.is_absolute())
                 .expect("SLOPSEARX_TEST_TEMP_ROOT must be an absolute task-owned directory");
-            assert!(base.is_dir(), "test temp root must already exist");
+            Self::under(&base).expect("test temp root must be an existing real directory")
+        }
+
+        fn under(base: &Path) -> Result<Self, &'static str> {
+            let metadata =
+                std::fs::symlink_metadata(base).map_err(|_| "test temp root must already exist")?;
+            if !base.is_absolute() || !metadata.is_dir() || metadata.file_type().is_symlink() {
+                return Err("test temp root must be an existing real directory");
+            }
             let id = ROOT_SEQUENCE.fetch_add(1, Ordering::Relaxed);
             let path = base.join(format!("ssx-no-call-{}-{id}", std::process::id()));
-            std::fs::create_dir(&path).expect("create unique test directory");
+            std::fs::create_dir(&path).map_err(|_| "create unique test directory")?;
             set_mode(&path, 0o700);
-            Self(path)
+            Ok(Self(path))
         }
     }
 
@@ -638,6 +646,20 @@ mod tests {
         }
         #[cfg(not(unix))]
         let _ = (path, mode);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_root_rejects_symlink_base_without_creating_child() {
+        let root = TestRoot::new();
+        let link = root.0.join("test-root-link");
+        std::os::unix::fs::symlink(&root.0, &link).unwrap();
+        let child_count = std::fs::read_dir(&root.0).unwrap().count();
+
+        assert!(TestRoot::under(&link).is_err());
+        assert_eq!(std::fs::read_dir(&root.0).unwrap().count(), child_count);
+
+        std::fs::remove_file(link).unwrap();
     }
 
     fn prepared() -> UntrustedStageFacts {

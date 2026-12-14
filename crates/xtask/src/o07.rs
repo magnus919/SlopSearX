@@ -207,6 +207,7 @@ const REQUIRED_TESTS: &[&str] = &[
 
 #[cfg(unix)]
 const GUARDED_DRIVER_TESTS: &[&str] = &[
+    "coverage_guarded_driver::tests::test_root_rejects_symlink_base_without_creating_child",
     "coverage_guarded_driver::tests::no_call_stage_writes_private_ordered_dry_lease_and_terminal",
     "coverage_guarded_driver::tests::no_call_stage_fails_closed_before_writes_on_stage_or_facts_binding_mismatch",
     "coverage_guarded_driver::tests::no_call_stage_checks_receipt_digest_before_verifier",
