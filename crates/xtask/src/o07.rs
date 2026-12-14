@@ -2,7 +2,7 @@ use crate::{Result, command, source_snapshot, write_evidence};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector and source-capture inputs, research and W0 request compilation, archived response replay, registered selector stage replay, and read-only operator config, referenced-file, explicit source-checkout, private-root metadata, and registered frozen-v4 input verification. Frozen collection permit and lease compatibility, request-ledger compilation from existing HTTP artifacts, and source-capture scheduling, permit verification, fixture execution, and response and context archiving are tested offline. Native frozen-pool operation, guarded transport, admission, cutoff, and terminal evidence are tested with offline fixtures. The registered frozen-stage coordinator has end-to-end synthetic success, inconclusive, and resealed-binding refusal coverage; it remains offline replay only and does not calculate terminal gates or issue authority. Operator input verification is not full Python static preflight and issues no trusted receipt or authority. Live provider qualification remains open";
+const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector and source-capture inputs, research and W0 request compilation, archived response replay, registered selector stage replay, read-only operator config, referenced-file, explicit source-checkout, private-root metadata, and registered frozen-v4 input verification, plus the importable guarded-driver no-call admission handoff API. Frozen collection permit and lease compatibility, request-ledger compilation from existing HTTP artifacts, and source-capture scheduling, permit verification, fixture execution, and response and context archiving are tested offline. Native frozen-pool operation, guarded transport, admission, cutoff, and terminal evidence are tested with offline fixtures. The registered frozen-stage coordinator has end-to-end synthetic success, inconclusive, and resealed-binding refusal coverage; it remains offline replay only and does not calculate terminal gates or issue authority. The guarded-driver API requires a source-qualified external verifier and records a terminal dry lease only; its native preflight summary constructor checks shape but does not replace full Python static preflight. Operator input verification is not full Python static preflight and issues no trusted receipt or authority. Live provider qualification remains open";
 
 const REQUIRED_TESTS: &[&str] = &[
     "answer_pairs::tests::native_answer_request_schedule_preserves_python_wire_bytes",
@@ -117,6 +117,7 @@ const REQUIRED_TESTS: &[&str] = &[
     #[cfg(unix)]
     "verify_operator_inputs_inspects_both_registered_frozen_v4_triples_for_both_stage_kinds",
     "operator_frozen_data_matches_approved_legacy_sources_and_registered_artifact_bytes",
+    "guarded_driver_status_cli_preserves_legacy_status_shape",
     #[cfg(unix)]
     "verify_operator_inputs_rejects_cross_mixed_registered_frozen_v4_triples",
     #[cfg(unix)]
@@ -202,6 +203,19 @@ const REQUIRED_TESTS: &[&str] = &[
     "collection::native_frozen_collection_cli_rejects_foreign_clock_without_claiming_lease",
 ];
 
+#[cfg(unix)]
+const GUARDED_DRIVER_TESTS: &[&str] = &[
+    "coverage_guarded_driver::tests::no_call_stage_writes_private_ordered_dry_lease_and_terminal",
+    "coverage_guarded_driver::tests::no_call_stage_fails_closed_before_writes_without_verifier_or_on_binding_mismatch",
+    "coverage_guarded_driver::tests::no_call_stage_checks_receipt_digest_before_verifier",
+    "coverage_guarded_driver::tests::no_call_stage_one_shot_lease_blocks_replacement",
+    "coverage_guarded_driver::tests::no_call_stage_rejects_unsafe_private_root_after_verification_without_writes",
+    "coverage_guarded_driver::tests::native_preflight_summary_rejects_bad_bounds_and_duplicate_operations",
+];
+
+#[cfg(not(unix))]
+const GUARDED_DRIVER_TESTS: &[&str] = &[];
+
 fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     let stdout = command(
         root,
@@ -212,6 +226,7 @@ fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
             "--offline",
             "-p",
             "ssx-infra",
+            "--lib",
             "--bin",
             "ssx-coverage-replay",
             "--test",
@@ -225,22 +240,50 @@ fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
         ],
         records,
     )?;
-    verify_replay_tests(&stdout, records)
+    verify_replay_tests(&stdout, records)?;
+
+    let stdout = command(
+        &root,
+        "cargo",
+        &[
+            "test",
+            "--locked",
+            "--offline",
+            "-p",
+            "ssx-infra",
+            "--lib",
+            "coverage_guarded_driver::tests",
+        ],
+        records,
+    )?;
+    verify_required_tests(&stdout, GUARDED_DRIVER_TESTS, "O07 guarded-driver library")?;
+    records.push(json!({
+        "O07_guarded_driver_api": {
+            "scope": "typed no-call verifier handoff with durable private dry lease and terminal inventory; no provider dispatch",
+            "completed_tests": GUARDED_DRIVER_TESTS,
+        },
+    }));
+    Ok(())
 }
 
 fn verify_replay_tests(stdout: &str, records: &mut Vec<Value>) -> Result<()> {
-    for name in REQUIRED_TESTS {
-        let passed = format!("test {name} ... ok");
-        if stdout.lines().filter(|line| *line == passed).count() != 1 {
-            return Err(format!("missing or duplicate O07 replay test pass: {name}"));
-        }
-    }
+    verify_required_tests(stdout, REQUIRED_TESTS, "O07 replay")?;
     records.push(json!({
         "O07_replay": {
             "scope": REPLAY_SCOPE,
             "completed_tests": REQUIRED_TESTS,
         },
     }));
+    Ok(())
+}
+
+fn verify_required_tests(stdout: &str, tests: &[&str], label: &str) -> Result<()> {
+    for name in tests {
+        let passed = format!("test {name} ... ok");
+        if stdout.lines().filter(|line| *line == passed).count() != 1 {
+            return Err(format!("missing or duplicate {label} test pass: {name}"));
+        }
+    }
     Ok(())
 }
 

@@ -22,4 +22,13 @@ The executable contract test preserves the checked-in `registered-2026-10-11-sta
 
 The separate [`offline registered frozen-stage replay`](o07/OFFLINE_FROZEN_STAGE_REPLAY.md) composes the verified frozen registration through offline acquisition, selector, capture, and answer replay. That coordinator is still replay evidence only: it does not invoke the Python backend, calculate terminal gates, or issue an authority receipt.
 
+The guarded-driver replacement is mapped prospectively in
+[`GUARDED_DRIVER_NATIVE_MAPPING.md`](o07/GUARDED_DRIVER_NATIVE_MAPPING.md).
+Its status CLI is a no-call diagnostic, and the importable native API requires
+a source-qualified external admission verifier before it writes a dry lease.
+The API consumes a preflight summary; it does not replace the full Python
+`coverage_study_core.preflight_stage` contract. The O08 verifier and remaining
+preflight/qualification work are separate dependencies, so the Python driver
+remains in place.
+
 Rollback is local to this operator-input and coordinator work: remove the associated CLI dispatch/help entries, `operator_inputs.rs` and `offline_stage.rs`, their executable-level tests and O07 gate entries, and these mapping notes. Keep the operator-input module if the coordinator is retained, since it verifies the config and development receipt consumed by the coordinator. No historical manifests, registrations, source materials, Python callables, or authority records are changed.

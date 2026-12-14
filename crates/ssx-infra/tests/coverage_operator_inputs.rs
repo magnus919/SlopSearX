@@ -3867,4 +3867,53 @@ fn coverage_replay_help_lists_operator_commands_once() {
         .count(),
         1
     );
+    assert_eq!(
+        help.matches("ssx-coverage-replay guarded-driver --status")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn guarded_driver_status_cli_preserves_legacy_status_shape() {
+    let output = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        .args(["guarded-driver", "--status"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let status: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(status["status_scope"], "coverage-guarded-driver-only");
+    assert_eq!(status["status"], "skeleton-no-call");
+    assert_eq!(status["provider_dispatch"], false);
+    assert_eq!(status["credential_access"], false);
+    assert_eq!(status["admission_verifier"], "injected-interface-only");
+    assert_eq!(
+        status["qualified_external_admission_verifier"],
+        "not-integrated-o08-dependency-required"
+    );
+    assert_eq!(status["source_reference_closure"], "not-implemented");
+    assert_eq!(
+        status["live_acquisition_transport"],
+        "implemented-not-qualified"
+    );
+    assert_eq!(
+        status["source_capture_transport"],
+        "implemented-not-qualified"
+    );
+    assert_eq!(status["selector_transport"], "implemented-not-qualified");
+    assert_eq!(
+        status["paired_consumer_inputs"],
+        "implemented-not-qualified"
+    );
+    assert_eq!(status["first40_and_41to80_scope_decisions"], "not-frozen");
+    assert_eq!(
+        status["candidate_native_prejev_fallback_binding"],
+        "implemented-not-registered"
+    );
+    assert_eq!(
+        status["configured_v1_control_order"],
+        "separate-and-not-executed"
+    );
+    assert_eq!(status["answer_assessor_orchestration"], "not-integrated");
 }
