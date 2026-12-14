@@ -120,10 +120,19 @@
       "id": "F:L533",
       "frozen_classification": "existing_counterpart_candidate",
       "original_assertion_accepted": false,
-      "disposition": "historical_reference_only",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "landing_native_form_submits_query_and_scope_together_from_both_buttons",
+          "helper": null,
+          "relation": "same_form_action",
+          "note": "Native HTTP test parses the landing form and asserts action=/search; this directly checks the frozen form action predicate."
+        }
+      ],
       "historical_native_evidence_count": 1,
-      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+      "unmapped_reason": null
     },
     {
       "id": "F:L534",
@@ -132,7 +141,7 @@
       "disposition": "historical_reference_only",
       "links": [],
       "historical_native_evidence_count": 1,
-      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+      "unmapped_reason": "Historical Python checks the data-theme-toggle selector in landing HTML. Current browser test exercises theme controls by accessible button names, but no current T03 assertion checks this exact selector marker."
     },
     {
       "id": "F:L535",
@@ -207,19 +216,37 @@
       "id": "F:L548",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+          "helper": null,
+          "relation": "same_controlled_title_and_content_inputs",
+          "note": "The current native HTTP test constructs the same script title and img content values and asserts escaped text plus absence of the unsafe scheme. It does not assert the legacy href=\"#\" representation for F:L550."
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "Native malicious title contains an img attack string, not the original script title. Add the original title input and escaped title comparison."
+      "unmapped_reason": null
     },
     {
       "id": "F:L549",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+          "helper": null,
+          "relation": "same_controlled_title_and_content_inputs",
+          "note": "The current native HTTP test constructs the same script title and img content values and asserts escaped text plus absence of the unsafe scheme. It does not assert the legacy href=\"#\" representation for F:L550."
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "The original img attack appears in the native title, not original content position. Add the original content input and exact escaped content comparison."
+      "unmapped_reason": null
     },
     {
       "id": "F:L550",
@@ -228,7 +255,7 @@
       "disposition": "unmapped",
       "links": [],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "Original unsafe link is represented by href=\"#\". Native PublicPortal renders a non-link result-title span and no result-link for the unsafe destination. The representation needs an explicit disposition."
+      "unmapped_reason": "Legacy formatter emits href=\"#\" for an unsafe URL. Native renderer omits the result-title link entirely; current test only asserts the javascript scheme is absent. This representation difference is not covered as parity."
     },
     {
       "id": "F:L551",
@@ -257,64 +284,127 @@
       "id": "F:L560",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+          "helper": "renderer_escapes_jev_specialist_labels",
+          "relation": "candidate_display_label_fixture_delta",
+          "note": "Native test includes pubmed plus the same malicious <script> value and asserts escaping/raw-script absence. Native discovery supplies display name PubMed, so legacy raw lowercase pubmed output differs."
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "There is no Jev-added native fixture. PublicPortal uses source_label/display labels rather than the original raw engine-name string, so exact pubmed spelling also needs explicit mapping or disposition."
+      "unmapped_reason": null
     },
     {
       "id": "F:L561",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+          "helper": "renderer_escapes_jev_specialist_labels",
+          "relation": "candidate_display_label_fixture_delta",
+          "note": "Native test includes pubmed plus the same malicious <script> value and asserts escaping/raw-script absence. Native discovery supplies display name PubMed, so legacy raw lowercase pubmed output differs."
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "No malicious Jev engine-name input exercises escaping and raw-script absence."
+      "unmapped_reason": null
     },
     {
       "id": "F:L569",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "historical_reference_only",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "browser_enforcement_uses_capture_without_changing_machine_contract",
+          "helper": "yaml_preserves_jev_routing_metadata",
+          "relation": "same_jev_metadata_values",
+          "note": "The registered HTTP test calls this native YAML helper, which asserts the same added_engines and score values. Source parity remains unaccepted."
+        }
+      ],
       "historical_native_evidence_count": 1,
-      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+      "unmapped_reason": null
     },
     {
       "id": "F:L583",
       "frozen_classification": "existing_counterpart_candidate",
       "original_assertion_accepted": false,
-      "disposition": "historical_reference_only",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+          "helper": "renderer_preserves_only_safe_highlight_tags",
+          "relation": "same_highlight_content_input",
+          "note": "The native helper uses the same attributed strong/em content and checks safe restoration plus escaped attributed strong markup."
+        }
+      ],
       "historical_native_evidence_count": 2,
-      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+      "unmapped_reason": null
     },
     {
       "id": "F:L584",
       "frozen_classification": "existing_counterpart_candidate",
       "original_assertion_accepted": false,
-      "disposition": "historical_reference_only",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+          "helper": "renderer_preserves_only_safe_highlight_tags",
+          "relation": "same_highlight_content_input",
+          "note": "The native helper uses the same attributed strong/em content and checks safe restoration plus escaped attributed strong markup."
+        }
+      ],
       "historical_native_evidence_count": 1,
-      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+      "unmapped_reason": null
     },
     {
       "id": "F:L585",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+          "helper": "renderer_preserves_only_safe_highlight_tags",
+          "relation": "same_highlight_content_input",
+          "note": "The native helper uses the same attributed strong/em content and checks safe restoration plus escaped attributed strong markup."
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "Native helper checks attributed em, not this attributed strong input. Add the exact original attributed-strong escape case."
+      "unmapped_reason": null
     },
     {
       "id": "F:L598",
       "frozen_classification": "existing_counterpart_candidate",
       "original_assertion_accepted": false,
-      "disposition": "historical_reference_only",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+          "helper": null,
+          "relation": "same_unavailable_notice_fixture",
+          "note": "Native direct formatter input asserts the same Some sources could not answer this search notice; the existing validated receipt maps the remaining F:L599–603 literals."
+        }
+      ],
       "historical_native_evidence_count": 2,
-      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+      "unmapped_reason": null
     },
     {
       "id": "F:L599",
@@ -415,37 +505,109 @@
       "id": "F:L615",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_browser_journey",
+      "links": [
+        {
+          "kind": "native_browser_journey",
+          "path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "target_test_path": "crates/ssx-http/tests/t03.rs",
+          "scenario": "source-availability",
+          "journey": "source-availability",
+          "engines": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "legacy_engines": [],
+          "source_predicate": "\"No results from some sources.\" in output",
+          "source_viewport": "formatter-input/no viewport",
+          "native_viewport": "1440x900",
+          "runner_marker": "No results from some sources.",
+          "relation": "candidate_fixture_delta",
+          "note": "The legacy direct formatter uses explicit successful-empty metadata; this browser scenario verifies the same empty notice from an actual successful empty scrape in a mixed service response.",
+          "evidence_step": "empty-scrape-request"
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "Current empty scenario uses API engines. Need one returning engine plus one successful empty scrape with empty_scrape_diagnostics enabled before qualifying this notice."
+      "unmapped_reason": null
     },
     {
       "id": "F:L616",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_browser_journey",
+      "links": [
+        {
+          "kind": "native_browser_journey",
+          "path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "target_test_path": "crates/ssx-http/tests/t03.rs",
+          "scenario": "source-availability",
+          "journey": "source-availability",
+          "engines": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "legacy_engines": [],
+          "source_predicate": "\"Some sources could not answer this search.\" not in output",
+          "source_viewport": "formatter-input/no viewport",
+          "native_viewport": "1440x900",
+          "runner_marker": "notice.getByText('No results from some sources.', { exact: true })",
+          "relation": "candidate_fixture_delta",
+          "note": "The browser scenario checks the no-results notice and separately asserts the partial-failure notice is absent; service-generated fixture differs from legacy explicit metadata.",
+          "evidence_step": "empty-scrape-request"
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "No partial notice in all-empty API results does not qualify the original mixed successful result plus empty scrape input. Add the mixed scrape fixture."
+      "unmapped_reason": null
     },
     {
       "id": "F:L617",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_browser_journey",
+      "links": [
+        {
+          "kind": "native_browser_journey",
+          "path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "target_test_path": "crates/ssx-http/tests/t03.rs",
+          "scenario": "source-availability",
+          "journey": "source-availability",
+          "engines": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "legacy_engines": [],
+          "source_predicate": "\"Duckduckgo\" in output",
+          "source_viewport": "formatter-input/no viewport",
+          "native_viewport": "1440x900",
+          "runner_marker": "Duckduckgo (successful scrape returned no results)",
+          "relation": "candidate_fixture_delta",
+          "note": "The browser scenario verifies the named successful-empty source via rendered notice and rail; source outcome is produced by the native fixture service.",
+          "evidence_step": "empty-scrape-request"
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "No successful-empty Duckduckgo scrape fixture or source-name assertion exists."
+      "unmapped_reason": null
     },
     {
       "id": "F:L642",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+          "helper": "renderer_preserves_packages_scope_with_one_response",
+          "relation": "same_packages_scope_and_status_inputs",
+          "note": "The native helper uses packages scope, one npm result of two selected engines, and partially_enforced safesearch metadata; these are the original rendered predicates."
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "Native browser checks selected general. There is no packages option/selected-state fixture; add explicit category preservation for the original input."
+      "unmapped_reason": null
     },
     {
       "id": "F:L643",
@@ -474,37 +636,73 @@
       "id": "F:L644",
       "frozen_classification": "existing_counterpart_candidate",
       "original_assertion_accepted": false,
-      "disposition": "historical_reference_only",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "inherited_scope_and_date_journeys_cover_all_16_literal_assertions",
+          "helper": null,
+          "relation": "candidate_live_http_fixture",
+          "note": "The live native HTTP test asserts Past month and Try next page on page two with inherited scope. Query/response fixtures differ from the formatter-only Python fixture."
+        }
+      ],
       "historical_native_evidence_count": 1,
-      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+      "unmapped_reason": null
     },
     {
       "id": "F:L645",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+          "helper": "renderer_preserves_packages_scope_with_one_response",
+          "relation": "same_packages_scope_and_status_inputs",
+          "note": "The native helper uses packages scope, one npm result of two selected engines, and partially_enforced safesearch metadata; these are the original rendered predicates."
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "No packages scope with one of two engines responding is compared. General partial and unavailable counts are related, not this source state."
+      "unmapped_reason": null
     },
     {
       "id": "F:L646",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+          "helper": "renderer_preserves_packages_scope_with_one_response",
+          "relation": "same_packages_scope_and_status_inputs",
+          "note": "The native helper uses packages scope, one npm result of two selected engines, and partially_enforced safesearch metadata; these are the original rendered predicates."
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "Native fixtures exercise enforced and unsupported filters. Add a mixed-selection partially_enforced report and visible status comparison."
+      "unmapped_reason": null
     },
     {
       "id": "F:L647",
       "frozen_classification": "existing_counterpart_candidate",
       "original_assertion_accepted": false,
-      "disposition": "historical_reference_only",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "inherited_scope_and_date_journeys_cover_all_16_literal_assertions",
+          "helper": null,
+          "relation": "candidate_live_http_fixture",
+          "note": "The live native HTTP test asserts Past month and Try next page on page two with inherited scope. Query/response fixtures differ from the formatter-only Python fixture."
+        }
+      ],
       "historical_native_evidence_count": 1,
-      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+      "unmapped_reason": null
     },
     {
       "id": "F:L648",
@@ -579,19 +777,49 @@
       "id": "F:L664",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_browser_journey",
+      "links": [
+        {
+          "kind": "native_browser_journey",
+          "path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "target_test_path": "crates/ssx-http/tests/t03.rs",
+          "scenario": "source-availability",
+          "journey": "source-availability",
+          "engines": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "legacy_engines": [],
+          "source_predicate": "\"Research\" in output",
+          "source_viewport": "formatter-input/no viewport",
+          "native_viewport": "1440x900",
+          "runner_marker": "article.getByText('Research', { exact: true })",
+          "relation": "candidate_engine_and_source_count_delta",
+          "note": "Both fixtures use a plain science result and render Research. The native browser fixture uses Wikipedia with one source, while the legacy formatter fixture uses Brave and Wikipedia as two sources.",
+          "evidence_step": "mixed-source-request"
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "Need a science result without structured payload. Current OpenAlex fixture has a payload and renders Structured under native type precedence."
+      "unmapped_reason": null
     },
     {
       "id": "F:L665",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+          "helper": "renderer_explains_the_configured_ranking_strategy",
+          "relation": "same_source_label_values",
+          "note": "Native helper asserts Brave and Wikipedia labels together on one result, matching the source label values."
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "No Brave/Wikipedia label fixture or per-result label assertion exists; current synthetic names are not an admitted source mapping."
+      "unmapped_reason": null
     },
     {
       "id": "F:L666",
@@ -707,28 +935,67 @@
       "id": "F:L671",
       "frozen_classification": "existing_counterpart_candidate",
       "original_assertion_accepted": false,
-      "disposition": "historical_reference_only",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+          "helper": "renderer_pagination_context_preserves_original_three_state_contract",
+          "relation": "candidate_typed_context_only",
+          "note": "Native pagination helper exercises availability with typed PortalRenderContext; legacy formatter reads portal_state, and native HTTP has no authoritative has_more producer."
+        }
+      ],
       "historical_native_evidence_count": 1,
-      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+      "unmapped_reason": null
     },
     {
       "id": "F:L672",
       "frozen_classification": "existing_counterpart_candidate",
       "original_assertion_accepted": false,
-      "disposition": "historical_reference_only",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+          "helper": "renderer_pagination_context_preserves_original_three_state_contract",
+          "relation": "candidate_typed_context_only",
+          "note": "Native pagination helper exercises availability with typed PortalRenderContext; legacy formatter reads portal_state, and native HTTP has no authoritative has_more producer."
+        }
+      ],
       "historical_native_evidence_count": 1,
-      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+      "unmapped_reason": null
     },
     {
       "id": "F:L673",
       "frozen_classification": "existing_counterpart_candidate",
       "original_assertion_accepted": false,
-      "disposition": "historical_reference_only",
-      "links": [],
+      "disposition": "candidate_browser_journey",
+      "links": [
+        {
+          "kind": "native_browser_journey",
+          "path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "target_test_path": "crates/ssx-http/tests/t03.rs",
+          "scenario": "contract",
+          "journey": "results-normal",
+          "engines": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "legacy_engines": [],
+          "source_predicate": "\"data-result-card\" in output",
+          "source_viewport": "formatter/no viewport",
+          "native_viewport": "1440x900",
+          "runner_marker": "article[data-result-card]",
+          "relation": "candidate_dom_representation",
+          "note": "Current native browser asserts exactly one article[data-result-card] exists. Legacy checks the marker substring in formatter HTML; this candidate does not equate the formatter input fixture or accept the source assertion.",
+          "evidence_step": "contract-check"
+        }
+      ],
       "historical_native_evidence_count": 1,
-      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+      "unmapped_reason": null
     },
     {
       "id": "F:L680",
@@ -806,28 +1073,55 @@
       "id": "F:L696",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+          "helper": "renderer_omits_json_links_when_json_is_disabled",
+          "relation": "same_json_disabled_predicates",
+          "note": "Native helper checks both absence predicates with JSON disabled and presence with it enabled."
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "PublicPortal has json_enabled, but no JSON-disabled native fixture. html-disabled rejects HTML itself and does not cover this condition."
+      "unmapped_reason": null
     },
     {
       "id": "F:L697",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+          "helper": "renderer_omits_json_links_when_json_is_disabled",
+          "relation": "same_json_disabled_predicates",
+          "note": "Native helper checks both absence predicates with JSON disabled and presence with it enabled."
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "No JSON-disabled renderer input proves all format=json links are absent."
+      "unmapped_reason": null
     },
     {
       "id": "F:L726",
       "frozen_classification": "existing_counterpart_candidate",
       "original_assertion_accepted": false,
-      "disposition": "historical_reference_only",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+          "helper": "renderer_explains_the_configured_ranking_strategy",
+          "relation": "candidate_dom_presence",
+          "note": "Native helper selects a details.result-explanation element and reads its text; it establishes the element class/tag but not exact serialized markup."
+        }
+      ],
       "historical_native_evidence_count": 1,
-      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+      "unmapped_reason": null
     },
     {
       "id": "F:L727",
@@ -836,25 +1130,43 @@
       "disposition": "historical_reference_only",
       "links": [],
       "historical_native_evidence_count": 2,
-      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+      "unmapped_reason": "Current native helper reads explanation text after selecting details.result-explanation but does not assert the exact visible summary text “Why this result appeared”; keep this source row historical-only."
     },
     {
       "id": "F:L728",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+          "helper": "renderer_explains_the_configured_ranking_strategy",
+          "relation": "same_ranking_label_with_fixture_delta",
+          "note": "The native helper sets the RRF ranking explanation and asserts its label and non-confidence wording. Its result fixture omits the legacy forged grouping payload; this is only a candidate predicate link."
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "Native ranking_text has an RRF k=60 branch, but T03 fixture uses presence ranking. Add an RRF-rendering comparison."
+      "unmapped_reason": null
     },
     {
       "id": "F:L729",
       "frozen_classification": "existing_counterpart_candidate",
       "original_assertion_accepted": false,
-      "disposition": "historical_reference_only",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+          "helper": "renderer_explains_the_configured_ranking_strategy",
+          "relation": "same_ranking_caveat",
+          "note": "Native RRF branch asserts the exact “it is not confidence” wording."
+        }
+      ],
       "historical_native_evidence_count": 1,
-      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+      "unmapped_reason": null
     },
     {
       "id": "F:L730",
@@ -863,7 +1175,7 @@
       "disposition": "unmapped",
       "links": [],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "Native portal derives groups through Collector instead of accepting arbitrary forged result_groups. Need a representable malicious namespace fixture or reviewed disposition of the internal input boundary."
+      "unmapped_reason": "Legacy formatter accepts caller-supplied result_groups namespace and escapes repository<script>. Native Collector does not accept forged group state; current typed repository test rejects unsupported identity and does not render that namespace. No equivalent input boundary is established."
     },
     {
       "id": "F:L731",
@@ -872,34 +1184,61 @@
       "disposition": "unmapped",
       "links": [],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "No repository identifier containing ampersand is rendered and compared."
+      "unmapped_reason": "Legacy formatter displays escaped example&co from caller-supplied repository identity. Native typed repository test rejects example&co/search and omits it, rather than rendering the escaped identifier."
     },
     {
       "id": "F:L732",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+          "helper": "renderer_explains_publication_entities_and_group_members",
+          "relation": "same_conflict_field_and_nonadjacent_group_links",
+          "note": "Native helper uses description<img> and verifies escaped text, then checks links #result-1 and #result-3 for a three-result group."
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "No malicious conflict-field name is rendered. Establish whether the typed Collector can produce this state, then qualify or explicitly disposition the source input."
+      "unmapped_reason": null
     },
     {
       "id": "F:L733",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+          "helper": "renderer_explains_publication_entities_and_group_members",
+          "relation": "same_conflict_field_and_nonadjacent_group_links",
+          "note": "Native helper uses description<img> and verifies escaped text, then checks links #result-1 and #result-3 for a three-result group."
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "Current groups case asserts result-2 for a two-result group. Add the original three-result membership/index condition and both result-1/result-3 links."
+      "unmapped_reason": null
     },
     {
       "id": "F:L734",
       "frozen_classification": "existing_counterpart_candidate",
       "original_assertion_accepted": false,
-      "disposition": "historical_reference_only",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "inherited_scope_and_date_journeys_cover_all_16_literal_assertions",
+          "helper": null,
+          "relation": "candidate_live_http_fixture",
+          "note": "Native live HTTP test asserts structurally eligible. It uses a current synthetic response fixture, not the source formatter input."
+        }
+      ],
       "historical_native_evidence_count": 1,
-      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+      "unmapped_reason": null
     },
     {
       "id": "F:L735",
@@ -931,7 +1270,7 @@
       "disposition": "unmapped",
       "links": [],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "No original malicious namespace input proves raw repository<script> is absent; tied to F:L730."
+      "unmapped_reason": "Legacy fixture checks raw repository<script> is absent after rendering. Current native repository fixture uses repository_override and example&co, not the same malicious namespace string; this exact negative predicate remains unmapped."
     },
     {
       "id": "F:L746",
@@ -940,7 +1279,7 @@
       "disposition": "unmapped",
       "links": [],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "Native portal computes current groups and has no expired grouping_status input. Decide whether the original expired snapshot message is required on a current public search response."
+      "unmapped_reason": "Legacy formatter receives grouping_status=expired and renders “expired with its source snapshot”. Native public search derives current grouping state and has no expired snapshot-status input; this lifecycle state is not represented."
     },
     {
       "id": "F:L747",
@@ -992,19 +1331,37 @@
       "id": "F:L778",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+          "helper": "renderer_explains_publication_entities_and_group_members",
+          "relation": "same_doi_pmid_values",
+          "note": "Native PubMed fixture carries the exact DOI and PMID values and asserts both entity labels."
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "Current fixture has a different single DOI and does not assert its entity label. Add the original controlled DOI value or an explicit admitted value mapping."
+      "unmapped_reason": null
     },
     {
       "id": "F:L779",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+          "helper": "renderer_explains_publication_entities_and_group_members",
+          "relation": "same_doi_pmid_values",
+          "note": "Native PubMed fixture carries the exact DOI and PMID values and asserts both entity labels."
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "No simultaneous DOI/PMID result fixture or PMID entity-label comparison exists."
+      "unmapped_reason": null
     },
     {
       "id": "F:L792",
@@ -1013,7 +1370,7 @@
       "disposition": "unmapped",
       "links": [],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "Native current-group rendering exposes unsupported/unavailable wording rather than externally supplied partial/empty grouping_status values. Both source parameter tuples require disposition or preserved behavior."
+      "unmapped_reason": "Legacy formatter accepts explicit partial/empty grouping_status parameters. Native public renderer derives grouping availability from the current response and does not expose these caller-supplied lifecycle states; preserve as an unmapped interface difference."
     },
     {
       "id": "F:L801",
@@ -1081,7 +1438,7 @@
       "disposition": "historical_reference_only",
       "links": [],
       "historical_native_evidence_count": 2,
-      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+      "unmapped_reason": "Current T03 tests do not assert the legacy format_error_html role=alert shell predicate; preserve this as historical-only."
     },
     {
       "id": "F:L809",
@@ -1234,7 +1591,8 @@
           "source_predicate": "page.get_by_role(\"heading\", name=\"Search SlopSearX.\").is_visible()",
           "source_viewport": "390x844",
           "native_viewport": "390x844",
-          "runner_marker": "getByRole('heading', { name: 'Search SlopSearX.', exact: true })"
+          "runner_marker": "getByRole('heading', { name: 'Search SlopSearX.', exact: true })",
+          "evidence_step": "contract-check"
         }
       ],
       "historical_native_evidence_count": 0,
@@ -1265,7 +1623,8 @@
           "source_predicate": "page.get_by_role(\"searchbox\", name=\"Search SlopSearX\").is_visible()",
           "source_viewport": "390x844",
           "native_viewport": "390x844",
-          "runner_marker": "getByRole('searchbox', { name: 'Search SlopSearX', exact: true })"
+          "runner_marker": "getByRole('searchbox', { name: 'Search SlopSearX', exact: true })",
+          "evidence_step": "contract-check"
         }
       ],
       "historical_native_evidence_count": 1,
@@ -1296,7 +1655,8 @@
           "source_predicate": "page.locator(\"html\").get_attribute(\"data-theme\") == \"darker\"",
           "source_viewport": "390x844",
           "native_viewport": "390x844",
-          "runner_marker": "getAttribute('data-theme'), 'darker'"
+          "runner_marker": "getAttribute('data-theme'), 'darker'",
+          "evidence_step": "contract-check"
         }
       ],
       "historical_native_evidence_count": 1,
@@ -1327,7 +1687,8 @@
           "source_predicate": "page.get_by_role(\"button\", name=\"Use dark mode\").is_visible()",
           "source_viewport": "390x844",
           "native_viewport": "390x844",
-          "runner_marker": "getByRole('button', { name: 'Use dark mode', exact: true })"
+          "runner_marker": "getByRole('button', { name: 'Use dark mode', exact: true })",
+          "evidence_step": "contract-check"
         }
       ],
       "historical_native_evidence_count": 0,
@@ -1358,7 +1719,8 @@
           "source_predicate": "page.locator(\"#portal-query\").evaluate(\"element => document.activeElement === element\")",
           "source_viewport": "390x844",
           "native_viewport": "390x844",
-          "runner_marker": "document.activeElement === element"
+          "runner_marker": "document.activeElement === element",
+          "evidence_step": "contract-check"
         }
       ],
       "historical_native_evidence_count": 0,
@@ -1368,10 +1730,33 @@
       "id": "B:L91",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_browser_journey",
+      "links": [
+        {
+          "kind": "native_browser_journey",
+          "path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "target_test_path": "crates/ssx-http/tests/t03.rs",
+          "scenario": "source-availability",
+          "journey": "source-availability",
+          "engines": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "legacy_engines": [
+            "chromium"
+          ],
+          "source_predicate": "page.get_by_role(\"heading\", name='A <script>alert(\"x\")</script>').is_visible()",
+          "source_viewport": "1440x900",
+          "native_viewport": "1440x900",
+          "runner_marker": "article.getByRole('heading', { name: title, exact: true })",
+          "relation": "candidate_fixture_delta",
+          "note": "Native source-availability journey asserts exact escaped-title text is visible; it uses a different service/browser response fixture.",
+          "evidence_step": "mixed-source-request"
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "Native malicious journey displays img-containing title text. Add the source script-containing title and actual heading visibility assertion."
+      "unmapped_reason": null
     },
     {
       "id": "B:L92",
@@ -1398,7 +1783,8 @@
           "source_predicate": "page.get_by_text(\"Matched 2 sources\").is_visible()",
           "source_viewport": "1440x900",
           "native_viewport": "1440x900",
-          "runner_marker": "MATCHED 2 SOURCES"
+          "runner_marker": "MATCHED 2 SOURCES",
+          "evidence_step": "contract-check"
         }
       ],
       "historical_native_evidence_count": 0,
@@ -1408,19 +1794,65 @@
       "id": "B:L93",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_browser_journey",
+      "links": [
+        {
+          "kind": "native_browser_journey",
+          "path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "target_test_path": "crates/ssx-http/tests/t03.rs",
+          "scenario": "source-availability",
+          "journey": "source-availability",
+          "engines": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "legacy_engines": [
+            "chromium"
+          ],
+          "source_predicate": "page.get_by_text(\"Research\").is_visible()",
+          "source_viewport": "1440x900",
+          "native_viewport": "1440x900",
+          "runner_marker": "article.getByText('Research', { exact: true })",
+          "relation": "candidate_fixture_delta",
+          "note": "Native source-availability journey asserts Research is visible on its synthetic article.",
+          "evidence_step": "mixed-source-request"
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "Add a science result without payload and assert Research is visible."
+      "unmapped_reason": null
     },
     {
       "id": "B:L94",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_browser_journey",
+      "links": [
+        {
+          "kind": "native_browser_journey",
+          "path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "target_test_path": "crates/ssx-http/tests/t03.rs",
+          "scenario": "source-availability",
+          "journey": "source-availability",
+          "engines": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "legacy_engines": [
+            "chromium"
+          ],
+          "source_predicate": "page.get_by_role(\"article\").get_by_text(\"Wikipedia\").first.is_visible()",
+          "source_viewport": "1440x900",
+          "native_viewport": "1440x900",
+          "runner_marker": "attribution.getByText('Wikipedia', { exact: true })",
+          "relation": "candidate_fixture_delta",
+          "note": "Native source-availability journey asserts Wikipedia attribution within the result article.",
+          "evidence_step": "mixed-source-request"
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "Add/assert source label within the result article; no Wikipedia source identity/visibility fixture exists."
+      "unmapped_reason": null
     },
     {
       "id": "B:L95",
@@ -1447,7 +1879,8 @@
           "source_predicate": "page.get_by_role(\"link\", name=\"Open JSON view ↗\", exact=True).is_visible()",
           "source_viewport": "1440x900",
           "native_viewport": "1440x900",
-          "runner_marker": "getByRole('link', { name: 'Open JSON view ↗', exact: true })"
+          "runner_marker": "getByRole('link', { name: 'Open JSON view ↗', exact: true })",
+          "evidence_step": "contract-check"
         }
       ],
       "historical_native_evidence_count": 0,
@@ -1478,7 +1911,8 @@
           "source_predicate": "page.get_by_role(\"complementary\", name=\"Search summary\").is_visible()",
           "source_viewport": "1440x900",
           "native_viewport": "1440x900",
-          "runner_marker": "getByRole('complementary', { name: 'Search summary' })"
+          "runner_marker": "getByRole('complementary', { name: 'Search summary' })",
+          "evidence_step": "contract-check"
         }
       ],
       "historical_native_evidence_count": 0,
@@ -1488,10 +1922,33 @@
       "id": "B:L97",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_browser_journey",
+      "links": [
+        {
+          "kind": "native_browser_journey",
+          "path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "target_test_path": "crates/ssx-http/tests/t03.rs",
+          "scenario": "source-availability",
+          "journey": "source-availability",
+          "engines": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "legacy_engines": [
+            "chromium"
+          ],
+          "source_predicate": "page.get_by_text(\"Specialists added by Jev: pubmed\").is_visible()",
+          "source_viewport": "1440x900",
+          "native_viewport": "1440x900",
+          "runner_marker": "explanation.innerText(), 'Specialists added by Jev: PubMed'",
+          "relation": "candidate_display_label_fixture_delta",
+          "note": "Native Jev route visibly displays configured PubMed capitalization; the historical browser expectation uses lowercase pubmed.",
+          "evidence_step": "jev-routing-request"
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "No Jev-added PubMed fixture or browser note visibility assertion exists."
+      "unmapped_reason": null
     },
     {
       "id": "B:L98",
@@ -1518,7 +1975,8 @@
           "source_predicate": "page.get_by_role(\"link\", name=\"Previous result page\").get_attribute(\"href\")",
           "source_viewport": "1440x900",
           "native_viewport": "1440x900",
-          "runner_marker": "getByRole('link', { name: 'Previous result page', exact: true })"
+          "runner_marker": "getByRole('link', { name: 'Previous result page', exact: true })",
+          "evidence_step": "contract-check"
         }
       ],
       "historical_native_evidence_count": 1,
@@ -1549,7 +2007,8 @@
           "source_predicate": "page.get_by_role(\"link\", name=\"Try next result page\").get_attribute(\"href\")",
           "source_viewport": "1440x900",
           "native_viewport": "1440x900",
-          "runner_marker": "getByRole('link', { name: 'Try next result page', exact: true })"
+          "runner_marker": "getByRole('link', { name: 'Try next result page', exact: true })",
+          "evidence_step": "contract-check"
         }
       ],
       "historical_native_evidence_count": 1,
@@ -1580,7 +2039,8 @@
           "source_predicate": "page.get_by_role(\"combobox\", name=\"Scope\").is_visible()",
           "source_viewport": "1440x900",
           "native_viewport": "1440x900",
-          "runner_marker": "getByRole('combobox', { name: 'Scope', exact: true })"
+          "runner_marker": "getByRole('combobox', { name: 'Scope', exact: true })",
+          "evidence_step": "contract-check"
         }
       ],
       "historical_native_evidence_count": 0,
@@ -1611,7 +2071,8 @@
           "source_predicate": "page.get_by_role(\"button\", name=\"Apply filters\").is_visible()",
           "source_viewport": "1440x900",
           "native_viewport": "1440x900",
-          "runner_marker": "getByRole('button', { name: 'Apply filters', exact: true })"
+          "runner_marker": "getByRole('button', { name: 'Apply filters', exact: true })",
+          "evidence_step": "contract-check"
         }
       ],
       "historical_native_evidence_count": 0,
@@ -1642,7 +2103,8 @@
           "source_predicate": "page.locator(\"script\").count() == 1",
           "source_viewport": "1440x900",
           "native_viewport": "1440x900",
-          "runner_marker": "page.locator('script').count(), 1"
+          "runner_marker": "page.locator('script').count(), 1",
+          "evidence_step": "contract-check"
         }
       ],
       "historical_native_evidence_count": 2,
@@ -1652,10 +2114,33 @@
       "id": "B:L103",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_browser_journey",
+      "links": [
+        {
+          "kind": "native_browser_journey",
+          "path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "target_test_path": "crates/ssx-http/tests/t03.rs",
+          "scenario": "source-availability",
+          "journey": "source-availability",
+          "engines": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "legacy_engines": [
+            "chromium"
+          ],
+          "source_predicate": "page.locator(\".result-link\").get_attribute(\"href\") == \"https://example.com/result\"",
+          "source_viewport": "1440x900",
+          "native_viewport": "1440x900",
+          "runner_marker": "getAttribute('href'),\n      'https://example.com/result'",
+          "relation": "same_expected_url_value",
+          "note": "Native source-availability journey compares the result link to the exact expected URL, not to a captured link value.",
+          "evidence_step": "mixed-source-request"
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "keyboard-only checks HTTPS and activation equals the captured href, but does not compare href to the expected fixture URL. Add a non-tautological exact expected URL."
+      "unmapped_reason": null
     },
     {
       "id": "B:L106",
@@ -1682,7 +2167,8 @@
           "source_predicate": "explanation.get_by_text(\"Cross-source presence\").is_visible()",
           "source_viewport": "1440x900",
           "native_viewport": "1440x900",
-          "runner_marker": "getByText('Cross-source presence').isVisible()"
+          "runner_marker": "getByText('Cross-source presence').isVisible()",
+          "evidence_step": "contract-check"
         }
       ],
       "historical_native_evidence_count": 1,
@@ -1713,7 +2199,8 @@
           "source_predicate": "explanation.get_by_text(\"structurally eligible\").is_visible()",
           "source_viewport": "1440x900",
           "native_viewport": "1440x900",
-          "runner_marker": "getByText('structurally eligible', { exact: true }).isVisible()"
+          "runner_marker": "getByText('structurally eligible', { exact: true }).isVisible()",
+          "evidence_step": "contract-check"
         }
       ],
       "historical_native_evidence_count": 0,
@@ -1744,7 +2231,8 @@
           "source_predicate": "page.evaluate(\"document.documentElement.scrollWidth <= window.innerWidth\")",
           "source_viewport": "390x844",
           "native_viewport": "390x844",
-          "runner_marker": "viewportObservation(page, 'narrow-390x844')"
+          "runner_marker": "viewportObservation(page, 'narrow-390x844')",
+          "evidence_step": "contract-check"
         }
       ],
       "historical_native_evidence_count": 1,
