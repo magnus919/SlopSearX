@@ -718,7 +718,7 @@ fn validate(
                     }
                     let path = string(&surface["path"], "library-path")?;
                     let symbol = string(&surface["symbol"], "library-symbol")?;
-                    let path = checked_repo_source(native_root, path, "crates/ssx-infra/src/")?;
+                    let path = checked_repo_source(&native_root, path, "crates/ssx-infra/src/")?;
                     let source =
                         std::fs::read_to_string(path).map_err(|_| "native-library-file-missing")?;
                     if !declared_symbol(&source, symbol) {
