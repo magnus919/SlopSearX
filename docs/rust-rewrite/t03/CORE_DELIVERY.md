@@ -62,6 +62,36 @@ Local raw logs, per-command exits, source inventories and storage measurements a
 
 ## Portal evidence after PR #1241
 
+A historical interaction-budget incident on PR #1419 is retained without changing
+its threshold: run `49330944880` recorded 433.4 ms against the 100 ms budget in
+one Chromium keyboard-focus sample. Its T03 browser bundle is artifact
+`16781100194` (SHA-256 `c03bdb489b4a3f956f954e35563c90bd5666e8d3cdbe60b30d526c918c874e38`);
+the embedded `T03.json` digest is
+`d2bda57e3a215fe4ceebf97af874abb984f56faa2b3e75b0780297f24f2d4cc1`. The same
+browser and Playwright versions passed two preceding runs, and T03/browser
+sources matched; the cause remains unknown. The 100 ms budget is unchanged.
+
+The subsequent #1420 T03 run `49344027298` recorded a Chromium contract
+handoff P95 of `194.40000000002328 ms` against the existing 150 ms limit. Its
+artifact `16789031964` contains only `T03.json` (archive SHA-256
+`67899bcff5f1050fbda35fa97909f2bd01c986c6157b9628fa299b298baca7b5`; extracted
+file SHA-256
+`e1dee13106f0d6100152e203f53280e8e4ebc28a9305a12709d16eb73f484361`). The
+browser receipt and individual samples were not retained, so the cause and
+sample-level distribution are unknown. Network transfer is excluded from this
+metric: it is navigation `domContentLoadedEventEnd - responseEnd` under the
+existing Fast 3G emulation and 4x CPU throttle. The 150 ms limit and nearest-rank
+P95 calculation are unchanged.
+
+New `T03_BROWSER_V2` receipts retain the ordered raw responseEnd,
+DOMContentLoaded, and derived duration values for all seven existing measured
+navigations, including when the browser command fails. The xtask validator
+checks each navigation identity and order, recomputes each duration and P95,
+and rejects missing, malformed or inconsistent samples. This adds diagnostic
+evidence for future runs; it cannot reconstruct the missing samples from
+`49344027298` or explain its outlier. Firefox and WebKit receipts retain the
+same navigation samples but still make no throttled performance-budget claim.
+
 The exact-main [T03 job](https://github.com/magnus919/SlopSearX/actions/runs/45969208731/job/140405204440)
 passed on `ee12cbf2e0baa99939671a04789ca8c4e287d95f`. Its
 [artifact](https://github.com/magnus919/SlopSearX/actions/runs/45969208731/artifacts/15184591478)
@@ -124,6 +154,51 @@ parity claims. These checks establish inventory consistency only; the source
 assertions still require their original acceptance evidence. Current-main date
 roundtrip and profiling controls remain alongside the empty-date-control journey
 and source/media evidence in this candidate.
+
+The additive `source-successor-crosswalk-v1.json` maps every frozen source row
+to a current native candidate, a historical reference, or an explicit remaining
+gap. The gate checks the crosswalk against the immutable inventory, current
+registered HTTP/browser targets, retained literal comparisons, and the protected
+CI workflow dependency. It records the crosswalk as mapping evidence only. All
+98 original assertions remain unaccepted; source links do not prove execution,
+fixture equivalence, visual acceptance, or hosted CI results. The crosswalk
+currently has 45 native-test/gate links, 26 browser-journey links,
+18 retained HTTP-literal observations, three historical-only rows, and six
+unmapped rows. These are evidence links, not acceptance totals. The Rust
+validator binds direct rows to an independent row-to-test/helper table and
+rejects changed helpers or fixture-relation labels. It also reports an explicit
+source-availability matrix: F:L615–617 and F:L664, plus B:L91/93/94/97/103,
+are tied to the registered `source-availability` browser scenario, exact
+request steps (`mixed-source-request`, `empty-scrape-request`, or
+`jev-routing-request`), assertion markers, 1440x900 setup, and
+Chromium/Firefox/Playwright WebKit runs. The
+legacy F formatter rows have no browser-engine provenance; legacy B rows are
+Chromium-only. These mappings preserve their fixture substitutions.
+
+The current helpers cover the exact escaped title/content, attributed strong
+highlight, packages selection and 1-of-2 outcome, partial filter status, disabled
+JSON links, RRF wording, publication conflict and DOI/PMID labels, and nonadjacent
+member links. The Jev display candidate renders configured `PubMed` while the
+legacy value is lowercase `pubmed`. Remaining rows retain precise limits:
+F:L550 is legacy `href="#"` versus native omission; F:L730/731/736 concern
+unsupported or differently refused repository namespace inputs; F:L746/L792
+are legacy injected grouping lifecycle states; F:L727, F:L808 and F:L534 (`data-theme-toggle`) remain historical-only because current tests
+do not assert those exact predicates. F:L643/648 remain whole-response literal
+observations, and F:L801–803 retain their renderer/budget boundary notes. All
+98 source assertions remain unaccepted.
+
+For the browser rows, each link carries the frozen predicate and its source
+viewport alongside the specifically registered native journey, expected
+candidate observation, and native viewport. For example, B:L52 is tied to the
+heading-visibility predicate in the Python 390×844 compact landing fixture and
+the native `compact-landing` 390×844 journey. The frozen browser suite uses
+Chromium; the current candidate suite uses Chromium, Firefox, and Playwright
+WebKit. Those links remain candidates and do not claim engine or fixture parity.
+The size crosswalk also preserves the compact-fixture delta: Python's helper
+defaults to `engine=brave` and `engines={brave}` and sets
+`grouping_status=empty`, while the native fixture has `engine=brave`, an empty
+`engines` collection, and derives grouping state from the current result. The
+50 KiB and 15 KiB limits are therefore candidate checks pending fixture review.
 
 The HTTP receipt validator applies 18 frozen formatter literal predicates to
 named native responses for landing, result, malformed-content and error paths.

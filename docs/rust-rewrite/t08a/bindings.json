@@ -240,8 +240,8 @@
     },
     {
       "path": "crates/ssx-http/tests/t03-browser/interaction.mjs",
-      "bytes": 18403,
-      "sha256": "9d570a2c5f4870c139e9ef94594c9c7ae20638fcdc03a36b9f52caee55ba799d",
+      "bytes": 18986,
+      "sha256": "32c4185c191bfa86b664af78247fc5a6e2e7688fdf06cd4329b64398dcf1a704",
       "mode": 420,
       "unix_modes": [
         420
@@ -249,8 +249,8 @@
     },
     {
       "path": "crates/ssx-http/tests/t03-browser/interaction.test.mjs",
-      "bytes": 3153,
-      "sha256": "08d3b10024e27ceba1dd6620d3a168b6f40cbc534540c04092ecc8623821c05d",
+      "bytes": 3824,
+      "sha256": "651641500d63b6efa38293e0b6a4a5f50016ed93bdf61d6002b86aff8f764838",
       "mode": 420,
       "unix_modes": [
         420
