@@ -40,12 +40,29 @@ modes remain unsupported.
 The native verifier's active source inventory, accepted frozen-v4 triples, and
 acquisition policy are maintained together in the versioned
 `operator_frozen_data.json` embedded into the executable. Rust integration
-fixtures consume that same file. A migration-only test in
-`tests/test_coverage_operator_runner.py` calls the existing Python stage,
-companion, input-mode, and acquisition-profile resolvers against both
-registered frozen-v4 material sets and both stage kinds, then verifies the
-source-closure inventory produced by Python. This parity test runs in the
-Python test lane; the O07 executable and its tests do not require Python.
+fixtures consume that same file. Historical migration parity was exercised by
+the [test implementation at source commit
+`7f6f97444e9875b1d43a2ffad282787ded39b785`](https://github.com/magnus919/SlopSearX/blob/7f6f97444e9875b1d43a2ffad282787ded39b785/tests/test_coverage_operator_runner.py)
+with this command:
+
+```sh
+pytest -q tests/test_coverage_operator_runner.py -k 'registered_v4_frozen_pool_preflight or native_operator_data_matches_python_resolvers'
+```
+
+The preserved run record reports 2 tests and 8 subtests passed. The migration
+test called the actual Python
+companion contract digest and validator, per-stage input-mode resolver,
+acquisition-profile resolver, and `OperatorStageRunner.preflight_from_file`
+for both registered material sets and both stage kinds. It compared actual
+protocol, cohort, and companion bytes with the recorded SHA-256 pins, checked
+the resolved acquisition profile and 16-source closure, and used the existing
+registered artifacts. Its checkout-source verification and source-bootstrap
+checks were patched, and active-environment verification returned an empty
+fixture; it did not qualify those checks, authority issuance, or live dispatch.
+The temporary Python parity test is preserved in that source commit's history,
+not in the frozen Python test file. Current O07 verification is Rust-only: a
+golden digest binds the complete native data file, and the Rust regression
+checks its resolver-source identities and actual registered artifact bytes.
 
 Git also reads the checkout's common/local config and, for linked worktrees,
 the per-worktree config. Before any repository-aware Git command, the verifier

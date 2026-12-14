@@ -13,23 +13,14 @@ import sys
 import tempfile
 import unittest
 import uuid
-from dataclasses import asdict, replace
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
 from unittest import mock
 
 from scripts import coverage_answer_execution as answer
-from scripts import (
-    coverage_band_companion,
-    coverage_frozen_pool_inputs,
-    coverage_live_acquire,
-    coverage_runtime_environment,
-    coverage_saved_corpus,
-    coverage_study_acquire,
-    coverage_study_core,
-)
+from scripts import coverage_frozen_pool_inputs, coverage_live_acquire, coverage_saved_corpus
 from scripts import coverage_local_authority as local_authority
 from scripts import coverage_operator_runner as runner
 from tests.test_coverage_answer_execution import _stage_inputs, _tasks
@@ -369,20 +360,12 @@ class OperatorRunnerConfigTests(unittest.TestCase):
         return config_path, digest(raw_config), config["directories"]
 
     def _registered_companion_config(
-        self,
-        root: Path,
-        *,
-        stage_kind: str = "development",
-        schema4: bool = False,
-        material_set: str | None = None,
+        self, root: Path, *, stage_kind: str = "development", schema4: bool = False
     ) -> tuple[Path, str]:
         """Build real registered-v2 materials that traverse runner preflight."""
         repo = Path(__file__).parents[1]
         evidence_dir = repo / "docs/experiments/evidence/coverage-first-study"
-        material_set = material_set or (
-            "research-task-use-method-materials" if schema4 else "frozen-input-method-materials"
-        )
-        bundle = evidence_dir / material_set
+        bundle = evidence_dir / ("research-task-use-method-materials" if schema4 else "frozen-input-method-materials")
         stage_dir = evidence_dir / "prospective-2026-10-13-band-companion-v3" / stage_kind
         old_closure_placeholder = evidence_dir / "registered-2026-10-12-acquisition-v2"
         fresh_stage_bundle = evidence_dir if schema4 else evidence_dir / "prospective-2026-10-13-band-companion-v3"
@@ -434,13 +417,24 @@ class OperatorRunnerConfigTests(unittest.TestCase):
         companion_path.write_bytes(material_bytes["band_companion"])
         path_values["band_companion"] = companion_path
 
-        native_data = json.loads(
-            (repo / "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_frozen_data.json").read_bytes()
-        )
-        protocol = runner.core._strict_json(material_bytes["protocol"], "test-source-pin-protocol")
-        source_names = {row["name"]: row["path"] for row in native_data["qualified_source_pins"]}
-        if "saved-corpus/1" in (protocol.get("pool_input_mode_by_stage") or {}).values():
-            source_names.update({row["name"]: row["path"] for row in native_data["saved_corpus_source_pin_additions"]})
+        source_names = {
+            "coverage_study_core": "scripts/coverage_study_core.py",
+            "coverage_gate_calculation": "scripts/coverage_gate_calculation.py",
+            "coverage_stage_orchestration": "scripts/coverage_stage_orchestration.py",
+            "coverage_stage_finalization": "scripts/coverage_stage_finalization.py",
+            "coverage_operator_runner": "scripts/coverage_operator_runner.py",
+            "coverage_operator_handoff": "scripts/coverage_operator_handoff.py",
+            "coverage_atomic_io": "scripts/coverage_atomic_io.py",
+            "coverage_stage_runtime": "scripts/coverage_stage_runtime.py",
+            "coverage_local_authority": "scripts/coverage_local_authority.py",
+            "coverage_frozen_pool_inputs": "scripts/coverage_frozen_pool_inputs.py",
+            "coverage_frozen_pool_collect": "scripts/coverage_frozen_pool_collect.py",
+            "coverage_resource_evidence": "scripts/coverage_resource_evidence.py",
+            "coverage_pipeline_inputs": "scripts/coverage_pipeline_inputs.py",
+            "coverage_selector_input_map": "scripts/coverage_selector_input_map.py",
+            "coverage_band_companion": "scripts/coverage_band_companion.py",
+            "coverage_late_registration": "scripts/coverage_late_registration.py",
+        }
         material_bytes["qualified_source_closure"] = runner._canonical(
             {
                 "schema": "coverage-study-qualified-source-closure/2",
@@ -539,7 +533,7 @@ class OperatorRunnerConfigTests(unittest.TestCase):
             self.assertEqual(instance.preflight_validation["band_companion_sha256"], digest(companion_bytes))
             self.assertEqual(instance.preflight_validation["initial_registration_sha256"], digest(registration_bytes))
 
-    def test_registered_v4_frozen_pool_preflight_accepts_both_fresh_stage_kinds(self) -> None:
+    def test_registered_v4_frozen_pool_preflight_accepts_both_fresh_stage_kinds(self):
         for stage_kind in ("development", "confirmation"):
             with self.subTest(stage_kind=stage_kind), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
@@ -547,104 +541,18 @@ class OperatorRunnerConfigTests(unittest.TestCase):
                 with (
                     mock.patch.object(runner, "_verify_checkout_sources"),
                     mock.patch.object(runner, "_require_source_bootstrap"),
-                    mock.patch.object(coverage_runtime_environment, "verify_active_environment", return_value=b"{}"),
+                    mock.patch.object(runner.runtime_environment, "verify_active_environment", return_value=b"{}"),
                 ):
                     instance = runner.OperatorStageRunner.preflight_from_file(config_path, config_sha)
 
                 self.assertEqual(instance.plan.stage_kind, stage_kind)
                 self.assertEqual(instance.plan.pool_input_mode, "frozen-pool/1")
                 self.assertIsNone(instance.saved_origin)
-                closure = cast(
-                    dict[str, Any],
-                    coverage_study_core._strict_json(
-                        instance.static_materials["qualified_source_closure"], "test-v4-source-closure"
-                    ),
+                closure = runner.core._strict_json(
+                    instance.static_materials["qualified_source_closure"], "test-v4-source-closure"
                 )
                 self.assertEqual(closure["schema"], "coverage-study-qualified-source-closure/2")
                 self.assertEqual(len(closure["source_pins"]), 16)
-
-    def test_native_operator_data_matches_python_resolvers_for_both_registered_frozen_v4_sets(self) -> None:
-        repo = Path(__file__).parents[1]
-        native_data = cast(
-            dict[str, Any],
-            json.loads((repo / "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_frozen_data.json").read_bytes()),
-        )
-        self.assertEqual(native_data["schema"], "slopsearx-operator-frozen-data/1")
-        self.assertEqual(len(native_data["frozen_v4_materials"]), 2)
-
-        evidence = repo / "docs/experiments/evidence/coverage-first-study"
-        for materials in native_data["frozen_v4_materials"]:
-            with self.subTest(material_set=materials["material_set"]):
-                material_dir = evidence / materials["material_set"]
-                protocol_bytes = (material_dir / "protocol.json").read_bytes()
-                cohorts_bytes = (material_dir / "cohorts.json").read_bytes()
-                companion_bytes = (material_dir / "band-companion-contract.json").read_bytes()
-                protocol_sha = digest(protocol_bytes)
-                cohorts_sha = digest(cohorts_bytes)
-                companion_sha = digest(companion_bytes)
-                self.assertEqual(protocol_sha, materials["protocol_sha256"])
-                self.assertEqual(cohorts_sha, materials["cohorts_sha256"])
-                self.assertEqual(companion_sha, materials["companion_sha256"])
-                self.assertEqual(
-                    coverage_band_companion.contract_sha256_for(protocol_sha, cohorts_sha),
-                    companion_sha,
-                )
-                protocol = cast(
-                    dict[str, Any], coverage_study_core._strict_json(protocol_bytes, "native-data-parity-protocol")
-                )
-                contract = cast(
-                    dict[str, Any], coverage_study_core._strict_json(companion_bytes, "native-data-parity-companion")
-                )
-                self.assertEqual(protocol["acquisition"], native_data["frozen_v4_acquisition_profile"])
-
-                for stage_kind in ("development", "confirmation"):
-                    with self.subTest(stage_kind=stage_kind):
-                        mode = coverage_study_acquire.pool_input_mode_for_stage(protocol, stage_kind)
-                        self.assertEqual(mode, "frozen-pool/1")
-                        profile = coverage_study_acquire.execution_profile_from_protocol(
-                            protocol["acquisition"], pool_input_mode=mode
-                        )
-                        self.assertEqual(asdict(profile), native_data["python_resolved_profile"])
-                        self.assertEqual(
-                            coverage_band_companion.validate_contract(
-                                contract,
-                                stage_kind=stage_kind,
-                                protocol_sha256=protocol_sha,
-                                cohorts_sha256=cohorts_sha,
-                            ),
-                            contract,
-                        )
-
-                        with tempfile.TemporaryDirectory() as temporary:
-                            config_path, config_sha = self._registered_companion_config(
-                                Path(temporary),
-                                stage_kind=stage_kind,
-                                schema4=True,
-                                material_set=materials["material_set"],
-                            )
-                            with (
-                                mock.patch.object(runner, "_verify_checkout_sources"),
-                                mock.patch.object(runner, "_require_source_bootstrap"),
-                                mock.patch.object(
-                                    coverage_runtime_environment,
-                                    "verify_active_environment",
-                                    return_value=b"{}",
-                                ),
-                            ):
-                                instance = runner.OperatorStageRunner.preflight_from_file(config_path, config_sha)
-                            self.assertEqual(instance.plan.stage_kind, stage_kind)
-                            self.assertEqual(instance.plan.pool_input_mode, mode)
-                            closure = cast(
-                                dict[str, Any],
-                                coverage_study_core._strict_json(
-                                    instance.static_materials["qualified_source_closure"],
-                                    "native-data-parity-source-closure",
-                                ),
-                            )
-                            self.assertEqual(
-                                set(closure["source_pins"]),
-                                {row["name"] for row in native_data["qualified_source_pins"]},
-                            )
 
     def test_saved_import_preflight_uses_orchestration_canonical_manifest_bytes(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -686,11 +594,26 @@ class OperatorRunnerConfigTests(unittest.TestCase):
                 runner.core._strict_json(material_bytes["candidate_identity"], "saved-test-candidate")
             )
             companion_sha = digest(material_bytes["band_companion"])
-            native_data = json.loads(
-                (repo / "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_frozen_data.json").read_bytes()
-            )
-            source_names = {row["name"]: row["path"] for row in native_data["qualified_source_pins"]}
-            source_names.update({row["name"]: row["path"] for row in native_data["saved_corpus_source_pin_additions"]})
+            source_names = {
+                "coverage_study_core": "scripts/coverage_study_core.py",
+                "coverage_gate_calculation": "scripts/coverage_gate_calculation.py",
+                "coverage_stage_orchestration": "scripts/coverage_stage_orchestration.py",
+                "coverage_stage_finalization": "scripts/coverage_stage_finalization.py",
+                "coverage_operator_runner": "scripts/coverage_operator_runner.py",
+                "coverage_operator_handoff": "scripts/coverage_operator_handoff.py",
+                "coverage_atomic_io": "scripts/coverage_atomic_io.py",
+                "coverage_stage_runtime": "scripts/coverage_stage_runtime.py",
+                "coverage_local_authority": "scripts/coverage_local_authority.py",
+                "coverage_frozen_pool_inputs": "scripts/coverage_frozen_pool_inputs.py",
+                "coverage_frozen_pool_collect": "scripts/coverage_frozen_pool_collect.py",
+                "coverage_resource_evidence": "scripts/coverage_resource_evidence.py",
+                "coverage_pipeline_inputs": "scripts/coverage_pipeline_inputs.py",
+                "coverage_selector_input_map": "scripts/coverage_selector_input_map.py",
+                "coverage_band_companion": "scripts/coverage_band_companion.py",
+                "coverage_late_registration": "scripts/coverage_late_registration.py",
+                "coverage_saved_corpus": "scripts/coverage_saved_corpus.py",
+                "coverage_assessment_checkpoint": "scripts/coverage_assessment_checkpoint.py",
+            }
             material_bytes["qualified_source_closure"] = runner._canonical(
                 {
                     "schema": "coverage-study-qualified-source-closure/2",

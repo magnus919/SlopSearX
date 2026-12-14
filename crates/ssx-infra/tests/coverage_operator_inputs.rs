@@ -78,6 +78,91 @@ fn sha256(bytes: &[u8]) -> String {
         .collect()
 }
 
+#[test]
+fn operator_frozen_data_matches_approved_legacy_sources_and_registered_artifact_bytes() {
+    const DATA_SHA256: &str = "07d7ca260c918ce971a086c593b6d3f6e73ae9ccb6f9fc8320ddc3f73d67f83d";
+    const LEGACY_RESOLVERS: &[(&str, &str)] = &[
+        (
+            "scripts/coverage_band_companion.py",
+            "64d1603575a2c948f64649a810db90784d5b54ba2d6882b45a6dc299d35463fd",
+        ),
+        (
+            "scripts/coverage_study_acquire.py",
+            "efd5f2a8672befc7d269316acb4b40ebcbe70595562ce864ebb958f2016e52ac",
+        ),
+        (
+            "scripts/coverage_operator_runner.py",
+            "649b8cfee99cb25e88042d6bb7d5840de7a86e44d6a68b26513f997df6009324",
+        ),
+    ];
+    let root = repository_root();
+    let data_bytes = fs::read(
+        root.join("crates/ssx-infra/src/bin/ssx-coverage-replay/operator_frozen_data.json"),
+    )
+    .unwrap();
+    assert_eq!(sha256(&data_bytes), DATA_SHA256);
+    let data: Value = serde_json::from_slice(&data_bytes).unwrap();
+    assert_eq!(data["schema"], "slopsearx-operator-frozen-data/1");
+    assert_eq!(data["qualified_source_pins"].as_array().unwrap().len(), 16);
+    assert_eq!(
+        data["saved_corpus_source_pin_additions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    for (path, expected) in LEGACY_RESOLVERS {
+        assert_eq!(
+            sha256(&fs::read(root.join(path)).unwrap()),
+            *expected,
+            "{path}"
+        );
+    }
+
+    let material_rows = data["frozen_v4_materials"].as_array().unwrap();
+    let mut material_names: Vec<_> = material_rows
+        .iter()
+        .map(|row| row["material_set"].as_str().unwrap())
+        .collect();
+    material_names.sort_unstable();
+    assert_eq!(
+        material_names,
+        [
+            "input-corrected-method-materials",
+            "research-task-use-method-materials"
+        ]
+    );
+    let evidence = root.join("docs/experiments/evidence/coverage-first-study");
+    for row in material_rows {
+        let name = row["material_set"].as_str().unwrap();
+        let materials = evidence.join(name);
+        let protocol_bytes = fs::read(materials.join("protocol.json")).unwrap();
+        let cohorts_bytes = fs::read(materials.join("cohorts.json")).unwrap();
+        let companion_bytes = fs::read(materials.join("band-companion-contract.json")).unwrap();
+        assert_eq!(
+            sha256(&protocol_bytes),
+            row["protocol_sha256"],
+            "{name}/protocol.json"
+        );
+        assert_eq!(
+            sha256(&cohorts_bytes),
+            row["cohorts_sha256"],
+            "{name}/cohorts.json"
+        );
+        assert_eq!(
+            sha256(&companion_bytes),
+            row["companion_sha256"],
+            "{name}/band-companion-contract.json"
+        );
+        let protocol: Value = serde_json::from_slice(&protocol_bytes).unwrap();
+        assert_eq!(
+            protocol["acquisition"],
+            data["frozen_v4_acquisition_profile"]
+        );
+    }
+}
+
 fn set_private_file_mode(path: &Path) {
     #[cfg(unix)]
     fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
