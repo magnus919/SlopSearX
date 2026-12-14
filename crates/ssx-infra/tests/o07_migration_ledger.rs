@@ -170,7 +170,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/w0_response.rs",
         "cli",
-        "061dbfe5e1d54985c22482238c01202c9f87e72d4d2886f632a905fa3367519f",
+        "8a6714906012330b5d3e707a1bf706b6b520c42f1bb61a4e7046b68115bdd38e",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/transport.rs",
