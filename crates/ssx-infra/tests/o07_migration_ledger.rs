@@ -12,6 +12,9 @@ const LEDGER: &str =
 const O03: &str = include_str!("../../../docs/rust-rewrite/inventory/o03-active-tooling.json");
 const O07_GATE: &str = include_str!("../../xtask/src/o07.rs");
 const COVERAGE_REPLAY_MAIN: &str = include_str!("../src/bin/ssx-coverage-replay/main.rs");
+#[path = "o07_migration_ledger/test_links.rs"]
+mod test_links;
+use test_links::REVIEWED_TEST_LINKS;
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 const EXPECTED_REGRESSION_TESTS: &[&str] = &[
     "o07_migration_ledger_matches_exact_frozen_owner_set_and_native_help",
@@ -19,7 +22,8 @@ const EXPECTED_REGRESSION_TESTS: &[&str] = &[
     "o07_migration_ledger_rejects_overclaims_fake_cli_and_unknown_fields",
     "o07_migration_ledger_cli_distinguishes_known_and_unknown_commands",
     "o07_migration_ledger_rejects_unsafe_component_paths",
-    "o07_migration_ledger_rejects_component_comment_symbols",
+    "o07_migration_ledger_rejects_component_source_hash_drift",
+    "o07_migration_ledger_rejects_reviewed_test_source_hash_drift",
     "o07_migration_ledger_rejects_component_symlinks",
 ];
 const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
@@ -245,337 +249,34 @@ fn checked_repo_source(root: &Path, source_path: &str, prefix: &str) -> Result<P
     Ok(canonical_path)
 }
 
-fn blank_non_newline(bytes: &mut [u8], start: usize, end: usize) {
-    for byte in &mut bytes[start..end] {
-        if !matches!(*byte, b'\n' | b'\r') {
-            *byte = b' ';
-        }
-    }
-}
-
-fn raw_string_opener(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
-    let raw_start = match bytes.get(start..start + 2) {
-        Some([b'b' | b'c', b'r']) => start + 1,
-        _ if bytes.get(start) == Some(&b'r') => start,
-        _ => return None,
-    };
-    let mut quote = raw_start + 1;
-    while bytes.get(quote) == Some(&b'#') {
-        quote += 1;
-    }
-    (bytes.get(quote) == Some(&b'"')).then_some((quote + 1, quote - raw_start - 1))
-}
-
-fn char_literal_end(bytes: &[u8], quote: usize) -> Option<usize> {
-    let mut cursor = quote + 1;
-    if bytes.get(cursor) == Some(&b'\\') {
-        cursor += 1;
-        match bytes.get(cursor) {
-            Some(b'u') if bytes.get(cursor + 1) == Some(&b'{') => {
-                cursor += 2;
-                while cursor < bytes.len() && bytes[cursor] != b'}' {
-                    cursor += 1;
-                }
-                if bytes.get(cursor) != Some(&b'}') {
-                    return None;
-                }
-                cursor += 1;
-            }
-            Some(b'x') => cursor += 3,
-            Some(_) => cursor += 1,
-            None => return None,
-        }
-    } else {
-        let first = *bytes.get(cursor)?;
-        if first < 0x80 {
-            cursor += 1;
-        } else if first & 0xe0 == 0xc0 {
-            cursor += 2;
-        } else if first & 0xf0 == 0xe0 {
-            cursor += 3;
-        } else if first & 0xf8 == 0xf0 {
-            cursor += 4;
-        } else {
-            return None;
-        }
-    }
-    (bytes.get(cursor) == Some(&b'\'')).then_some(cursor + 1)
-}
-
-fn code_without_comments_or_strings(source: &str) -> String {
-    let mut bytes = source.as_bytes().to_vec();
-    let mut offset = 0;
-    let mut line_comment = false;
-    let mut block_depth = 0usize;
-    let mut quoted_string = false;
-    let mut escaped = false;
-    let mut raw_string_hashes = None;
-    while offset < bytes.len() {
-        if line_comment {
-            let start = offset;
-            while offset < bytes.len() && bytes[offset] != b'\n' {
-                offset += 1;
-            }
-            blank_non_newline(&mut bytes, start, offset);
-            line_comment = false;
-            continue;
-        }
-        if block_depth > 0 {
-            if bytes.get(offset..offset + 2) == Some(b"/*") {
-                block_depth += 1;
-                blank_non_newline(&mut bytes, offset, offset + 2);
-                offset += 2;
-            } else if bytes.get(offset..offset + 2) == Some(b"*/") {
-                block_depth -= 1;
-                blank_non_newline(&mut bytes, offset, offset + 2);
-                offset += 2;
-            } else {
-                blank_non_newline(&mut bytes, offset, offset + 1);
-                offset += 1;
-            }
-            continue;
-        }
-        if quoted_string {
-            let byte = bytes[offset];
-            blank_non_newline(&mut bytes, offset, offset + 1);
-            offset += 1;
-            if escaped {
-                escaped = false;
-            } else if byte == b'\\' {
-                escaped = true;
-            } else if byte == b'"' {
-                quoted_string = false;
-            }
-            continue;
-        }
-        if let Some(hashes) = raw_string_hashes {
-            if bytes[offset] == b'"'
-                && bytes
-                    .get(offset + 1..offset + 1 + hashes)
-                    .is_some_and(|suffix| suffix.iter().all(|byte| *byte == b'#'))
-            {
-                let end = offset + 1 + hashes;
-                blank_non_newline(&mut bytes, offset, end);
-                offset = end;
-                raw_string_hashes = None;
-            } else {
-                blank_non_newline(&mut bytes, offset, offset + 1);
-                offset += 1;
-            }
-            continue;
-        }
-        if bytes.get(offset..offset + 2) == Some(b"//") {
-            line_comment = true;
-            continue;
-        }
-        if bytes.get(offset..offset + 2) == Some(b"/*") {
-            block_depth = 1;
-            blank_non_newline(&mut bytes, offset, offset + 2);
-            offset += 2;
-            continue;
-        }
-        if let Some((end, hashes)) = raw_string_opener(&bytes, offset) {
-            raw_string_hashes = Some(hashes);
-            blank_non_newline(&mut bytes, offset, end);
-            offset = end;
-            continue;
-        }
-        let char_quote = if bytes[offset] == b'\'' {
-            Some(offset)
-        } else if bytes[offset] == b'b' && bytes.get(offset + 1) == Some(&b'\'') {
-            Some(offset + 1)
-        } else {
-            None
-        };
-        if let Some(quote) = char_quote
-            && let Some(end) = char_literal_end(&bytes, quote)
-        {
-            blank_non_newline(&mut bytes, offset, end);
-            offset = end;
-            continue;
-        }
-        let quote = if bytes[offset] == b'"' {
-            Some(offset)
-        } else if matches!(bytes[offset], b'b' | b'c') && bytes.get(offset + 1) == Some(&b'"') {
-            Some(offset + 1)
-        } else {
-            None
-        };
-        if let Some(quote) = quote {
-            quoted_string = true;
-            blank_non_newline(&mut bytes, offset, quote + 1);
-            offset = quote + 1;
-            continue;
-        }
-        offset += 1;
-    }
-    String::from_utf8(bytes).expect("masking preserves UTF-8 outside tokens")
-}
-
-fn declaration_line(line: &str, keyword: &str, name: &str) -> bool {
-    let mut line = line.trim_start();
-    if line.starts_with("//") || line.starts_with("/*") || line.starts_with('*') {
-        return false;
-    }
-    for visibility in ["pub(super) ", "pub(crate) ", "pub "] {
-        if let Some(rest) = line.strip_prefix(visibility) {
-            line = rest;
-            break;
-        }
-    }
-    if keyword == "fn" {
-        line = line.strip_prefix("async ").unwrap_or(line);
-    }
-    let Some(rest) = line.strip_prefix(keyword) else {
-        return false;
-    };
-    if !rest.chars().next().is_some_and(char::is_whitespace) {
-        return false;
-    }
-    let rest = rest.trim_start();
-    let identifier_end = rest
-        .find(|character: char| !(character.is_ascii_alphanumeric() || character == '_'))
-        .unwrap_or(rest.len());
-    if &rest[..identifier_end] != name {
-        return false;
-    }
-    match keyword {
-        "fn" => matches!(rest[identifier_end..].chars().next(), Some('(' | '<')),
-        "const" | "static" => rest[identifier_end..].starts_with(':'),
-        "struct" | "enum" | "type" | "trait" => matches!(
-            rest[identifier_end..].chars().next(),
-            Some(' ' | '\t' | '{' | '<' | ';')
-        ),
-        _ => false,
-    }
-}
-
-fn module_scoped_lines(source: &str) -> Vec<bool> {
-    #[derive(Clone, Copy)]
-    enum Group {
-        Module,
-        Other,
-    }
-
-    fn opens_inline_module(prefix: &str) -> bool {
-        let mut tokens = prefix.split_whitespace().rev();
-        let Some(_name) = tokens.next() else {
-            return false;
-        };
-        tokens.next() == Some("mod")
-    }
-
-    let mut groups = Vec::<(u8, Group)>::new();
-    let mut scoped = Vec::new();
-    for line in source.lines() {
-        scoped.push(
-            groups
-                .iter()
-                .all(|(_, group)| matches!(group, Group::Module)),
-        );
-        for (offset, byte) in line.bytes().enumerate() {
-            match byte {
-                b'{' => {
-                    let prefix = &line[..offset];
-                    let group = if opens_inline_module(prefix) {
-                        Group::Module
-                    } else {
-                        Group::Other
-                    };
-                    groups.push((b'}', group));
-                }
-                b'(' => groups.push((b')', Group::Other)),
-                b'[' => groups.push((b']', Group::Other)),
-                b'}' | b')' | b']' => {
-                    if groups.last().is_some_and(|(close, _)| *close == byte) {
-                        groups.pop();
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    scoped
-}
-
 fn selected_targets(o07_source: &str) -> Result<BTreeSet<String>, String> {
-    let check = o07_source
-        .split_once("fn check(")
-        .ok_or("o07-check-function-missing")?
-        .1
-        .split_once("\nfn verify_replay_tests(")
-        .ok_or("o07-check-function-unterminated")?
-        .0;
-    let args = check
-        .split_once("let stdout = command(")
-        .ok_or("o07-command-invocation-missing")?
-        .1
-        .split_once("&[")
-        .ok_or("o07-command-argument-list-missing")?
-        .1
-        .split_once("]")
-        .ok_or("o07-command-argument-list-unterminated")?
-        .0;
-    let arguments = args
-        .lines()
-        .filter_map(|line| {
-            let value = line.trim().trim_end_matches(',').trim();
-            value
-                .strip_prefix('"')
-                .and_then(|value| value.strip_suffix('"'))
-        })
-        .collect::<Vec<_>>();
-    let mut targets = BTreeSet::new();
-    let mut index = 0;
-    while index < arguments.len() {
-        match arguments[index] {
-            "--bin" | "--test" => {
-                let target_kind = if arguments[index] == "--bin" {
-                    "bin:"
-                } else {
-                    "integration:"
-                };
-                let target_name = arguments
-                    .get(index + 1)
-                    .ok_or("o07-command-target-name-missing")?;
-                let target = format!("{target_kind}{target_name}");
-                if !targets.insert(target) {
-                    return Err("duplicate-o07-command-target".into());
-                }
-                index += 2;
-            }
-            "--lib" => {
-                if !targets.insert("lib".to_owned()) {
-                    return Err("duplicate-o07-command-target".into());
-                }
-                index += 1;
-            }
-            _ => index += 1,
-        }
-    }
-    let expected = [
+    let targets = [
         "bin:ssx-coverage-replay",
         "integration:coverage_engine_replay",
         "integration:coverage_acquisition_schedule",
         "integration:coverage_operator_inputs",
         "integration:coverage_operator_checkout",
         "integration:o07_migration_ledger",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect::<BTreeSet<_>>();
-    if targets != expected {
-        return Err("o07-command-target-set-invalid".into());
+    ];
+    for target in targets {
+        if o07_source
+            .matches(&format!("ledger_name: \"{target}\""))
+            .count()
+            != 1
+        {
+            return Err("o07-command-target-set-invalid".into());
+        }
     }
-    Ok(targets)
+    if o07_source.matches("ledger_name: \"").count() != targets.len()
+        || o07_source.matches("for target in TEST_TARGETS {").count() != 1
+    {
+        return Err("o07-command-target-set-not-executed".into());
+    }
+    Ok(targets.into_iter().map(str::to_owned).collect())
 }
 
 fn source_matches_target(source_path: &str, target: &str) -> bool {
     match target {
-        "lib" => {
-            source_path.starts_with("crates/ssx-infra/src/")
-                && !source_path.starts_with("crates/ssx-infra/src/bin/")
-        }
         "bin:ssx-coverage-replay" => source_path
             .starts_with("crates/ssx-infra/src/bin/ssx-coverage-replay/")
             || (source_path == "crates/ssx-infra/src/coverage_guarded_driver.rs"
@@ -591,140 +292,22 @@ fn source_matches_target(source_path: &str, target: &str) -> bool {
     }
 }
 
-fn source_test_platform(source: &str, name: &str) -> Result<&'static str, String> {
-    let function_name = name
-        .rsplit("::")
-        .next()
-        .ok_or("required-test-name-invalid")?;
-    let clean_source = code_without_comments_or_strings(source);
-    let lines = clean_source.lines().collect::<Vec<_>>();
-    let module_scoped = module_scoped_lines(&clean_source);
-    let raw_lines = source.lines().collect::<Vec<_>>();
-    let matches = lines
+fn reviewed_test_link(
+    name: &str,
+    target: &str,
+    source_path: &str,
+    platform: &str,
+) -> Result<ReviewedTestLink, String> {
+    REVIEWED_TEST_LINKS
         .iter()
-        .enumerate()
-        .filter(|(index, line)| {
-            module_scoped[*index] && declaration_line(line, "fn", function_name)
+        .copied()
+        .find(|link| {
+            link.name == name
+                && link.target == target
+                && link.source == source_path
+                && link.platform == platform
         })
-        .map(|(index, _)| index)
-        .collect::<Vec<_>>();
-    if matches.len() != 1 {
-        return Err("required-test-function-not-unique-in-source".into());
-    }
-    let mut index = matches[0];
-    let mut is_test = false;
-    let mut cfg = None;
-    while index > 0 {
-        index -= 1;
-        let attribute = lines[index].trim();
-        if attribute.is_empty() {
-            continue;
-        }
-        if !attribute.starts_with("#[") {
-            break;
-        }
-        is_test |= attribute == "#[test]" || attribute.starts_with("#[tokio::test");
-        if attribute.starts_with("#[cfg(") {
-            if cfg.is_some() {
-                return Err("required-test-multiple-cfg-attributes".into());
-            }
-            cfg = raw_lines.get(index).copied();
-        }
-    }
-    if !is_test {
-        return Err("required-test-function-is-not-a-test".into());
-    }
-    match cfg {
-        None => Ok("any"),
-        Some(value) if value.contains("target_os = \"linux\"") => Ok("linux"),
-        Some(value) if value.contains("not(unix)") => Ok("non-unix"),
-        Some(value) if value.contains("unix") => Ok("unix"),
-        Some(_) => Err("required-test-platform-unsupported".into()),
-    }
-}
-
-fn configured_platform(attribute: &str) -> Result<&'static str, String> {
-    let condition = attribute
-        .strip_prefix("#[cfg(")
-        .and_then(|value| value.strip_suffix(")]"))
-        .ok_or("required-test-platform-unsupported")?;
-    let condition = condition
-        .chars()
-        .filter(|character| !character.is_whitespace())
-        .collect::<String>();
-    match condition.as_str() {
-        "unix" | "all(unix)" => Ok("unix"),
-        "not(unix)" => Ok("non-unix"),
-        "target_os=\"linux\""
-        | "all(unix,target_os=\"linux\")"
-        | "all(target_os=\"linux\",unix)" => Ok("linux"),
-        _ => Err("required-test-platform-unsupported".into()),
-    }
-}
-
-fn gate_test_platform(o07_source: &str, name: &str) -> Result<&'static str, String> {
-    let registration = format!("\"{name}\"");
-    let lines = o07_source.lines().collect::<Vec<_>>();
-    let matches = lines
-        .iter()
-        .enumerate()
-        .filter(|(_, line)| line.contains(&registration))
-        .map(|(index, _)| index)
-        .collect::<Vec<_>>();
-    if matches.len() != 1 {
-        return Err("required-test-not-uniquely-registered-in-o07".into());
-    }
-    let index = matches[0];
-    let container = lines[..index]
-        .iter()
-        .rposition(|line| {
-            matches!(
-                line.trim(),
-                "const REQUIRED_TESTS: &[&str] = &[" | "const GUARDED_DRIVER_TESTS: &[&str] = &["
-            )
-        })
-        .ok_or("required-test-registration-container-missing")?;
-    let mut registration_cfg = None;
-    for line in lines[container + 1..index].iter().rev() {
-        let line = line.trim();
-        if line.starts_with('"') {
-            break;
-        }
-        if line.starts_with("#[cfg(") {
-            if registration_cfg.is_some() {
-                return Err("required-test-multiple-cfg-attributes".into());
-            }
-            registration_cfg = Some(line);
-        }
-    }
-    if let Some(attribute) = registration_cfg {
-        return configured_platform(attribute);
-    }
-    let declaration = lines[container].trim();
-    if declaration.starts_with("const GUARDED_DRIVER_TESTS") {
-        let mut const_cfg = None;
-        for line in lines[..container].iter().rev() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with("//") {
-                continue;
-            }
-            if line.starts_with("#[cfg(") {
-                if const_cfg.is_some() {
-                    return Err("required-test-multiple-cfg-attributes".into());
-                }
-                const_cfg = Some(line);
-                continue;
-            }
-            if line.starts_with("#[") {
-                continue;
-            }
-            break;
-        }
-        if let Some(attribute) = const_cfg {
-            return configured_platform(attribute);
-        }
-    }
-    Ok("any")
+        .ok_or_else(|| "required-test-link-not-reviewed".into())
 }
 
 fn validate_test_link<'a>(
@@ -741,6 +324,10 @@ fn validate_test_link<'a>(
     let name = string(&test["name"], "required-test-name")?;
     let target = string(&test["target"], "required-test-target")?;
     let source_path = string(&test["source"], "required-test-source")?;
+    let platform = string(&test["platform"], "required-test-platform")?;
+    if !matches!(platform, "any" | "unix" | "linux" | "non-unix") {
+        return Err("required-test-platform-invalid".into());
+    }
     if !targets.contains(target) {
         return Err("required-test-target-not-selected".into());
     }
@@ -750,32 +337,73 @@ fn validate_test_link<'a>(
     if o07_source.matches(&format!("\"{name}\"")).count() != 1 {
         return Err("required-test-not-uniquely-registered-in-o07".into());
     }
-    let prefix = match target {
-        "bin:ssx-coverage-replay"
-            if source_path == "crates/ssx-infra/src/coverage_guarded_driver.rs" =>
-        {
-            "crates/ssx-infra/src/"
-        }
-        "bin:ssx-coverage-replay" => "crates/ssx-infra/src/bin/ssx-coverage-replay/",
-        target if target.starts_with("integration:") => "crates/ssx-infra/tests/",
-        _ => return Err("required-test-target-not-selected".into()),
-    };
-    let source_path = checked_repo_source(native_root, source_path, prefix)?;
-    let source =
-        std::fs::read_to_string(source_path).map_err(|_| "required-test-source-missing")?;
-    let source_platform = source_test_platform(&source, name)?;
-    let gate_platform = gate_test_platform(o07_source, name)?;
-    let source_supports_gate = match source_platform {
-        "any" => true,
-        "unix" => matches!(gate_platform, "unix" | "linux"),
-        "linux" => gate_platform == "linux",
-        "non-unix" => gate_platform == "non-unix",
-        _ => false,
-    };
-    if test["platform"] != gate_platform || !source_supports_gate {
-        return Err("required-test-platform-mismatch".into());
-    }
+    let reviewed = reviewed_test_link(name, target, source_path, platform)?;
+    validate_test_source_hash(native_root, source_path, reviewed.source_sha256)?;
     Ok(name)
+}
+
+fn validate_test_source_hash(
+    native_root: &Path,
+    source_path: &str,
+    expected_sha256: &str,
+) -> Result<(), String> {
+    let source_path = checked_repo_source(native_root, source_path, "crates/ssx-infra/")?;
+    let source = fs::read(source_path).map_err(|_| "required-test-source-missing")?;
+    let actual_sha256 = format!("{:x}", Sha256::digest(source));
+    if actual_sha256 != expected_sha256 {
+        return Err("required-test-source-hash-mismatch".into());
+    }
+    Ok(())
+}
+
+fn validate_test_link_registry_coverage(ledger: &Value) -> Result<(), String> {
+    let mut expected = BTreeMap::new();
+    for link in REVIEWED_TEST_LINKS {
+        *expected
+            .entry((
+                link.name.to_owned(),
+                link.target.to_owned(),
+                link.source.to_owned(),
+                link.platform.to_owned(),
+            ))
+            .or_insert(0usize) += 1;
+    }
+    let mut actual = BTreeMap::new();
+    for entry in ledger["entries"]
+        .as_array()
+        .ok_or("ledger-entries-not-array")?
+    {
+        for link in entry["required_o07_tests"]
+            .as_array()
+            .ok_or("required-tests-not-array")?
+        {
+            *actual
+                .entry((
+                    string(&link["name"], "required-test-name")?.to_owned(),
+                    string(&link["target"], "required-test-target")?.to_owned(),
+                    string(&link["source"], "required-test-source")?.to_owned(),
+                    string(&link["platform"], "required-test-platform")?.to_owned(),
+                ))
+                .or_insert(0usize) += 1;
+        }
+    }
+    for link in ledger["regression_tests"]
+        .as_array()
+        .ok_or("ledger-regression-tests-not-array")?
+    {
+        *actual
+            .entry((
+                string(&link["name"], "required-test-name")?.to_owned(),
+                string(&link["target"], "required-test-target")?.to_owned(),
+                string(&link["source"], "required-test-source")?.to_owned(),
+                string(&link["platform"], "required-test-platform")?.to_owned(),
+            ))
+            .or_insert(0usize) += 1;
+    }
+    if actual != expected {
+        return Err("reviewed-test-link-inventory-mismatch".into());
+    }
+    Ok(())
 }
 
 fn validate_native_source_anchor(
@@ -1191,6 +819,7 @@ fn validate(
         return Err("native-source-anchor-inventory-invalid".into());
     }
     validate_regression_tests(ledger, o07_source, &native_root)?;
+    validate_test_link_registry_coverage(ledger)?;
     Ok(())
 }
 
@@ -1250,6 +879,64 @@ fn o07_migration_ledger_rejects_duplicate_unknown_and_unregistered_rows() {
         "required-test-target-not-selected"
     );
 
+    let mut wrong_module = ledger.clone();
+    wrong_module["entries"][0]["required_o07_tests"][0]["source"] =
+        json!("crates/ssx-infra/tests/coverage_operator_inputs/other.rs");
+    assert_eq!(
+        validate(&wrong_module, &inventory, &help, O07_GATE, false).unwrap_err(),
+        "required-test-link-not-reviewed"
+    );
+
+    let mut wrong_target = ledger.clone();
+    wrong_target["entries"][0]["required_o07_tests"][0]["target"] =
+        json!("integration:coverage_engine_replay");
+    wrong_target["entries"][0]["required_o07_tests"][0]["source"] =
+        json!("crates/ssx-infra/tests/coverage_engine_replay.rs");
+    assert_eq!(
+        validate(&wrong_target, &inventory, &help, O07_GATE, false).unwrap_err(),
+        "required-test-link-not-reviewed"
+    );
+
+    let mut wrong_platform = ledger.clone();
+    wrong_platform["entries"][0]["required_o07_tests"][0]["platform"] = json!("linux");
+    assert_eq!(
+        validate(&wrong_platform, &inventory, &help, O07_GATE, false).unwrap_err(),
+        "required-test-link-not-reviewed"
+    );
+
+    let mut missing_test_link = ledger.clone();
+    let guarded_entry = missing_test_link["entries"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|entry| entry["legacy_path"] == "scripts/coverage_guarded_driver.py")
+        .unwrap();
+    guarded_entry["required_o07_tests"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    assert_eq!(
+        validate(&missing_test_link, &inventory, &help, O07_GATE, false).unwrap_err(),
+        "reviewed-test-link-inventory-mismatch"
+    );
+
+    let mut duplicate_test_link = ledger.clone();
+    let guarded_entry = duplicate_test_link["entries"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|entry| entry["legacy_path"] == "scripts/coverage_guarded_driver.py")
+        .unwrap();
+    let first_link = guarded_entry["required_o07_tests"][0].clone();
+    duplicate_test_link["entries"][0]["required_o07_tests"]
+        .as_array_mut()
+        .unwrap()
+        .push(first_link);
+    assert_eq!(
+        validate(&duplicate_test_link, &inventory, &help, O07_GATE, false).unwrap_err(),
+        "reviewed-test-link-inventory-mismatch"
+    );
+
     let mut globally_registered_but_wrong_test = ledger.clone();
     globally_registered_but_wrong_test["regression_tests"][0]["target"] =
         json!("integration:coverage_engine_replay");
@@ -1264,7 +951,7 @@ fn o07_migration_ledger_rejects_duplicate_unknown_and_unregistered_rows() {
             false
         )
         .unwrap_err(),
-        "required-test-function-not-unique-in-source"
+        "required-test-link-not-reviewed"
     );
 
     let mut missing_source_anchor = ledger.clone();
@@ -1284,14 +971,7 @@ fn o07_migration_ledger_rejects_duplicate_unknown_and_unregistered_rows() {
         .unwrap()
         .pop();
     assert_eq!(
-        validate(
-            &missing_source_anchor,
-            &inventory,
-            &help,
-            O07_GATE,
-            false
-        )
-        .unwrap_err(),
+        validate(&missing_source_anchor, &inventory, &help, O07_GATE, false).unwrap_err(),
         "native-source-anchor-inventory-invalid"
     );
 
@@ -1425,14 +1105,14 @@ fn o07_migration_ledger_rejects_unsafe_component_paths() {
 }
 
 #[test]
-fn o07_migration_ledger_rejects_component_comment_symbols() {
+fn o07_migration_ledger_rejects_component_source_hash_drift() {
     let scratch = Scratch::new();
     let source = "crates/ssx-infra/src/bin/ssx-coverage-replay/comment_only.rs";
     let path = scratch.0.join(source);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(
         &path,
-        "//! cli is only a comment, not a declaration.\n/*\n pub fn cli() {}\n /* nested comment */\n pub fn cli() {}\n*/\nconst TEXT: &str = r#\"pub fn cli() {}\"#;\npub struct OtherType;\n",
+        "//! cli is only a comment, not a declaration.\n/* pub fn cli() {} */\nconst TEXT: &str = r#\"pub fn cli() {}\"#;\n",
     )
     .unwrap();
     let surface = json!({"components":[{"path":source,"symbol":"cli"}]});
@@ -1440,80 +1120,26 @@ fn o07_migration_ledger_rejects_component_comment_symbols() {
         validate_components(&surface, &scratch.0).unwrap_err(),
         "native-component-anchor-not-reviewed"
     );
-    assert_eq!(
-        source_test_platform("/*\n#[test]\nfn phantom() {}\n/* nested */\n*/", "phantom")
-            .unwrap_err(),
-        "required-test-function-not-unique-in-source"
-    );
-    assert_eq!(
-        source_test_platform(
-            "const TEXT: &str = r##\"#[test]\nfn phantom() {}\"##;",
-            "phantom"
-        )
-        .unwrap_err(),
-        "required-test-function-not-unique-in-source"
-    );
-    assert_eq!(
-        source_test_platform(
-            "#[test]\n\n// separated by a comment\n#[cfg(unix)]\n\nfn sample() {}",
-            "sample"
-        )
-        .unwrap(),
-        "unix"
-    );
-    assert_eq!(
-        source_test_platform(
-            "mod nested {\n    #[test]\n    fn sample() {}\n}",
-            "nested::sample"
-        )
-        .unwrap(),
-        "any"
-    );
-    assert_eq!(
-        source_test_platform(
-            "macro_rules! generated {\n    () => {\n        #[test]\n        fn phantom() {}\n    };\n}\nimpl Example {\n    #[test]\n    fn phantom() {}\n}\nfn outer() {\n    #[test]\n    fn phantom() {}\n}",
-            "phantom"
-        )
-        .unwrap_err(),
-        "required-test-function-not-unique-in-source"
-    );
-    assert_eq!(
-        source_test_platform(
-            "#[test]\n#[cfg(all(unix, target_os = \"macos\"))]\nfn sample() {}",
-            "sample"
-        )
-        .unwrap_err(),
-        "required-test-platform-unsupported"
-    );
-    assert_eq!(
-        source_test_platform(
-            "#[test]\n#[cfg(unix)]\n#[cfg(target_os = \"linux\")]\nfn sample() {}",
-            "sample"
-        )
-        .unwrap_err(),
-        "required-test-multiple-cfg-attributes"
-    );
-    assert_eq!(
-        gate_test_platform(
-            "const REQUIRED_TESTS: &[&str] = &[\n#[cfg(unix)]\n#[cfg(target_os = \"linux\")]\n\"sample\",\n];",
-            "sample"
-        )
-        .unwrap_err(),
-        "required-test-multiple-cfg-attributes"
-    );
 
     let known_path = "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_pairs.rs";
     let deceptive = scratch.0.join(known_path);
     fs::create_dir_all(deceptive.parent().unwrap()).unwrap();
-    fs::write(
-        &deceptive,
-        "macro_rules! fake { () => { fn cli() {} } }\nimpl Example { fn cli() {} }\nmod nested { fn cli() {} }\n",
-    )
-    .unwrap();
+    fs::write(&deceptive, "fn cli() {}\n").unwrap();
     let surface = json!({"components":[{"path":known_path,"symbol":"cli"}]});
     assert_eq!(
         validate_components(&surface, &scratch.0).unwrap_err(),
         "native-component-source-hash-mismatch"
+    );
+}
+
+#[test]
+fn o07_migration_ledger_rejects_reviewed_test_source_hash_drift() {
+    let reviewed = REVIEWED_TEST_LINKS[0];
+    let root = PathBuf::from(ROOT).join("../..");
+    let wrong_hash = "0".repeat(64);
+    assert_eq!(
+        validate_test_source_hash(&root, reviewed.source, &wrong_hash).unwrap_err(),
+        "required-test-source-hash-mismatch"
     );
 }
 
