@@ -251,6 +251,8 @@ fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
             "coverage_operator_inputs",
             "--test",
             "coverage_operator_checkout",
+            "--test",
+            "o07_migration_ledger",
         ],
         records,
     )?;

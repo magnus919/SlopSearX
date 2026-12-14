@@ -732,14 +732,6 @@
               "symbol": "pub(super) fn inspect"
             }
           ]
-        },
-        {
-          "kind": "library",
-          "crate": "ssx-infra",
-          "path": "crates/ssx-infra/src/coverage_guarded_driver.rs",
-          "symbol": "pub fn prepare_no_call_selector_stage",
-          "platform": "unix",
-          "contract_boundary": "Requires an injected AdmissionVerifier; no production O08 verifier is implemented. The API writes only a no-call lease and terminal inventory after source-bound verifier checks; it does not dispatch providers or authorize execution."
         }
       ],
       "required_o07_tests": [
@@ -750,58 +742,76 @@
           "platform": "any"
         },
         {
-          "name": "guarded_driver_inspection_derives_facts_and_no_call_api_binds_them",
+          "name": "guarded_driver_inspection_emits_registered_untrusted_facts",
           "target": "integration:coverage_operator_inputs",
           "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
           "platform": "unix"
         },
         {
+          "name": "coverage_guarded_driver::tests::test_root_rejects_symlink_base_without_creating_child",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/coverage_guarded_driver.rs",
+          "platform": "unix"
+        },
+        {
           "name": "coverage_guarded_driver::tests::no_call_stage_writes_private_ordered_dry_lease_and_terminal",
-          "target": "lib",
+          "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/coverage_guarded_driver.rs",
           "platform": "unix"
         },
         {
           "name": "coverage_guarded_driver::tests::no_call_stage_fails_closed_before_writes_on_stage_or_facts_binding_mismatch",
-          "target": "lib",
+          "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/coverage_guarded_driver.rs",
           "platform": "unix"
         },
         {
           "name": "coverage_guarded_driver::tests::no_call_stage_checks_receipt_digest_before_verifier",
-          "target": "lib",
+          "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/coverage_guarded_driver.rs",
           "platform": "unix"
         },
         {
           "name": "coverage_guarded_driver::tests::no_call_stage_one_shot_lease_blocks_replacement",
-          "target": "lib",
-          "source": "crates/ssx-infra/src/coverage_guarded_driver.rs",
-          "platform": "unix"
-        },
-        {
-          "name": "coverage_guarded_driver::tests::terminal_create_failure_preserves_the_exclusive_lease",
-          "target": "lib",
+          "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/coverage_guarded_driver.rs",
           "platform": "unix"
         },
         {
           "name": "coverage_guarded_driver::tests::no_call_stage_rejects_unsafe_private_root_after_verification_without_writes",
-          "target": "lib",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/coverage_guarded_driver.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "coverage_guarded_driver::tests::serialized_untrusted_facts_bind_to_no_call_verifier_before_writes",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/coverage_guarded_driver.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "coverage_guarded_driver::tests::terminal_create_failure_preserves_the_exclusive_lease",
+          "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/coverage_guarded_driver.rs",
           "platform": "unix"
         },
         {
           "name": "coverage_guarded_driver::tests::untrusted_stage_facts_reject_bad_bounds_and_duplicate_operations",
-          "target": "lib",
+          "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/coverage_guarded_driver.rs",
           "platform": "unix"
+        },
+        {
+          "name": "coverage_guarded_driver::tests::no_call_stage_refuses_platforms_without_private_directory_guarantees",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/coverage_guarded_driver.rs",
+          "platform": "non-unix"
         }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "The CLI inspect/status surfaces and test-only API handoff are partial components only. Inspect output is untrusted and not proof that Python static preflight passed.",
-        "The importable write API has no production O08 verifier; its typed verifier boundary is injected and covered only with synthetic tests.",
+        "The status and inspect commands are production CLI surfaces. Inspection output remains untrusted and does not prove Python static preflight passed.",
+        "The no-call verifier seam and its durable artifact tests exist only under cfg(test) in the coverage replay binary; there is no production importable ssx-infra API, no production no-call CLI path, and no trusted receipt path.",
         "Full Python static preflight, source-reference closure verification, qualified acquisition and capture admissions, frozen scope decisions, registered candidate native pre-Jev fallback binding, and answer/scientific-assessor orchestration remain open."
       ],
       "python_retirement_accepted": false,
@@ -826,6 +836,10 @@
         {
           "name": "_write_new_private_file",
           "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "prepare_no_call_selector_stage",
+          "reason": "test_only_binary_local_verifier_seam_has_no_production_importable_replacement"
         }
       ]
     },

@@ -11,6 +11,7 @@ const LEDGER: &str =
     include_str!("../../../docs/rust-rewrite/o07/o07-command-evidence-ledger.json");
 const O03: &str = include_str!("../../../docs/rust-rewrite/inventory/o03-active-tooling.json");
 const O07_GATE: &str = include_str!("../../xtask/src/o07.rs");
+const COVERAGE_REPLAY_MAIN: &str = include_str!("../src/bin/ssx-coverage-replay/main.rs");
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 const EXPECTED_REGRESSION_TESTS: &[&str] = &[
     "o07_migration_ledger_matches_exact_frozen_owner_set_and_native_help",
@@ -110,7 +111,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/guarded_driver.rs",
         "pub(super) fn inspect",
-        "5d8800a4a6e952eb982a7c5c2ec7527b0100daea175a3ac37eed2901176fa15c",
+        "cf3a37789c92333ad31391559fa7cefc0dd651a3c4b014bb423bf511f45c83d3",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/intent_replay.rs",
@@ -120,12 +121,12 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/main.rs",
         "GUARDED_DRIVER_USAGE",
-        "72b6db9efa68343f4ab800e671e22f6810c13749746b3124e4805f1611945a0c",
+        "c297e644d499d58b4feef45f23cd3bf1f9f5600ce1c0e7c46d28bf15885bbff1",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/main.rs",
         "replay_command",
-        "72b6db9efa68343f4ab800e671e22f6810c13749746b3124e4805f1611945a0c",
+        "c297e644d499d58b4feef45f23cd3bf1f9f5600ce1c0e7c46d28bf15885bbff1",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/offline_stage.rs",
@@ -165,12 +166,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/coverage_guarded_driver.rs",
         "status_report",
-        "a7acf864feeb1754a02bdcf7b76da55b3a71cf02cb1377ec83b952c30c208a6d",
-    ),
-    (
-        "crates/ssx-infra/src/coverage_guarded_driver.rs",
-        "pub fn prepare_no_call_selector_stage",
-        "a7acf864feeb1754a02bdcf7b76da55b3a71cf02cb1377ec83b952c30c208a6d",
+        "41513795ae3af57f467bb5464a27ec9b75725be44aca550587aa8fc6744f4447",
     ),
 ];
 
@@ -503,34 +499,74 @@ fn module_scoped_lines(source: &str) -> Vec<bool> {
 }
 
 fn selected_targets(o07_source: &str) -> Result<BTreeSet<String>, String> {
-    let marker = "const REPLAY_TEST_TARGETS: &[&str] = &[";
-    let body = o07_source
-        .split_once(marker)
-        .ok_or("o07-replay-test-target-list-missing")?
+    let check = o07_source
+        .split_once("fn check(")
+        .ok_or("o07-check-function-missing")?
         .1
-        .split_once("];")
-        .ok_or("o07-replay-test-target-list-unterminated")?
+        .split_once("\nfn verify_replay_tests(")
+        .ok_or("o07-check-function-unterminated")?
         .0;
+    let args = check
+        .split_once("let stdout = command(")
+        .ok_or("o07-command-invocation-missing")?
+        .1
+        .split_once("&[")
+        .ok_or("o07-command-argument-list-missing")?
+        .1
+        .split_once("]")
+        .ok_or("o07-command-argument-list-unterminated")?
+        .0;
+    let arguments = args
+        .lines()
+        .filter_map(|line| {
+            let value = line.trim().trim_end_matches(',').trim();
+            value
+                .strip_prefix('"')
+                .and_then(|value| value.strip_suffix('"'))
+        })
+        .collect::<Vec<_>>();
     let mut targets = BTreeSet::new();
-    for line in body.lines() {
-        let line = line.trim().trim_end_matches(',').trim();
-        if line.is_empty() {
-            continue;
-        }
-        let target = line
-            .strip_prefix('"')
-            .and_then(|value| value.strip_suffix('"'))
-            .ok_or("o07-replay-test-target-invalid")?;
-        if !targets.insert(target.to_owned()) {
-            return Err("duplicate-o07-replay-test-target".into());
+    let mut index = 0;
+    while index < arguments.len() {
+        match arguments[index] {
+            "--bin" | "--test" => {
+                let target_kind = if arguments[index] == "--bin" {
+                    "bin:"
+                } else {
+                    "integration:"
+                };
+                let target_name = arguments
+                    .get(index + 1)
+                    .ok_or("o07-command-target-name-missing")?;
+                let target = format!("{target_kind}{target_name}");
+                if !targets.insert(target) {
+                    return Err("duplicate-o07-command-target".into());
+                }
+                index += 2;
+            }
+            "--lib" => {
+                if !targets.insert("lib".to_owned()) {
+                    return Err("duplicate-o07-command-target".into());
+                }
+                index += 1;
+            }
+            _ => index += 1,
         }
     }
-    if o07_source.matches("GUARDED_DRIVER_TEST_TARGET_ARG").count() != 2
-        || o07_source.matches("replay_test_target_args()").count() != 2
-    {
-        return Err("o07-guarded-driver-target-not-selected".into());
+    let expected = [
+        "bin:ssx-coverage-replay",
+        "integration:coverage_engine_replay",
+        "integration:coverage_acquisition_schedule",
+        "integration:coverage_operator_inputs",
+        "integration:coverage_operator_checkout",
+        "integration:o07_migration_ledger",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect::<BTreeSet<_>>();
+    if targets != expected {
+        return Err("o07-command-target-set-invalid".into());
     }
-    targets.insert("lib".to_owned());
     Ok(targets)
 }
 
@@ -540,9 +576,12 @@ fn source_matches_target(source_path: &str, target: &str) -> bool {
             source_path.starts_with("crates/ssx-infra/src/")
                 && !source_path.starts_with("crates/ssx-infra/src/bin/")
         }
-        "bin:ssx-coverage-replay" => {
-            source_path.starts_with("crates/ssx-infra/src/bin/ssx-coverage-replay/")
-        }
+        "bin:ssx-coverage-replay" => source_path
+            .starts_with("crates/ssx-infra/src/bin/ssx-coverage-replay/")
+            || (source_path == "crates/ssx-infra/src/coverage_guarded_driver.rs"
+                && COVERAGE_REPLAY_MAIN.contains(
+                    "#[path = \"../../coverage_guarded_driver.rs\"]\nmod coverage_guarded_driver;",
+                )),
         target if target.starts_with("integration:") => {
             let target = &target[12..];
             source_path == format!("crates/ssx-infra/tests/{target}.rs")
@@ -712,7 +751,11 @@ fn validate_test_link<'a>(
         return Err("required-test-not-uniquely-registered-in-o07".into());
     }
     let prefix = match target {
-        "lib" => "crates/ssx-infra/src/",
+        "bin:ssx-coverage-replay"
+            if source_path == "crates/ssx-infra/src/coverage_guarded_driver.rs" =>
+        {
+            "crates/ssx-infra/src/"
+        }
         "bin:ssx-coverage-replay" => "crates/ssx-infra/src/bin/ssx-coverage-replay/",
         target if target.starts_with("integration:") => "crates/ssx-infra/tests/",
         _ => return Err("required-test-target-not-selected".into()),
