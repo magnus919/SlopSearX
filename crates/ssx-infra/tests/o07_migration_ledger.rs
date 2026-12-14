@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -19,6 +20,158 @@ const EXPECTED_REGRESSION_TESTS: &[&str] = &[
     "o07_migration_ledger_rejects_unsafe_component_paths",
     "o07_migration_ledger_rejects_component_comment_symbols",
     "o07_migration_ledger_rejects_component_symlinks",
+];
+const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition.rs",
+        "cli",
+        "0e1e59d4d140d5ea573b9881e327ca9deb121056b98f71820dbcb38f8db7d214",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_execution.rs",
+        "cli",
+        "297f987d45eaa7d09cc1545ddbbef762af384754ce8c73b05f556d1e74889f50",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_live_stage.rs",
+        "PreparedLiveStage",
+        "9bebb2c67c735933ba07872de212262b2c1d3b06b6d422ce548c767f2492f788",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_stage.rs",
+        "cli",
+        "710d73fc6150e0d8ae437ddf5b317f6eb9c8feb0bfddb1680c2385977ae25226",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_pairs.rs",
+        "cli",
+        "471b46afb9f045202c4f2574f6e15b2dbf1ae94fc08ab781f06d6f9d801700a6",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_pairs.rs",
+        "request_cli",
+        "471b46afb9f045202c4f2574f6e15b2dbf1ae94fc08ab781f06d6f9d801700a6",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_replay.rs",
+        "cli",
+        "357b30f825b07be764fb9f92151c1d68b6d0fdc3638f27fc36bbfc605d4e448c",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_wire.rs",
+        "cli",
+        "b44e5043bbfb5905b23babd99924d2eb135ce65919508fdca3531ed4151f06d1",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_contexts.rs",
+        "cli",
+        "5dcf7d91b5d7affe1ec8f4af762f96e62f09ddb4b8c17244ec9416b371d56e48",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_execution.rs",
+        "cli",
+        "81e758b2da85ed432cc16261159e142913c82fc9d32e167bdbd413dca794e8eb",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_live.rs",
+        "cli",
+        "59c530d357555bfa545902bb8f79b0bfe062527e6dafb1cbd85e6b0926e69ca2",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_schedule.rs",
+        "cli",
+        "f504b814384d94826481bacf4478f0e3eccd0956bb7ad73078d4c38750fb27ef",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/coverage_request.rs",
+        "cli",
+        "24eb6f67169e94e5aaaa1303ec1dad1258e37841c83b454a5b9438ed930c7aee",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/coverage_response.rs",
+        "cli",
+        "17f31d1394abacdf417e51a598fc6ed99f7cad8f030595dc74d5c9d28aada2f5",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_collection_receipts.rs",
+        "cli",
+        "42a3e366e8b12e24170c36b5a07ee06b228697f38cb7d1e2544b7e591bf898e7",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_collection_receipts.rs",
+        "publish_cli",
+        "42a3e366e8b12e24170c36b5a07ee06b228697f38cb7d1e2544b7e591bf898e7",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_collection_selector.rs",
+        "cli",
+        "7c5ccbc4497eb66482b828fea8743e9153dd805150cafec9417ac64e4b32ec80",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/guarded_driver.rs",
+        "pub(super) fn inspect",
+        "5d8800a4a6e952eb982a7c5c2ec7527b0100daea175a3ac37eed2901176fa15c",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/intent_replay.rs",
+        "cli",
+        "537426bfd70fcd287da8ce4f6cc14eae0295b9e19f2694edaf52e0db518c2dc5",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/main.rs",
+        "GUARDED_DRIVER_USAGE",
+        "72b6db9efa68343f4ab800e671e22f6810c13749746b3124e4805f1611945a0c",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/main.rs",
+        "replay_command",
+        "72b6db9efa68343f4ab800e671e22f6810c13749746b3124e4805f1611945a0c",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/offline_stage.rs",
+        "cli",
+        "f82d473d935a836f50b16f003a1e0f7d1f6a3c1c4322df5c152159535a056e38",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_checkout.rs",
+        "verify_checkout_sources_with_pins",
+        "b37f1583793733b580097111f32113658c0024e7168d2a819061de993d6c2bc5",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_inputs.rs",
+        "cli",
+        "082c75887a8024d858233dd0490dfd77a442f11af4c4ba302646b381700b6ce0",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
+        "cli",
+        "c95e04fdae6ac00971147038a24059f728b77eddc000fe8c2cde13f32d51d4c9",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_inputs.rs",
+        "cli",
+        "81c5c11fe11f0187865f5cd988431bdbb1d43fc22cc28000ec97a0b721be8eea",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_stage.rs",
+        "cli",
+        "1ab42ac0c0a1837bd9600fd5600e7f5bc0dc34efcd3a0788438e2a197caaf899",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/transport.rs",
+        "EngineReplay",
+        "f632cf793a83a227e8a211d1698e1816e023288705b14598631b57eb6a1ac011",
+    ),
+    (
+        "crates/ssx-infra/src/coverage_guarded_driver.rs",
+        "status_report",
+        "a7acf864feeb1754a02bdcf7b76da55b3a71cf02cb1377ec83b952c30c208a6d",
+    ),
+    (
+        "crates/ssx-infra/src/coverage_guarded_driver.rs",
+        "pub fn prepare_no_call_selector_stage",
+        "a7acf864feeb1754a02bdcf7b76da55b3a71cf02cb1377ec83b952c30c208a6d",
+    ),
 ];
 
 static SCRATCH_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -96,6 +249,173 @@ fn checked_repo_source(root: &Path, source_path: &str, prefix: &str) -> Result<P
     Ok(canonical_path)
 }
 
+fn blank_non_newline(bytes: &mut [u8], start: usize, end: usize) {
+    for byte in &mut bytes[start..end] {
+        if !matches!(*byte, b'\n' | b'\r') {
+            *byte = b' ';
+        }
+    }
+}
+
+fn raw_string_opener(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
+    let raw_start = match bytes.get(start..start + 2) {
+        Some([b'b' | b'c', b'r']) => start + 1,
+        _ if bytes.get(start) == Some(&b'r') => start,
+        _ => return None,
+    };
+    let mut quote = raw_start + 1;
+    while bytes.get(quote) == Some(&b'#') {
+        quote += 1;
+    }
+    (bytes.get(quote) == Some(&b'"')).then_some((quote + 1, quote - raw_start - 1))
+}
+
+fn char_literal_end(bytes: &[u8], quote: usize) -> Option<usize> {
+    let mut cursor = quote + 1;
+    if bytes.get(cursor) == Some(&b'\\') {
+        cursor += 1;
+        match bytes.get(cursor) {
+            Some(b'u') if bytes.get(cursor + 1) == Some(&b'{') => {
+                cursor += 2;
+                while cursor < bytes.len() && bytes[cursor] != b'}' {
+                    cursor += 1;
+                }
+                if bytes.get(cursor) != Some(&b'}') {
+                    return None;
+                }
+                cursor += 1;
+            }
+            Some(b'x') => cursor += 3,
+            Some(_) => cursor += 1,
+            None => return None,
+        }
+    } else {
+        let first = *bytes.get(cursor)?;
+        if first < 0x80 {
+            cursor += 1;
+        } else if first & 0xe0 == 0xc0 {
+            cursor += 2;
+        } else if first & 0xf0 == 0xe0 {
+            cursor += 3;
+        } else if first & 0xf8 == 0xf0 {
+            cursor += 4;
+        } else {
+            return None;
+        }
+    }
+    (bytes.get(cursor) == Some(&b'\'')).then_some(cursor + 1)
+}
+
+fn code_without_comments_or_strings(source: &str) -> String {
+    let mut bytes = source.as_bytes().to_vec();
+    let mut offset = 0;
+    let mut line_comment = false;
+    let mut block_depth = 0usize;
+    let mut quoted_string = false;
+    let mut escaped = false;
+    let mut raw_string_hashes = None;
+    while offset < bytes.len() {
+        if line_comment {
+            let start = offset;
+            while offset < bytes.len() && bytes[offset] != b'\n' {
+                offset += 1;
+            }
+            blank_non_newline(&mut bytes, start, offset);
+            line_comment = false;
+            continue;
+        }
+        if block_depth > 0 {
+            if bytes.get(offset..offset + 2) == Some(b"/*") {
+                block_depth += 1;
+                blank_non_newline(&mut bytes, offset, offset + 2);
+                offset += 2;
+            } else if bytes.get(offset..offset + 2) == Some(b"*/") {
+                block_depth -= 1;
+                blank_non_newline(&mut bytes, offset, offset + 2);
+                offset += 2;
+            } else {
+                blank_non_newline(&mut bytes, offset, offset + 1);
+                offset += 1;
+            }
+            continue;
+        }
+        if quoted_string {
+            let byte = bytes[offset];
+            blank_non_newline(&mut bytes, offset, offset + 1);
+            offset += 1;
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                quoted_string = false;
+            }
+            continue;
+        }
+        if let Some(hashes) = raw_string_hashes {
+            if bytes[offset] == b'"'
+                && bytes
+                    .get(offset + 1..offset + 1 + hashes)
+                    .is_some_and(|suffix| suffix.iter().all(|byte| *byte == b'#'))
+            {
+                let end = offset + 1 + hashes;
+                blank_non_newline(&mut bytes, offset, end);
+                offset = end;
+                raw_string_hashes = None;
+            } else {
+                blank_non_newline(&mut bytes, offset, offset + 1);
+                offset += 1;
+            }
+            continue;
+        }
+        if bytes.get(offset..offset + 2) == Some(b"//") {
+            line_comment = true;
+            continue;
+        }
+        if bytes.get(offset..offset + 2) == Some(b"/*") {
+            block_depth = 1;
+            blank_non_newline(&mut bytes, offset, offset + 2);
+            offset += 2;
+            continue;
+        }
+        if let Some((end, hashes)) = raw_string_opener(&bytes, offset) {
+            raw_string_hashes = Some(hashes);
+            blank_non_newline(&mut bytes, offset, end);
+            offset = end;
+            continue;
+        }
+        let char_quote = if bytes[offset] == b'\'' {
+            Some(offset)
+        } else if bytes[offset] == b'b' && bytes.get(offset + 1) == Some(&b'\'') {
+            Some(offset + 1)
+        } else {
+            None
+        };
+        if let Some(quote) = char_quote
+            && let Some(end) = char_literal_end(&bytes, quote)
+        {
+            blank_non_newline(&mut bytes, offset, end);
+            offset = end;
+            continue;
+        }
+        let quote = if bytes[offset] == b'"' {
+            Some(offset)
+        } else if matches!(bytes[offset], b'b' | b'c') && bytes.get(offset + 1) == Some(&b'"') {
+            Some(offset + 1)
+        } else {
+            None
+        };
+        if let Some(quote) = quote {
+            quoted_string = true;
+            blank_non_newline(&mut bytes, offset, quote + 1);
+            offset = quote + 1;
+            continue;
+        }
+        offset += 1;
+    }
+    String::from_utf8(bytes).expect("masking preserves UTF-8 outside tokens")
+}
+
 fn declaration_line(line: &str, keyword: &str, name: &str) -> bool {
     let mut line = line.trim_start();
     if line.starts_with("//") || line.starts_with("/*") || line.starts_with('*') {
@@ -134,45 +454,52 @@ fn declaration_line(line: &str, keyword: &str, name: &str) -> bool {
     }
 }
 
-fn declared_symbol(source: &str, symbol: &str) -> bool {
-    let name = symbol.split_whitespace().last().unwrap_or_default();
-    if name.is_empty()
-        || !name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-    {
-        return false;
+fn module_scoped_lines(source: &str) -> Vec<bool> {
+    #[derive(Clone, Copy)]
+    enum Group {
+        Module,
+        Other,
     }
-    let keyword = if symbol.contains(" fn ") || symbol.starts_with("fn ") {
-        "fn"
-    } else if symbol.starts_with("GUARDED_DRIVER_USAGE") {
-        "const"
-    } else {
-        ""
-    };
-    let keywords: &[&str] = if !keyword.is_empty() {
-        &[keyword]
-    } else {
-        &["fn", "struct", "enum", "const", "static", "type", "trait"]
-    };
-    let matches = source
-        .lines()
-        .filter(|line| {
-            keywords
+
+    fn opens_inline_module(prefix: &str) -> bool {
+        let mut tokens = prefix.split_whitespace().rev();
+        let Some(_name) = tokens.next() else {
+            return false;
+        };
+        tokens.next() == Some("mod")
+    }
+
+    let mut groups = Vec::<(u8, Group)>::new();
+    let mut scoped = Vec::new();
+    for line in source.lines() {
+        scoped.push(
+            groups
                 .iter()
-                .any(|keyword| declaration_line(line, keyword, name))
-        })
-        .count();
-    if symbol.starts_with("pub(super) fn ") {
-        source.lines().any(|line| {
-            let line = line.trim_start();
-            !line.starts_with("//")
-                && line.starts_with(symbol)
-                && matches!(line[symbol.len()..].chars().next(), Some('(' | '<'))
-        })
-    } else {
-        matches > 0
+                .all(|(_, group)| matches!(group, Group::Module)),
+        );
+        for (offset, byte) in line.bytes().enumerate() {
+            match byte {
+                b'{' => {
+                    let prefix = &line[..offset];
+                    let group = if opens_inline_module(prefix) {
+                        Group::Module
+                    } else {
+                        Group::Other
+                    };
+                    groups.push((b'}', group));
+                }
+                b'(' => groups.push((b')', Group::Other)),
+                b'[' => groups.push((b']', Group::Other)),
+                b'}' | b')' | b']' => {
+                    if groups.last().is_some_and(|(close, _)| *close == byte) {
+                        groups.pop();
+                    }
+                }
+                _ => {}
+            }
+        }
     }
+    scoped
 }
 
 fn selected_targets(o07_source: &str) -> Result<BTreeSet<String>, String> {
@@ -230,11 +557,16 @@ fn source_test_platform(source: &str, name: &str) -> Result<&'static str, String
         .rsplit("::")
         .next()
         .ok_or("required-test-name-invalid")?;
-    let lines = source.lines().collect::<Vec<_>>();
+    let clean_source = code_without_comments_or_strings(source);
+    let lines = clean_source.lines().collect::<Vec<_>>();
+    let module_scoped = module_scoped_lines(&clean_source);
+    let raw_lines = source.lines().collect::<Vec<_>>();
     let matches = lines
         .iter()
         .enumerate()
-        .filter(|(_, line)| declaration_line(line, "fn", function_name))
+        .filter(|(index, line)| {
+            module_scoped[*index] && declaration_line(line, "fn", function_name)
+        })
         .map(|(index, _)| index)
         .collect::<Vec<_>>();
     if matches.len() != 1 {
@@ -246,12 +578,18 @@ fn source_test_platform(source: &str, name: &str) -> Result<&'static str, String
     while index > 0 {
         index -= 1;
         let attribute = lines[index].trim();
+        if attribute.is_empty() {
+            continue;
+        }
         if !attribute.starts_with("#[") {
             break;
         }
         is_test |= attribute == "#[test]" || attribute.starts_with("#[tokio::test");
         if attribute.starts_with("#[cfg(") {
-            cfg = Some(attribute);
+            if cfg.is_some() {
+                return Err("required-test-multiple-cfg-attributes".into());
+            }
+            cfg = raw_lines.get(index).copied();
         }
     }
     if !is_test {
@@ -267,14 +605,21 @@ fn source_test_platform(source: &str, name: &str) -> Result<&'static str, String
 }
 
 fn configured_platform(attribute: &str) -> Result<&'static str, String> {
-    if attribute.contains("target_os = \"linux\"") {
-        Ok("linux")
-    } else if attribute.contains("not(unix)") {
-        Ok("non-unix")
-    } else if attribute.contains("unix") {
-        Ok("unix")
-    } else {
-        Err("required-test-platform-unsupported".into())
+    let condition = attribute
+        .strip_prefix("#[cfg(")
+        .and_then(|value| value.strip_suffix(")]"))
+        .ok_or("required-test-platform-unsupported")?;
+    let condition = condition
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect::<String>();
+    match condition.as_str() {
+        "unix" | "all(unix)" => Ok("unix"),
+        "not(unix)" => Ok("non-unix"),
+        "target_os=\"linux\""
+        | "all(unix,target_os=\"linux\")"
+        | "all(target_os=\"linux\",unix)" => Ok("linux"),
+        _ => Err("required-test-platform-unsupported".into()),
     }
 }
 
@@ -300,25 +645,45 @@ fn gate_test_platform(o07_source: &str, name: &str) -> Result<&'static str, Stri
             )
         })
         .ok_or("required-test-registration-container-missing")?;
+    let mut registration_cfg = None;
     for line in lines[container + 1..index].iter().rev() {
         let line = line.trim();
         if line.starts_with('"') {
             break;
         }
         if line.starts_with("#[cfg(") {
-            return configured_platform(line);
+            if registration_cfg.is_some() {
+                return Err("required-test-multiple-cfg-attributes".into());
+            }
+            registration_cfg = Some(line);
         }
     }
-    let declaration = lines[container].trim();
-    if declaration.starts_with("const GUARDED_DRIVER_TESTS")
-        && let Some(attribute) = lines[..container]
-            .iter()
-            .rev()
-            .find(|line| !line.trim().is_empty())
-            .map(|line| line.trim())
-            .filter(|line| line.starts_with("#[cfg("))
-    {
+    if let Some(attribute) = registration_cfg {
         return configured_platform(attribute);
+    }
+    let declaration = lines[container].trim();
+    if declaration.starts_with("const GUARDED_DRIVER_TESTS") {
+        let mut const_cfg = None;
+        for line in lines[..container].iter().rev() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with("//") {
+                continue;
+            }
+            if line.starts_with("#[cfg(") {
+                if const_cfg.is_some() {
+                    return Err("required-test-multiple-cfg-attributes".into());
+                }
+                const_cfg = Some(line);
+                continue;
+            }
+            if line.starts_with("#[") {
+                continue;
+            }
+            break;
+        }
+        if let Some(attribute) = const_cfg {
+            return configured_platform(attribute);
+        }
     }
     Ok("any")
 }
@@ -370,20 +735,40 @@ fn validate_test_link<'a>(
     Ok(name)
 }
 
+fn validate_native_source_anchor(
+    native_root: &Path,
+    source_path: &str,
+    symbol: &str,
+) -> Result<(), String> {
+    let (_, _, expected_sha256) = REVIEWED_COMPONENTS
+        .iter()
+        .find(|(expected_path, expected_symbol, _)| {
+            *expected_path == source_path && *expected_symbol == symbol
+        })
+        .ok_or("native-component-anchor-not-reviewed")?;
+    let path = checked_repo_source(native_root, source_path, "crates/ssx-infra/src/")?;
+    let source = std::fs::read(path).map_err(|_| "native-component-file-missing")?;
+    let actual_sha256 = format!("{:x}", Sha256::digest(source));
+    if actual_sha256 != *expected_sha256 {
+        return Err("native-component-source-hash-mismatch".into());
+    }
+    Ok(())
+}
+
 fn validate_components(surface: &Value, native_root: &Path) -> Result<(), String> {
     let components = surface["components"]
         .as_array()
         .filter(|items| !items.is_empty())
         .ok_or("native-components-empty")?;
+    let mut seen = BTreeSet::new();
     for component in components {
         object_keys(component, &["path", "symbol"], "native-component")?;
         let path = string(&component["path"], "component-path")?;
         let symbol = string(&component["symbol"], "component-symbol")?;
-        let path = checked_repo_source(native_root, path, "crates/ssx-infra/src/")?;
-        let source = std::fs::read_to_string(path).map_err(|_| "native-component-file-missing")?;
-        if !declared_symbol(&source, symbol) {
-            return Err("native-component-symbol-missing".into());
+        if !seen.insert((path, symbol)) {
+            return Err("duplicate-native-component-anchor".into());
         }
+        validate_native_source_anchor(native_root, path, symbol)?;
     }
     Ok(())
 }
@@ -534,6 +919,7 @@ fn validate(
     }
     let mut seen = BTreeSet::new();
     let mut probed_commands = BTreeSet::new();
+    let mut native_anchors = BTreeSet::new();
     for entry in entries {
         object_keys(
             entry,
@@ -695,6 +1081,15 @@ fn validate(
                     if probe_commands && probed_commands.insert(command.to_owned()) {
                         probe_cli_surface(surface)?;
                     }
+                    for component in surface["components"]
+                        .as_array()
+                        .ok_or("native-components-empty")?
+                    {
+                        native_anchors.insert((
+                            string(&component["path"], "component-path")?.to_owned(),
+                            string(&component["symbol"], "component-symbol")?.to_owned(),
+                        ));
+                    }
                     validate_components(surface, &native_root)?;
                 }
                 Some("library") => {
@@ -718,12 +1113,8 @@ fn validate(
                     }
                     let path = string(&surface["path"], "library-path")?;
                     let symbol = string(&surface["symbol"], "library-symbol")?;
-                    let path = checked_repo_source(&native_root, path, "crates/ssx-infra/src/")?;
-                    let source =
-                        std::fs::read_to_string(path).map_err(|_| "native-library-file-missing")?;
-                    if !declared_symbol(&source, symbol) {
-                        return Err("native-library-symbol-missing".into());
-                    }
+                    native_anchors.insert((path.to_owned(), symbol.to_owned()));
+                    validate_native_source_anchor(&native_root, path, symbol)?;
                 }
                 _ => return Err("native-surface-kind-invalid".into()),
             }
@@ -748,6 +1139,13 @@ fn validate(
     let expected_paths: BTreeSet<_> = expected.keys().cloned().collect();
     if seen != expected_paths {
         return Err("o07-owner-set-not-exact".into());
+    }
+    let expected_anchors = REVIEWED_COMPONENTS
+        .iter()
+        .map(|(path, symbol, _)| ((*path).to_owned(), (*symbol).to_owned()))
+        .collect::<BTreeSet<_>>();
+    if native_anchors != expected_anchors {
+        return Err("native-source-anchor-inventory-invalid".into());
     }
     validate_regression_tests(ledger, o07_source, &native_root)?;
     Ok(())
@@ -824,6 +1222,34 @@ fn o07_migration_ledger_rejects_duplicate_unknown_and_unregistered_rows() {
         )
         .unwrap_err(),
         "required-test-function-not-unique-in-source"
+    );
+
+    let mut missing_source_anchor = ledger.clone();
+    let engine_entry = missing_source_anchor["entries"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|entry| entry["legacy_path"] == "scripts/coverage_engine_replay.py")
+        .unwrap();
+    engine_entry["native_surfaces"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|surface| surface["command"] == "replay")
+        .unwrap()["components"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    assert_eq!(
+        validate(
+            &missing_source_anchor,
+            &inventory,
+            &help,
+            O07_GATE,
+            false
+        )
+        .unwrap_err(),
+        "native-source-anchor-inventory-invalid"
     );
 
     let mut incomplete_symbols = ledger.clone();
@@ -963,13 +1389,88 @@ fn o07_migration_ledger_rejects_component_comment_symbols() {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(
         &path,
-        "//! cli is only a comment, not a declaration.\npub struct OtherType;\n",
+        "//! cli is only a comment, not a declaration.\n/*\n pub fn cli() {}\n /* nested comment */\n pub fn cli() {}\n*/\nconst TEXT: &str = r#\"pub fn cli() {}\"#;\npub struct OtherType;\n",
     )
     .unwrap();
     let surface = json!({"components":[{"path":source,"symbol":"cli"}]});
     assert_eq!(
         validate_components(&surface, &scratch.0).unwrap_err(),
-        "native-component-symbol-missing"
+        "native-component-anchor-not-reviewed"
+    );
+    assert_eq!(
+        source_test_platform("/*\n#[test]\nfn phantom() {}\n/* nested */\n*/", "phantom")
+            .unwrap_err(),
+        "required-test-function-not-unique-in-source"
+    );
+    assert_eq!(
+        source_test_platform(
+            "const TEXT: &str = r##\"#[test]\nfn phantom() {}\"##;",
+            "phantom"
+        )
+        .unwrap_err(),
+        "required-test-function-not-unique-in-source"
+    );
+    assert_eq!(
+        source_test_platform(
+            "#[test]\n\n// separated by a comment\n#[cfg(unix)]\n\nfn sample() {}",
+            "sample"
+        )
+        .unwrap(),
+        "unix"
+    );
+    assert_eq!(
+        source_test_platform(
+            "mod nested {\n    #[test]\n    fn sample() {}\n}",
+            "nested::sample"
+        )
+        .unwrap(),
+        "any"
+    );
+    assert_eq!(
+        source_test_platform(
+            "macro_rules! generated {\n    () => {\n        #[test]\n        fn phantom() {}\n    };\n}\nimpl Example {\n    #[test]\n    fn phantom() {}\n}\nfn outer() {\n    #[test]\n    fn phantom() {}\n}",
+            "phantom"
+        )
+        .unwrap_err(),
+        "required-test-function-not-unique-in-source"
+    );
+    assert_eq!(
+        source_test_platform(
+            "#[test]\n#[cfg(all(unix, target_os = \"macos\"))]\nfn sample() {}",
+            "sample"
+        )
+        .unwrap_err(),
+        "required-test-platform-unsupported"
+    );
+    assert_eq!(
+        source_test_platform(
+            "#[test]\n#[cfg(unix)]\n#[cfg(target_os = \"linux\")]\nfn sample() {}",
+            "sample"
+        )
+        .unwrap_err(),
+        "required-test-multiple-cfg-attributes"
+    );
+    assert_eq!(
+        gate_test_platform(
+            "const REQUIRED_TESTS: &[&str] = &[\n#[cfg(unix)]\n#[cfg(target_os = \"linux\")]\n\"sample\",\n];",
+            "sample"
+        )
+        .unwrap_err(),
+        "required-test-multiple-cfg-attributes"
+    );
+
+    let known_path = "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_pairs.rs";
+    let deceptive = scratch.0.join(known_path);
+    fs::create_dir_all(deceptive.parent().unwrap()).unwrap();
+    fs::write(
+        &deceptive,
+        "macro_rules! fake { () => { fn cli() {} } }\nimpl Example { fn cli() {} }\nmod nested { fn cli() {} }\n",
+    )
+    .unwrap();
+    let surface = json!({"components":[{"path":known_path,"symbol":"cli"}]});
+    assert_eq!(
+        validate_components(&surface, &scratch.0).unwrap_err(),
+        "native-component-source-hash-mismatch"
     );
 }
 
@@ -979,7 +1480,7 @@ fn o07_migration_ledger_rejects_component_symlinks() {
     use std::os::unix::fs::symlink;
 
     let scratch = Scratch::new();
-    let source = "crates/ssx-infra/src/bin/ssx-coverage-replay/linked.rs";
+    let source = "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_pairs.rs";
     let link = scratch.0.join(source);
     fs::create_dir_all(link.parent().unwrap()).unwrap();
     let outside = scratch.0.join("outside.rs");
