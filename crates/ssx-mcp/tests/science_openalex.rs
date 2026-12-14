@@ -399,8 +399,7 @@ async fn authenticated_science_openalex_dates_preserve_wire_proof_and_valkey_cac
 
 async fn assert_native_workflow_composes_only_selected_openalex_and_drains_it() {
     let core = FixtureCore::new(Mode::Audited, 200, equal_body(), Some(1)).await;
-    let url = core.valkey_url().to_owned();
-    let store = Arc::new(ssx_infra::valkey::Valkey::new(&url, Duration::from_millis(300)).unwrap());
+    let store = core.store.clone();
 
     let disabled_env = BTreeMap::from([
         ("MCP_NATIVE_ENGINES".into(), "openalex".into()),
@@ -427,7 +426,7 @@ async fn assert_native_workflow_composes_only_selected_openalex_and_drains_it() 
         ("MCP_NATIVE_TENANTS".into(), "default".into()),
         (
             "ENGINE_OPENALEX_BASE_URL".into(),
-            core.upstream.base_url().to_owned(),
+            core.upstream.base.clone(),
         ),
     ]);
     let (registry, runtime, owner) = ssx_mcp::workflow_runtime::assemble(

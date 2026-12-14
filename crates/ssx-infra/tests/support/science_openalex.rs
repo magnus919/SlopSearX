@@ -105,7 +105,7 @@ impl CacheRepository for ObservedCache {
     }
 }
 pub(crate) struct Upstream {
-    base: String,
+    pub(crate) base: String,
     requests: Arc<Mutex<Vec<String>>>,
     owner: OwnedLoopback<()>,
     expected_requests: Option<usize>,
@@ -159,9 +159,6 @@ impl Upstream {
             .iter()
             .map(|r| r.lines().next().unwrap().to_owned())
             .collect()
-    }
-    pub(crate) fn base_url(&self) -> &str {
-        &self.base
     }
     pub(crate) async fn close(self) {
         if self.expected_requests.is_some() {
@@ -372,9 +369,6 @@ impl FixtureCore {
             .get_multiplexed_async_connection()
             .await
             .unwrap()
-    }
-    pub(crate) fn valkey_url(&self) -> &str {
-        self.server.url()
     }
     pub(crate) async fn keys(&self, pattern: &str) -> Vec<String> {
         let mut conn = self.connection().await;
