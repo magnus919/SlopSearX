@@ -326,18 +326,27 @@ async fn replay_operation(
     id: &str,
     archive: &Path,
     receipt_pin: &str,
-) -> Result<SelectionResult, String> {
+) -> Result<(SelectionResult, Option<Vec<String>>), String> {
     match op.arm {
         Arm::W0 => {
-            let request = w0_request::prepare_inputs(snapshots, snapshot_pin, id, op.variant)?;
-            if request["operation_id"] != op.id {
+            let prepared =
+                w0_request::prepare_inputs_for_replay(snapshots, snapshot_pin, id, op.variant)?;
+            if prepared.receipt["operation_id"] != op.id {
                 return Err("W0 request operation does not match the registration".into());
             }
-            let mut result =
-                w0_response::replay(&request, op.variant, archive, receipt_pin).await?;
-            let order = result["ordered_source_ids"].take();
-            result["ordered_ids"] = order;
-            serde_json::from_value(result).map_err(|_| "invalid W0 replay order".into())
+            let replay = w0_response::replay_for_stage(
+                &prepared.receipt,
+                &prepared.source_pool_ids,
+                op.variant,
+                archive,
+                receipt_pin,
+            )
+            .await?;
+            let mut receipt = replay.receipt;
+            receipt["ordered_ids"] = receipt["ordered_source_ids"].clone();
+            let result: SelectionResult =
+                serde_json::from_value(receipt).map_err(|_| "invalid W0 replay order".into())?;
+            Ok((result, Some(replay.full_order)))
         }
         Arm::Coverage => {
             let prepared =
@@ -346,7 +355,9 @@ async fn replay_operation(
                 return Err("coverage request operation does not match the registration".into());
             }
             let raw = coverage_response::replay(prepared, op.variant, archive, receipt_pin)?;
-            serde_json::from_slice(&raw).map_err(|_| "invalid coverage replay order".into())
+            let result: SelectionResult =
+                serde_json::from_slice(&raw).map_err(|_| "invalid coverage replay order".into())?;
+            Ok((result, None))
         }
     }
 }
@@ -416,9 +427,21 @@ pub(super) async fn cli(
                     op.id
                 ));
             }
-            let result = replay_operation(&inputs, snapshot_pin, op, id, archive, receipt_pin)
-                .await
-                .map_err(|error| format!("selector operation {}: {error}", op.id))?;
+            let (result, w0_full_order) =
+                replay_operation(&inputs, snapshot_pin, op, id, archive, receipt_pin)
+                    .await
+                    .map_err(|error| format!("selector operation {}: {error}", op.id))?;
+            if let (Some(native_full_order), Some(row)) = (w0_full_order.as_ref(), op.acquisition) {
+                let incumbent = row["selector_input"]["incumbent_order"]
+                    .as_array()
+                    .ok_or("missing W0 incumbent order")?;
+                if &full_order(incumbent, &result.ordered_ids, Arm::W0)? != native_full_order {
+                    return Err(format!(
+                        "selector operation {}: W0 full order differs from its registered prefix",
+                        op.id
+                    ));
+                }
+            }
             let successful = result.status
                 == match op.arm {
                     Arm::W0 => "applied",
@@ -489,5 +512,37 @@ mod tests {
         assert_eq!(&full[40..], ["c40", "c41", "c42"]);
         prefix[1] = String::from("c42");
         assert!(full_order(&incumbent, &prefix, Arm::W0).is_err());
+    }
+
+    #[test]
+    fn w0_stage_appends_tail_once_for_ranked_and_rotated_fallback_orders() {
+        let incumbent: Vec<_> = (0..44).map(|index| json!(format!("c{index}"))).collect();
+        let mut ranked_prefix = vec!["c1".to_owned(), "c0".to_owned()];
+        ranked_prefix.extend((2..40).map(|index| format!("c{index}")));
+        let ranked = full_order(&incumbent, &ranked_prefix, Arm::W0).unwrap();
+        assert_eq!(ranked.len(), 44);
+        assert_eq!(ranked[..40], ranked_prefix);
+        assert_eq!(
+            ranked[40..].iter().map(String::as_str).collect::<Vec<_>>(),
+            ["c40", "c41", "c42", "c43"]
+        );
+        assert_eq!(
+            ranked.iter().collect::<BTreeSet<_>>().len(),
+            incumbent.len()
+        );
+
+        let mut rotated_fallback: Vec<_> = (0..40).map(|index| format!("c{index}")).collect();
+        rotated_fallback.rotate_left(1);
+        let rotated = full_order(&incumbent, &rotated_fallback, Arm::W0).unwrap();
+        assert_eq!(rotated.len(), 44);
+        assert_eq!(rotated[..40], rotated_fallback);
+        assert_eq!(
+            rotated[40..].iter().map(String::as_str).collect::<Vec<_>>(),
+            ["c40", "c41", "c42", "c43"]
+        );
+        assert_eq!(
+            rotated.iter().collect::<BTreeSet<_>>().len(),
+            incumbent.len()
+        );
     }
 }

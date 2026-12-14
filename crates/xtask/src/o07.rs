@@ -129,7 +129,13 @@ const REQUIRED_TESTS: &[&str] = &[
     "native_frozen_selector_inputs_reject_bad_pins_tampering_and_reordered_rows",
     "native_coverage_request_compiles_only_verified_complete_research",
     "native_w0_request_compiles_frozen_base_repeat_rotate_navigation_and_neutral",
+    "w0_request::tests::private_source_pool_does_not_change_the_existing_request_receipt",
     "native_w0_response_replay_binds_archives_and_preserves_v1_fallback",
+    "w0_response::tests::legacy_control_reorders_source_prefix_and_preserves_tail",
+    "w0_response::tests::legacy_control_checks_archive_pins_before_response_replay",
+    "w0_response::tests::legacy_control_invalid_response_falls_back_to_identity_with_unknown_usage",
+    "w0_response::tests::rotated_fallback_keeps_variant_prefix_order_and_original_tail",
+    "w0_response::tests::legacy_source_fixture_matches_the_registered_artifact_pin",
     "native_coverage_response_replay_validates_distributions_and_reserves_facets",
     "native_selector_stage_binds_registered_inventory_and_paired_orders",
     "o07_migration_ledger_matches_exact_frozen_owner_set_and_native_help",
@@ -141,6 +147,7 @@ const REQUIRED_TESTS: &[&str] = &[
     "o07_migration_ledger_rejects_reviewed_test_source_hash_drift",
     #[cfg(unix)]
     "o07_migration_ledger_rejects_component_symlinks",
+    "selector_stage::tests::w0_stage_appends_tail_once_for_ranked_and_rotated_fallback_orders",
     #[cfg(unix)]
     "verify_operator_inputs_refuses_historical_noncanonical_candidate_identity",
     #[cfg(unix)]

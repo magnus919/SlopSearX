@@ -454,13 +454,20 @@ pub(super) async fn replay_response(
             serde_json::from_slice(&raw).map_err(|_| "invalid coverage response replay output")?
         }
         "w0" => {
-            let (receipt, _) = w0_request::prepare_inputs_with_material(
+            let prepared = w0_request::prepare_inputs_for_replay(
                 &inputs,
                 index_pin,
                 request.operation,
                 request.variant,
             )?;
-            w0_response::replay(&receipt, request.variant, archive, receipt_pin).await?
+            w0_response::replay(
+                &prepared.receipt,
+                &prepared.source_pool_ids,
+                request.variant,
+                archive,
+                receipt_pin,
+            )
+            .await?
         }
         _ => return Err("selector arm must be coverage or w0".into()),
     };

@@ -371,6 +371,180 @@ fn dependency_updates_scenarios() -> [Value; 2] {
     ]
 }
 
+fn registered_forty_plus_pool_scenarios() -> Vec<Value> {
+    const OPERATION: &str = "C-R07";
+    const QUERY: &str = "infrastructure automation";
+    const COUNT: usize = 11;
+    let mut scenarios = Vec::new();
+
+    let github_items: Vec<_> = (0..COUNT)
+        .map(|index| {
+            let repository = format!("fixture/c-r07-github-{index}");
+            json!({
+                "full_name": repository,
+                "html_url": format!("https://github.com/{repository}"),
+                "description": format!("Synthetic GitHub source {index} for {OPERATION}"),
+                "stargazers_count": 100 - index,
+            })
+        })
+        .collect();
+    let github_url = {
+        let mut url = url::Url::parse("https://api.github.com/search/repositories").unwrap();
+        url.query_pairs_mut()
+            .append_pair("q", QUERY)
+            .append_pair("per_page", "20")
+            .append_pair("page", "1");
+        url.to_string()
+    };
+    scenarios.push(successful_scenario(
+        "github",
+        &github_url,
+        &json!({"total_count": COUNT, "items": github_items}),
+    ));
+
+    let openalex_results: Vec<_> = (0..COUNT)
+        .map(|index| {
+            json!({
+                "id": format!("https://openalex.org/W700{index}"),
+                "doi": null,
+                "title": format!("Synthetic OpenAlex source {index}"),
+                "relevance_score": 1.0,
+                "publication_date": "2025-01-01",
+                "abstract_inverted_index": {"Deterministic": [0], "synthetic": [1], "evidence.": [2]},
+            })
+        })
+        .collect();
+    scenarios.push(successful_scenario(
+        "openalex",
+        &format!("https://api.openalex.org/works?search=infrastructure%20automation&per_page=20"),
+        &json!({"results": openalex_results}),
+    ));
+
+    let arxiv_entries = (0..COUNT)
+        .map(|index| {
+            let paper = 70_000 + index;
+            format!(
+                "<entry><id>https://arxiv.org/abs/2301.{paper:05}</id><updated>2025-01-01T00:00:00Z</updated><published>2025-01-01T00:00:00Z</published><title>Synthetic arXiv source {index}</title><summary>Deterministic offline evidence for {OPERATION}.</summary><author><name>Fixture Author</name></author></entry>"
+            )
+        })
+        .collect::<String>();
+    let arxiv_body = format!(
+        "<feed xmlns=\"http://www.w3.org/2005/Atom\" xmlns:arxiv=\"http://arxiv.org/schemas/atom\">{arxiv_entries}</feed>"
+    );
+    let arxiv_url = {
+        let mut url = url::Url::parse("https://export.arxiv.org/api/query").unwrap();
+        url.query_pairs_mut()
+            .append_pair(
+                "search_query",
+                &ssx_infra::adapters::scholarly_wire::arxiv_query(QUERY),
+            )
+            .append_pair("start", "0")
+            .append_pair("max_results", "20")
+            .append_pair("sortBy", "relevance")
+            .append_pair("sortOrder", "descending");
+        url.to_string()
+    };
+    scenarios.push(replay_http_scenario(
+        "arxiv",
+        &format!("{OPERATION}-arxiv"),
+        arxiv_url,
+        arxiv_body.as_bytes(),
+        "application/atom+xml",
+    ));
+
+    let titles: Vec<_> = (0..COUNT)
+        .map(|index| format!("Synthetic_C_R07_{index}"))
+        .collect();
+    let display_titles: Vec<_> = titles.iter().map(|title| title.replace('_', " ")).collect();
+    let opensearch_body = serde_json::to_vec(&json!([
+        QUERY,
+        display_titles,
+        (0..COUNT)
+            .map(|_| "Deterministic synthetic encyclopedia evidence")
+            .collect::<Vec<_>>(),
+        titles
+            .iter()
+            .map(|title| format!("https://en.wikipedia.org/wiki/{title}"))
+            .collect::<Vec<_>>(),
+    ]))
+    .unwrap();
+    let opensearch_url = {
+        let mut url = url::Url::parse("https://en.wikipedia.org/w/api.php").unwrap();
+        url.query_pairs_mut()
+            .append_pair("action", "opensearch")
+            .append_pair("search", QUERY)
+            .append_pair("limit", "20")
+            .append_pair("format", "json")
+            .append_pair("origin", "*");
+        url.to_string()
+    };
+    scenarios.push(replay_http_scenario(
+        "wikipedia",
+        &format!("{OPERATION}-wikipedia-search"),
+        opensearch_url,
+        &opensearch_body,
+        "application/json",
+    ));
+    let title_list = display_titles.join("|");
+    let pages: serde_json::Map<_, _> = titles
+        .iter()
+        .enumerate()
+        .map(|(index, title)| {
+            (
+                index.to_string(),
+                json!({
+                    "title": title.replace('_', " "),
+                    "extract": format!("Deterministic synthetic encyclopedia evidence for {OPERATION} item {index}."),
+                    "pageprops": {},
+                }),
+            )
+        })
+        .collect();
+    let details_body = serde_json::to_vec(&json!({"query":{"pages":pages}})).unwrap();
+    let details_url = {
+        let mut url = url::Url::parse("https://en.wikipedia.org/w/api.php").unwrap();
+        url.query_pairs_mut()
+            .append_pair("action", "query")
+            .append_pair("titles", &title_list)
+            .append_pair("prop", "extracts|pageimages|pageprops")
+            .append_pair("exintro", "1")
+            .append_pair("explaintext", "1")
+            .append_pair("pithumbsize", "300")
+            .append_pair("format", "json")
+            .append_pair("origin", "*");
+        url.to_string()
+    };
+    scenarios.push(replay_http_scenario(
+        "wikipedia",
+        &format!("{OPERATION}-wikipedia-details"),
+        details_url,
+        &details_body,
+        "application/json",
+    ));
+    scenarios
+}
+
+fn replay_http_scenario(
+    engine: &str,
+    scenario_id: &str,
+    url: String,
+    body: &[u8],
+    content_type: &str,
+) -> Value {
+    json!({
+        "scenario_id": scenario_id,
+        "engine": engine,
+        "request": {"method":"GET", "url":url},
+        "outcome": {
+            "kind":"http",
+            "status_code":200,
+            "headers":{"content-type":content_type},
+            "body_base64": STANDARD.encode(body),
+            "body_sha256": digest(body),
+        },
+    })
+}
+
 #[test]
 fn native_registered_operation_replays_ranked_research_and_navigation() {
     let scratch = Scratch::new();
@@ -712,6 +886,25 @@ fn native_frozen_replay_snapshots_preserve_order_and_bind_every_artifact() {
 fn selector_snapshot_fixture(scratch: &Scratch) -> (PathBuf, String) {
     let snapshots = scratch.0.join("selector-snapshots");
     let output = scratch.replay_stage(&confirmation_replay_index(scratch), None, Some(&snapshots));
+    assert!(!output.status.success());
+    let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(receipt["status"], "inconclusive");
+    let pin = receipt["snapshot_index"]["sha256"].as_str().unwrap();
+    (snapshots, pin.to_owned())
+}
+
+fn selector_snapshot_fixture_with_large_research_pool(scratch: &Scratch) -> (PathBuf, String) {
+    let mut index = confirmation_replay_index(scratch);
+    let bundle = scratch.bundle_pin(&registered_forty_plus_pool_scenarios());
+    let operation = index["operations"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["operation_id"] == "C-R07")
+        .unwrap();
+    operation["bundle_sha256"] = json!(bundle);
+    let snapshots = scratch.0.join("selector-snapshots-large");
+    let output = scratch.replay_stage(&index, None, Some(&snapshots));
     assert!(!output.status.success());
     let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(receipt["status"], "inconclusive");
@@ -1749,7 +1942,7 @@ fn native_selector_stage_binds_registered_inventory_and_paired_orders() {
     const REGISTRATION_PIN: &str =
         "b06d70a4a41e54e45af7f579b90792cd437ec2cef7fa3ca1fb0416b345b62cdd";
     let scratch = Scratch::new();
-    let (snapshots, snapshot_pin) = selector_snapshot_fixture(&scratch);
+    let (snapshots, snapshot_pin) = selector_snapshot_fixture_with_large_research_pool(&scratch);
     let registration_path = scratch.0.join("registration.json");
     let index_path = scratch.0.join("selector-archive-index.json");
     fs::write(&registration_path, REGISTRATION).unwrap();
@@ -1757,21 +1950,25 @@ fn native_selector_stage_binds_registered_inventory_and_paired_orders() {
     let archive = scratch.0.join("selector-stage-archive");
     let stage = archive.join(registration["stage_uuid"].as_str().unwrap());
     let mut archived = serde_json::Map::new();
-    for (acquisition_id, operation_id) in [
-        ("neutral-w0-first40", "neutral-w0-first40"),
-        ("C-R01", "research-01-base-w0"),
-        ("neutral-candidate-80", "neutral-candidate-80"),
-        ("C-R01", "research-01-base-candidate"),
+    for (acquisition_id, operation_id, variant) in [
+        ("neutral-w0-first40", "neutral-w0-first40", "base"),
+        ("C-R01", "research-01-base-w0", "base"),
+        ("neutral-candidate-80", "neutral-candidate-80", "base"),
+        ("C-R01", "research-01-base-candidate", "base"),
+        ("C-R07", "research-07-base-w0", "base"),
+        ("C-R07", "research-07-base-candidate", "base"),
+        ("C-R07", "research-07-rotate-w0", "rotate"),
     ] {
-        let compiled = if operation_id.ends_with("w0") || operation_id == "neutral-w0-first40" {
-            accepted(scratch.compile_w0_request(&snapshots, &snapshot_pin, acquisition_id, "base"))
+        let is_w0 = operation_id.ends_with("w0") || operation_id == "neutral-w0-first40";
+        let compiled = if is_w0 {
+            accepted(scratch.compile_w0_request(&snapshots, &snapshot_pin, acquisition_id, variant))
         } else {
             accepted(scratch.compile_coverage_request(&snapshots, &snapshot_pin, acquisition_id))
         };
         let request: Value =
             serde_json::from_str(compiled["request_json"].as_str().unwrap()).unwrap();
         let candidates = request["state"]["candidates"].as_array().unwrap();
-        let body = if operation_id.ends_with("w0") || operation_id == "neutral-w0-first40" {
+        let body = if is_w0 {
             let answers: serde_json::Map<_, _> = candidates
                 .iter()
                 .map(|candidate| {
@@ -1794,13 +1991,18 @@ fn native_selector_stage_binds_registered_inventory_and_paired_orders() {
             });
             coverage_fixture_response(&request, candidates)
         };
+        let body_bytes = if is_w0 && variant == "rotate" {
+            b"not JSON".to_vec()
+        } else {
+            serde_json::to_vec(&body).unwrap()
+        };
         let slot = stage.join(operation_id);
         let receipt = save_selector_archive(
             &compiled,
             &stage,
             &slot,
             operation_id,
-            &serde_json::to_vec(&body).unwrap(),
+            &body_bytes,
             &compiled["request_sha256"],
         );
         archived.insert(operation_id.to_owned(), json!(receipt));
@@ -1855,6 +2057,46 @@ fn native_selector_stage_binds_registered_inventory_and_paired_orders() {
         80
     );
     assert_eq!(
+        report["operations"][14]["operation_id"],
+        "research-07-base-w0"
+    );
+    assert_eq!(report["operations"][14]["replay"]["status"], "applied");
+    assert_eq!(
+        report["operations"][14]["replay"]["ordered_ids"]
+            .as_array()
+            .unwrap()
+            .len(),
+        40
+    );
+    let ranked_full = report["research_orders"]["C-R07"]["w0"].as_array().unwrap();
+    assert_eq!(ranked_full.len(), 44);
+    assert_eq!(ranked_full[0], "c1");
+    assert_eq!(ranked_full[1], "c0");
+    assert_eq!(
+        ranked_full[40..]
+            .iter()
+            .map(Value::as_str)
+            .collect::<Option<Vec<_>>>(),
+        Some(vec!["c40", "c41", "c42", "c43"])
+    );
+    assert_eq!(
+        ranked_full
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        ranked_full.len()
+    );
+    assert_eq!(
+        report["operations"][28]["operation_id"],
+        "research-07-rotate-w0"
+    );
+    let rotated_fallback = report["operations"][28]["replay"].clone();
+    assert_eq!(rotated_fallback["status"], "fallback");
+    let rotated_prefix = rotated_fallback["ordered_ids"].as_array().unwrap();
+    assert_eq!(rotated_prefix.len(), 40);
+    assert_eq!(rotated_prefix[0], "c1");
+    assert_eq!(rotated_prefix[39], "c0");
+    assert_eq!(
         report["operations"][6]["unavailable"],
         "acquisition_unavailable"
     );
@@ -1864,8 +2106,16 @@ fn native_selector_stage_binds_registered_inventory_and_paired_orders() {
     );
     assert_eq!(report["operations"][38]["operation_id"], "navigation-05-w0");
     assert_eq!(
-        report["research_orders"],
-        json!({"C-R01":{"w0":["c1","c0"],"candidate":["c1","c0"]}})
+        report["research_orders"]["C-R01"],
+        json!({"w0":["c1","c0"],"candidate":["c1","c0"]})
+    );
+    assert_eq!(report["research_orders"]["C-R07"]["w0"], json!(ranked_full));
+    assert_eq!(
+        report["research_orders"]["C-R07"]["candidate"]
+            .as_array()
+            .unwrap()
+            .len(),
+        44
     );
     assert_eq!(report["provider_requests"], 0);
     assert_eq!(report["fresh_execution_authorized"], false);
