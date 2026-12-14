@@ -128,6 +128,8 @@ const REQUIRED_TESTS: &[&str] = &[
     #[cfg(unix)]
     "offline_stage_process_completes_synthetic_registered_replay_and_rejects_resealed_task_tamper",
     #[cfg(unix)]
+    "offline_stage_process_verifies_confirmation_receipt_and_rejects_resealed_mismatch",
+    #[cfg(unix)]
     "verify_operator_inputs_checkout_mode_rejects_unsafe_private_root_without_creation",
     #[cfg(unix)]
     "verify_operator_inputs_checkout_mode_rejects_wrong_revision_dirty_and_untracked",

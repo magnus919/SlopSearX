@@ -65,14 +65,25 @@ oversized inputs, symlink paths, and digest or registration mismatches fail
 closed.
 
 `synthetic-offline-test` means the fixture is constructed test data. The
-result and each stage handoff retain that label and set `synthetic_fixture`;
-they do not attest that a provider request or source capture occurred. Use
+result and each stage handoff retain the fixture's declared
+`fixture_provenance` and set
+`fixture_provenance_basis: "declared-only-not-independently-verified"`;
+synthetic results also set `synthetic_fixture`. These fields do not attest
+that a provider request or source capture occurred. Use
 `pinned-recorded-offline` only when the inputs are actual archived observations
 with their original writer-produced receipts and exact byte digests. Never
 replace missing observations with fabricated receipts under that label. The
 coordinator cannot independently establish the historical origin of arbitrary
 files supplied by an operator, so preserve the acquisition and archive custody
 chain separately.
+
+For confirmation stages, `development_receipt.status: "verified"` means the
+receipt's private-file checks, exact digest, schema, stage identity, protocol,
+source revision, and source-closure bindings match the registered config.
+This verifier does not cryptographically authenticate an issuer; the pinned
+config and its custody are the trust boundary. The process fixture creates a
+synthetic receipt to test this binding and must not be mistaken for a real
+development pass.
 
 ## Results and evidence boundary
 
@@ -106,11 +117,15 @@ stage.
 The deterministic integration fixture uses a synthetic frozen registration
 and controlled local archives. It exercises full acquisition-to-answer
 composition, an inconclusive selector outcome, an invalid pinned fixture, and
-resealed query/check substitutions. It asserts zero provider requests and no
-authority claims. This is test-only synthetic evidence; it is not a
-recorded-provider replay. O07 registers these process tests on Unix alongside
-the component compatibility tests. Live-provider qualification and the native
-terminal gate calculation remain separate follow-on work.
+resealed query/check and capture-title/engine substitutions. A second process
+case supplies a synthetic confirmation config and development receipt, checks
+the matching receipt binding, then re-seals a wrong protocol binding and
+requires refusal. These generated receipts are test fixtures, not historical
+authority evidence. The tests assert zero provider requests and no authority
+claims. This is test-only synthetic evidence; it is not a recorded-provider
+replay. O07 registers these process tests on Unix alongside the component
+compatibility tests. Live-provider qualification and the native terminal gate
+calculation remain separate follow-on work.
 
 ## Relationship to the Python stage and issue #940
 

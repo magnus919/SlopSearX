@@ -393,6 +393,22 @@ fn write_value(path: &Path, value: &Value) -> Result<String, String> {
     Ok(digest(&raw))
 }
 
+fn with_fixture_provenance(mut value: Value, provenance: &str) -> Value {
+    let fields = value
+        .as_object_mut()
+        .expect("coordinator provenance attaches to object receipts");
+    fields.insert("fixture_provenance".into(), json!(provenance));
+    fields.insert(
+        "fixture_provenance_basis".into(),
+        json!("declared-only-not-independently-verified"),
+    );
+    fields.insert(
+        "synthetic_fixture".into(),
+        json!(provenance == "synthetic-offline-test"),
+    );
+    value
+}
+
 fn collect_output_files(
     root: &Path,
     current: &Path,
@@ -731,6 +747,14 @@ fn validate_capture_source_bindings(
                 return Err("offline frozen result URL is not public".into());
             }
             let source_id = format!("s-{}", digest(normalise_url(url).as_bytes()));
+            let title = result["title"]
+                .as_str()
+                .filter(|title| title.chars().count() <= 4096)
+                .ok_or("offline frozen result title invalid")?;
+            let engine = result["engine"]
+                .as_str()
+                .filter(|engine| !engine.is_empty() && engine.chars().count() <= 64)
+                .ok_or("offline frozen result engine invalid")?;
             if map.get(&format!("c{card_index}")) != Some(&json!(source_id))
                 || !task_sources.insert(source_id.clone())
             {
@@ -743,6 +767,8 @@ fn validate_capture_source_bindings(
                 source_id,
                 url.to_owned(),
                 card_index + 1,
+                title.to_owned(),
+                engine.to_owned(),
             ));
         }
     }
@@ -754,6 +780,8 @@ fn validate_capture_source_bindings(
             || observed["source_id"].as_str() != Some(expected.1.as_str())
             || observed["url"].as_str() != Some(expected.2.as_str())
             || observed["result_index"].as_u64() != Some(expected.3 as u64)
+            || observed["title"].as_str() != Some(expected.4.as_str())
+            || observed["engine"].as_str() != Some(expected.5.as_str())
         {
             return Err(
                 "offline capture source does not bind to the registered frozen result".into(),
@@ -1111,47 +1139,48 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
         let artifact_inventory = output_inventory(output_root)?;
         let artifact_inventory_path = output_root.join("artifact-inventory.json");
         let artifact_inventory_sha256 = write_value(&artifact_inventory_path, &artifact_inventory)?;
-        let result = json!({
-            "schema": "slopsearx-coverage-offline-frozen-stage-replay/1",
-            "stage_uuid": stage_uuid,
-            "stage_kind": config["stage_kind"],
-            "source_revision": source_revision,
-            "config_sha256": verified.config_sha256,
-            "checkout_source_sha256": checkout.source_sha256,
-            "configured_private_roots": private_roots,
-            "fixture_sha256": fixture_pin,
-            "fixture_provenance": fixture.provenance.as_str(),
-            "synthetic_fixture": fixture.provenance == "synthetic-offline-test",
-            "status": "offline-replay-inconclusive",
-            "provider_requests": 0,
-            "fresh_execution_authorized": false,
-            "quality_credit": false,
-            "product_authorized": false,
-            "development_receipt": development_receipt,
-            "artifact_inventory": {
-                "path": "artifact-inventory.json",
-                "sha256": artifact_inventory_sha256,
-                "file_count": artifact_inventory["file_count"],
-                "total_bytes": artifact_inventory["total_bytes"],
-            },
-            "fixture_bindings": {
-                "acquisition_replay_index_sha256": fixture.acquisition.replay_index_sha256,
-                "selector_archive_template_sha256": fixture.selector.archive_template_sha256,
-                "capture_manifest_sha256": fixture.capture.manifest.sha256,
-                "capture_fixture_sha256": fixture.capture.fixture_sha256,
-                "answer_pairs_input_sha256": fixture.answers.pairs_input_sha256,
-                "answer_archive_receipt_sha256": fixture.answers.response_receipt_sha256,
-            },
-            "acquisition": {"fixture_provenance": fixture.provenance.as_str(), "synthetic_fixture": fixture.provenance == "synthetic-offline-test", "receipt": acquisition_step.value, "process_exit_success": acquisition_step.exit_success, "stderr_sha256": acquisition_step.stderr_sha256},
-            "selector_inputs": {"fixture_provenance": fixture.provenance.as_str(), "synthetic_fixture": fixture.provenance == "synthetic-offline-test", "receipt": selector_inputs_step.value, "process_exit_success": selector_inputs_step.exit_success, "stderr_sha256": selector_inputs_step.stderr_sha256},
-            "selector_replay": {"fixture_provenance": fixture.provenance.as_str(), "synthetic_fixture": fixture.provenance == "synthetic-offline-test", "receipt": selector_step.value, "process_exit_success": selector_step.exit_success, "stderr_sha256": selector_step.stderr_sha256},
-            "downstream": {"status": "not-run-after-inconclusive-selector"},
-            "terminal_handoff": {
-                "status": "native-gate-calculation-not-present",
-                "required_follow_on": ["typed native gate input and canonical input manifest", "native gate calculation receipt", "verified stage finalization and closeout receipts", "independent development pass receipt issuer"],
-                "authority_created": false,
-            },
-        });
+        let result = with_fixture_provenance(
+            json!({
+                "schema": "slopsearx-coverage-offline-frozen-stage-replay/1",
+                "stage_uuid": stage_uuid,
+                "stage_kind": config["stage_kind"],
+                "source_revision": source_revision,
+                "config_sha256": verified.config_sha256,
+                "checkout_source_sha256": checkout.source_sha256,
+                "configured_private_roots": private_roots,
+                "fixture_sha256": fixture_pin,
+                "status": "offline-replay-inconclusive",
+                "provider_requests": 0,
+                "fresh_execution_authorized": false,
+                "quality_credit": false,
+                "product_authorized": false,
+                "development_receipt": development_receipt,
+                "artifact_inventory": {
+                    "path": "artifact-inventory.json",
+                    "sha256": artifact_inventory_sha256,
+                    "file_count": artifact_inventory["file_count"],
+                    "total_bytes": artifact_inventory["total_bytes"],
+                },
+                "fixture_bindings": {
+                    "acquisition_replay_index_sha256": fixture.acquisition.replay_index_sha256,
+                    "selector_archive_template_sha256": fixture.selector.archive_template_sha256,
+                    "capture_manifest_sha256": fixture.capture.manifest.sha256,
+                    "capture_fixture_sha256": fixture.capture.fixture_sha256,
+                    "answer_pairs_input_sha256": fixture.answers.pairs_input_sha256,
+                    "answer_archive_receipt_sha256": fixture.answers.response_receipt_sha256,
+                },
+                "acquisition": with_fixture_provenance(json!({"receipt": acquisition_step.value, "process_exit_success": acquisition_step.exit_success, "stderr_sha256": acquisition_step.stderr_sha256}), &fixture.provenance),
+                "selector_inputs": with_fixture_provenance(json!({"receipt": selector_inputs_step.value, "process_exit_success": selector_inputs_step.exit_success, "stderr_sha256": selector_inputs_step.stderr_sha256}), &fixture.provenance),
+                "selector_replay": with_fixture_provenance(json!({"receipt": selector_step.value, "process_exit_success": selector_step.exit_success, "stderr_sha256": selector_step.stderr_sha256}), &fixture.provenance),
+                "downstream": {"status": "not-run-after-inconclusive-selector"},
+                "terminal_handoff": {
+                    "status": "native-gate-calculation-not-present",
+                    "required_follow_on": ["typed native gate input and canonical input manifest", "native gate calculation receipt", "verified stage finalization and closeout receipts", "independent development pass receipt issuer"],
+                    "authority_created": false,
+                },
+            }),
+            &fixture.provenance,
+        );
         let result_path = output_root.join("offline-stage-replay.json");
         write_value(&result_path, &result)?;
         let stdout = std::io::stdout();
@@ -1387,15 +1416,16 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
             .unwrap_or_default();
         answer_steps_success &= replay_step.exit_success
             && matches!(status, "readiness-complete" | "answer-structurally-valid");
-        answer_replays.push(json!({
-            "operation_id": id,
-            "fixture_provenance": fixture.provenance.as_str(),
-            "synthetic_fixture": fixture.provenance == "synthetic-offline-test",
-            "status": status,
-            "receipt": replay_step.value,
-            "process_exit_success": replay_step.exit_success,
-            "stderr_sha256": replay_step.stderr_sha256,
-        }));
+        answer_replays.push(with_fixture_provenance(
+            json!({
+                "operation_id": id,
+                "status": status,
+                "receipt": replay_step.value,
+                "process_exit_success": replay_step.exit_success,
+                "stderr_sha256": replay_step.stderr_sha256,
+            }),
+            &fixture.provenance,
+        ));
     }
     for value in [
         &acquisition_step.value,
@@ -1428,52 +1458,53 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
     let artifact_inventory = output_inventory(output_root)?;
     let artifact_inventory_path = output_root.join("artifact-inventory.json");
     let artifact_inventory_sha256 = write_value(&artifact_inventory_path, &artifact_inventory)?;
-    let result = json!({
-        "schema": "slopsearx-coverage-offline-frozen-stage-replay/1",
-        "stage_uuid": stage_uuid,
-        "stage_kind": config["stage_kind"],
-        "source_revision": source_revision,
-        "config_sha256": verified.config_sha256,
-        "checkout_source_sha256": checkout.source_sha256,
-        "configured_private_roots": private_roots,
-        "fixture_sha256": fixture_pin,
-        "fixture_provenance": fixture.provenance.as_str(),
-        "synthetic_fixture": fixture.provenance == "synthetic-offline-test",
-        "status": if complete { "offline-replay-complete-awaiting-native-gate-calculation" } else { "offline-replay-inconclusive" },
-        "provider_requests": 0,
-        "fresh_execution_authorized": false,
-        "quality_credit": false,
-        "product_authorized": false,
-        "development_receipt": development_receipt,
-        "artifact_inventory": {
-            "path": "artifact-inventory.json",
-            "sha256": artifact_inventory_sha256,
-            "file_count": artifact_inventory["file_count"],
-            "total_bytes": artifact_inventory["total_bytes"],
-        },
-        "fixture_bindings": {
-            "acquisition_replay_index_sha256": fixture.acquisition.replay_index_sha256,
-            "selector_archive_template_sha256": fixture.selector.archive_template_sha256,
-            "capture_manifest_sha256": fixture.capture.manifest.sha256,
-            "capture_fixture_sha256": fixture.capture.fixture_sha256,
-            "answer_pairs_input_sha256": fixture.answers.pairs_input_sha256,
-            "answer_archive_receipt_sha256": fixture.answers.response_receipt_sha256,
-        },
-        "acquisition": {"fixture_provenance": fixture.provenance.as_str(), "synthetic_fixture": fixture.provenance == "synthetic-offline-test", "receipt": acquisition_step.value, "process_exit_success": acquisition_step.exit_success, "stderr_sha256": acquisition_step.stderr_sha256},
-        "selector_inputs": {"fixture_provenance": fixture.provenance.as_str(), "synthetic_fixture": fixture.provenance == "synthetic-offline-test", "receipt": selector_inputs_step.value, "process_exit_success": selector_inputs_step.exit_success, "stderr_sha256": selector_inputs_step.stderr_sha256},
-        "selector_replay": {"fixture_provenance": fixture.provenance.as_str(), "synthetic_fixture": fixture.provenance == "synthetic-offline-test", "receipt": selector_step.value, "process_exit_success": selector_step.exit_success, "stderr_sha256": selector_step.stderr_sha256},
-        "capture_schedule": {"fixture_provenance": fixture.provenance.as_str(), "synthetic_fixture": fixture.provenance == "synthetic-offline-test", "receipt": capture_schedule_step.value, "process_exit_success": capture_schedule_step.exit_success, "stderr_sha256": capture_schedule_step.stderr_sha256},
-        "capture_replay": {"fixture_provenance": fixture.provenance.as_str(), "synthetic_fixture": fixture.provenance == "synthetic-offline-test", "receipt": capture_step.value, "process_exit_success": capture_step.exit_success, "stderr_sha256": capture_step.stderr_sha256},
-        "capture_contexts": {"fixture_provenance": fixture.provenance.as_str(), "synthetic_fixture": fixture.provenance == "synthetic-offline-test", "receipt": contexts_step.value, "process_exit_success": contexts_step.exit_success, "stderr_sha256": contexts_step.stderr_sha256},
-        "answer_pairs": {"fixture_provenance": fixture.provenance.as_str(), "synthetic_fixture": fixture.provenance == "synthetic-offline-test", "receipt": pairs_step.value, "process_exit_success": pairs_step.exit_success, "stderr_sha256": pairs_step.stderr_sha256},
-        "answer_requests": {"fixture_provenance": fixture.provenance.as_str(), "synthetic_fixture": fixture.provenance == "synthetic-offline-test", "receipt": request_step.value, "process_exit_success": request_step.exit_success, "stderr_sha256": request_step.stderr_sha256},
-        "answer_replays": answer_replays,
-        "terminal_handoff": {
-            "status": "native-gate-calculation-not-present",
-            "required_follow_on": ["typed native gate input and canonical input manifest", "native gate calculation receipt", "verified stage finalization and closeout receipts", "independent development pass receipt issuer"],
-            "authority_created": false,
-        },
-    });
+    let result = with_fixture_provenance(
+        json!({
+            "schema": "slopsearx-coverage-offline-frozen-stage-replay/1",
+            "stage_uuid": stage_uuid,
+            "stage_kind": config["stage_kind"],
+            "source_revision": source_revision,
+            "config_sha256": verified.config_sha256,
+            "checkout_source_sha256": checkout.source_sha256,
+            "configured_private_roots": private_roots,
+            "fixture_sha256": fixture_pin,
+            "status": if complete { "offline-replay-complete-awaiting-native-gate-calculation" } else { "offline-replay-inconclusive" },
+            "provider_requests": 0,
+            "fresh_execution_authorized": false,
+            "quality_credit": false,
+            "product_authorized": false,
+            "development_receipt": development_receipt,
+            "artifact_inventory": {
+                "path": "artifact-inventory.json",
+                "sha256": artifact_inventory_sha256,
+                "file_count": artifact_inventory["file_count"],
+                "total_bytes": artifact_inventory["total_bytes"],
+            },
+            "fixture_bindings": {
+                "acquisition_replay_index_sha256": fixture.acquisition.replay_index_sha256,
+                "selector_archive_template_sha256": fixture.selector.archive_template_sha256,
+                "capture_manifest_sha256": fixture.capture.manifest.sha256,
+                "capture_fixture_sha256": fixture.capture.fixture_sha256,
+                "answer_pairs_input_sha256": fixture.answers.pairs_input_sha256,
+                "answer_archive_receipt_sha256": fixture.answers.response_receipt_sha256,
+            },
+            "acquisition": with_fixture_provenance(json!({"receipt": acquisition_step.value, "process_exit_success": acquisition_step.exit_success, "stderr_sha256": acquisition_step.stderr_sha256}), &fixture.provenance),
+            "selector_inputs": with_fixture_provenance(json!({"receipt": selector_inputs_step.value, "process_exit_success": selector_inputs_step.exit_success, "stderr_sha256": selector_inputs_step.stderr_sha256}), &fixture.provenance),
+            "selector_replay": with_fixture_provenance(json!({"receipt": selector_step.value, "process_exit_success": selector_step.exit_success, "stderr_sha256": selector_step.stderr_sha256}), &fixture.provenance),
+            "capture_schedule": with_fixture_provenance(json!({"receipt": capture_schedule_step.value, "process_exit_success": capture_schedule_step.exit_success, "stderr_sha256": capture_schedule_step.stderr_sha256}), &fixture.provenance),
+            "capture_replay": with_fixture_provenance(json!({"receipt": capture_step.value, "process_exit_success": capture_step.exit_success, "stderr_sha256": capture_step.stderr_sha256}), &fixture.provenance),
+            "capture_contexts": with_fixture_provenance(json!({"receipt": contexts_step.value, "process_exit_success": contexts_step.exit_success, "stderr_sha256": contexts_step.stderr_sha256}), &fixture.provenance),
+            "answer_pairs": with_fixture_provenance(json!({"receipt": pairs_step.value, "process_exit_success": pairs_step.exit_success, "stderr_sha256": pairs_step.stderr_sha256}), &fixture.provenance),
+            "answer_requests": with_fixture_provenance(json!({"receipt": request_step.value, "process_exit_success": request_step.exit_success, "stderr_sha256": request_step.stderr_sha256}), &fixture.provenance),
+            "answer_replays": answer_replays,
+            "terminal_handoff": {
+                "status": "native-gate-calculation-not-present",
+                "required_follow_on": ["typed native gate input and canonical input manifest", "native gate calculation receipt", "verified stage finalization and closeout receipts", "independent development pass receipt issuer"],
+                "authority_created": false,
+            },
+        }),
+        &fixture.provenance,
+    );
     let result_path = output_root.join("offline-stage-replay.json");
     write_value(&result_path, &result)?;
     let stdout = std::io::stdout();
@@ -1740,7 +1771,7 @@ mod tests {
             "schema": "slopsearx-coverage-frozen-replay-pool/1",
             "operation": {
                 "operation_id": "R01",
-                "canonical_response": {"results": [{"url": url}]}
+                "canonical_response": {"results": [{"url": url, "title": "Pinned title", "engine": "arxiv"}]}
             }
         }))
         .unwrap();
@@ -1756,7 +1787,7 @@ mod tests {
             }]
         });
         let capture_manifest = json!({
-            "sources": [{"task_id": "R01", "source_id": source_id, "url": url, "result_index": 1}]
+            "sources": [{"task_id": "R01", "source_id": source_id, "url": url, "result_index": 1, "title": "Pinned title", "engine": "arxiv"}]
         });
         let pair_input = json!([{
             "task_id": "R01",
@@ -1769,6 +1800,24 @@ mod tests {
             &pair_input,
         )
         .unwrap();
+
+        for (field, replacement) in [
+            ("title", json!("a resealed unrelated title")),
+            ("engine", json!("a-resealed-unrelated-engine")),
+        ] {
+            let mut tampered = capture_manifest.clone();
+            tampered["sources"][0][field] = replacement;
+            assert_eq!(
+                validate_capture_source_bindings(
+                    &snapshots,
+                    &selector_inputs,
+                    &tampered,
+                    &pair_input,
+                )
+                .unwrap_err(),
+                "offline capture source does not bind to the registered frozen result"
+            );
+        }
 
         let mut tampered = pair_input;
         tampered[0]["source_id_by_card_id"]["c0"] = json!("s-wrong");

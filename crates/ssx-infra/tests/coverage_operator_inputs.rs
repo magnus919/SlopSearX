@@ -2645,6 +2645,11 @@ fn offline_stage_process_replays_registered_acquisition_to_inconclusive_selector
         )
     });
     assert_eq!(receipt["status"], "offline-replay-inconclusive");
+    assert_eq!(receipt["fixture_provenance"], "synthetic-offline-test");
+    assert_eq!(
+        receipt["fixture_provenance_basis"],
+        "declared-only-not-independently-verified"
+    );
     assert_eq!(receipt["provider_requests"], 0);
     assert_eq!(receipt["fresh_execution_authorized"], false);
     assert_eq!(receipt["quality_credit"], false);
@@ -2735,12 +2740,20 @@ fn offline_stage_process_completes_synthetic_registered_replay_and_rejects_resea
         "offline-replay-complete-awaiting-native-gate-calculation"
     );
     assert_eq!(receipt["fixture_provenance"], "synthetic-offline-test");
+    assert_eq!(
+        receipt["fixture_provenance_basis"],
+        "declared-only-not-independently-verified"
+    );
     assert_eq!(receipt["synthetic_fixture"], true);
     assert_eq!(receipt["provider_requests"], 0);
     assert_eq!(receipt["fresh_execution_authorized"], false);
     assert_eq!(receipt["quality_credit"], false);
     assert_eq!(receipt["product_authorized"], false);
     assert_eq!(receipt["acquisition"]["receipt"]["status"], "complete");
+    assert_eq!(
+        receipt["acquisition"]["fixture_provenance_basis"],
+        receipt["fixture_provenance_basis"]
+    );
     assert_eq!(receipt["selector_inputs"]["receipt"]["status"], "complete");
     assert_eq!(receipt["selector_replay"]["receipt"]["status"], "complete");
     assert_eq!(receipt["capture_replay"]["receipt"]["status"], "complete");
@@ -2768,6 +2781,7 @@ fn offline_stage_process_completes_synthetic_registered_replay_and_rejects_resea
             .iter()
             .all(|row| {
                 row["process_exit_success"] == true
+                    && row["fixture_provenance_basis"] == "declared-only-not-independently-verified"
                     && matches!(
                         row["status"].as_str(),
                         Some("readiness-complete" | "answer-structurally-valid")
@@ -2804,8 +2818,8 @@ fn offline_stage_process_completes_synthetic_registered_replay_and_rejects_resea
     );
 
     let pair_input_path = fixture_root.join("answer-pairs-input.json");
-    let original_pairs: Value =
-        serde_json::from_slice(&fs::read(&pair_input_path).unwrap()).unwrap();
+    let original_pairs_raw = fs::read(&pair_input_path).unwrap();
+    let original_pairs: Value = serde_json::from_slice(&original_pairs_raw).unwrap();
     let original_fixture: Value =
         serde_json::from_slice(&fs::read(&fixture_path).unwrap()).unwrap();
     for (case, field, replacement) in [
@@ -2852,6 +2866,169 @@ fn offline_stage_process_completes_synthetic_registered_replay_and_rejects_resea
         );
         assert!(!tampered_output.exists());
     }
+
+    // Re-seal both nested capture files and the top-level fixture so these
+    // cases reach frozen-result binding instead of failing only at a digest.
+    fs::write(&pair_input_path, &original_pairs_raw).unwrap();
+    let capture_manifest_path = fixture_root.join("capture-manifest.json");
+    let capture_fixture_path = fixture_root.join("capture-fixture.json");
+    let original_capture_manifest: Value =
+        serde_json::from_slice(&fs::read(&capture_manifest_path).unwrap()).unwrap();
+    let original_capture_fixture: Value =
+        serde_json::from_slice(&fs::read(&capture_fixture_path).unwrap()).unwrap();
+    for (field, replacement) in [
+        ("title", json!("a resealed title outside the frozen result")),
+        (
+            "engine",
+            json!("a-resealed-engine-outside-the-frozen-result"),
+        ),
+    ] {
+        let mut capture_manifest = original_capture_manifest.clone();
+        capture_manifest["sources"][0][field] = replacement;
+        let capture_manifest_sha256 =
+            write_json_document(&capture_manifest_path, &capture_manifest);
+
+        let mut capture_fixture = original_capture_fixture.clone();
+        capture_fixture["manifest_sha256"] = json!(capture_manifest_sha256);
+        let capture_fixture_sha256 = write_json_document(&capture_fixture_path, &capture_fixture);
+
+        let mut fixture = original_fixture.clone();
+        fixture["capture"]["manifest"]["sha256"] = json!(capture_manifest_sha256);
+        fixture["capture"]["fixture"]["sha256"] = json!(capture_fixture_sha256);
+        fixture["capture"]["fixture_sha256"] = json!(capture_fixture_sha256);
+        let fixture_pin = write_json_document(&fixture_path, &fixture);
+        let tampered_output = scratch
+            .0
+            .join(format!("offline-resealed-capture-{field}-tamper-output"));
+        let tampered = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+            .args(["replay-registered-frozen-stage", "--config"])
+            .arg(&config)
+            .args(["--config-sha256", &config_pin, "--checkout"])
+            .arg(&checkout)
+            .args(["--fixture"])
+            .arg(&fixture_path)
+            .args(["--fixture-sha256", &fixture_pin, "--output-directory"])
+            .arg(&tampered_output)
+            .output()
+            .unwrap();
+        assert!(!tampered.status.success(), "accepted resealed {field}");
+        assert!(
+            String::from_utf8_lossy(&tampered.stderr)
+                .contains("offline capture source does not bind to the registered frozen result"),
+            "resealed {field} did not fail at frozen-result binding: {}",
+            String::from_utf8_lossy(&tampered.stderr)
+        );
+        assert!(!tampered_output.join("offline-stage-replay.json").exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn offline_stage_process_verifies_confirmation_receipt_and_rejects_resealed_mismatch() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let scratch = Scratch::new();
+    let (config_path, _, artifacts) = registered_frozen_v4_config(&scratch, "confirmation");
+    let (checkout, _) = synthetic_frozen_checkout(&config_path, &artifacts, &scratch);
+    let mut config: Value = serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+    let development_stage_uuid = fresh_synthetic_stage_uuid();
+    assert_ne!(development_stage_uuid, config["stage_uuid"]);
+    assert!(
+        !config["forbidden_stage_uuids"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(development_stage_uuid))
+    );
+    let receipt_path = scratch.0.join("synthetic-development-pass-receipt.json");
+    let receipt = json!({
+        "schema": "coverage-study-development-gate-receipt/1",
+        "stage_uuid": development_stage_uuid,
+        "stage_kind": "development",
+        "status": "passed",
+        "protocol_sha256": sha256(&fs::read(&artifacts["protocol"]).unwrap()),
+        "source_revision": config["source_revision"],
+        "source_closure_sha256": sha256(&fs::read(&artifacts["qualified_source_closure"]).unwrap()),
+        "result_sha256": sha256(b"synthetic confirmation test receipt"),
+    });
+    let receipt_bytes = serde_json::to_vec(&receipt).unwrap();
+    fs::write(&receipt_path, &receipt_bytes).unwrap();
+    fs::set_permissions(&receipt_path, fs::Permissions::from_mode(0o600)).unwrap();
+    config["development_stage_uuid"] = json!(development_stage_uuid);
+    config["development_receipt_sha256"] = json!(sha256(&receipt_bytes));
+    config["private_paths"]["development_pass_receipt"] = json!(receipt_path.to_string_lossy());
+    let config_bytes = serde_json::to_vec(&config).unwrap();
+    fs::write(&config_path, &config_bytes).unwrap();
+    set_private_file_mode(&config_path);
+    let config_pin = sha256(&config_bytes);
+    let (fixture_path, fixture_pin, _) =
+        offline_success_fixture(&scratch, &config_path, &artifacts);
+
+    let accepted_output = scratch.0.join("confirmation-offline-success-output");
+    let accepted = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        .args(["replay-registered-frozen-stage", "--config"])
+        .arg(&config_path)
+        .args(["--config-sha256", &config_pin, "--checkout"])
+        .arg(&checkout)
+        .args(["--fixture"])
+        .arg(&fixture_path)
+        .args(["--fixture-sha256", &fixture_pin, "--output-directory"])
+        .arg(&accepted_output)
+        .output()
+        .unwrap();
+    assert!(
+        accepted.status.success(),
+        "confirmation replay with pinned development receipt: {}",
+        String::from_utf8_lossy(&accepted.stderr)
+    );
+    let accepted_receipt: Value = serde_json::from_slice(&accepted.stdout).unwrap();
+    assert_eq!(accepted_receipt["stage_kind"], "confirmation");
+    assert_eq!(
+        accepted_receipt["development_receipt"]["status"],
+        "verified"
+    );
+    assert_eq!(
+        accepted_receipt["fixture_provenance"],
+        "synthetic-offline-test"
+    );
+    assert_eq!(
+        accepted_receipt["fixture_provenance_basis"],
+        "declared-only-not-independently-verified"
+    );
+    assert_eq!(accepted_receipt["provider_requests"], 0);
+    assert_eq!(accepted_receipt["quality_credit"], false);
+    assert_eq!(accepted_receipt["product_authorized"], false);
+
+    let mut mismatched_receipt = receipt;
+    mismatched_receipt["protocol_sha256"] = json!("f".repeat(64));
+    let mismatched_bytes = serde_json::to_vec(&mismatched_receipt).unwrap();
+    fs::write(&receipt_path, &mismatched_bytes).unwrap();
+    fs::set_permissions(&receipt_path, fs::Permissions::from_mode(0o600)).unwrap();
+    config["development_receipt_sha256"] = json!(sha256(&mismatched_bytes));
+    let mismatched_config_bytes = serde_json::to_vec(&config).unwrap();
+    fs::write(&config_path, &mismatched_config_bytes).unwrap();
+    set_private_file_mode(&config_path);
+    let mismatched_config_pin = sha256(&mismatched_config_bytes);
+    let rejected_output = scratch.0.join("confirmation-offline-mismatch-output");
+    let rejected = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        .args(["replay-registered-frozen-stage", "--config"])
+        .arg(&config_path)
+        .args(["--config-sha256", &mismatched_config_pin, "--checkout"])
+        .arg(&checkout)
+        .args(["--fixture"])
+        .arg(&fixture_path)
+        .args(["--fixture-sha256", &fixture_pin, "--output-directory"])
+        .arg(&rejected_output)
+        .output()
+        .unwrap();
+    assert!(!rejected.status.success());
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr)
+            .contains("operator-config-development-receipt-binding-mismatch"),
+        "wrongly rebound receipt did not fail closed: {}",
+        String::from_utf8_lossy(&rejected.stderr)
+    );
+    assert!(rejected.stdout.is_empty());
+    assert!(!rejected_output.exists());
 }
 
 #[cfg(unix)]
