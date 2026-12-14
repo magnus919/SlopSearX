@@ -329,6 +329,17 @@ fn invoke_with_checkout(config: &Path, pin: &str, checkout: Option<&Path>) -> Ou
 }
 
 #[cfg(unix)]
+fn inspect_guarded_driver(config: &Path, pin: &str, checkout: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        .args(["guarded-driver", "inspect", "--config"])
+        .arg(config)
+        .args(["--config-sha256", pin, "--checkout"])
+        .arg(checkout)
+        .output()
+        .unwrap()
+}
+
+#[cfg(unix)]
 fn git_fixture(root: &Path, args: &[&str]) -> Output {
     let output = Command::new("git")
         .env_clear()
@@ -1268,6 +1279,177 @@ fn verify_operator_inputs_checkout_mode_binds_synthetic_registered_revision() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("operator-config-pin-mismatch"));
     assert!(output.stdout.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn guarded_driver_inspection_emits_registered_untrusted_facts() {
+    let scratch = Scratch::new();
+    let (config_path, _, artifacts) = registered_frozen_v4_config(&scratch, "confirmation");
+    let (checkout, _) = synthetic_frozen_checkout(&config_path, &artifacts, &scratch);
+    let mut config: Value = serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+    let development_stage_uuid = fresh_synthetic_stage_uuid();
+    let receipt_path = scratch.0.join("synthetic-development-binding.json");
+    let receipt = json!({
+        "schema": "coverage-study-development-gate-receipt/1",
+        "stage_uuid": development_stage_uuid,
+        "stage_kind": "development",
+        "status": "passed",
+        "protocol_sha256": sha256(&fs::read(&artifacts["protocol"]).unwrap()),
+        "source_revision": config["source_revision"],
+        "source_closure_sha256": sha256(&fs::read(&artifacts["qualified_source_closure"]).unwrap()),
+        "result_sha256": sha256(b"test-only synthetic receipt binding"),
+    });
+    let receipt_bytes = serde_json::to_vec(&receipt).unwrap();
+    fs::write(&receipt_path, &receipt_bytes).unwrap();
+    set_private_file_mode(&receipt_path);
+    config["development_receipt_sha256"] = json!(sha256(&receipt_bytes));
+    config["development_stage_uuid"] = json!(development_stage_uuid);
+    config["private_paths"]["development_pass_receipt"] = json!(receipt_path.to_string_lossy());
+    let config_bytes = serde_json::to_vec(&config).unwrap();
+    fs::write(&config_path, &config_bytes).unwrap();
+    set_private_file_mode(&config_path);
+    let config_pin = sha256(&config_bytes);
+
+    let output = inspect_guarded_driver(&config_path, &config_pin, &checkout);
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty());
+    let input: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let facts_fields = [
+        "schema",
+        "inspection_scope",
+        "config_sha256",
+        "checkout_source_sha256",
+        "development_receipt_binding_status",
+        "development_receipt_sha256",
+        "development_stage_uuid",
+        "development_result_sha256",
+        "stage_uuid",
+        "stage_kind",
+        "source_revision",
+        "registration_sha256",
+        "pins",
+        "navigation_skip_reasons",
+        "operation_ids",
+        "acquisition_calls",
+        "scraper_calls",
+        "health_calls",
+        "selector_input_map_required",
+        "selector_input_map_schema",
+    ]
+    .into_iter()
+    .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        input
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect::<std::collections::BTreeSet<_>>(),
+        facts_fields
+    );
+    assert_eq!(
+        input["schema"],
+        "coverage-guarded-driver-untrusted-stage-facts/1"
+    );
+    assert_eq!(
+        input["inspection_scope"],
+        "registered-config-checkout-stage-plans-and-receipt-binding-only"
+    );
+    assert_eq!(input["stage_kind"], "confirmation");
+    assert_eq!(
+        input["checkout_source_sha256"].as_object().unwrap().len(),
+        19
+    );
+    assert_eq!(input["pins"].as_object().unwrap().len(), 11);
+    assert_eq!(
+        input["navigation_skip_reasons"].as_array().unwrap().len(),
+        5
+    );
+    assert!(input["operation_ids"].as_array().unwrap().len() <= 39);
+    assert_eq!(input["health_calls"], 1);
+    assert!(input["selector_input_map_required"].is_boolean());
+    assert!(
+        input["selector_input_map_schema"].is_null()
+            || input["selector_input_map_schema"].is_string()
+    );
+    let canonical_cli_facts =
+        ssx_json::canonical_json_text(&input.to_string(), ssx_json::JsonProfile::Utf8Compact)
+            .unwrap();
+    let canonical_roundtrip: Value = serde_json::from_slice(&canonical_cli_facts).unwrap();
+    assert_eq!(
+        ssx_json::canonical_json_text(
+            &canonical_roundtrip.to_string(),
+            ssx_json::JsonProfile::Utf8Compact,
+        )
+        .unwrap(),
+        canonical_cli_facts
+    );
+    assert_eq!(
+        input["development_receipt_binding_status"],
+        json!("digest-schema-and-config-bindings-match-not-issuer-authenticated")
+    );
+    let receipt_pin = sha256(&receipt_bytes);
+    assert_eq!(input["development_receipt_sha256"], json!(receipt_pin));
+    assert_eq!(
+        input["development_stage_uuid"],
+        json!(development_stage_uuid)
+    );
+
+    let registration: Value =
+        serde_json::from_slice(&fs::read(&artifacts["initial_registration"]).unwrap()).unwrap();
+    assert_eq!(input["operation_ids"], registration["operation_ids"]);
+    assert_eq!(
+        input["navigation_skip_reasons"],
+        registration["navigation_skip_reasons"]
+    );
+    let cohorts: Value = serde_json::from_slice(&fs::read(&artifacts["cohorts"]).unwrap()).unwrap();
+    let cohort_stage = cohorts["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|stage| stage["stage"] == "confirmation")
+        .unwrap();
+    let mut acquisition_calls = 0u64;
+    for task in cohort_stage["research_cases"].as_array().unwrap() {
+        for engine in task["pool_plan"]["engines"].as_array().unwrap() {
+            acquisition_calls += if engine == "wikipedia" { 2 } else { 1 };
+        }
+    }
+    acquisition_calls += cohort_stage["navigation_targets"].as_array().unwrap().len() as u64;
+    assert_eq!(input["acquisition_calls"], json!(acquisition_calls));
+    let capture: Value =
+        serde_json::from_slice(&fs::read(&artifacts["capture_plan"]).unwrap()).unwrap();
+    let scraper_calls: u64 = capture["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|task| task["scraper_calls"].as_u64().unwrap())
+        .sum();
+    assert_eq!(input["scraper_calls"], json!(scraper_calls));
+    assert_eq!(input["health_calls"], capture["health_calls"]);
+
+    let mut mismatched_receipt = receipt;
+    mismatched_receipt["protocol_sha256"] = json!("f".repeat(64));
+    let mismatched_receipt_bytes = serde_json::to_vec(&mismatched_receipt).unwrap();
+    fs::write(&receipt_path, &mismatched_receipt_bytes).unwrap();
+    set_private_file_mode(&receipt_path);
+    config["development_receipt_sha256"] = json!(sha256(&mismatched_receipt_bytes));
+    let mismatched_config_bytes = serde_json::to_vec(&config).unwrap();
+    fs::write(&config_path, &mismatched_config_bytes).unwrap();
+    set_private_file_mode(&config_path);
+    let refused =
+        inspect_guarded_driver(&config_path, &sha256(&mismatched_config_bytes), &checkout);
+    assert!(!refused.status.success());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr)
+            .contains("operator-config-development-receipt-binding-mismatch")
+    );
+    assert!(refused.stdout.is_empty());
 }
 
 #[cfg(unix)]
@@ -3867,4 +4049,58 @@ fn coverage_replay_help_lists_operator_commands_once() {
         .count(),
         1
     );
+    assert_eq!(
+        help.matches("ssx-coverage-replay guarded-driver --status")
+            .count(),
+        1
+    );
+    assert_eq!(
+        help.matches("ssx-coverage-replay guarded-driver inspect --config PATH --config-sha256 SHA256 --checkout PATH")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn guarded_driver_status_cli_preserves_legacy_status_shape() {
+    let output = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        .args(["guarded-driver", "--status"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let status: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(status["status_scope"], "coverage-guarded-driver-only");
+    assert_eq!(status["status"], "skeleton-no-call");
+    assert_eq!(status["provider_dispatch"], false);
+    assert_eq!(status["credential_access"], false);
+    assert_eq!(status["admission_verifier"], "injected-interface-only");
+    assert_eq!(
+        status["qualified_external_admission_verifier"],
+        "not-integrated-o08-dependency-required"
+    );
+    assert_eq!(status["source_reference_closure"], "not-implemented");
+    assert_eq!(
+        status["live_acquisition_transport"],
+        "implemented-not-qualified"
+    );
+    assert_eq!(
+        status["source_capture_transport"],
+        "implemented-not-qualified"
+    );
+    assert_eq!(status["selector_transport"], "implemented-not-qualified");
+    assert_eq!(
+        status["paired_consumer_inputs"],
+        "implemented-not-qualified"
+    );
+    assert_eq!(status["first40_and_41to80_scope_decisions"], "not-frozen");
+    assert_eq!(
+        status["candidate_native_prejev_fallback_binding"],
+        "implemented-not-registered"
+    );
+    assert_eq!(
+        status["configured_v1_control_order"],
+        "separate-and-not-executed"
+    );
+    assert_eq!(status["answer_assessor_orchestration"], "not-integrated");
 }

@@ -2,7 +2,7 @@ use crate::{Result, command, source_snapshot, write_evidence};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector and source-capture inputs, research and W0 request compilation, archived response replay, registered selector stage replay, and read-only operator config, referenced-file, explicit source-checkout, private-root metadata, and registered frozen-v4 input verification. Frozen collection permit and lease compatibility, request-ledger compilation from existing HTTP artifacts, and source-capture scheduling, permit verification, fixture execution, and response and context archiving are tested offline. Native frozen-pool operation, guarded transport, admission, cutoff, and terminal evidence are tested with offline fixtures. The registered frozen-stage coordinator has end-to-end synthetic success, inconclusive, and resealed-binding refusal coverage; it remains offline replay only and does not calculate terminal gates or issue authority. Operator input verification is not full Python static preflight and issues no trusted receipt or authority. Live provider qualification remains open";
+const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector and source-capture inputs, research and W0 request compilation, archived response replay, registered selector stage replay, read-only operator config, referenced-file, explicit source-checkout, private-root metadata, and registered frozen-v4 input verification. The guarded-driver inspection derives explicitly untrusted facts from registered config, checkout, and stage plans and checks confirmation receipt bindings; a test-only binary-local no-call seam checks matching facts against an external typed O08 verifier. Neither inspection nor the test-only seam performs provider dispatch, full Python static preflight, issuer authentication, or authority issuance. Frozen collection permit and lease compatibility, request-ledger compilation from existing HTTP artifacts, and source-capture scheduling, permit verification, fixture execution, and response and context archiving are tested offline. Native frozen-pool operation, guarded transport, admission, cutoff, and terminal evidence are tested with offline fixtures. The registered frozen-stage coordinator has end-to-end synthetic success, inconclusive, and resealed-binding refusal coverage; it remains offline replay only and does not calculate terminal gates or issue authority. Live provider qualification remains open";
 
 const REQUIRED_TESTS: &[&str] = &[
     "answer_pairs::tests::native_answer_request_schedule_preserves_python_wire_bytes",
@@ -117,6 +117,7 @@ const REQUIRED_TESTS: &[&str] = &[
     #[cfg(unix)]
     "verify_operator_inputs_inspects_both_registered_frozen_v4_triples_for_both_stage_kinds",
     "operator_frozen_data_matches_approved_legacy_sources_and_registered_artifact_bytes",
+    "guarded_driver_status_cli_preserves_legacy_status_shape",
     #[cfg(unix)]
     "verify_operator_inputs_rejects_cross_mixed_registered_frozen_v4_triples",
     #[cfg(unix)]
@@ -135,6 +136,8 @@ const REQUIRED_TESTS: &[&str] = &[
     "offline_stage_process_completes_synthetic_registered_replay_and_rejects_resealed_task_tamper",
     #[cfg(unix)]
     "offline_stage_process_verifies_confirmation_receipt_and_rejects_resealed_mismatch",
+    #[cfg(unix)]
+    "guarded_driver_inspection_emits_registered_untrusted_facts",
     #[cfg(unix)]
     "verify_operator_inputs_checkout_mode_rejects_unsafe_private_root_without_creation",
     #[cfg(unix)]
@@ -202,6 +205,24 @@ const REQUIRED_TESTS: &[&str] = &[
     "collection::native_frozen_collection_cli_rejects_foreign_clock_without_claiming_lease",
 ];
 
+#[cfg(unix)]
+const GUARDED_DRIVER_TESTS: &[&str] = &[
+    "coverage_guarded_driver::tests::test_root_rejects_symlink_base_without_creating_child",
+    "coverage_guarded_driver::tests::no_call_stage_writes_private_ordered_dry_lease_and_terminal",
+    "coverage_guarded_driver::tests::no_call_stage_fails_closed_before_writes_on_stage_or_facts_binding_mismatch",
+    "coverage_guarded_driver::tests::no_call_stage_checks_receipt_digest_before_verifier",
+    "coverage_guarded_driver::tests::no_call_stage_one_shot_lease_blocks_replacement",
+    "coverage_guarded_driver::tests::no_call_stage_rejects_unsafe_private_root_after_verification_without_writes",
+    "coverage_guarded_driver::tests::serialized_untrusted_facts_bind_to_no_call_verifier_before_writes",
+    "coverage_guarded_driver::tests::terminal_create_failure_preserves_the_exclusive_lease",
+    "coverage_guarded_driver::tests::untrusted_stage_facts_reject_bad_bounds_and_duplicate_operations",
+];
+
+#[cfg(not(unix))]
+const GUARDED_DRIVER_TESTS: &[&str] = &[
+    "coverage_guarded_driver::tests::no_call_stage_refuses_platforms_without_private_directory_guarantees",
+];
+
 fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     let stdout = command(
         root,
@@ -225,22 +246,36 @@ fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
         ],
         records,
     )?;
-    verify_replay_tests(&stdout, records)
+    verify_replay_tests(&stdout, records)?;
+
+    verify_required_tests(&stdout, GUARDED_DRIVER_TESTS, "O07 guarded-driver binary")?;
+    records.push(json!({
+        "O07_guarded_driver_no_call_handoff": {
+            "scope": "binary-local untrusted facts and test-only typed O08 verifier seam with durable no-call artifacts; no production no-call path, public library API, trusted CLI receipt path, or provider dispatch",
+            "completed_tests": GUARDED_DRIVER_TESTS,
+        },
+    }));
+    Ok(())
 }
 
 fn verify_replay_tests(stdout: &str, records: &mut Vec<Value>) -> Result<()> {
-    for name in REQUIRED_TESTS {
-        let passed = format!("test {name} ... ok");
-        if stdout.lines().filter(|line| *line == passed).count() != 1 {
-            return Err(format!("missing or duplicate O07 replay test pass: {name}"));
-        }
-    }
+    verify_required_tests(stdout, REQUIRED_TESTS, "O07 replay")?;
     records.push(json!({
         "O07_replay": {
             "scope": REPLAY_SCOPE,
             "completed_tests": REQUIRED_TESTS,
         },
     }));
+    Ok(())
+}
+
+fn verify_required_tests(stdout: &str, tests: &[&str], label: &str) -> Result<()> {
+    for name in tests {
+        let passed = format!("test {name} ... ok");
+        if stdout.lines().filter(|line| *line == passed).count() != 1 {
+            return Err(format!("missing or duplicate {label} test pass: {name}"));
+        }
+    }
     Ok(())
 }
 
