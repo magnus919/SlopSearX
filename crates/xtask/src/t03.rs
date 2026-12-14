@@ -16,6 +16,11 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 const CLIENT: &str = "crates/ssx-http/tests/t03-browser/run.mjs";
 const SOURCE_ASSERTIONS: &[u8] =
     include_bytes!("../../../docs/rust-rewrite/t03/source-assertions-v1.json");
+const SOURCE_SUCCESSOR_CROSSWALK: &[u8] =
+    include_bytes!("../../../docs/rust-rewrite/t03/source-successor-crosswalk-v1.json");
+const LEGACY_FORMATTER_SOURCE: &[u8] = include_bytes!("../../../tests/test_formatter.py");
+const LEGACY_BROWSER_SOURCE: &[u8] = include_bytes!("../../../tests/test_portal_browser.py");
+const PROTECTED_WORKFLOW: &[u8] = include_bytes!("../../../.github/workflows/ci.yml");
 const SCENARIOS: [&str; 6] = [
     "contract",
     "cached-error",
@@ -25,6 +30,136 @@ const SCENARIOS: [&str; 6] = [
     "source-availability",
 ];
 const ENGINES: [&str; 3] = ["chromium", "firefox", "webkit"];
+const BROWSER_SOURCE_SUCCESSORS: [(&str, &str, &str, &str, &str, &str); 16] = [
+    (
+        "B:L52",
+        "compact-landing",
+        "same_predicate_same_compact_viewport",
+        "390x844",
+        "390x844",
+        "getByRole('heading', { name: 'Search SlopSearX.', exact: true })",
+    ),
+    (
+        "B:L53",
+        "compact-landing",
+        "same_predicate_same_compact_viewport",
+        "390x844",
+        "390x844",
+        "getByRole('searchbox', { name: 'Search SlopSearX', exact: true })",
+    ),
+    (
+        "B:L56",
+        "compact-landing",
+        "same_predicate_same_compact_viewport",
+        "390x844",
+        "390x844",
+        "getAttribute('data-theme'), 'darker'",
+    ),
+    (
+        "B:L57",
+        "compact-landing",
+        "same_predicate_same_compact_viewport",
+        "390x844",
+        "390x844",
+        "getByRole('button', { name: 'Use dark mode', exact: true })",
+    ),
+    (
+        "B:L60",
+        "compact-landing",
+        "same_predicate_same_compact_viewport",
+        "390x844",
+        "390x844",
+        "document.activeElement === element",
+    ),
+    (
+        "B:L92",
+        "results-normal",
+        "candidate_text_case_differs",
+        "1440x900",
+        "1440x900",
+        "MATCHED 2 SOURCES",
+    ),
+    (
+        "B:L95",
+        "results-normal",
+        "same_accessible_name_visibility",
+        "1440x900",
+        "1440x900",
+        "getByRole('link', { name: 'Open JSON view ↗', exact: true })",
+    ),
+    (
+        "B:L96",
+        "results-normal",
+        "same_accessible_name_visibility",
+        "1440x900",
+        "1440x900",
+        "getByRole('complementary', { name: 'Search summary' })",
+    ),
+    (
+        "B:L98",
+        "page-two-history",
+        "candidate_fixture_delta",
+        "1440x900",
+        "1440x900",
+        "getByRole('link', { name: 'Previous result page', exact: true })",
+    ),
+    (
+        "B:L99",
+        "page-two-history",
+        "candidate_fixture_delta",
+        "1440x900",
+        "1440x900",
+        "getByRole('link', { name: 'Try next result page', exact: true })",
+    ),
+    (
+        "B:L100",
+        "results-normal",
+        "same_role_name_visibility",
+        "1440x900",
+        "1440x900",
+        "getByRole('combobox', { name: 'Scope', exact: true })",
+    ),
+    (
+        "B:L101",
+        "results-normal",
+        "same_role_name_visibility",
+        "1440x900",
+        "1440x900",
+        "getByRole('button', { name: 'Apply filters', exact: true })",
+    ),
+    (
+        "B:L102",
+        "malicious-content",
+        "candidate_fixture_delta",
+        "1440x900",
+        "1440x900",
+        "page.locator('script').count(), 1",
+    ),
+    (
+        "B:L106",
+        "progressive-explanations",
+        "candidate_fixture_delta",
+        "1440x900",
+        "1440x900",
+        "getByText('Cross-source presence').isVisible()",
+    ),
+    (
+        "B:L107",
+        "results-normal",
+        "candidate_fixture_delta",
+        "1440x900",
+        "1440x900",
+        "getByText('structurally eligible', { exact: true }).isVisible()",
+    ),
+    (
+        "B:L109",
+        "viewport-narrow",
+        "candidate_fixture_delta",
+        "390x844",
+        "390x844",
+        "viewportObservation(page, 'narrow-390x844')",
+    ),
+];
 
 /// Engines that report blocked-document and subresource HTTP statuses on the
 /// console. Measured, not assumed: Chromium and Playwright WebKit both report
@@ -45,7 +180,7 @@ const HTTP_TESTS: [&str; 11] = [
     "blank_optional_html_bounds_are_absent_and_machine_blanks_stay_rejected",
     "landing_native_form_submits_query_and_scope_together_from_both_buttons",
 ];
-const SOURCES: [(&str, &[u8]); 15] = [
+const SOURCES: [(&str, &[u8]); 19] = [
     ("crates/xtask/src/t03.rs", include_bytes!("t03.rs")),
     (
         "crates/ssx-http/src/portal.rs",
@@ -99,6 +234,13 @@ const SOURCES: [(&str, &[u8]); 15] = [
         "docs/rust-rewrite/t03/source-assertions-v1.json",
         SOURCE_ASSERTIONS,
     ),
+    (
+        "docs/rust-rewrite/t03/source-successor-crosswalk-v1.json",
+        SOURCE_SUCCESSOR_CROSSWALK,
+    ),
+    ("tests/test_formatter.py", LEGACY_FORMATTER_SOURCE),
+    ("tests/test_portal_browser.py", LEGACY_BROWSER_SOURCE),
+    (".github/workflows/ci.yml", PROTECTED_WORKFLOW),
     (
         "docs/rust-rewrite/t02/original-bindings.json",
         include_bytes!("../../../docs/rust-rewrite/t02/original-bindings.json"),
@@ -221,6 +363,855 @@ fn validate_source_assertion_inventory(manifest: &Value) -> Result<()> {
         )?;
     }
     Ok(())
+}
+fn source_bytes(path: &str) -> Option<&'static [u8]> {
+    SOURCES
+        .iter()
+        .find_map(|(candidate, bytes)| (*candidate == path).then_some(*bytes))
+}
+fn contract_region(runner: &str) -> Option<&str> {
+    let start = runner.find("async function runContract() {")?;
+    let remainder = &runner[start..];
+    let end = remainder.find("\nasync function runErrorScenario")?;
+    Some(&remainder[..end])
+}
+fn contract_page_uses_desktop_viewport(contract: &str) -> bool {
+    let Some(first_journey) = contract.find("\n  await check(") else {
+        return false;
+    };
+    let setup = &contract[..first_journey];
+    let context = "const context = await newContext({ viewport: { width: 1440, height: 900 } });";
+    let page = "const page = await context.newPage();";
+    match (setup.find(context), setup.find(page)) {
+        (Some(context_at), Some(page_at)) => context_at < page_at,
+        _ => false,
+    }
+}
+fn workflow_job_block(workflow: &str, job_id: &str) -> Result<String> {
+    let header = format!("  {job_id}:");
+    let mut found = false;
+    let mut block = String::new();
+    for line in workflow.lines() {
+        if line == header {
+            need(!found, "duplicate protected workflow job")?;
+            found = true;
+        } else if found
+            && line.starts_with("  ")
+            && !line.starts_with("    ")
+            && line.ends_with(':')
+        {
+            break;
+        }
+        if found {
+            block.push_str(line);
+            block.push('\n');
+        }
+    }
+    need(found, "protected workflow job missing")?;
+    Ok(block)
+}
+fn test_body_calls(source: &str, test: &str, helper: &str) -> bool {
+    let marker = format!("fn {test}(");
+    let Some(start) = source.find(&marker) else {
+        return false;
+    };
+    let rest = &source[start..];
+    let Some(body_start) = rest.find('{') else {
+        return false;
+    };
+    let body = &rest[body_start..];
+    let end = body.find("\nfn ").unwrap_or(body.len());
+    body[..end].contains(&format!("{helper}("))
+}
+fn validate_source_successor_crosswalk(
+    manifest: &Value,
+    crosswalk: &Value,
+    workflow_bytes: &[u8],
+) -> Result<Value> {
+    exact_keys(
+        crosswalk,
+        &[
+            "schema",
+            "scope",
+            "source_inventory",
+            "source_files",
+            "native_target_contract",
+            "protected_workflow_contract",
+            "rows",
+        ],
+        "T03 source-successor crosswalk",
+    )?;
+    need(
+        crosswalk["schema"] == "T03_SOURCE_SUCCESSOR_CROSSWALK_V1"
+            && crosswalk["scope"].as_str().is_some_and(|scope| {
+                scope.contains("No row is accepted")
+                    && scope.contains("unmapped predicates remain explicit")
+            }),
+        "source-successor crosswalk identity or scope differs",
+    )?;
+    need(
+        crosswalk["source_inventory"]["path"] == "docs/rust-rewrite/t03/source-assertions-v1.json"
+            && crosswalk["source_inventory"]["sha256"] == hash(SOURCE_ASSERTIONS)
+            && crosswalk["source_inventory"]["row_count"] == 98
+            && manifest["rows"]
+                .as_array()
+                .is_some_and(|rows| rows.len() == 98)
+            && crosswalk["source_inventory"]["classification_counts"]
+                == manifest["totals"]["classification_counts"]
+            && crosswalk["source_inventory"]["all_original_assertions_accepted"] == false,
+        "source-successor crosswalk is not bound to the frozen 98-row inventory",
+    )?;
+    exact_keys(
+        &crosswalk["source_inventory"],
+        &[
+            "path",
+            "sha256",
+            "row_count",
+            "classification_counts",
+            "all_original_assertions_accepted",
+        ],
+        "T03 crosswalk source inventory",
+    )?;
+
+    let pins = crosswalk["source_files"]
+        .as_array()
+        .ok_or("T03 source-successor source pins missing")?;
+    let mut pinned_paths = BTreeSet::new();
+    for pin in pins {
+        let path = pin["path"]
+            .as_str()
+            .ok_or("T03 source-successor source path missing")?;
+        if path == "tests/test_formatter.py" || path == "tests/test_portal_browser.py" {
+            exact_keys(
+                pin,
+                &["path", "sha256", "baseline_commit", "git_blob"],
+                "T03 frozen legacy source pin",
+            )?;
+        } else {
+            exact_keys(pin, &["path", "sha256"], "T03 native source pin")?;
+        }
+        need(
+            pinned_paths.insert(path.to_owned()),
+            "duplicate T03 source-successor source pin",
+        )?;
+        let expected = pin["sha256"]
+            .as_str()
+            .ok_or("T03 source-successor source digest missing")?;
+        let bytes = source_bytes(path).ok_or("T03 crosswalk points outside source inventory")?;
+        need(
+            hash(bytes) == expected,
+            &format!("T03 source-successor source digest differs for {path}"),
+        )?;
+    }
+    need(
+        pins.len() == 6
+            && pinned_paths.contains("tests/test_formatter.py")
+            && pinned_paths.contains("tests/test_portal_browser.py")
+            && pinned_paths.contains("docs/rust-rewrite/t03/source-assertions-v1.json")
+            && pinned_paths.contains("crates/ssx-http/tests/t03.rs")
+            && pinned_paths.contains(CLIENT)
+            && pinned_paths.contains(".github/workflows/ci.yml"),
+        "T03 source-successor source inventory is incomplete",
+    )?;
+    let legacy_files = manifest["source_files"]
+        .as_array()
+        .ok_or("frozen legacy source identities missing")?;
+    need(
+        legacy_files.len() == 2,
+        "T03 frozen source audit must retain its two original source files",
+    )?;
+    for legacy in legacy_files {
+        let path = legacy["path"]
+            .as_str()
+            .ok_or("legacy source path missing")?;
+        let pin = pins
+            .iter()
+            .find(|pin| pin["path"] == path)
+            .ok_or("legacy source has no successor source pin")?;
+        need(
+            pin["baseline_commit"] == legacy["baseline_commit"]
+                && pin["git_blob"] == legacy["git_blob"]
+                && pin["sha256"] == legacy["sha256"]
+                && legacy["unchanged_at_audit_head"] == true,
+            "T03 source-successor crosswalk changed a legacy source identity",
+        )?;
+    }
+
+    let targets = &crosswalk["native_target_contract"];
+    exact_keys(
+        targets,
+        &[
+            "gate_source_path",
+            "gate_command",
+            "http_test_source_path",
+            "http_test_names",
+            "browser_source_path",
+            "browser_scenarios",
+            "browser_engines",
+            "validator_functions",
+            "test_source_sha256",
+            "browser_source_sha256",
+        ],
+        "T03 native target contract",
+    )?;
+    need(
+        targets["gate_source_path"] == "crates/xtask/src/t03.rs"
+            && targets["gate_command"] == "cargo xtask check T03"
+            && targets["http_test_source_path"] == "crates/ssx-http/tests/t03.rs"
+            && targets["http_test_names"] == json!(HTTP_TESTS)
+            && targets["browser_source_path"] == CLIENT
+            && targets["browser_scenarios"] == json!(SCENARIOS)
+            && targets["browser_engines"] == json!(ENGINES)
+            && targets["validator_functions"]
+                == json!([
+                    "retained_formatter_comparisons",
+                    "source_availability_evidence",
+                    "compact_formatter_budgets"
+                ]),
+        "T03 crosswalk points outside the registered native test and gate contract",
+    )?;
+    need(
+        targets["test_source_sha256"]
+            == hash(source_bytes("crates/ssx-http/tests/t03.rs").unwrap())
+            && targets["browser_source_sha256"] == hash(source_bytes(CLIENT).unwrap()),
+        "T03 crosswalk source/test identity pin differs",
+    )?;
+
+    let workflow = &crosswalk["protected_workflow_contract"];
+    exact_keys(
+        workflow,
+        &[
+            "path",
+            "sha256",
+            "job_id",
+            "job_name",
+            "command",
+            "dependent_job_id",
+            "requires_job_id",
+            "purpose",
+        ],
+        "T03 protected workflow contract",
+    )?;
+    let workflow_text = std::str::from_utf8(workflow_bytes)
+        .map_err(|error| format!("T03 workflow is not UTF-8: {error}"))?;
+    need(
+        workflow["path"] == ".github/workflows/ci.yml"
+            && workflow["sha256"] == hash(workflow_bytes)
+            && workflow["job_id"] == "native-t03-browser"
+            && workflow["job_name"] == "Native T03 browser acceptance"
+            && workflow["command"] == "cargo xtask check T03 --output"
+            && workflow["dependent_job_id"] == "integration-ci"
+            && workflow["requires_job_id"] == "native-t03-browser"
+            && workflow["purpose"].as_str().is_some_and(|text| {
+                text.contains("Protected CI dependency only")
+                    && text.contains("not itself attest hosted execution")
+            }),
+        "T03 protected workflow identity or digest differs",
+    )?;
+    let t03_job = workflow_job_block(workflow_text, "native-t03-browser")?;
+    need(
+        t03_job.contains("name: Native T03 browser acceptance")
+            && t03_job.contains("cargo xtask check T03 --output"),
+        "protected workflow T03 job no longer runs the registered gate",
+    )?;
+    let integration = workflow_job_block(workflow_text, "integration-ci")?;
+    let needs = integration
+        .split("    needs:")
+        .nth(1)
+        .ok_or("protected integration job dependency block missing")?;
+    need(
+        needs
+            .lines()
+            .skip(1)
+            .take_while(|line| line.is_empty() || line.starts_with("      - "))
+            .any(|line| line.trim() == "- native-t03-browser"),
+        "protected integration job no longer requires the T03 gate",
+    )?;
+
+    let original_rows = manifest["rows"]
+        .as_array()
+        .ok_or("frozen T03 source assertions missing")?;
+    let mapped_rows = crosswalk["rows"]
+        .as_array()
+        .ok_or("T03 source-successor rows missing")?;
+    need(
+        mapped_rows.len() == original_rows.len() && mapped_rows.len() == 98,
+        "T03 source-successor row count differs from the frozen audit",
+    )?;
+    let mut originals = BTreeMap::new();
+    for row in original_rows {
+        originals.insert(
+            row["id"]
+                .as_str()
+                .ok_or("frozen source assertion ID missing")?,
+            row,
+        );
+    }
+    let mut mapped_ids = BTreeSet::new();
+    let mut linked_literal_ids = BTreeSet::new();
+    let mut disposition_counts = BTreeMap::<String, u64>::new();
+    for mapped in mapped_rows {
+        exact_keys(
+            mapped,
+            &[
+                "id",
+                "frozen_classification",
+                "original_assertion_accepted",
+                "disposition",
+                "links",
+                "historical_native_evidence_count",
+                "unmapped_reason",
+            ],
+            "T03 source-successor row",
+        )?;
+        let id = mapped["id"].as_str().ok_or("source-successor ID missing")?;
+        need(
+            mapped_ids.insert(id.to_owned()),
+            "duplicate T03 source-successor row ID",
+        )?;
+        let original = originals
+            .get(id)
+            .ok_or("unknown T03 source-successor row ID")?;
+        need(
+            mapped["frozen_classification"] == original["classification"]
+                && mapped["original_assertion_accepted"] == false
+                && mapped["historical_native_evidence_count"].as_u64()
+                    == original["native_evidence"]
+                        .as_array()
+                        .map(|rows| rows.len() as u64)
+                && original["original_assertion_accepted"] == false,
+            "T03 source-successor row changes a frozen classification or acceptance state",
+        )?;
+        let disposition = mapped["disposition"]
+            .as_str()
+            .ok_or("T03 source-successor disposition missing")?;
+        *disposition_counts
+            .entry(disposition.to_owned())
+            .or_default() += 1;
+        let links = mapped["links"]
+            .as_array()
+            .ok_or("T03 source-successor links missing")?;
+        match disposition {
+            "unmapped" | "historical_reference_only" => {
+                need(
+                    links.is_empty()
+                        && mapped["unmapped_reason"]
+                            .as_str()
+                            .is_some_and(|reason| !reason.is_empty()),
+                    "unmapped T03 source-successor row must retain its reason",
+                )?;
+            }
+            "candidate_http_literal_observation"
+            | "candidate_browser_journey"
+            | "candidate_native_test_or_gate" => {
+                need(
+                    !links.is_empty() && mapped["unmapped_reason"].is_null(),
+                    "candidate T03 source-successor row must contain links only",
+                )?;
+            }
+            _ => return Err("unknown or acceptance-claiming T03 successor disposition".into()),
+        }
+        let expected_link_kind = match disposition {
+            "candidate_http_literal_observation" => Some("retained_http_literal_observation"),
+            "candidate_browser_journey" => Some("native_browser_journey"),
+            "candidate_native_test_or_gate" => None,
+            _ => None,
+        };
+        if let Some(expected) = expected_link_kind {
+            need(
+                links.len() == 1 && links[0]["kind"] == expected,
+                "T03 successor disposition and link kind disagree",
+            )?;
+        }
+        if disposition == "candidate_native_test_or_gate" {
+            need(
+                links.len() == 1,
+                "T03 native candidate row must bind exactly one registered target",
+            )?;
+        }
+        for link in links {
+            match link["kind"].as_str() {
+                Some("retained_http_literal_observation") => {
+                    exact_keys(
+                        link,
+                        &[
+                            "kind",
+                            "gate_path",
+                            "validator",
+                            "producer_path",
+                            "producer_test",
+                            "receipt_group",
+                            "binding_id",
+                            "receipt_field",
+                            "relation",
+                            "fixture_equivalence",
+                            "note",
+                        ],
+                        "T03 HTTP literal link",
+                    )?;
+                    let gate_path = link["gate_path"]
+                        .as_str()
+                        .ok_or("HTTP gate source path missing")?;
+                    let producer_path = link["producer_path"]
+                        .as_str()
+                        .ok_or("HTTP producer source path missing")?;
+                    need(
+                        gate_path == "crates/xtask/src/t03.rs"
+                            && producer_path == "crates/ssx-http/tests/t03.rs"
+                            && source_bytes(gate_path).is_some()
+                            && source_bytes(producer_path).is_some()
+                            && link["validator"] == "retained_formatter_comparisons"
+                            && link["receipt_field"] == "observation.body"
+                            && link["relation"] == "literal_observation_only"
+                            && link["fixture_equivalence"] == "not_reviewed",
+                        "T03 HTTP literal observation has an invalid target or overclaim",
+                    )?;
+                    let producer = link["producer_test"]
+                        .as_str()
+                        .ok_or("HTTP producer test name missing")?;
+                    need(
+                        HTTP_TESTS.contains(&producer),
+                        "T03 HTTP observation references an unregistered test",
+                    )?;
+                    let group = link["receipt_group"]
+                        .as_str()
+                        .ok_or("HTTP receipt group missing")?;
+                    let binding = link["binding_id"]
+                        .as_str()
+                        .ok_or("HTTP binding ID missing")?;
+                    let mut found = None;
+                    for (registered_group, registered_binding, predicates) in
+                        RETAINED_FORMATTER_CHECKS
+                    {
+                        for &(line, present, literal) in *predicates {
+                            if format!("F:L{line}") == id
+                                && *registered_group == group
+                                && *registered_binding == binding
+                            {
+                                need(found.is_none(), "duplicate active T03 literal comparison")?;
+                                let kind = if present {
+                                    "contains"
+                                } else {
+                                    "does_not_contain"
+                                };
+                                need(
+                                    original["expectation"]
+                                        == json!({"kind":kind,"subject":"output","value":literal})
+                                        && original["source"]["line"] == line,
+                                    "T03 crosswalk literal differs from its frozen source predicate",
+                                )?;
+                                found = Some((line, literal));
+                            }
+                        }
+                    }
+                    need(
+                        found.is_some(),
+                        "T03 crosswalk points to no active retained literal check",
+                    )?;
+                    linked_literal_ids.insert(id.to_owned());
+                }
+                Some("native_browser_journey") => {
+                    exact_keys(
+                        link,
+                        &[
+                            "kind",
+                            "path",
+                            "target_test_path",
+                            "scenario",
+                            "journey",
+                            "engines",
+                            "legacy_engines",
+                            "source_predicate",
+                            "source_viewport",
+                            "native_viewport",
+                            "runner_marker",
+                            "relation",
+                            "note",
+                        ],
+                        "T03 browser journey link",
+                    )?;
+                    need(
+                        link["path"] == CLIENT
+                            && link["target_test_path"] == "crates/ssx-http/tests/t03.rs"
+                            && source_bytes(CLIENT).is_some()
+                            && source_bytes("crates/ssx-http/tests/t03.rs").is_some()
+                            && SCENARIOS.contains(&link["scenario"].as_str().unwrap_or(""))
+                            && link["scenario"] == "contract"
+                            && link["engines"] == json!(ENGINES),
+                        "T03 browser candidate points outside its registered source/scenario/engine",
+                    )?;
+                    let journey = link["journey"]
+                        .as_str()
+                        .ok_or("T03 browser journey missing")?;
+                    let expected = BROWSER_SOURCE_SUCCESSORS
+                        .iter()
+                        .find(|expected| expected.0 == id)
+                        .ok_or("T03 browser source row is not in the reviewed successor table")?;
+                    need(
+                        journey == expected.1
+                            && link["relation"] == expected.2
+                            && original["source"]["predicate"] == link["source_predicate"]
+                            && link["source_viewport"] == expected.3
+                            && link["native_viewport"] == expected.4
+                            && link["runner_marker"] == expected.5
+                            && link["legacy_engines"] == json!(["chromium"]),
+                        "T03 browser source ID, predicate, viewport, or journey mapping differs",
+                    )?;
+                    let runner = std::str::from_utf8(source_bytes(CLIENT).unwrap())
+                        .map_err(|error| error.to_string())?;
+                    let contract =
+                        contract_region(runner).ok_or("T03 browser contract function missing")?;
+                    let marker = format!("await check('{journey}', async () => {{");
+                    let start = contract
+                        .find(&marker)
+                        .ok_or("T03 browser journey is outside contract scenario")?;
+                    let remainder = &contract[start..];
+                    let block_end = remainder[marker.len()..]
+                        .find("\n  await check(")
+                        .map_or(remainder.len(), |offset| marker.len() + offset);
+                    let block = &remainder[..block_end];
+                    let expected_viewport_present = match expected.4 {
+                        "1440x900" => contract_page_uses_desktop_viewport(contract),
+                        "390x844" => {
+                            block.contains("width: 390, height: 844")
+                                || block.contains("setViewportSize({ width: 390, height: 844 })")
+                        }
+                        _ => false,
+                    };
+                    need(
+                        contract.matches(&marker).count() == 1
+                            && block.contains(expected.5)
+                            && expected_viewport_present
+                            && link["relation"].as_str().is_some_and(|relation| {
+                                relation.contains("candidate") || relation.starts_with("same_")
+                            }),
+                        "T03 browser journey is missing, duplicated, mismatched to its predicate/viewport, or overclaimed",
+                    )?;
+                }
+                Some("direct_renderer_test")
+                | Some("direct_size_assertion")
+                | Some("direct_size_receipt")
+                | Some("direct_formatter_receipt")
+                | Some("current_media_candidate") => {
+                    let keys: &[&str] = match link["kind"].as_str().unwrap() {
+                        "direct_renderer_test" => {
+                            &["kind", "path", "test", "helper", "relation", "note"]
+                        }
+                        "direct_size_assertion" => &[
+                            "kind",
+                            "path",
+                            "test",
+                            "gate_function",
+                            "limit_bytes",
+                            "relation",
+                            "note",
+                        ],
+                        "direct_size_receipt" => &[
+                            "kind",
+                            "path",
+                            "test",
+                            "helper",
+                            "gate_function",
+                            "limit_bytes",
+                            "relation",
+                            "note",
+                        ],
+                        "direct_formatter_receipt" => &[
+                            "kind",
+                            "path",
+                            "test",
+                            "gate_function",
+                            "receipt",
+                            "relation",
+                            "note",
+                        ],
+                        "current_media_candidate" => &[
+                            "kind",
+                            "path",
+                            "test",
+                            "browser_path",
+                            "scenario",
+                            "journey",
+                            "relation",
+                            "note",
+                        ],
+                        _ => unreachable!(),
+                    };
+                    exact_keys(link, keys, "T03 direct evidence link")?;
+                    let path = link["path"]
+                        .as_str()
+                        .ok_or("direct T03 test source path missing")?;
+                    let test = link["test"]
+                        .as_str()
+                        .ok_or("direct T03 test name missing")?;
+                    need(
+                        path == "crates/ssx-http/tests/t03.rs"
+                            && source_bytes(path).is_some()
+                            && HTTP_TESTS.contains(&test),
+                        "direct T03 candidate references an unregistered HTTP test",
+                    )?;
+                    if let Some(helper) = link["helper"].as_str() {
+                        let test_source = std::str::from_utf8(source_bytes(path).unwrap())
+                            .map_err(|error| error.to_string())?;
+                        need(
+                            test_source.contains(&format!("fn {helper}("))
+                                && test_body_calls(test_source, test, helper),
+                            "T03 renderer helper is no longer called by its registered test",
+                        )?;
+                    }
+                    if let Some(gate_function) = link["gate_function"].as_str() {
+                        need(
+                            source_bytes("crates/xtask/src/t03.rs")
+                                .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                                .is_some_and(|source| {
+                                    source.contains(&format!("fn {gate_function}("))
+                                }),
+                            "T03 direct receipt references an unregistered validator",
+                        )?;
+                    }
+                    if link["kind"] == "direct_size_assertion"
+                        || link["kind"] == "direct_size_receipt"
+                    {
+                        let limit = link["limit_bytes"]
+                            .as_u64()
+                            .ok_or("T03 direct size limit missing")?;
+                        need(
+                            original["expectation"]["kind"] == "maximum"
+                                && original["expectation"]["value"].as_u64() == Some(limit),
+                            "T03 size candidate limit differs from the frozen predicate",
+                        )?;
+                        let gate_source =
+                            std::str::from_utf8(source_bytes("crates/xtask/src/t03.rs").unwrap())
+                                .map_err(|error| error.to_string())?;
+                        let producer_source = std::str::from_utf8(source_bytes(path).unwrap())
+                            .map_err(|error| error.to_string())?;
+                        match id {
+                            "F:L801" => need(
+                                limit == 30_720
+                                    && link["gate_function"] == "validate_budgets"
+                                    && producer_source
+                                        .contains("STYLE.len() + SCRIPT.len() <= 30 * 1024")
+                                    && gate_source
+                                        .contains("(\"css_js_uncompressed_bytes\", 30720.0)"),
+                                "T03 CSS/JS size candidate differs from the active 30 KiB limit",
+                            )?,
+                            "F:L802" => need(
+                                limit == 51_200
+                                    && link["gate_function"] == "compact_formatter_budgets"
+                                    && gate_source.contains("raw.len() <= 50 * 1024"),
+                                "T03 uncompressed formatter size candidate differs from the active 50 KiB limit",
+                            )?,
+                            "F:L803" => need(
+                                limit == 15_360
+                                    && link["gate_function"] == "compact_formatter_budgets"
+                                    && gate_source.contains("gzip_bytes <= 15 * 1024"),
+                                "T03 gzip formatter size candidate differs from the active 15 KiB limit",
+                            )?,
+                            _ => return Err("unexpected T03 direct size row".into()),
+                        }
+                    }
+                    if link["kind"] == "current_media_candidate" {
+                        need(
+                            link["browser_path"] == CLIENT
+                                && link["scenario"] == "contract"
+                                && link["journey"] == "partial-results"
+                                && SCENARIOS.contains(&"contract"),
+                            "T03 media candidate browser scope differs",
+                        )?;
+                    }
+                    need(
+                        link["relation"].as_str().is_some_and(|relation| {
+                            relation.contains("candidate") || relation.starts_with("same_")
+                        }),
+                        "T03 direct candidate link overclaims fixture equivalence",
+                    )?;
+                }
+                _ => return Err("unknown T03 source-successor link kind".into()),
+            }
+        }
+    }
+    need(
+        mapped_ids == originals.keys().map(|id| (*id).to_owned()).collect(),
+        "T03 source-successor IDs do not exactly cover the frozen inventory",
+    )?;
+    let mut active_literal_ids = BTreeSet::new();
+    for (_, _, predicates) in RETAINED_FORMATTER_CHECKS {
+        for &(line, _, _) in *predicates {
+            active_literal_ids.insert(format!("F:L{line}"));
+        }
+    }
+    need(
+        linked_literal_ids == active_literal_ids,
+        "T03 source-successor literal links differ from the active gate comparisons",
+    )?;
+    Ok(json!({
+        "schema":crosswalk["schema"],
+        "sha256":hash(SOURCE_SUCCESSOR_CROSSWALK),
+        "source_inventory_sha256":hash(SOURCE_ASSERTIONS),
+        "row_count":mapped_rows.len(),
+        "dispositions":disposition_counts,
+        "active_literal_comparisons":linked_literal_ids,
+        "original_assertions_accepted":0,
+        "protected_workflow":{"job":"native-t03-browser","required_by":"integration-ci","sha256":hash(workflow_bytes)}
+    }))
+}
+fn source_successor_crosswalk_controls(
+    manifest: &Value,
+    baseline: &Value,
+    workflow_bytes: &[u8],
+) -> Result<Value> {
+    let mut mutants = Vec::<(&str, Value, Vec<u8>)>::new();
+
+    let mut missing = baseline.clone();
+    missing["rows"]
+        .as_array_mut()
+        .ok_or("crosswalk rows missing")?
+        .pop();
+    mutants.push(("missing_row", missing, workflow_bytes.to_vec()));
+
+    let mut duplicate = baseline.clone();
+    duplicate["rows"][1]["id"] = duplicate["rows"][0]["id"].clone();
+    mutants.push(("duplicate_row", duplicate, workflow_bytes.to_vec()));
+
+    let mut unknown = baseline.clone();
+    unknown["rows"][0]["id"] = json!("F:L9999");
+    mutants.push(("unknown_row", unknown, workflow_bytes.to_vec()));
+
+    let mut accepted = baseline.clone();
+    accepted["rows"][0]["original_assertion_accepted"] = json!(true);
+    mutants.push(("false_acceptance", accepted, workflow_bytes.to_vec()));
+
+    let mut kind_mismatch = baseline.clone();
+    let row = kind_mismatch["rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["disposition"] == "candidate_browser_journey")
+        .ok_or("browser candidate row missing")?;
+    row["disposition"] = json!("candidate_http_literal_observation");
+    mutants.push((
+        "disposition_link_mismatch",
+        kind_mismatch,
+        workflow_bytes.to_vec(),
+    ));
+
+    let mut wrong_literal = baseline.clone();
+    let row = wrong_literal["rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["id"] == "F:L663")
+        .ok_or("F:L663 missing")?;
+    row["links"][0]["binding_id"] = json!("state-local");
+    mutants.push((
+        "wrong_literal_binding",
+        wrong_literal,
+        workflow_bytes.to_vec(),
+    ));
+
+    let mut wrong_browser = baseline.clone();
+    let row = wrong_browser["rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["id"] == "B:L52")
+        .ok_or("B:L52 missing")?;
+    row["links"][0]["journey"] = json!("unregistered-journey");
+    mutants.push((
+        "unregistered_browser_journey",
+        wrong_browser,
+        workflow_bytes.to_vec(),
+    ));
+
+    let mut wrong_registered_browser = baseline.clone();
+    let row = wrong_registered_browser["rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["id"] == "B:L52")
+        .ok_or("B:L52 missing")?;
+    row["links"][0]["journey"] = json!("page-two-history");
+    mutants.push((
+        "wrong_registered_browser_journey",
+        wrong_registered_browser,
+        workflow_bytes.to_vec(),
+    ));
+
+    let mut wrong_browser_predicate = baseline.clone();
+    let row = wrong_browser_predicate["rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["id"] == "B:L52")
+        .ok_or("B:L52 missing")?;
+    row["links"][0]["source_predicate"] = json!("a different source predicate");
+    mutants.push((
+        "wrong_browser_predicate",
+        wrong_browser_predicate,
+        workflow_bytes.to_vec(),
+    ));
+
+    let mut wrong_browser_viewport = baseline.clone();
+    let row = wrong_browser_viewport["rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["id"] == "B:L52")
+        .ok_or("B:L52 missing")?;
+    row["links"][0]["native_viewport"] = json!("1440x900");
+    mutants.push((
+        "wrong_browser_viewport",
+        wrong_browser_viewport,
+        workflow_bytes.to_vec(),
+    ));
+
+    let mut no_reason = baseline.clone();
+    let row = no_reason["rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["disposition"] == "unmapped")
+        .ok_or("unmapped row missing")?;
+    row["unmapped_reason"] = Value::Null;
+    mutants.push((
+        "missing_unmapped_reason",
+        no_reason,
+        workflow_bytes.to_vec(),
+    ));
+
+    let mut wrong_size_limit = baseline.clone();
+    let row = wrong_size_limit["rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["id"] == "F:L802")
+        .ok_or("F:L802 missing")?;
+    row["links"][0]["limit_bytes"] = json!(51_199);
+    mutants.push((
+        "wrong_size_limit",
+        wrong_size_limit,
+        workflow_bytes.to_vec(),
+    ));
+
+    let mut workflow = workflow_bytes.to_vec();
+    let changed = std::str::from_utf8(&workflow)
+        .map_err(|error| error.to_string())?
+        .replacen("- native-t03-browser", "- unrelated-job", 1);
+    workflow.clear();
+    workflow.extend_from_slice(changed.as_bytes());
+    let mut workflow_mutant = baseline.clone();
+    workflow_mutant["protected_workflow_contract"]["sha256"] = json!(hash(&workflow));
+    mutants.push(("workflow_dependency_drift", workflow_mutant, workflow));
+
+    let mut rejected = Vec::new();
+    for (name, mutant, workflow) in mutants {
+        need(
+            validate_source_successor_crosswalk(manifest, &mutant, &workflow).is_err(),
+            &format!("T03 source-successor negative control was accepted: {name}"),
+        )?;
+        rejected.push(name);
+    }
+    Ok(json!({"negative_controls":rejected,"all_rejected":true}))
 }
 fn sources(root: &Path) -> Result<Value> {
     let mut rows = Vec::new();
@@ -3219,8 +4210,22 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     let manifest: Value = serde_json::from_slice(SOURCE_ASSERTIONS)
         .map_err(|error| format!("T03 source-assertion manifest JSON: {error}"))?;
     validate_source_assertion_inventory(&manifest)?;
+    let crosswalk: Value = serde_json::from_slice(SOURCE_SUCCESSOR_CROSSWALK)
+        .map_err(|error| format!("T03 source-successor crosswalk JSON: {error}"))?;
+    let crosswalk_evidence =
+        validate_source_successor_crosswalk(&manifest, &crosswalk, PROTECTED_WORKFLOW)?;
+    let crosswalk_controls =
+        source_successor_crosswalk_controls(&manifest, &crosswalk, PROTECTED_WORKFLOW)?;
     let before = sources(root)?;
     let source_sha = hash(&serde_json::to_vec(&before).map_err(|e| e.to_string())?);
+    records.push(json!({
+        "plan":"T03",
+        "role":"source-successor-crosswalk",
+        "source_sha256":source_sha,
+        "evidence":crosswalk_evidence,
+        "negative_controls":crosswalk_controls,
+        "scope":"additive candidate mapping; no frozen assertion accepted or retired"
+    }));
     let base = PathBuf::from(
         std::env::var_os("T03_EVIDENCE_DIR")
             .ok_or("T03_EVIDENCE_DIR must name the registered absolute evidence root")?,
@@ -3437,12 +4442,15 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        RETAINED_FORMATTER_CHECKS, SOURCE_ASSERTIONS, formatter_completion, hash,
-        retained_formatter_comparisons, roundtrip_controls, roundtrip_html_proof,
-        roundtrip_machine_document, roundtrip_request_key, source_availability_evidence,
+        CLIENT, PROTECTED_WORKFLOW, RETAINED_FORMATTER_CHECKS, SOURCE_ASSERTIONS,
+        SOURCE_SUCCESSOR_CROSSWALK, contract_page_uses_desktop_viewport, contract_region,
+        formatter_completion, hash, retained_formatter_comparisons, roundtrip_controls,
+        roundtrip_html_proof, roundtrip_machine_document, roundtrip_request_key,
+        source_availability_evidence, source_bytes, source_successor_crosswalk_controls,
         validate_browser_engine_calls, validate_budgets, validate_date_roundtrip_call_log,
         validate_date_roundtrip_machine_proof, validate_engine_call, validate_http_error_evidence,
-        validate_source_assertion_inventory, validate_synthetic_media_response,
+        validate_source_assertion_inventory, validate_source_successor_crosswalk,
+        validate_synthetic_media_response,
     };
     use serde_json::{Value, json};
     use std::{
@@ -3451,6 +4459,184 @@ mod tests {
         time::{SystemTime, UNIX_EPOCH},
     };
     use url::Url;
+
+    fn source_crosswalk_inputs() -> (Value, Value) {
+        (
+            serde_json::from_slice(SOURCE_ASSERTIONS).unwrap(),
+            serde_json::from_slice(SOURCE_SUCCESSOR_CROSSWALK).unwrap(),
+        )
+    }
+
+    #[test]
+    fn source_successor_crosswalk_binds_all_rows_and_current_contracts() {
+        let (manifest, crosswalk) = source_crosswalk_inputs();
+        let evidence =
+            validate_source_successor_crosswalk(&manifest, &crosswalk, PROTECTED_WORKFLOW)
+                .expect("crosswalk must match immutable inventory and current T03 contracts");
+        assert_eq!(evidence["row_count"], 98);
+        assert_eq!(evidence["original_assertions_accepted"], 0);
+        assert_eq!(
+            evidence["active_literal_comparisons"]
+                .as_array()
+                .unwrap()
+                .len(),
+            18
+        );
+        let controls =
+            source_successor_crosswalk_controls(&manifest, &crosswalk, PROTECTED_WORKFLOW)
+                .expect("crosswalk negative controls must reject known drift");
+        assert_eq!(controls["negative_controls"].as_array().unwrap().len(), 13);
+    }
+
+    #[test]
+    fn desktop_viewport_must_bind_to_contract_page_setup() {
+        let runner = String::from_utf8(source_bytes(CLIENT).unwrap().to_vec()).unwrap();
+        let contract = contract_region(&runner).unwrap();
+        assert!(contract_page_uses_desktop_viewport(contract));
+
+        let wrong_context = runner.replacen(
+            "const context = await newContext({ viewport: { width: 1440, height: 900 } });",
+            "const context = await newContext({ viewport: { width: 1280, height: 720 } });",
+            1,
+        );
+        let decoy = format!(
+            "{wrong_context}\nasync function unrelatedViewport() {{\n  return newContext({{ viewport: {{ width: 1440, height: 900 }} }});\n}}\n"
+        );
+        assert!(decoy.contains("viewport: { width: 1440, height: 900 }"));
+        assert!(!contract_page_uses_desktop_viewport(
+            contract_region(&decoy).unwrap()
+        ));
+    }
+
+    #[test]
+    fn source_successor_crosswalk_rejects_row_and_link_drift() {
+        let (manifest, baseline) = source_crosswalk_inputs();
+        let reject = |mutant: Value| {
+            assert!(
+                validate_source_successor_crosswalk(&manifest, &mutant, PROTECTED_WORKFLOW)
+                    .is_err()
+            );
+        };
+
+        let mut missing = baseline.clone();
+        missing["rows"].as_array_mut().unwrap().pop();
+        reject(missing);
+
+        let mut duplicate = baseline.clone();
+        duplicate["rows"][1]["id"] = duplicate["rows"][0]["id"].clone();
+        reject(duplicate);
+
+        let mut unknown = baseline.clone();
+        unknown["rows"][0]["id"] = json!("F:L9999");
+        reject(unknown);
+
+        let mut classification = baseline.clone();
+        classification["rows"][0]["frozen_classification"] =
+            json!("reviewed_intentional_difference");
+        reject(classification);
+
+        let mut accepted = baseline.clone();
+        accepted["rows"][0]["original_assertion_accepted"] = json!(true);
+        reject(accepted);
+
+        let mut literal = baseline.clone();
+        let row = literal["rows"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["id"] == "F:L663")
+            .unwrap();
+        row["links"][0]["binding_id"] = json!("state-local");
+        reject(literal);
+
+        let mut test_name = baseline.clone();
+        let row = test_name["rows"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["id"] == "F:L663")
+            .unwrap();
+        row["links"][0]["producer_test"] = json!("unregistered_test");
+        reject(test_name);
+
+        let mut browser_journey = baseline.clone();
+        let row = browser_journey["rows"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["id"] == "B:L52")
+            .unwrap();
+        row["links"][0]["journey"] = json!("unregistered-journey");
+        reject(browser_journey);
+
+        let mut wrong_registered_journey = baseline.clone();
+        let row = wrong_registered_journey["rows"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["id"] == "B:L52")
+            .unwrap();
+        row["links"][0]["journey"] = json!("page-two-history");
+        reject(wrong_registered_journey);
+
+        let mut wrong_viewport = baseline.clone();
+        let row = wrong_viewport["rows"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["id"] == "B:L52")
+            .unwrap();
+        row["links"][0]["native_viewport"] = json!("1440x900");
+        reject(wrong_viewport);
+
+        let mut wrong_size_limit = baseline.clone();
+        let row = wrong_size_limit["rows"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["id"] == "F:L802")
+            .unwrap();
+        row["links"][0]["limit_bytes"] = json!(51_199);
+        reject(wrong_size_limit);
+
+        let mut missing_reason = baseline.clone();
+        let row = missing_reason["rows"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["disposition"] == "unmapped")
+            .unwrap();
+        row["unmapped_reason"] = Value::Null;
+        reject(missing_reason);
+    }
+
+    #[test]
+    fn source_successor_crosswalk_rejects_workflow_and_inventory_drift() {
+        let (manifest, baseline) = source_crosswalk_inputs();
+        let mut digest = baseline.clone();
+        digest["protected_workflow_contract"]["sha256"] = json!("0".repeat(64));
+        assert!(
+            validate_source_successor_crosswalk(&manifest, &digest, PROTECTED_WORKFLOW).is_err()
+        );
+
+        let mut dependency = PROTECTED_WORKFLOW.to_vec();
+        let text = String::from_utf8(dependency.clone()).unwrap();
+        let changed = text.replacen("- native-t03-browser", "- unrelated-job", 1);
+        dependency.clear();
+        dependency.extend_from_slice(changed.as_bytes());
+        let mut updated_pin = baseline.clone();
+        updated_pin["protected_workflow_contract"]["sha256"] = json!(hash(&dependency));
+        assert!(
+            validate_source_successor_crosswalk(&manifest, &updated_pin, &dependency).is_err(),
+            "a digest-correct workflow that drops the required dependency must fail"
+        );
+
+        let mut inventory = baseline;
+        inventory["source_inventory"]["row_count"] = json!(97);
+        assert!(
+            validate_source_successor_crosswalk(&manifest, &inventory, PROTECTED_WORKFLOW).is_err()
+        );
+    }
 
     #[test]
     fn retained_formatter_predicates_reject_response_and_mapping_drift() {

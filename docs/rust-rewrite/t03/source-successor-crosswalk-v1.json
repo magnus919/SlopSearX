@@ -1,0 +1,1754 @@
+{
+  "schema": "T03_SOURCE_SUCCESSOR_CROSSWALK_V1",
+  "scope": "Additive source-to-candidate mapping only. It preserves the immutable 98-row source audit and its classifications. No row is accepted, retired, or promoted to parity. Fixture differences and unmapped predicates remain explicit.",
+  "source_inventory": {
+    "path": "docs/rust-rewrite/t03/source-assertions-v1.json",
+    "sha256": "89e8cfcb707744d2fe600c4b4c2352c6580d757d9ce11066ad6356f35ef43819",
+    "row_count": 98,
+    "classification_counts": {
+      "unresolved_fixture_predicate_or_contract_gap": 47,
+      "existing_counterpart_candidate": 33,
+      "retained_raw_mapping_gap": 18,
+      "reviewed_intentional_difference": 0
+    },
+    "all_original_assertions_accepted": false
+  },
+  "source_files": [
+    {
+      "path": "tests/test_formatter.py",
+      "sha256": "28de731a81090067f90eabf2d37c28e92c026da38e0d95007d116f9fe60929b6",
+      "baseline_commit": "20109f9083babd014971951e8c02565ae51c2326",
+      "git_blob": "012c9365c62fa4523c3cac67081024995975bdc3"
+    },
+    {
+      "path": "tests/test_portal_browser.py",
+      "sha256": "672889cfe77a4465499ca150c0ccd133c1bb671377a6113dec07407d6aae8c0b",
+      "baseline_commit": "20109f9083babd014971951e8c02565ae51c2326",
+      "git_blob": "b423606405ec8ef352f1321fd15bb2c3f3823170"
+    },
+    {
+      "path": "docs/rust-rewrite/t03/source-assertions-v1.json",
+      "sha256": "89e8cfcb707744d2fe600c4b4c2352c6580d757d9ce11066ad6356f35ef43819"
+    },
+    {
+      "path": "crates/ssx-http/tests/t03.rs",
+      "sha256": "1fd8f23a05cba913a5c76a26dca5bd4bcbd0ba0b8c74dcf9ace6d3bd9454ba84"
+    },
+    {
+      "path": "crates/ssx-http/tests/t03-browser/run.mjs",
+      "sha256": "4eee946cb28a881d004fb54fb425d88cb570819d41d16be3cde72b06775a5d1c"
+    },
+    {
+      "path": ".github/workflows/ci.yml",
+      "sha256": "300d4034d01e17a95fb1a08730bd4ba052870855ef298dcb49d5c22d20eb8409"
+    }
+  ],
+  "native_target_contract": {
+    "gate_source_path": "crates/xtask/src/t03.rs",
+    "gate_command": "cargo xtask check T03",
+    "http_test_source_path": "crates/ssx-http/tests/t03.rs",
+    "http_test_names": [
+      "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+      "inherited_scope_and_date_journeys_cover_all_16_literal_assertions",
+      "browser_enforcement_uses_capture_without_changing_machine_contract",
+      "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+      "unavailable_machine_format_keeps_the_legacy_unknown_scope_summary",
+      "invalid_and_sensitive_submissions_keep_only_escaped_public_fields_without_dispatch",
+      "cached_rate_limited_and_disabled_format_errors_retain_query_and_join",
+      "exact_page_limit_keeps_current_previous_and_disables_only_unadmitted_next",
+      "public_routes_ignore_opaque_cookie_bytes",
+      "blank_optional_html_bounds_are_absent_and_machine_blanks_stay_rejected",
+      "landing_native_form_submits_query_and_scope_together_from_both_buttons"
+    ],
+    "browser_source_path": "crates/ssx-http/tests/t03-browser/run.mjs",
+    "browser_scenarios": [
+      "contract",
+      "cached-error",
+      "rate-limited",
+      "html-disabled",
+      "unavailable",
+      "source-availability"
+    ],
+    "browser_engines": [
+      "chromium",
+      "firefox",
+      "webkit"
+    ],
+    "validator_functions": [
+      "retained_formatter_comparisons",
+      "source_availability_evidence",
+      "compact_formatter_budgets"
+    ],
+    "test_source_sha256": "1fd8f23a05cba913a5c76a26dca5bd4bcbd0ba0b8c74dcf9ace6d3bd9454ba84",
+    "browser_source_sha256": "4eee946cb28a881d004fb54fb425d88cb570819d41d16be3cde72b06775a5d1c"
+  },
+  "protected_workflow_contract": {
+    "path": ".github/workflows/ci.yml",
+    "sha256": "300d4034d01e17a95fb1a08730bd4ba052870855ef298dcb49d5c22d20eb8409",
+    "job_id": "native-t03-browser",
+    "job_name": "Native T03 browser acceptance",
+    "command": "cargo xtask check T03 --output",
+    "dependent_job_id": "integration-ci",
+    "requires_job_id": "native-t03-browser",
+    "purpose": "Protected CI dependency only; source mapping does not itself attest hosted execution or visual/manual acceptance."
+  },
+  "rows": [
+    {
+      "id": "F:L532",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_http_literal_observation",
+      "links": [
+        {
+          "kind": "retained_http_literal_observation",
+          "gate_path": "crates/xtask/src/t03.rs",
+          "validator": "retained_formatter_comparisons",
+          "producer_path": "crates/ssx-http/tests/t03.rs",
+          "producer_test": "landing_native_form_submits_query_and_scope_together_from_both_buttons",
+          "receipt_group": "landing-form",
+          "binding_id": "landing-form-source",
+          "receipt_field": "observation.body",
+          "relation": "literal_observation_only",
+          "fixture_equivalence": "not_reviewed",
+          "note": "The current gate checks this frozen literal against a whole native HTTP response; this does not establish original direct-render fixture equivalence."
+        }
+      ],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L533",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "historical_reference_only",
+      "links": [],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+    },
+    {
+      "id": "F:L534",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "historical_reference_only",
+      "links": [],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+    },
+    {
+      "id": "F:L535",
+      "frozen_classification": "retained_raw_mapping_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_http_literal_observation",
+      "links": [
+        {
+          "kind": "retained_http_literal_observation",
+          "gate_path": "crates/xtask/src/t03.rs",
+          "validator": "retained_formatter_comparisons",
+          "producer_path": "crates/ssx-http/tests/t03.rs",
+          "producer_test": "landing_native_form_submits_query_and_scope_together_from_both_buttons",
+          "receipt_group": "landing-form",
+          "binding_id": "landing-form-source",
+          "receipt_field": "observation.body",
+          "relation": "literal_observation_only",
+          "fixture_equivalence": "not_reviewed",
+          "note": "The current gate checks this frozen literal against a whole native HTTP response; this does not establish original direct-render fixture equivalence."
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L536",
+      "frozen_classification": "retained_raw_mapping_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_http_literal_observation",
+      "links": [
+        {
+          "kind": "retained_http_literal_observation",
+          "gate_path": "crates/xtask/src/t03.rs",
+          "validator": "retained_formatter_comparisons",
+          "producer_path": "crates/ssx-http/tests/t03.rs",
+          "producer_test": "landing_native_form_submits_query_and_scope_together_from_both_buttons",
+          "receipt_group": "landing-form",
+          "binding_id": "landing-form-source",
+          "receipt_field": "observation.body",
+          "relation": "literal_observation_only",
+          "fixture_equivalence": "not_reviewed",
+          "note": "The current gate checks this frozen literal against a whole native HTTP response; this does not establish original direct-render fixture equivalence."
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L537",
+      "frozen_classification": "retained_raw_mapping_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_http_literal_observation",
+      "links": [
+        {
+          "kind": "retained_http_literal_observation",
+          "gate_path": "crates/xtask/src/t03.rs",
+          "validator": "retained_formatter_comparisons",
+          "producer_path": "crates/ssx-http/tests/t03.rs",
+          "producer_test": "landing_native_form_submits_query_and_scope_together_from_both_buttons",
+          "receipt_group": "landing-form",
+          "binding_id": "landing-form-source",
+          "receipt_field": "observation.body",
+          "relation": "literal_observation_only",
+          "fixture_equivalence": "not_reviewed",
+          "note": "The current gate checks this frozen literal against a whole native HTTP response; this does not establish original direct-render fixture equivalence."
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L548",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "Native malicious title contains an img attack string, not the original script title. Add the original title input and escaped title comparison."
+    },
+    {
+      "id": "F:L549",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "The original img attack appears in the native title, not original content position. Add the original content input and exact escaped content comparison."
+    },
+    {
+      "id": "F:L550",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "Original unsafe link is represented by href=\"#\". Native PublicPortal renders a non-link result-title span and no result-link for the unsafe destination. The representation needs an explicit disposition."
+    },
+    {
+      "id": "F:L551",
+      "frozen_classification": "retained_raw_mapping_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_http_literal_observation",
+      "links": [
+        {
+          "kind": "retained_http_literal_observation",
+          "gate_path": "crates/xtask/src/t03.rs",
+          "validator": "retained_formatter_comparisons",
+          "producer_path": "crates/ssx-http/tests/t03.rs",
+          "producer_test": "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+          "receipt_group": "states",
+          "binding_id": "state-malicious",
+          "receipt_field": "observation.body",
+          "relation": "literal_observation_only",
+          "fixture_equivalence": "not_reviewed",
+          "note": "The current gate checks this frozen literal against a whole native HTTP response; this does not establish original direct-render fixture equivalence."
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L560",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "There is no Jev-added native fixture. PublicPortal uses source_label/display labels rather than the original raw engine-name string, so exact pubmed spelling also needs explicit mapping or disposition."
+    },
+    {
+      "id": "F:L561",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "No malicious Jev engine-name input exercises escaping and raw-script absence."
+    },
+    {
+      "id": "F:L569",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "historical_reference_only",
+      "links": [],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+    },
+    {
+      "id": "F:L583",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "historical_reference_only",
+      "links": [],
+      "historical_native_evidence_count": 2,
+      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+    },
+    {
+      "id": "F:L584",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "historical_reference_only",
+      "links": [],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+    },
+    {
+      "id": "F:L585",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "Native helper checks attributed em, not this attributed strong input. Add the exact original attributed-strong escape case."
+    },
+    {
+      "id": "F:L598",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "historical_reference_only",
+      "links": [],
+      "historical_native_evidence_count": 2,
+      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+    },
+    {
+      "id": "F:L599",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_formatter_receipt",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+          "gate_function": "source_availability_evidence",
+          "receipt": "formatter-source-availability.json",
+          "relation": "candidate_direct_input_review_pending",
+          "note": "Use the already-bound direct formatter receipt and gate validator; the frozen Python assertion remains unaccepted."
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L600",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_formatter_receipt",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+          "gate_function": "source_availability_evidence",
+          "receipt": "formatter-source-availability.json",
+          "relation": "candidate_direct_input_review_pending",
+          "note": "Use the already-bound direct formatter receipt and gate validator; the frozen Python assertion remains unaccepted."
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L601",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_formatter_receipt",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+          "gate_function": "source_availability_evidence",
+          "receipt": "formatter-source-availability.json",
+          "relation": "candidate_direct_input_review_pending",
+          "note": "Use the already-bound direct formatter receipt and gate validator; the frozen Python assertion remains unaccepted."
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L602",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_formatter_receipt",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+          "gate_function": "source_availability_evidence",
+          "receipt": "formatter-source-availability.json",
+          "relation": "candidate_direct_input_review_pending",
+          "note": "Use the already-bound direct formatter receipt and gate validator; the frozen Python assertion remains unaccepted."
+        }
+      ],
+      "historical_native_evidence_count": 2,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L603",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_formatter_receipt",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+          "gate_function": "source_availability_evidence",
+          "receipt": "formatter-source-availability.json",
+          "relation": "candidate_direct_input_review_pending",
+          "note": "Use the already-bound direct formatter receipt and gate validator; the frozen Python assertion remains unaccepted."
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L615",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "Current empty scenario uses API engines. Need one returning engine plus one successful empty scrape with empty_scrape_diagnostics enabled before qualifying this notice."
+    },
+    {
+      "id": "F:L616",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "No partial notice in all-empty API results does not qualify the original mixed successful result plus empty scrape input. Add the mixed scrape fixture."
+    },
+    {
+      "id": "F:L617",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "No successful-empty Duckduckgo scrape fixture or source-name assertion exists."
+    },
+    {
+      "id": "F:L642",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "Native browser checks selected general. There is no packages option/selected-state fixture; add explicit category preservation for the original input."
+    },
+    {
+      "id": "F:L643",
+      "frozen_classification": "retained_raw_mapping_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_http_literal_observation",
+      "links": [
+        {
+          "kind": "retained_http_literal_observation",
+          "gate_path": "crates/xtask/src/t03.rs",
+          "validator": "retained_formatter_comparisons",
+          "producer_path": "crates/ssx-http/tests/t03.rs",
+          "producer_test": "inherited_scope_and_date_journeys_cover_all_16_literal_assertions",
+          "receipt_group": "inherited",
+          "binding_id": "inherited-scope",
+          "receipt_field": "observation.body",
+          "relation": "literal_observation_only",
+          "fixture_equivalence": "not_reviewed",
+          "note": "The frozen Python input is query=valkey, categories=packages, language=en, time_range=month, safesearch=1, page=2 with two selected and one responsive source. The current HTTP observation uses q=test, categories=general, pageno=2, time_range=month; it omits the Python language/safesearch/source-count inputs and differs in query and category. Literal presence only; fixture equivalence is not reviewed."
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L644",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "historical_reference_only",
+      "links": [],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+    },
+    {
+      "id": "F:L645",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "No packages scope with one of two engines responding is compared. General partial and unavailable counts are related, not this source state."
+    },
+    {
+      "id": "F:L646",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "Native fixtures exercise enforced and unsupported filters. Add a mixed-selection partially_enforced report and visible status comparison."
+    },
+    {
+      "id": "F:L647",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "historical_reference_only",
+      "links": [],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+    },
+    {
+      "id": "F:L648",
+      "frozen_classification": "retained_raw_mapping_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_http_literal_observation",
+      "links": [
+        {
+          "kind": "retained_http_literal_observation",
+          "gate_path": "crates/xtask/src/t03.rs",
+          "validator": "retained_formatter_comparisons",
+          "producer_path": "crates/ssx-http/tests/t03.rs",
+          "producer_test": "inherited_scope_and_date_journeys_cover_all_16_literal_assertions",
+          "receipt_group": "inherited",
+          "binding_id": "inherited-scope",
+          "receipt_field": "observation.body",
+          "relation": "literal_observation_only",
+          "fixture_equivalence": "not_reviewed",
+          "note": "The frozen Python input is query=valkey, categories=packages, language=en, time_range=month, safesearch=1, page=2 with two selected and one responsive source. The current HTTP observation uses q=test, categories=general, pageno=2, time_range=month; it omits the Python language/safesearch/source-count inputs and differs in query and category. Literal presence only; fixture equivalence is not reviewed."
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L662",
+      "frozen_classification": "retained_raw_mapping_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_http_literal_observation",
+      "links": [
+        {
+          "kind": "retained_http_literal_observation",
+          "gate_path": "crates/xtask/src/t03.rs",
+          "validator": "retained_formatter_comparisons",
+          "producer_path": "crates/ssx-http/tests/t03.rs",
+          "producer_test": "inherited_scope_and_date_journeys_cover_all_16_literal_assertions",
+          "receipt_group": "inherited",
+          "binding_id": "inherited-scope",
+          "receipt_field": "observation.body",
+          "relation": "literal_observation_only",
+          "fixture_equivalence": "not_reviewed",
+          "note": "The frozen Python direct-render input is query=climate with one docs.example.com result attributed to brave and wikipedia and responsive_engine_count=2. Current HTTP observation is the q=test, categories=general, pageno=2 route fixture. Literal presence only; these are different fixtures."
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L663",
+      "frozen_classification": "retained_raw_mapping_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_http_literal_observation",
+      "links": [
+        {
+          "kind": "retained_http_literal_observation",
+          "gate_path": "crates/xtask/src/t03.rs",
+          "validator": "retained_formatter_comparisons",
+          "producer_path": "crates/ssx-http/tests/t03.rs",
+          "producer_test": "inherited_scope_and_date_journeys_cover_all_16_literal_assertions",
+          "receipt_group": "inherited",
+          "binding_id": "inherited-scope",
+          "receipt_field": "observation.body",
+          "relation": "literal_observation_only",
+          "fixture_equivalence": "not_reviewed",
+          "note": "The frozen Python direct-render input is query=climate with one docs.example.com result attributed to brave and wikipedia and responsive_engine_count=2. Current HTTP observation is the q=test, categories=general, pageno=2 route fixture. The title literal is checked, but fixture equivalence and source grouping are not reviewed."
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L664",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "Need a science result without structured payload. Current OpenAlex fixture has a payload and renders Structured under native type precedence."
+    },
+    {
+      "id": "F:L665",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "No Brave/Wikipedia label fixture or per-result label assertion exists; current synthetic names are not an admitted source mapping."
+    },
+    {
+      "id": "F:L666",
+      "frozen_classification": "retained_raw_mapping_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_http_literal_observation",
+      "links": [
+        {
+          "kind": "retained_http_literal_observation",
+          "gate_path": "crates/xtask/src/t03.rs",
+          "validator": "retained_formatter_comparisons",
+          "producer_path": "crates/ssx-http/tests/t03.rs",
+          "producer_test": "inherited_scope_and_date_journeys_cover_all_16_literal_assertions",
+          "receipt_group": "inherited",
+          "binding_id": "inherited-scope",
+          "receipt_field": "observation.body",
+          "relation": "literal_observation_only",
+          "fixture_equivalence": "not_reviewed",
+          "note": "The frozen Python direct-render input is query=climate with one docs.example.com result attributed to brave and wikipedia and responsive_engine_count=2. Current HTTP observation is the q=test, categories=general, pageno=2 route fixture. Literal presence only; these are different fixtures."
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L667",
+      "frozen_classification": "retained_raw_mapping_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_http_literal_observation",
+      "links": [
+        {
+          "kind": "retained_http_literal_observation",
+          "gate_path": "crates/xtask/src/t03.rs",
+          "validator": "retained_formatter_comparisons",
+          "producer_path": "crates/ssx-http/tests/t03.rs",
+          "producer_test": "inherited_scope_and_date_journeys_cover_all_16_literal_assertions",
+          "receipt_group": "inherited",
+          "binding_id": "inherited-scope",
+          "receipt_field": "observation.body",
+          "relation": "literal_observation_only",
+          "fixture_equivalence": "not_reviewed",
+          "note": "The frozen Python direct-render input is query=climate with one docs.example.com result attributed to brave and wikipedia and responsive_engine_count=2. Current HTTP observation is the q=test, categories=general, pageno=2 route fixture. Literal presence only; these are different fixtures."
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L668",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+          "helper": "renderer_omits_json_links_when_json_is_disabled",
+          "relation": "candidate_fixture_unreviewed",
+          "note": "Native enabled/disabled format controls assert Open JSON view and format=json presence/absence; fixture equivalence remains unreviewed."
+        }
+      ],
+      "historical_native_evidence_count": 2,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L669",
+      "frozen_classification": "retained_raw_mapping_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_http_literal_observation",
+      "links": [
+        {
+          "kind": "retained_http_literal_observation",
+          "gate_path": "crates/xtask/src/t03.rs",
+          "validator": "retained_formatter_comparisons",
+          "producer_path": "crates/ssx-http/tests/t03.rs",
+          "producer_test": "inherited_scope_and_date_journeys_cover_all_16_literal_assertions",
+          "receipt_group": "inherited",
+          "binding_id": "inherited-scope",
+          "receipt_field": "observation.body",
+          "relation": "literal_observation_only",
+          "fixture_equivalence": "not_reviewed",
+          "note": "The frozen Python direct-render input is query=climate with one docs.example.com result attributed to brave and wikipedia and responsive_engine_count=2. Current HTTP observation is the q=test, categories=general, pageno=2 route fixture. Literal presence only; these are different fixtures."
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L670",
+      "frozen_classification": "retained_raw_mapping_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_http_literal_observation",
+      "links": [
+        {
+          "kind": "retained_http_literal_observation",
+          "gate_path": "crates/xtask/src/t03.rs",
+          "validator": "retained_formatter_comparisons",
+          "producer_path": "crates/ssx-http/tests/t03.rs",
+          "producer_test": "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+          "receipt_group": "states",
+          "binding_id": "state-missing",
+          "receipt_field": "observation.body",
+          "relation": "literal_observation_only",
+          "fixture_equivalence": "not_reviewed",
+          "note": "The current gate checks this frozen literal against a whole native HTTP response; this does not establish original direct-render fixture equivalence."
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L671",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "historical_reference_only",
+      "links": [],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+    },
+    {
+      "id": "F:L672",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "historical_reference_only",
+      "links": [],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+    },
+    {
+      "id": "F:L673",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "historical_reference_only",
+      "links": [],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+    },
+    {
+      "id": "F:L680",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+          "helper": "renderer_pagination_context_preserves_original_three_state_contract",
+          "relation": "candidate_typed_context_only",
+          "note": "The pure renderer has a three-state PortalRenderContext; native HTTP has no authoritative has_more producer."
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L681",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+          "helper": "renderer_pagination_context_preserves_original_three_state_contract",
+          "relation": "candidate_typed_context_only",
+          "note": "The pure renderer has a three-state PortalRenderContext; native HTTP has no authoritative has_more producer."
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L688",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+          "helper": "renderer_pagination_context_preserves_original_three_state_contract",
+          "relation": "candidate_typed_context_only",
+          "note": "The pure renderer has a three-state PortalRenderContext; native HTTP has no authoritative has_more producer."
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L689",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+          "helper": "renderer_pagination_context_preserves_original_three_state_contract",
+          "relation": "candidate_typed_context_only",
+          "note": "The pure renderer has a three-state PortalRenderContext; native HTTP has no authoritative has_more producer."
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L696",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "PublicPortal has json_enabled, but no JSON-disabled native fixture. html-disabled rejects HTML itself and does not cover this condition."
+    },
+    {
+      "id": "F:L697",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "No JSON-disabled renderer input proves all format=json links are absent."
+    },
+    {
+      "id": "F:L726",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "historical_reference_only",
+      "links": [],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+    },
+    {
+      "id": "F:L727",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "historical_reference_only",
+      "links": [],
+      "historical_native_evidence_count": 2,
+      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+    },
+    {
+      "id": "F:L728",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "Native ranking_text has an RRF k=60 branch, but T03 fixture uses presence ranking. Add an RRF-rendering comparison."
+    },
+    {
+      "id": "F:L729",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "historical_reference_only",
+      "links": [],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+    },
+    {
+      "id": "F:L730",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "Native portal derives groups through Collector instead of accepting arbitrary forged result_groups. Need a representable malicious namespace fixture or reviewed disposition of the internal input boundary."
+    },
+    {
+      "id": "F:L731",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "No repository identifier containing ampersand is rendered and compared."
+    },
+    {
+      "id": "F:L732",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "No malicious conflict-field name is rendered. Establish whether the typed Collector can produce this state, then qualify or explicitly disposition the source input."
+    },
+    {
+      "id": "F:L733",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "Current groups case asserts result-2 for a two-result group. Add the original three-result membership/index condition and both result-1/result-3 links."
+    },
+    {
+      "id": "F:L734",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "historical_reference_only",
+      "links": [],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+    },
+    {
+      "id": "F:L735",
+      "frozen_classification": "retained_raw_mapping_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_http_literal_observation",
+      "links": [
+        {
+          "kind": "retained_http_literal_observation",
+          "gate_path": "crates/xtask/src/t03.rs",
+          "validator": "retained_formatter_comparisons",
+          "producer_path": "crates/ssx-http/tests/t03.rs",
+          "producer_test": "inherited_scope_and_date_journeys_cover_all_16_literal_assertions",
+          "receipt_group": "inherited",
+          "binding_id": "inherited-scope",
+          "receipt_field": "observation.body",
+          "relation": "literal_observation_only",
+          "fixture_equivalence": "not_reviewed",
+          "note": "The frozen Python input is a direct-render progressive-explanation fixture. The native candidate is the inherited-scope whole HTTP response; no input/result equivalence review has been completed."
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L736",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "No original malicious namespace input proves raw repository<script> is absent; tied to F:L730."
+    },
+    {
+      "id": "F:L746",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "Native portal computes current groups and has no expired grouping_status input. Decide whether the original expired snapshot message is required on a current public search response."
+    },
+    {
+      "id": "F:L747",
+      "frozen_classification": "retained_raw_mapping_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_http_literal_observation",
+      "links": [
+        {
+          "kind": "retained_http_literal_observation",
+          "gate_path": "crates/xtask/src/t03.rs",
+          "validator": "retained_formatter_comparisons",
+          "producer_path": "crates/ssx-http/tests/t03.rs",
+          "producer_test": "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+          "receipt_group": "states",
+          "binding_id": "state-local",
+          "receipt_field": "observation.body",
+          "relation": "literal_observation_only",
+          "fixture_equivalence": "not_reviewed",
+          "note": "The current gate checks this frozen literal against a whole native HTTP response; this does not establish original direct-render fixture equivalence."
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L748",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_http_literal_observation",
+      "links": [
+        {
+          "kind": "retained_http_literal_observation",
+          "gate_path": "crates/xtask/src/t03.rs",
+          "validator": "retained_formatter_comparisons",
+          "producer_path": "crates/ssx-http/tests/t03.rs",
+          "producer_test": "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+          "receipt_group": "states",
+          "binding_id": "state-local",
+          "receipt_field": "observation.body",
+          "relation": "literal_observation_only",
+          "fixture_equivalence": "not_reviewed",
+          "note": "The frozen Python input is a direct-render handoff-limitation fixture. The native candidate uses a state-local HTTP response receipt; input and URL identity are not established as equivalent, so this is literal presence only."
+        }
+      ],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L778",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "Current fixture has a different single DOI and does not assert its entity label. Add the original controlled DOI value or an explicit admitted value mapping."
+    },
+    {
+      "id": "F:L779",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "No simultaneous DOI/PMID result fixture or PMID entity-label comparison exists."
+    },
+    {
+      "id": "F:L792",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "Native current-group rendering exposes unsupported/unavailable wording rather than externally supplied partial/empty grouping_status values. Both source parameter tuples require disposition or preserved behavior."
+    },
+    {
+      "id": "F:L801",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_size_assertion",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+          "relation": "same_30_kib_asset_limit",
+          "limit_bytes": 30720,
+          "note": "Native STYLE+SCRIPT length assertion and Chromium asset budget exist; source ownership review remains open.",
+          "gate_function": "validate_budgets"
+        }
+      ],
+      "historical_native_evidence_count": 2,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L802",
+      "frozen_classification": "retained_raw_mapping_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_size_receipt",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+          "helper": "compact_formatter_receipt",
+          "gate_function": "compact_formatter_budgets",
+          "relation": "candidate_fixture_difference",
+          "limit_bytes": 51200,
+          "note": "The frozen Python _make_result fixture defaults to engine=brave and engines={brave}, and sets grouping_status=empty. The native SearchResult uses engine=brave but its default engines collection is empty; native grouping derives from the current result and has no explicit grouping_status. The 50 KiB/15 KiB limits are candidates only; do not reuse inherited-scope byte measurements as proof."
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L803",
+      "frozen_classification": "retained_raw_mapping_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_size_receipt",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+          "helper": "compact_formatter_receipt",
+          "gate_function": "compact_formatter_budgets",
+          "relation": "candidate_fixture_difference",
+          "limit_bytes": 15360,
+          "note": "The frozen Python _make_result fixture defaults to engine=brave and engines={brave}, and sets grouping_status=empty. The native SearchResult uses engine=brave but its default engines collection is empty; native grouping derives from the current result and has no explicit grouping_status. The 50 KiB/15 KiB limits are candidates only; do not reuse inherited-scope byte measurements as proof."
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L808",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "historical_reference_only",
+      "links": [],
+      "historical_native_evidence_count": 2,
+      "unmapped_reason": "The frozen inventory retains prior candidate/raw evidence; this crosswalk did not bind it to a current exact source/test/fixture."
+    },
+    {
+      "id": "F:L809",
+      "frozen_classification": "retained_raw_mapping_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_http_literal_observation",
+      "links": [
+        {
+          "kind": "retained_http_literal_observation",
+          "gate_path": "crates/xtask/src/t03.rs",
+          "validator": "retained_formatter_comparisons",
+          "producer_path": "crates/ssx-http/tests/t03.rs",
+          "producer_test": "invalid_and_sensitive_submissions_keep_only_escaped_public_fields_without_dispatch",
+          "receipt_group": "denials",
+          "binding_id": "deny-strict",
+          "receipt_field": "observation.body",
+          "relation": "literal_observation_only",
+          "fixture_equivalence": "not_reviewed",
+          "note": "The current gate checks this frozen literal against a whole native HTTP response; this does not establish original direct-render fixture equivalence."
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L810",
+      "frozen_classification": "retained_raw_mapping_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_http_literal_observation",
+      "links": [
+        {
+          "kind": "retained_http_literal_observation",
+          "gate_path": "crates/xtask/src/t03.rs",
+          "validator": "retained_formatter_comparisons",
+          "producer_path": "crates/ssx-http/tests/t03.rs",
+          "producer_test": "invalid_and_sensitive_submissions_keep_only_escaped_public_fields_without_dispatch",
+          "receipt_group": "denials",
+          "binding_id": "deny-strict",
+          "receipt_field": "observation.body",
+          "relation": "literal_observation_only",
+          "fixture_equivalence": "not_reviewed",
+          "note": "The current gate checks this frozen literal against a whole native HTTP response; this does not establish original direct-render fixture equivalence."
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L828",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "current_media_candidate",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+          "browser_path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "scenario": "contract",
+          "journey": "partial-results",
+          "relation": "candidate_fixture_equivalence_unreviewed",
+          "note": "Current media fixture checks related media/type/source/image predicates; no acceptance transfer is claimed."
+        }
+      ],
+      "historical_native_evidence_count": 2,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L829",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "current_media_candidate",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+          "browser_path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "scenario": "contract",
+          "journey": "partial-results",
+          "relation": "candidate_fixture_equivalence_unreviewed",
+          "note": "Current media fixture checks related media/type/source/image predicates; no acceptance transfer is claimed."
+        }
+      ],
+      "historical_native_evidence_count": 3,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L830",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "current_media_candidate",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+          "browser_path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "scenario": "contract",
+          "journey": "partial-results",
+          "relation": "candidate_fixture_equivalence_unreviewed",
+          "note": "Current media fixture checks related media/type/source/image predicates; no acceptance transfer is claimed."
+        }
+      ],
+      "historical_native_evidence_count": 2,
+      "unmapped_reason": null
+    },
+    {
+      "id": "F:L831",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "current_media_candidate",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+          "browser_path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "scenario": "contract",
+          "journey": "partial-results",
+          "relation": "candidate_fixture_equivalence_unreviewed",
+          "note": "Current media fixture checks related media/type/source/image predicates; no acceptance transfer is claimed."
+        }
+      ],
+      "historical_native_evidence_count": 2,
+      "unmapped_reason": null
+    },
+    {
+      "id": "B:L52",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_browser_journey",
+      "links": [
+        {
+          "kind": "native_browser_journey",
+          "path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "target_test_path": "crates/ssx-http/tests/t03.rs",
+          "scenario": "contract",
+          "journey": "compact-landing",
+          "engines": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "relation": "same_predicate_same_compact_viewport",
+          "note": "Current runner checks the exact named heading is visible at 390x844.",
+          "legacy_engines": [
+            "chromium"
+          ],
+          "source_predicate": "page.get_by_role(\"heading\", name=\"Search SlopSearX.\").is_visible()",
+          "source_viewport": "390x844",
+          "native_viewport": "390x844",
+          "runner_marker": "getByRole('heading', { name: 'Search SlopSearX.', exact: true })"
+        }
+      ],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": null
+    },
+    {
+      "id": "B:L53",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_browser_journey",
+      "links": [
+        {
+          "kind": "native_browser_journey",
+          "path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "target_test_path": "crates/ssx-http/tests/t03.rs",
+          "scenario": "contract",
+          "journey": "compact-landing",
+          "engines": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "relation": "same_predicate_same_compact_viewport",
+          "note": "Current runner checks the named searchbox is visible at 390x844.",
+          "legacy_engines": [
+            "chromium"
+          ],
+          "source_predicate": "page.get_by_role(\"searchbox\", name=\"Search SlopSearX\").is_visible()",
+          "source_viewport": "390x844",
+          "native_viewport": "390x844",
+          "runner_marker": "getByRole('searchbox', { name: 'Search SlopSearX', exact: true })"
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "B:L56",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_browser_journey",
+      "links": [
+        {
+          "kind": "native_browser_journey",
+          "path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "target_test_path": "crates/ssx-http/tests/t03.rs",
+          "scenario": "contract",
+          "journey": "compact-landing",
+          "engines": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "relation": "same_predicate_same_compact_viewport",
+          "note": "Current runner checks data-theme=darker after the toggle.",
+          "legacy_engines": [
+            "chromium"
+          ],
+          "source_predicate": "page.locator(\"html\").get_attribute(\"data-theme\") == \"darker\"",
+          "source_viewport": "390x844",
+          "native_viewport": "390x844",
+          "runner_marker": "getAttribute('data-theme'), 'darker'"
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "B:L57",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_browser_journey",
+      "links": [
+        {
+          "kind": "native_browser_journey",
+          "path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "target_test_path": "crates/ssx-http/tests/t03.rs",
+          "scenario": "contract",
+          "journey": "compact-landing",
+          "engines": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "relation": "same_predicate_same_compact_viewport",
+          "note": "Current runner checks the Use dark mode button is visible.",
+          "legacy_engines": [
+            "chromium"
+          ],
+          "source_predicate": "page.get_by_role(\"button\", name=\"Use dark mode\").is_visible()",
+          "source_viewport": "390x844",
+          "native_viewport": "390x844",
+          "runner_marker": "getByRole('button', { name: 'Use dark mode', exact: true })"
+        }
+      ],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": null
+    },
+    {
+      "id": "B:L60",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_browser_journey",
+      "links": [
+        {
+          "kind": "native_browser_journey",
+          "path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "target_test_path": "crates/ssx-http/tests/t03.rs",
+          "scenario": "contract",
+          "journey": "compact-landing",
+          "engines": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "relation": "same_predicate_same_compact_viewport",
+          "note": "Current runner checks slash returns focus to the searchbox.",
+          "legacy_engines": [
+            "chromium"
+          ],
+          "source_predicate": "page.locator(\"#portal-query\").evaluate(\"element => document.activeElement === element\")",
+          "source_viewport": "390x844",
+          "native_viewport": "390x844",
+          "runner_marker": "document.activeElement === element"
+        }
+      ],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": null
+    },
+    {
+      "id": "B:L91",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "Native malicious journey displays img-containing title text. Add the source script-containing title and actual heading visibility assertion."
+    },
+    {
+      "id": "B:L92",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_browser_journey",
+      "links": [
+        {
+          "kind": "native_browser_journey",
+          "path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "target_test_path": "crates/ssx-http/tests/t03.rs",
+          "scenario": "contract",
+          "journey": "results-normal",
+          "engines": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "relation": "candidate_text_case_differs",
+          "note": "Current fixture asserts MATCHED 2 SOURCES; source predicate is Matched 2 sources.",
+          "legacy_engines": [
+            "chromium"
+          ],
+          "source_predicate": "page.get_by_text(\"Matched 2 sources\").is_visible()",
+          "source_viewport": "1440x900",
+          "native_viewport": "1440x900",
+          "runner_marker": "MATCHED 2 SOURCES"
+        }
+      ],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": null
+    },
+    {
+      "id": "B:L93",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "Add a science result without payload and assert Research is visible."
+    },
+    {
+      "id": "B:L94",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "Add/assert source label within the result article; no Wikipedia source identity/visibility fixture exists."
+    },
+    {
+      "id": "B:L95",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_browser_journey",
+      "links": [
+        {
+          "kind": "native_browser_journey",
+          "path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "target_test_path": "crates/ssx-http/tests/t03.rs",
+          "scenario": "contract",
+          "journey": "results-normal",
+          "engines": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "relation": "same_accessible_name_visibility",
+          "note": "Current runner checks the named Open JSON view link is visible.",
+          "legacy_engines": [
+            "chromium"
+          ],
+          "source_predicate": "page.get_by_role(\"link\", name=\"Open JSON view ↗\", exact=True).is_visible()",
+          "source_viewport": "1440x900",
+          "native_viewport": "1440x900",
+          "runner_marker": "getByRole('link', { name: 'Open JSON view ↗', exact: true })"
+        }
+      ],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": null
+    },
+    {
+      "id": "B:L96",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_browser_journey",
+      "links": [
+        {
+          "kind": "native_browser_journey",
+          "path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "target_test_path": "crates/ssx-http/tests/t03.rs",
+          "scenario": "contract",
+          "journey": "results-normal",
+          "engines": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "relation": "same_accessible_name_visibility",
+          "note": "Current runner checks Search summary is visible.",
+          "legacy_engines": [
+            "chromium"
+          ],
+          "source_predicate": "page.get_by_role(\"complementary\", name=\"Search summary\").is_visible()",
+          "source_viewport": "1440x900",
+          "native_viewport": "1440x900",
+          "runner_marker": "getByRole('complementary', { name: 'Search summary' })"
+        }
+      ],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": null
+    },
+    {
+      "id": "B:L97",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "No Jev-added PubMed fixture or browser note visibility assertion exists."
+    },
+    {
+      "id": "B:L98",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_browser_journey",
+      "links": [
+        {
+          "kind": "native_browser_journey",
+          "path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "target_test_path": "crates/ssx-http/tests/t03.rs",
+          "scenario": "contract",
+          "journey": "page-two-history",
+          "engines": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "relation": "candidate_fixture_delta",
+          "note": "Current runner checks previous-link href and page target on valkey/general results.",
+          "legacy_engines": [
+            "chromium"
+          ],
+          "source_predicate": "page.get_by_role(\"link\", name=\"Previous result page\").get_attribute(\"href\")",
+          "source_viewport": "1440x900",
+          "native_viewport": "1440x900",
+          "runner_marker": "getByRole('link', { name: 'Previous result page', exact: true })"
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "B:L99",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_browser_journey",
+      "links": [
+        {
+          "kind": "native_browser_journey",
+          "path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "target_test_path": "crates/ssx-http/tests/t03.rs",
+          "scenario": "contract",
+          "journey": "page-two-history",
+          "engines": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "relation": "candidate_fixture_delta",
+          "note": "Current runner checks next-link href and page target on valkey/general results.",
+          "legacy_engines": [
+            "chromium"
+          ],
+          "source_predicate": "page.get_by_role(\"link\", name=\"Try next result page\").get_attribute(\"href\")",
+          "source_viewport": "1440x900",
+          "native_viewport": "1440x900",
+          "runner_marker": "getByRole('link', { name: 'Try next result page', exact: true })"
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "B:L100",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_browser_journey",
+      "links": [
+        {
+          "kind": "native_browser_journey",
+          "path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "target_test_path": "crates/ssx-http/tests/t03.rs",
+          "scenario": "contract",
+          "journey": "results-normal",
+          "engines": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "relation": "same_role_name_visibility",
+          "note": "Current runner checks the Scope combobox is visible.",
+          "legacy_engines": [
+            "chromium"
+          ],
+          "source_predicate": "page.get_by_role(\"combobox\", name=\"Scope\").is_visible()",
+          "source_viewport": "1440x900",
+          "native_viewport": "1440x900",
+          "runner_marker": "getByRole('combobox', { name: 'Scope', exact: true })"
+        }
+      ],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": null
+    },
+    {
+      "id": "B:L101",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_browser_journey",
+      "links": [
+        {
+          "kind": "native_browser_journey",
+          "path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "target_test_path": "crates/ssx-http/tests/t03.rs",
+          "scenario": "contract",
+          "journey": "results-normal",
+          "engines": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "relation": "same_role_name_visibility",
+          "note": "Current runner checks Apply filters is visible.",
+          "legacy_engines": [
+            "chromium"
+          ],
+          "source_predicate": "page.get_by_role(\"button\", name=\"Apply filters\").is_visible()",
+          "source_viewport": "1440x900",
+          "native_viewport": "1440x900",
+          "runner_marker": "getByRole('button', { name: 'Apply filters', exact: true })"
+        }
+      ],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": null
+    },
+    {
+      "id": "B:L102",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_browser_journey",
+      "links": [
+        {
+          "kind": "native_browser_journey",
+          "path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "target_test_path": "crates/ssx-http/tests/t03.rs",
+          "scenario": "contract",
+          "journey": "malicious-content",
+          "engines": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "relation": "candidate_fixture_delta",
+          "note": "Current runner checks one inline script on a different malicious-content fixture.",
+          "legacy_engines": [
+            "chromium"
+          ],
+          "source_predicate": "page.locator(\"script\").count() == 1",
+          "source_viewport": "1440x900",
+          "native_viewport": "1440x900",
+          "runner_marker": "page.locator('script').count(), 1"
+        }
+      ],
+      "historical_native_evidence_count": 2,
+      "unmapped_reason": null
+    },
+    {
+      "id": "B:L103",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "unmapped",
+      "links": [],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": "keyboard-only checks HTTPS and activation equals the captured href, but does not compare href to the expected fixture URL. Add a non-tautological exact expected URL."
+    },
+    {
+      "id": "B:L106",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_browser_journey",
+      "links": [
+        {
+          "kind": "native_browser_journey",
+          "path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "target_test_path": "crates/ssx-http/tests/t03.rs",
+          "scenario": "contract",
+          "journey": "progressive-explanations",
+          "engines": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "relation": "candidate_fixture_delta",
+          "note": "Current runner checks Cross-source presence is visible after expanding the explanation.",
+          "legacy_engines": [
+            "chromium"
+          ],
+          "source_predicate": "explanation.get_by_text(\"Cross-source presence\").is_visible()",
+          "source_viewport": "1440x900",
+          "native_viewport": "1440x900",
+          "runner_marker": "getByText('Cross-source presence').isVisible()"
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    },
+    {
+      "id": "B:L107",
+      "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_browser_journey",
+      "links": [
+        {
+          "kind": "native_browser_journey",
+          "path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "target_test_path": "crates/ssx-http/tests/t03.rs",
+          "scenario": "contract",
+          "journey": "results-normal",
+          "engines": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "relation": "candidate_fixture_delta",
+          "note": "Current runner checks structurally eligible is visible after expanding the explanation.",
+          "legacy_engines": [
+            "chromium"
+          ],
+          "source_predicate": "explanation.get_by_text(\"structurally eligible\").is_visible()",
+          "source_viewport": "1440x900",
+          "native_viewport": "1440x900",
+          "runner_marker": "getByText('structurally eligible', { exact: true }).isVisible()"
+        }
+      ],
+      "historical_native_evidence_count": 0,
+      "unmapped_reason": null
+    },
+    {
+      "id": "B:L109",
+      "frozen_classification": "existing_counterpart_candidate",
+      "original_assertion_accepted": false,
+      "disposition": "candidate_browser_journey",
+      "links": [
+        {
+          "kind": "native_browser_journey",
+          "path": "crates/ssx-http/tests/t03-browser/run.mjs",
+          "target_test_path": "crates/ssx-http/tests/t03.rs",
+          "scenario": "contract",
+          "journey": "viewport-narrow",
+          "engines": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ],
+          "relation": "candidate_fixture_delta",
+          "note": "Current runner checks no horizontal overflow at 390x844 with results.",
+          "legacy_engines": [
+            "chromium"
+          ],
+          "source_predicate": "page.evaluate(\"document.documentElement.scrollWidth <= window.innerWidth\")",
+          "source_viewport": "390x844",
+          "native_viewport": "390x844",
+          "runner_marker": "viewportObservation(page, 'narrow-390x844')"
+        }
+      ],
+      "historical_native_evidence_count": 1,
+      "unmapped_reason": null
+    }
+  ]
+}

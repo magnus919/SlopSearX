@@ -125,6 +125,31 @@ assertions still require their original acceptance evidence. Current-main date
 roundtrip and profiling controls remain alongside the empty-date-control journey
 and source/media evidence in this candidate.
 
+The additive `source-successor-crosswalk-v1.json` maps every frozen source row
+to a current native candidate, a historical reference, or an explicit remaining
+gap. The gate checks the crosswalk against the immutable inventory, current
+registered HTTP/browser targets, retained literal comparisons, and the protected
+CI workflow dependency. It records the crosswalk as mapping evidence only. All
+98 original assertions remain unaccepted; source links do not prove execution,
+fixture equivalence, visual acceptance, or hosted CI results. In particular,
+F:L643/648 retain the inherited-scope HTTP fixture differences, F:L663 is only
+a whole-response literal check, and F:L748 plus F:L801–803 preserve their
+renderer/budget boundary notes. Unmapped and historical-only rows remain visible
+in the crosswalk rather than being promoted to coverage.
+
+For the browser rows, each link carries the frozen predicate and its source
+viewport alongside the specifically registered native journey, expected
+candidate observation, and native viewport. For example, B:L52 is tied to the
+heading-visibility predicate in the Python 390×844 compact landing fixture and
+the native `compact-landing` 390×844 journey. The frozen browser suite uses
+Chromium; the current candidate suite uses Chromium, Firefox, and Playwright
+WebKit. Those links remain candidates and do not claim engine or fixture parity.
+The size crosswalk also preserves the compact-fixture delta: Python's helper
+defaults to `engine=brave` and `engines={brave}` and sets
+`grouping_status=empty`, while the native fixture has `engine=brave`, an empty
+`engines` collection, and derives grouping state from the current result. The
+50 KiB and 15 KiB limits are therefore candidate checks pending fixture review.
+
 The HTTP receipt validator applies 18 frozen formatter literal predicates to
 named native responses for landing, result, malformed-content and error paths.
 The landing-form fixture starts with the darker theme and checks that the
