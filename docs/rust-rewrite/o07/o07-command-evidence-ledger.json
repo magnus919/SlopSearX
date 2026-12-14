@@ -30,7 +30,8 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_pairs.rs",
               "symbol": "request_cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         },
         {
           "kind": "cli",
@@ -44,7 +45,8 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_wire.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         },
         {
           "kind": "cli",
@@ -58,20 +60,114 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_replay.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
-        "answer_pairs::tests::native_answer_request_schedule_preserves_python_wire_bytes",
-        "answer_wire::tests::answer_wire_binds_private_destination_and_spends_one_lease",
-        "answer_replay::tests::answer_replay_restores_only_delivered_citations_and_counts_words"
+        {
+          "name": "answer_pairs::tests::native_answer_request_schedule_preserves_python_wire_bytes",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_pairs.rs",
+          "platform": "any"
+        },
+        {
+          "name": "answer_wire::tests::answer_wire_binds_private_destination_and_spends_one_lease",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_wire.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "answer_replay::tests::answer_replay_restores_only_delivered_citations_and_counts_words",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_replay.rs",
+          "platform": "any"
+        }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
         "No unified answer-stage executor; O08 receipts/accounting excluded."
       ],
       "python_retirement_accepted": false,
-      "o08_accepted": false
+      "o08_accepted": false,
+      "excluded_legacy_symbols": [
+        {
+          "name": "_sha",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_timeout_matches",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_canonical",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_strict_json",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_answer_payload",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_chat_url",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_is_trusted_private_http_host",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_is_allowed_private_address",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_resolve_private_http_destination",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_prompt_bytes",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_make_requests",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_request_manifest",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_reported_usage",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_verify_permit",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_safe_root",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_write_once",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_stage_times",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_contains_secret",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_mark_uninvoked",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        }
+      ]
     },
     {
       "legacy_path": "scripts/coverage_consumer_inputs.py",
@@ -98,7 +194,8 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_pairs.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         },
         {
           "kind": "cli",
@@ -112,7 +209,8 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_contexts.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         },
         {
           "kind": "cli",
@@ -126,20 +224,46 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_pairs.rs",
               "symbol": "request_cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
-        "answer_pairs::tests::native_answer_pairs_match_python_bytes_for_unicode_aliases_and_failures",
-        "answer_pairs::tests::native_answer_pairs_refuse_stale_capture_pins_and_changed_membership",
-        "capture_contexts::tests::native_capture_contexts_resolve_aliases_and_preserve_unavailable_sources"
+        {
+          "name": "answer_pairs::tests::native_answer_pairs_match_python_bytes_for_unicode_aliases_and_failures",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_pairs.rs",
+          "platform": "any"
+        },
+        {
+          "name": "answer_pairs::tests::native_answer_pairs_refuse_stale_capture_pins_and_changed_membership",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_pairs.rs",
+          "platform": "any"
+        },
+        {
+          "name": "capture_contexts::tests::native_capture_contexts_resolve_aliases_and_preserve_unavailable_sources",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_contexts.rs",
+          "platform": "any"
+        }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
         "Individual projections only; no unified consumer-input API/orchestration."
       ],
       "python_retirement_accepted": false,
-      "o08_accepted": false
+      "o08_accepted": false,
+      "excluded_legacy_symbols": [
+        {
+          "name": "_canonical",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_digest",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        }
+      ]
     },
     {
       "legacy_path": "scripts/coverage_engine_replay.py",
@@ -168,19 +292,44 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/transport.rs",
               "symbol": "EngineReplay"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
-        "native_replay_command_uses_pinned_responses_and_reports_each_dispatch",
-        "native_replay_preserves_classified_failures_and_denies_unmatched_requests"
+        {
+          "name": "native_replay_command_uses_pinned_responses_and_reports_each_dispatch",
+          "target": "integration:coverage_engine_replay",
+          "source": "crates/ssx-infra/tests/coverage_engine_replay.rs",
+          "platform": "any"
+        },
+        {
+          "name": "native_replay_preserves_classified_failures_and_denies_unmatched_requests",
+          "target": "integration:coverage_engine_replay",
+          "source": "crates/ssx-infra/tests/coverage_engine_replay.rs",
+          "platform": "any"
+        }
       ],
       "parity_boundary": "native-fixture-no-cross-language-golden",
       "residual_gaps": [
         "The documented native successor has deterministic fixture, bounds, failure-classification, and output-publication coverage; an independent Python-versus-Rust result-byte golden is not recorded."
       ],
       "python_retirement_accepted": false,
-      "o08_accepted": false
+      "o08_accepted": false,
+      "excluded_legacy_symbols": [
+        {
+          "name": "canonical_json",
+          "reason": "additional_public_callable_not_separately_mapped_in_this_ledger"
+        },
+        {
+          "name": "sha256",
+          "reason": "additional_public_callable_not_separately_mapped_in_this_ledger"
+        },
+        {
+          "name": "_request_key",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        }
+      ]
     },
     {
       "legacy_path": "scripts/coverage_execution_controls.py",
@@ -205,7 +354,8 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         },
         {
           "kind": "cli",
@@ -219,7 +369,8 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_stage.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         },
         {
           "kind": "cli",
@@ -233,19 +384,31 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_schedule.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
-        "native_acquisition_schedule_preserves_all_registered_operations_and_budgets",
-        "capture_schedule::tests::capture_schedule_preserves_order_bodies_and_reserved_calls"
+        {
+          "name": "native_acquisition_schedule_preserves_all_registered_operations_and_budgets",
+          "target": "integration:coverage_acquisition_schedule",
+          "source": "crates/ssx-infra/tests/coverage_acquisition_schedule.rs",
+          "platform": "any"
+        },
+        {
+          "name": "capture_schedule::tests::capture_schedule_preserves_order_bodies_and_reserved_calls",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_schedule.rs",
+          "platform": "any"
+        }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
         "Timeouts are profile-specific; no general module digest/timeout helper."
       ],
       "python_retirement_accepted": false,
-      "o08_accepted": false
+      "o08_accepted": false,
+      "excluded_legacy_symbols": []
     },
     {
       "legacy_path": "scripts/coverage_frozen_pool_collect.py",
@@ -269,7 +432,8 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_live_stage.rs",
               "symbol": "PreparedLiveStage"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         },
         {
           "kind": "cli",
@@ -283,7 +447,8 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_collection_receipts.rs",
               "symbol": "publish_cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         },
         {
           "kind": "cli",
@@ -297,21 +462,96 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_collection_receipts.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
-        "collection::native_collection_permit_binds_exact_pinned_operator_receipt",
-        "collection::native_collection_lease_excludes_retry_and_matches_python_slot",
-        "frozen_collection_receipts::tests::frozen_terminal_publication_checks_window_and_never_replaces_evidence",
-        "collection::native_frozen_collection_cli_rejects_foreign_clock_without_claiming_lease"
+        {
+          "name": "collection::native_collection_permit_binds_exact_pinned_operator_receipt",
+          "target": "integration:coverage_acquisition_schedule",
+          "source": "crates/ssx-infra/tests/coverage_acquisition_schedule/collection.rs",
+          "platform": "any"
+        },
+        {
+          "name": "collection::native_collection_lease_excludes_retry_and_matches_python_slot",
+          "target": "integration:coverage_acquisition_schedule",
+          "source": "crates/ssx-infra/tests/coverage_acquisition_schedule/collection.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "frozen_collection_receipts::tests::frozen_terminal_publication_checks_window_and_never_replaces_evidence",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_collection_receipts.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "collection::native_frozen_collection_cli_rejects_foreign_clock_without_claiming_lease",
+          "target": "integration:coverage_acquisition_schedule",
+          "source": "crates/ssx-infra/tests/coverage_acquisition_schedule/collection.rs",
+          "platform": "linux"
+        }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
         "Platform-gated collection; no O08 receipt acceptance."
       ],
       "python_retirement_accepted": false,
-      "o08_accepted": false
+      "o08_accepted": false,
+      "excluded_legacy_symbols": [
+        {
+          "name": "_sha",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_canonical",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_write_private_bytes_once",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_read_bytes",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_utc",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_validate_stage_manifest",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_local_clock_origin_sha256",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_validate_clock",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_make_inventory_root",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_persist_operation",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_pool_eligible",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_operation_failure_reasons",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_write_operation_stub",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        }
+      ]
     },
     {
       "legacy_path": "scripts/coverage_frozen_pool_inputs.py",
@@ -337,7 +577,8 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         },
         {
           "kind": "cli",
@@ -351,7 +592,8 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_collection_selector.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         },
         {
           "kind": "cli",
@@ -365,7 +607,8 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_collection_selector.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         },
         {
           "kind": "cli",
@@ -379,21 +622,68 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_collection_selector.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
-        "native_frozen_replay_snapshots_preserve_order_and_bind_every_artifact",
-        "native_frozen_selector_inputs_verify_membership_and_project_ranked_cards",
-        "native_frozen_selector_inputs_reject_bad_pins_tampering_and_reordered_rows",
-        "frozen_request_ledger::tests::indexes_actual_private_receipts_and_response_bytes"
+        {
+          "name": "native_frozen_replay_snapshots_preserve_order_and_bind_every_artifact",
+          "target": "integration:coverage_acquisition_schedule",
+          "source": "crates/ssx-infra/tests/coverage_acquisition_schedule.rs",
+          "platform": "any"
+        },
+        {
+          "name": "native_frozen_selector_inputs_verify_membership_and_project_ranked_cards",
+          "target": "integration:coverage_acquisition_schedule",
+          "source": "crates/ssx-infra/tests/coverage_acquisition_schedule.rs",
+          "platform": "any"
+        },
+        {
+          "name": "native_frozen_selector_inputs_reject_bad_pins_tampering_and_reordered_rows",
+          "target": "integration:coverage_acquisition_schedule",
+          "source": "crates/ssx-infra/tests/coverage_acquisition_schedule.rs",
+          "platform": "any"
+        },
+        {
+          "name": "frozen_request_ledger::tests::indexes_actual_private_receipts_and_response_bytes",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_request_ledger.rs",
+          "platform": "unix"
+        }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
         "No full frozen pipeline-input orchestration/downstream gate."
       ],
       "python_retirement_accepted": false,
-      "o08_accepted": false
+      "o08_accepted": false,
+      "excluded_legacy_symbols": [
+        {
+          "name": "_sha",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_canonical",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_strict",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_read_private_regular",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_utc",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "is_verified_pool_snapshot_source",
+          "reason": "additional_public_callable_not_separately_mapped_in_this_ledger"
+        }
+      ]
     },
     {
       "legacy_path": "scripts/coverage_guarded_driver.py",
@@ -404,15 +694,141 @@
         "prepare_no_call_selector_stage",
         "main"
       ],
-      "completion_claim": "no_native_successor",
-      "native_surfaces": [],
-      "required_o07_tests": [],
-      "parity_boundary": "none",
+      "completion_claim": "partial_native_subset",
+      "native_surfaces": [
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "guarded-driver --status",
+          "argument_contract": "",
+          "help_line": "ssx-coverage-replay guarded-driver --status",
+          "platform": "any",
+          "probe": "read-only-status",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/main.rs",
+              "symbol": "GUARDED_DRIVER_USAGE"
+            },
+            {
+              "path": "crates/ssx-infra/src/coverage_guarded_driver.rs",
+              "symbol": "status_report"
+            }
+          ]
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "guarded-driver inspect",
+          "argument_contract": "--config PATH --config-sha256 SHA256 --checkout PATH",
+          "help_line": "ssx-coverage-replay guarded-driver inspect --config PATH --config-sha256 SHA256 --checkout PATH",
+          "platform": "any",
+          "probe": "missing-arguments-refusal",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/main.rs",
+              "symbol": "GUARDED_DRIVER_USAGE"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/guarded_driver.rs",
+              "symbol": "pub(super) fn inspect"
+            }
+          ]
+        },
+        {
+          "kind": "library",
+          "crate": "ssx-infra",
+          "path": "crates/ssx-infra/src/coverage_guarded_driver.rs",
+          "symbol": "pub fn prepare_no_call_selector_stage",
+          "platform": "unix",
+          "contract_boundary": "Requires an injected AdmissionVerifier; no production O08 verifier is implemented. The API writes only a no-call lease and terminal inventory after source-bound verifier checks; it does not dispatch providers or authorize execution."
+        }
+      ],
+      "required_o07_tests": [
+        {
+          "name": "guarded_driver_status_cli_preserves_legacy_status_shape",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "any"
+        },
+        {
+          "name": "guarded_driver_inspection_derives_facts_and_no_call_api_binds_them",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "coverage_guarded_driver::tests::no_call_stage_writes_private_ordered_dry_lease_and_terminal",
+          "target": "lib",
+          "source": "crates/ssx-infra/src/coverage_guarded_driver.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "coverage_guarded_driver::tests::no_call_stage_fails_closed_before_writes_on_stage_or_facts_binding_mismatch",
+          "target": "lib",
+          "source": "crates/ssx-infra/src/coverage_guarded_driver.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "coverage_guarded_driver::tests::no_call_stage_checks_receipt_digest_before_verifier",
+          "target": "lib",
+          "source": "crates/ssx-infra/src/coverage_guarded_driver.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "coverage_guarded_driver::tests::no_call_stage_one_shot_lease_blocks_replacement",
+          "target": "lib",
+          "source": "crates/ssx-infra/src/coverage_guarded_driver.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "coverage_guarded_driver::tests::terminal_create_failure_preserves_the_exclusive_lease",
+          "target": "lib",
+          "source": "crates/ssx-infra/src/coverage_guarded_driver.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "coverage_guarded_driver::tests::no_call_stage_rejects_unsafe_private_root_after_verification_without_writes",
+          "target": "lib",
+          "source": "crates/ssx-infra/src/coverage_guarded_driver.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "coverage_guarded_driver::tests::untrusted_stage_facts_reject_bad_bounds_and_duplicate_operations",
+          "target": "lib",
+          "source": "crates/ssx-infra/src/coverage_guarded_driver.rs",
+          "platform": "unix"
+        }
+      ],
+      "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "No accepted native successor; unlanded guarded-driver work excluded."
+        "The CLI inspect/status surfaces and test-only API handoff are partial components only. Inspect output is untrusted and not proof that Python static preflight passed.",
+        "The importable write API has no production O08 verifier; its typed verifier boundary is injected and covered only with synthetic tests.",
+        "Full Python static preflight, source-reference closure verification, qualified acquisition and capture admissions, frozen scope decisions, registered candidate native pre-Jev fallback binding, and answer/scientific-assessor orchestration remain open."
       ],
       "python_retirement_accepted": false,
-      "o08_accepted": false
+      "o08_accepted": false,
+      "excluded_legacy_symbols": [
+        {
+          "name": "_canonical_json",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_digest",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_validate_external_admission",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_open_private_root",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_write_new_private_file",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        }
+      ]
     },
     {
       "legacy_path": "scripts/coverage_jev_execution.py",
@@ -438,7 +854,8 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_inputs.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         },
         {
           "kind": "cli",
@@ -452,7 +869,8 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/coverage_request.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         },
         {
           "kind": "cli",
@@ -466,7 +884,8 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/coverage_response.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         },
         {
           "kind": "cli",
@@ -480,21 +899,144 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_stage.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
-        "native_selector_stage_binds_registered_inventory_and_paired_orders",
-        "native_coverage_request_compiles_only_verified_complete_research",
-        "native_coverage_response_replay_validates_distributions_and_reserves_facets",
-        "selector_wire::tests::selector_wire_requires_the_matching_permit_and_consumes_one_dispatch"
+        {
+          "name": "native_selector_stage_binds_registered_inventory_and_paired_orders",
+          "target": "integration:coverage_acquisition_schedule",
+          "source": "crates/ssx-infra/tests/coverage_acquisition_schedule.rs",
+          "platform": "any"
+        },
+        {
+          "name": "native_coverage_request_compiles_only_verified_complete_research",
+          "target": "integration:coverage_acquisition_schedule",
+          "source": "crates/ssx-infra/tests/coverage_acquisition_schedule.rs",
+          "platform": "any"
+        },
+        {
+          "name": "native_coverage_response_replay_validates_distributions_and_reserves_facets",
+          "target": "integration:coverage_acquisition_schedule",
+          "source": "crates/ssx-infra/tests/coverage_acquisition_schedule.rs",
+          "platform": "any"
+        },
+        {
+          "name": "selector_wire::tests::selector_wire_requires_the_matching_permit_and_consumes_one_dispatch",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_wire.rs",
+          "platform": "unix"
+        }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "No composed lifecycle; selector dispatch command exists but is absent from help."
+        "No composed lifecycle mapping. A Linux selector-dispatch implementation exists in source but is omitted from advertised usage/help and is not claimed as a documented CLI replacement."
       ],
       "python_retirement_accepted": false,
-      "o08_accepted": false
+      "o08_accepted": false,
+      "excluded_legacy_symbols": [
+        {
+          "name": "_bind_selector_input_map",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_valid_selector_admission",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_discard_bound_map",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_bound_selector_input_map_sha256",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_bound_selector_admission_sha256",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_sha",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_contains_credential",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_ends_with_credential_prefix",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_canonical",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_execution_provenance",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_write_exclusive",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_private_root",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_permit",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_verify_registered_operation_input",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "execute_registered_selector_call",
+          "reason": "additional_public_callable_not_separately_mapped_in_this_ledger"
+        },
+        {
+          "name": "_unique_pairs",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_observed_usage",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_operation_input",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "build_selector_request",
+          "reason": "additional_public_callable_not_separately_mapped_in_this_ledger"
+        },
+        {
+          "name": "_capture_frozen_v1_generated_request",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "execute_selector_call",
+          "reason": "additional_public_callable_not_separately_mapped_in_this_ledger"
+        },
+        {
+          "name": "_execute_selector_call_once",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_terminal_resource_observations",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "replay_candidate_response",
+          "reason": "additional_public_callable_not_separately_mapped_in_this_ledger"
+        },
+        {
+          "name": "replay_original_v1_response",
+          "reason": "additional_public_callable_not_separately_mapped_in_this_ledger"
+        }
+      ]
     },
     {
       "legacy_path": "scripts/coverage_legacy_control.py",
@@ -512,7 +1054,41 @@
         "No native frozen legacy-control replay; intent-ranking replay is different."
       ],
       "python_retirement_accepted": false,
-      "o08_accepted": false
+      "o08_accepted": false,
+      "excluded_legacy_symbols": [
+        {
+          "name": "_canonical_ast_dump",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_method_fingerprint",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_runtime_value",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_loaded_methods_match_reviewed_source",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_validate_digest",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_load_frozen_v1",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_strict_current_compatibility",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_usage_observation",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        }
+      ]
     },
     {
       "legacy_path": "scripts/coverage_live_acquire.py",
@@ -536,7 +1112,8 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_live_stage.rs",
               "symbol": "PreparedLiveStage"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         },
         {
           "kind": "cli",
@@ -550,20 +1127,90 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_stage.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
-        "acquisition_execution::live_tests::live_operation_ranks_a_native_result_and_binds_both_source_exchanges",
-        "acquisition_live_stage::tests::admitted_stage_retains_private_inputs_and_an_empty_ledger_at_cutoff",
-        "acquisition_wire::tests::operator_cancellation_leaves_progress_with_the_attempt_owner"
+        {
+          "name": "acquisition_execution::live_tests::live_operation_ranks_a_native_result_and_binds_both_source_exchanges",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_execution.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "acquisition_live_stage::tests::admitted_stage_retains_private_inputs_and_an_empty_ledger_at_cutoff",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_live_stage.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "acquisition_wire::tests::operator_cancellation_leaves_progress_with_the_attempt_owner",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_wire.rs",
+          "platform": "unix"
+        }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
         "Admitted live subset plus archive replay only; not all Python modes/receipts."
       ],
       "python_retirement_accepted": false,
-      "o08_accepted": false
+      "o08_accepted": false,
+      "excluded_legacy_symbols": [
+        {
+          "name": "_sha",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_snapshot_filename",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_canonical",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_plain",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_valid_sha",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_validate_manifest",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_verify_permit",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_consume_lease",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_operation_snapshot",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_read_canonical_artifact",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "verify_pool_snapshot_index",
+          "reason": "additional_public_callable_not_separately_mapped_in_this_ledger"
+        },
+        {
+          "name": "_build_adapters",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_summary",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        }
+      ]
     },
     {
       "legacy_path": "scripts/coverage_operator_runner.py",
@@ -595,7 +1242,8 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_checkout.rs",
               "symbol": "verify_checkout_sources_with_pins"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         },
         {
           "kind": "cli",
@@ -609,21 +1257,120 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/offline_stage.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
-        "verify_operator_inputs_reconstructs_registered_plans_without_authority",
-        "verify_operator_inputs_inspects_both_registered_frozen_v4_triples_for_both_stage_kinds",
-        "verify_operator_inputs_checkout_mode_binds_synthetic_registered_revision",
-        "offline_stage_process_completes_synthetic_registered_replay_and_rejects_resealed_task_tamper"
+        {
+          "name": "verify_operator_inputs_reconstructs_registered_plans_without_authority",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "verify_operator_inputs_inspects_both_registered_frozen_v4_triples_for_both_stage_kinds",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "verify_operator_inputs_checkout_mode_binds_synthetic_registered_revision",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "offline_stage_process_completes_synthetic_registered_replay_and_rejects_resealed_task_tamper",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "unix"
+        }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
         "Not full runtime/environment preflight, private-root creation, O08 receipts, or live execution."
       ],
       "python_retirement_accepted": false,
-      "o08_accepted": false
+      "o08_accepted": false,
+      "excluded_legacy_symbols": [
+        {
+          "name": "_safe_preflight_error_code",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_sha",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_canonical",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_artifact_json",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_answer_task_artifact_bytes",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_source_bootstrap_ready",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_require_source_bootstrap",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_pairs",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_strict",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_read_file",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_verified_selector_operation_states",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_saved_origin_from_config",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_secret",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_load_config",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_code_fingerprint",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_function_code",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_verify_runtime_callables",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_verify_loaded_module_code",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_prepare_private_directories",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        }
+      ]
     },
     {
       "legacy_path": "scripts/coverage_pipeline_inputs.py",
@@ -647,7 +1394,8 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         },
         {
           "kind": "cli",
@@ -661,7 +1409,8 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_pairs.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         },
         {
           "kind": "cli",
@@ -675,7 +1424,8 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_inputs.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         },
         {
           "kind": "cli",
@@ -689,21 +1439,76 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_contexts.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
-        "native_acquisition_schedule_preserves_all_registered_operations_and_budgets",
-        "answer_pairs::tests::native_answer_pairs_match_python_bytes_for_unicode_aliases_and_failures",
-        "native_frozen_selector_inputs_verify_membership_and_project_ranked_cards",
-        "capture_contexts::tests::native_capture_contexts_resolve_aliases_and_preserve_unavailable_sources"
+        {
+          "name": "native_acquisition_schedule_preserves_all_registered_operations_and_budgets",
+          "target": "integration:coverage_acquisition_schedule",
+          "source": "crates/ssx-infra/tests/coverage_acquisition_schedule.rs",
+          "platform": "any"
+        },
+        {
+          "name": "answer_pairs::tests::native_answer_pairs_match_python_bytes_for_unicode_aliases_and_failures",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_pairs.rs",
+          "platform": "any"
+        },
+        {
+          "name": "native_frozen_selector_inputs_verify_membership_and_project_ranked_cards",
+          "target": "integration:coverage_acquisition_schedule",
+          "source": "crates/ssx-infra/tests/coverage_acquisition_schedule.rs",
+          "platform": "any"
+        },
+        {
+          "name": "capture_contexts::tests::native_capture_contexts_resolve_aliases_and_preserve_unavailable_sources",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_contexts.rs",
+          "platform": "any"
+        }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
         "Distinct artifact preparation only; no standalone arbitrary-input equivalent."
       ],
       "python_retirement_accepted": false,
-      "o08_accepted": false
+      "o08_accepted": false,
+      "excluded_legacy_symbols": [
+        {
+          "name": "_sha",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_canonical",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_require_text",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_hash_pin",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_plain",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_canonical_public_url",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_cohort_task",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_rehydrate_pool_artifact",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        }
+      ]
     },
     {
       "legacy_path": "scripts/coverage_selector_admission.py",
@@ -727,20 +1532,46 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_stage.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
-        "selector_wire::tests::selector_wire_requires_the_matching_permit_and_consumes_one_dispatch",
-        "selector_wire::tests::selector_wire_streams_encoded_response_without_following_redirect",
-        "native_selector_stage_binds_registered_inventory_and_paired_orders"
+        {
+          "name": "selector_wire::tests::selector_wire_requires_the_matching_permit_and_consumes_one_dispatch",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_wire.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "selector_wire::tests::selector_wire_streams_encoded_response_without_following_redirect",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_wire.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "native_selector_stage_binds_registered_inventory_and_paired_orders",
+          "target": "integration:coverage_acquisition_schedule",
+          "source": "crates/ssx-infra/tests/coverage_acquisition_schedule.rs",
+          "platform": "any"
+        }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
         "No direct arbitrary-map verifier CLI; selector dispatch command omitted from help."
       ],
       "python_retirement_accepted": false,
-      "o08_accepted": false
+      "o08_accepted": false,
+      "excluded_legacy_symbols": [
+        {
+          "name": "_sha",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_strict",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        }
+      ]
     },
     {
       "legacy_path": "scripts/coverage_selector_input_map.py",
@@ -765,7 +1596,8 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_inputs.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         },
         {
           "kind": "cli",
@@ -779,7 +1611,8 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/coverage_request.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         },
         {
           "kind": "cli",
@@ -793,21 +1626,80 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_stage.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
-        "native_frozen_selector_inputs_verify_membership_and_project_ranked_cards",
-        "native_frozen_selector_inputs_reject_bad_pins_tampering_and_reordered_rows",
-        "native_coverage_request_compiles_only_verified_complete_research",
-        "native_selector_stage_binds_registered_inventory_and_paired_orders"
+        {
+          "name": "native_frozen_selector_inputs_verify_membership_and_project_ranked_cards",
+          "target": "integration:coverage_acquisition_schedule",
+          "source": "crates/ssx-infra/tests/coverage_acquisition_schedule.rs",
+          "platform": "any"
+        },
+        {
+          "name": "native_frozen_selector_inputs_reject_bad_pins_tampering_and_reordered_rows",
+          "target": "integration:coverage_acquisition_schedule",
+          "source": "crates/ssx-infra/tests/coverage_acquisition_schedule.rs",
+          "platform": "any"
+        },
+        {
+          "name": "native_coverage_request_compiles_only_verified_complete_research",
+          "target": "integration:coverage_acquisition_schedule",
+          "source": "crates/ssx-infra/tests/coverage_acquisition_schedule.rs",
+          "platform": "any"
+        },
+        {
+          "name": "native_selector_stage_binds_registered_inventory_and_paired_orders",
+          "target": "integration:coverage_acquisition_schedule",
+          "source": "crates/ssx-infra/tests/coverage_acquisition_schedule.rs",
+          "platform": "any"
+        }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
         "Frozen registered subset only; legacy import/saved-pool alternatives unverified."
       ],
       "python_retirement_accepted": false,
-      "o08_accepted": false
+      "o08_accepted": false,
+      "excluded_legacy_symbols": [
+        {
+          "name": "_sha",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_strict",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_canonical",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_candidate_input",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_legacy_pool",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_w0_input",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_candidate_request",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_saved_import_snapshot",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_entry",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        }
+      ]
     },
     {
       "legacy_path": "scripts/coverage_source_capture.py",
@@ -831,7 +1723,8 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_schedule.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         },
         {
           "kind": "cli",
@@ -845,7 +1738,8 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_execution.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         },
         {
           "kind": "cli",
@@ -859,20 +1753,114 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_live.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
-        "capture_schedule::tests::capture_schedule_preserves_order_bodies_and_reserved_calls",
-        "capture_execution::tests::capture_replay_preserves_classified_failures_and_unicode_context_bound",
-        "capture_live::tests::native_capture_admits_one_stage_and_preserves_terminal_inventory"
+        {
+          "name": "capture_schedule::tests::capture_schedule_preserves_order_bodies_and_reserved_calls",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_schedule.rs",
+          "platform": "any"
+        },
+        {
+          "name": "capture_execution::tests::capture_replay_preserves_classified_failures_and_unicode_context_bound",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_execution.rs",
+          "platform": "any"
+        },
+        {
+          "name": "capture_live::tests::native_capture_admits_one_stage_and_preserves_terminal_inventory",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_live.rs",
+          "platform": "linux"
+        }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
         "Linux-gated live path; Python CA/transport/standalone modes remain."
       ],
       "python_retirement_accepted": false,
-      "o08_accepted": false
+      "o08_accepted": false,
+      "excluded_legacy_symbols": [
+        {
+          "name": "_sha",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_canonical_json",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_strict_json",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_validate_protocol",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_validate_manifest",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_validate_candidate_identity",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_verify_permit",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_consume_lease",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_candidate_endpoints",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_private_root",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_fsync_directory",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_validate_transport",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_verify_protected_capture_qualification",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_validated_ca_bundle",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_owned_httpx_transport",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_write_once",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_write_inventory",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_eligible_public_url",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_context_artifact",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        }
+      ]
     },
     {
       "legacy_path": "scripts/coverage_stage_orchestration.py",
@@ -897,20 +1885,130 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/offline_stage.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
-        "offline_stage_process_replays_registered_acquisition_to_inconclusive_selector",
-        "offline_stage_process_completes_synthetic_registered_replay_and_rejects_resealed_task_tamper",
-        "offline_stage_process_verifies_confirmation_receipt_and_rejects_resealed_mismatch"
+        {
+          "name": "offline_stage_process_replays_registered_acquisition_to_inconclusive_selector",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "offline_stage_process_completes_synthetic_registered_replay_and_rejects_resealed_task_tamper",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "offline_stage_process_verifies_confirmation_receipt_and_rejects_resealed_mismatch",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "unix"
+        }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
         "Offline replay only; no live gate, assessor, O08, full orchestration."
       ],
       "python_retirement_accepted": false,
-      "o08_accepted": false
+      "o08_accepted": false,
+      "excluded_legacy_symbols": [
+        {
+          "name": "registered_selector_executor_factory",
+          "reason": "additional_public_callable_not_separately_mapped_in_this_ledger"
+        },
+        {
+          "name": "_sha",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_monotonic",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_canonical",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_strict_json",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_validate_plan_static",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_validate_plan",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_private_root",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_write_new",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_write_inventory",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_await",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_validate_answer_evidence",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_record_phase",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_phase_digest",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_pipeline_receipt",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_validate_acquisition",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_validate_frozen_pool_collection",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_validate_late_preparation",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_validate_capture",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_check_selector",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_sealed_navigation_observations",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_prepare_answer_tasks",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_selector_map_build_kwargs",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        }
+      ]
     },
     {
       "legacy_path": "scripts/coverage_study_acquire.py",
@@ -935,7 +2033,8 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         },
         {
           "kind": "cli",
@@ -949,7 +2048,8 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_execution.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         },
         {
           "kind": "cli",
@@ -963,20 +2063,78 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_stage.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
-        "native_acquisition_schedule_preserves_all_registered_operations_and_budgets",
-        "native_registered_stage_replays_in_order_after_fixture_failures",
-        "acquisition_stage::tests::admitted_stage_stops_after_a_terminal_engine_outcome"
+        {
+          "name": "native_acquisition_schedule_preserves_all_registered_operations_and_budgets",
+          "target": "integration:coverage_acquisition_schedule",
+          "source": "crates/ssx-infra/tests/coverage_acquisition_schedule.rs",
+          "platform": "any"
+        },
+        {
+          "name": "native_registered_stage_replays_in_order_after_fixture_failures",
+          "target": "integration:coverage_acquisition_schedule",
+          "source": "crates/ssx-infra/tests/coverage_acquisition_schedule.rs",
+          "platform": "any"
+        },
+        {
+          "name": "acquisition_stage::tests::admitted_stage_stops_after_a_terminal_engine_outcome",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_stage.rs",
+          "platform": "any"
+        }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
         "Bounded stages only; general Python adapters/retry/caller modes remain."
       ],
       "python_retirement_accepted": false,
-      "o08_accepted": false
+      "o08_accepted": false,
+      "excluded_legacy_symbols": [
+        {
+          "name": "pool_input_mode_for_stage",
+          "reason": "additional_public_callable_not_separately_mapped_in_this_ledger"
+        },
+        {
+          "name": "execution_profile_from_protocol",
+          "reason": "additional_public_callable_not_separately_mapped_in_this_ledger"
+        },
+        {
+          "name": "execution_profile_from_manifest",
+          "reason": "additional_public_callable_not_separately_mapped_in_this_ledger"
+        },
+        {
+          "name": "_validate_adapters",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_may_continue_after_failure",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_validate_plan",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_required_string",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_request_material",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_timeout_value",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_safe_redirect",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        }
+      ]
     },
     {
       "legacy_path": "scripts/coverage_study_core.py",
@@ -1005,7 +2163,8 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_checkout.rs",
               "symbol": "verify_checkout_sources_with_pins"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         },
         {
           "kind": "cli",
@@ -1019,20 +2178,90 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/offline_stage.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
-        "verify_operator_inputs_reconstructs_registered_plans_without_authority",
-        "verify_operator_inputs_refuses_nested_duplicate_keys_in_each_registered_document",
-        "offline_stage_process_verifies_confirmation_receipt_and_rejects_resealed_mismatch"
+        {
+          "name": "verify_operator_inputs_reconstructs_registered_plans_without_authority",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "verify_operator_inputs_refuses_nested_duplicate_keys_in_each_registered_document",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "offline_stage_process_verifies_confirmation_receipt_and_rejects_resealed_mismatch",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "unix"
+        }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
         "Not every dynamic Python preflight branch or authority issuance."
       ],
       "python_retirement_accepted": false,
-      "o08_accepted": false
+      "o08_accepted": false,
+      "excluded_legacy_symbols": [
+        {
+          "name": "_sha",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_strict_json",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_canonical",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_sha256",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_canonical_uuid",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_task_ids",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_parse_registration",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_verify_input_manifest",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_verify_stage_bound_manifest",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_verify_qualified_source_closure",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "validate_acquisition_plan",
+          "reason": "additional_public_callable_not_separately_mapped_in_this_ledger"
+        },
+        {
+          "name": "validate_capture_plan",
+          "reason": "additional_public_callable_not_separately_mapped_in_this_ledger"
+        },
+        {
+          "name": "_verify_development_receipt",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        }
+      ]
     },
     {
       "legacy_path": "scripts/intent_ranking_coverage.py",
@@ -1059,7 +2288,8 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/coverage_request.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         },
         {
           "kind": "cli",
@@ -1073,20 +2303,74 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/coverage_response.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
-        "native_coverage_request_compiles_only_verified_complete_research",
-        "native_coverage_response_replay_validates_distributions_and_reserves_facets",
-        "native_w0_response_replay_binds_archives_and_preserves_v1_fallback"
+        {
+          "name": "native_coverage_request_compiles_only_verified_complete_research",
+          "target": "integration:coverage_acquisition_schedule",
+          "source": "crates/ssx-infra/tests/coverage_acquisition_schedule.rs",
+          "platform": "any"
+        },
+        {
+          "name": "native_coverage_response_replay_validates_distributions_and_reserves_facets",
+          "target": "integration:coverage_acquisition_schedule",
+          "source": "crates/ssx-infra/tests/coverage_acquisition_schedule.rs",
+          "platform": "any"
+        },
+        {
+          "name": "native_w0_response_replay_binds_archives_and_preserves_v1_fallback",
+          "target": "integration:coverage_acquisition_schedule",
+          "source": "crates/ssx-infra/tests/coverage_acquisition_schedule.rs",
+          "platform": "any"
+        }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
         "Registered schedules only; all standalone profiles/options/ranking modes not asserted."
       ],
       "python_retirement_accepted": false,
-      "o08_accepted": false
+      "o08_accepted": false,
+      "excluded_legacy_symbols": [
+        {
+          "name": "_utf8",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_canonical",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_finite_number",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_canonical_decimal_hundredth",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_rounded_score_mean_is_feasible",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_rounded_probability_mass_is_feasible",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_strict_json",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_profile_options",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_profile_criteria",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        }
+      ]
     },
     {
       "legacy_path": "scripts/intent_ranking_replay.py",
@@ -1110,18 +2394,76 @@
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/intent_replay.rs",
               "symbol": "cli"
             }
-          ]
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
-        "native_intent_ranking_manifest_replays_pinned_requests_and_archives"
+        {
+          "name": "native_intent_ranking_manifest_replays_pinned_requests_and_archives",
+          "target": "integration:coverage_acquisition_schedule",
+          "source": "crates/ssx-infra/tests/coverage_acquisition_schedule.rs",
+          "platform": "any"
+        }
       ],
       "parity_boundary": "independent-golden-fixture",
       "residual_gaps": [
         "Only replay_manifest; O03 generic proposal remains pending owner acceptance."
       ],
       "python_retirement_accepted": false,
-      "o08_accepted": false
+      "o08_accepted": false,
+      "excluded_legacy_symbols": [
+        {
+          "name": "_sha",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_canonical",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_parse_manifest",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_validate_uuid",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_validate_expected_ids",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        },
+        {
+          "name": "_validate_operation_row",
+          "reason": "private_supporting_callable_not_independent_workflow_entrypoint"
+        }
+      ]
+    }
+  ],
+  "regression_tests": [
+    {
+      "name": "o07_migration_ledger_matches_exact_frozen_owner_set_and_native_help",
+      "target": "integration:o07_migration_ledger",
+      "source": "crates/ssx-infra/tests/o07_migration_ledger.rs",
+      "platform": "any"
+    },
+    {
+      "name": "o07_migration_ledger_rejects_duplicate_unknown_and_unregistered_rows",
+      "target": "integration:o07_migration_ledger",
+      "source": "crates/ssx-infra/tests/o07_migration_ledger.rs",
+      "platform": "any"
+    },
+    {
+      "name": "o07_migration_ledger_rejects_overclaims_fake_cli_and_unknown_fields",
+      "target": "integration:o07_migration_ledger",
+      "source": "crates/ssx-infra/tests/o07_migration_ledger.rs",
+      "platform": "any"
+    },
+    {
+      "name": "o07_migration_ledger_cli_distinguishes_known_and_unknown_commands",
+      "target": "integration:o07_migration_ledger",
+      "source": "crates/ssx-infra/tests/o07_migration_ledger.rs",
+      "platform": "any"
     }
   ]
 }
