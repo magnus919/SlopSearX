@@ -83,7 +83,13 @@ source revision, and source-closure bindings match the registered config.
 This verifier does not cryptographically authenticate an issuer; the pinned
 config and its custody are the trust boundary. The process fixture creates a
 synthetic receipt to test this binding and must not be mistaken for a real
-development pass.
+development pass. In both registered C27 frozen-v4 material sets, the
+confirmation cohort has one critical check per facet, while the legacy packet
+contract requires two. A valid receipt therefore reaches receipt status
+`verified` and then fails closed at the cohort check-count boundary; no
+coordinator success receipt is produced for these registered confirmation
+inputs. The matching process test also reseals a protocol-mismatched receipt
+and confirms refusal at the receipt-binding boundary.
 
 ## Results and evidence boundary
 
@@ -118,14 +124,16 @@ The deterministic integration fixture uses a synthetic frozen registration
 and controlled local archives. It exercises full acquisition-to-answer
 composition, an inconclusive selector outcome, an invalid pinned fixture, and
 resealed query/check and capture-title/engine substitutions. A second process
-case supplies a synthetic confirmation config and development receipt, checks
-the matching receipt binding, then re-seals a wrong protocol binding and
-requires refusal. These generated receipts are test fixtures, not historical
-authority evidence. The tests assert zero provider requests and no authority
-claims. This is test-only synthetic evidence; it is not a recorded-provider
-replay. O07 registers these process tests on Unix alongside the component
-compatibility tests. Live-provider qualification and the native terminal gate
-calculation remain separate follow-on work.
+case supplies each registered C27 confirmation material set with a synthetic
+development receipt. It checks that a matching receipt passes the
+receipt-verification boundary before the real cohort contract refuses the
+single-check facets, then re-seals a wrong protocol binding and requires
+refusal at receipt verification. These generated receipts are test fixtures,
+not historical authority evidence. The tests assert zero provider requests and
+no authority claims. This is test-only synthetic evidence; it is not a
+recorded-provider replay. O07 registers these process tests on Unix alongside
+the component compatibility tests. Live-provider qualification and the native
+terminal gate calculation remain separate follow-on work.
 
 ## Relationship to the Python stage and issue #940
 

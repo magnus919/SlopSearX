@@ -2925,10 +2925,26 @@ fn offline_stage_process_completes_synthetic_registered_replay_and_rejects_resea
 #[cfg(unix)]
 #[test]
 fn offline_stage_process_verifies_confirmation_receipt_and_rejects_resealed_mismatch() {
+    for material_set in [
+        "research-task-use-method-materials",
+        "input-corrected-method-materials",
+    ] {
+        verify_confirmation_receipt_process_for_material_set(material_set);
+    }
+}
+
+#[cfg(unix)]
+fn verify_confirmation_receipt_process_for_material_set(material_set: &str) {
     use std::os::unix::fs::PermissionsExt;
 
     let scratch = Scratch::new();
-    let (config_path, _, artifacts) = registered_frozen_v4_config(&scratch, "confirmation");
+    let (config_path, _, artifacts) = registered_frozen_v4_config_from_material_sets(
+        &scratch,
+        "confirmation",
+        material_set,
+        material_set,
+        material_set,
+    );
     let (checkout, _) = synthetic_frozen_checkout(&config_path, &artifacts, &scratch);
     let mut config: Value = serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
     let development_stage_uuid = fresh_synthetic_stage_uuid();
@@ -2963,7 +2979,9 @@ fn offline_stage_process_verifies_confirmation_receipt_and_rejects_resealed_mism
     let (fixture_path, fixture_pin, _) =
         offline_success_fixture(&scratch, &config_path, &artifacts);
 
-    let accepted_output = scratch.0.join("confirmation-offline-verified-receipt-output");
+    let accepted_output = scratch
+        .0
+        .join("confirmation-offline-verified-receipt-output");
     let accepted = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
         .args(["replay-registered-frozen-stage", "--config"])
         .arg(&config_path)

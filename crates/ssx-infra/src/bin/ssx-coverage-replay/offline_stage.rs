@@ -1522,7 +1522,10 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::io::Cursor;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    static SCRATCH_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
     struct Scratch(PathBuf);
 
@@ -1530,16 +1533,20 @@ mod tests {
         fn new() -> Self {
             let root = std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT")
                 .map(PathBuf::from)
-                .expect("configure SLOPSEARX_TEST_TEMP_ROOT for offline coordinator tests");
+                .unwrap_or_else(std::env::temp_dir);
             assert!(root.is_absolute());
             let metadata = fs::symlink_metadata(&root).unwrap();
             assert!(metadata.is_dir() && !metadata.file_type().is_symlink());
-            let unique = SystemTime::now()
+            let nonce = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let path = root.join(format!("ssx-offline-stage-{}-{unique}", std::process::id()));
-            fs::create_dir(&path).unwrap();
+            let sequence = SCRATCH_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+            let path = root.join(format!(
+                "ssx-offline-stage-{}-{nonce}-{sequence}",
+                std::process::id()
+            ));
+            fs::create_dir(&path).expect("create unique offline-stage test directory");
             Self(path)
         }
     }
