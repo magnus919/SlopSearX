@@ -16,6 +16,11 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 const CLIENT: &str = "crates/ssx-http/tests/t03-browser/run.mjs";
 const SOURCE_ASSERTIONS: &[u8] =
     include_bytes!("../../../docs/rust-rewrite/t03/source-assertions-v1.json");
+const SOURCE_SUCCESSOR_CROSSWALK: &[u8] =
+    include_bytes!("../../../docs/rust-rewrite/t03/source-successor-crosswalk-v1.json");
+const LEGACY_FORMATTER_SOURCE: &[u8] = include_bytes!("../../../tests/test_formatter.py");
+const LEGACY_BROWSER_SOURCE: &[u8] = include_bytes!("../../../tests/test_portal_browser.py");
+const PROTECTED_WORKFLOW: &[u8] = include_bytes!("../../../.github/workflows/ci.yml");
 const SCENARIOS: [&str; 6] = [
     "contract",
     "cached-error",
@@ -25,6 +30,144 @@ const SCENARIOS: [&str; 6] = [
     "source-availability",
 ];
 const ENGINES: [&str; 3] = ["chromium", "firefox", "webkit"];
+const BROWSER_SOURCE_SUCCESSORS: [(&str, &str, &str, &str, &str, &str); 17] = [
+    (
+        "B:L52",
+        "compact-landing",
+        "same_predicate_same_compact_viewport",
+        "390x844",
+        "390x844",
+        "getByRole('heading', { name: 'Search SlopSearX.', exact: true })",
+    ),
+    (
+        "B:L53",
+        "compact-landing",
+        "same_predicate_same_compact_viewport",
+        "390x844",
+        "390x844",
+        "getByRole('searchbox', { name: 'Search SlopSearX', exact: true })",
+    ),
+    (
+        "B:L56",
+        "compact-landing",
+        "same_predicate_same_compact_viewport",
+        "390x844",
+        "390x844",
+        "getAttribute('data-theme'), 'darker'",
+    ),
+    (
+        "B:L57",
+        "compact-landing",
+        "same_predicate_same_compact_viewport",
+        "390x844",
+        "390x844",
+        "getByRole('button', { name: 'Use dark mode', exact: true })",
+    ),
+    (
+        "B:L60",
+        "compact-landing",
+        "same_predicate_same_compact_viewport",
+        "390x844",
+        "390x844",
+        "document.activeElement === element",
+    ),
+    (
+        "B:L92",
+        "results-normal",
+        "candidate_text_case_differs",
+        "1440x900",
+        "1440x900",
+        "MATCHED 2 SOURCES",
+    ),
+    (
+        "B:L95",
+        "results-normal",
+        "same_accessible_name_visibility",
+        "1440x900",
+        "1440x900",
+        "getByRole('link', { name: 'Open JSON view ↗', exact: true })",
+    ),
+    (
+        "B:L96",
+        "results-normal",
+        "same_accessible_name_visibility",
+        "1440x900",
+        "1440x900",
+        "getByRole('complementary', { name: 'Search summary' })",
+    ),
+    (
+        "B:L98",
+        "page-two-history",
+        "candidate_fixture_delta",
+        "1440x900",
+        "1440x900",
+        "getByRole('link', { name: 'Previous result page', exact: true })",
+    ),
+    (
+        "B:L99",
+        "page-two-history",
+        "candidate_fixture_delta",
+        "1440x900",
+        "1440x900",
+        "getByRole('link', { name: 'Try next result page', exact: true })",
+    ),
+    (
+        "B:L100",
+        "results-normal",
+        "same_role_name_visibility",
+        "1440x900",
+        "1440x900",
+        "getByRole('combobox', { name: 'Scope', exact: true })",
+    ),
+    (
+        "B:L101",
+        "results-normal",
+        "same_role_name_visibility",
+        "1440x900",
+        "1440x900",
+        "getByRole('button', { name: 'Apply filters', exact: true })",
+    ),
+    (
+        "B:L102",
+        "malicious-content",
+        "candidate_fixture_delta",
+        "1440x900",
+        "1440x900",
+        "page.locator('script').count(), 1",
+    ),
+    (
+        "B:L106",
+        "progressive-explanations",
+        "candidate_fixture_delta",
+        "1440x900",
+        "1440x900",
+        "getByText('Cross-source presence').isVisible()",
+    ),
+    (
+        "B:L107",
+        "results-normal",
+        "candidate_fixture_delta",
+        "1440x900",
+        "1440x900",
+        "getByText('structurally eligible', { exact: true }).isVisible()",
+    ),
+    (
+        "B:L109",
+        "viewport-narrow",
+        "candidate_fixture_delta",
+        "390x844",
+        "390x844",
+        "viewportObservation(page, 'narrow-390x844')",
+    ),
+    (
+        "F:L673",
+        "results-normal",
+        "candidate_dom_representation",
+        "formatter/no viewport",
+        "1440x900",
+        "article[data-result-card]",
+    ),
+];
 
 /// Engines that report blocked-document and subresource HTTP statuses on the
 /// console. Measured, not assumed: Chromium and Playwright WebKit both report
@@ -32,6 +175,305 @@ const ENGINES: [&str; 3] = ["chromium", "firefox", "webkit"];
 fn reports_console_status(engine: &str) -> bool {
     matches!(engine, "chromium" | "webkit")
 }
+const SOURCE_AVAILABILITY_SUCCESSORS: [(&str, &str, &str, &str, &str); 9] = [
+    (
+        "F:L615",
+        "empty-scrape-request",
+        "formatter-input/no viewport",
+        "candidate_fixture_delta",
+        "No results from some sources.",
+    ),
+    (
+        "F:L616",
+        "empty-scrape-request",
+        "formatter-input/no viewport",
+        "candidate_fixture_delta",
+        "notice.getByText('No results from some sources.', { exact: true })",
+    ),
+    (
+        "F:L617",
+        "empty-scrape-request",
+        "formatter-input/no viewport",
+        "candidate_fixture_delta",
+        "Duckduckgo (successful scrape returned no results)",
+    ),
+    (
+        "F:L664",
+        "mixed-source-request",
+        "formatter-input/no viewport",
+        "candidate_engine_and_source_count_delta",
+        "article.getByText('Research', { exact: true })",
+    ),
+    (
+        "B:L91",
+        "mixed-source-request",
+        "1440x900",
+        "candidate_fixture_delta",
+        "article.getByRole('heading', { name: title, exact: true })",
+    ),
+    (
+        "B:L93",
+        "mixed-source-request",
+        "1440x900",
+        "candidate_fixture_delta",
+        "article.getByText('Research', { exact: true })",
+    ),
+    (
+        "B:L94",
+        "mixed-source-request",
+        "1440x900",
+        "candidate_fixture_delta",
+        "attribution.getByText('Wikipedia', { exact: true })",
+    ),
+    (
+        "B:L97",
+        "jev-routing-request",
+        "1440x900",
+        "candidate_display_label_fixture_delta",
+        "explanation.innerText(), 'Specialists added by Jev: PubMed'",
+    ),
+    (
+        "B:L103",
+        "mixed-source-request",
+        "1440x900",
+        "same_expected_url_value",
+        "getAttribute('href'),\n      'https://example.com/result'",
+    ),
+];
+const DIRECT_RENDERER_SOURCE_SUCCESSORS: [(&str, &str, &str, &str); 33] = [
+    (
+        "F:L548",
+        "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+        "",
+        "same_controlled_title_and_content_inputs",
+    ),
+    (
+        "F:L549",
+        "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+        "",
+        "same_controlled_title_and_content_inputs",
+    ),
+    (
+        "F:L560",
+        "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+        "renderer_escapes_jev_specialist_labels",
+        "candidate_display_label_fixture_delta",
+    ),
+    (
+        "F:L561",
+        "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+        "renderer_escapes_jev_specialist_labels",
+        "candidate_display_label_fixture_delta",
+    ),
+    (
+        "F:L569",
+        "browser_enforcement_uses_capture_without_changing_machine_contract",
+        "yaml_preserves_jev_routing_metadata",
+        "same_jev_metadata_values",
+    ),
+    (
+        "F:L583",
+        "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+        "renderer_preserves_only_safe_highlight_tags",
+        "same_highlight_content_input",
+    ),
+    (
+        "F:L584",
+        "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+        "renderer_preserves_only_safe_highlight_tags",
+        "same_highlight_content_input",
+    ),
+    (
+        "F:L585",
+        "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+        "renderer_preserves_only_safe_highlight_tags",
+        "same_highlight_content_input",
+    ),
+    (
+        "F:L642",
+        "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+        "renderer_preserves_packages_scope_with_one_response",
+        "same_packages_scope_and_status_inputs",
+    ),
+    (
+        "F:L644",
+        "inherited_scope_and_date_journeys_cover_all_16_literal_assertions",
+        "",
+        "candidate_live_http_fixture",
+    ),
+    (
+        "F:L645",
+        "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+        "renderer_preserves_packages_scope_with_one_response",
+        "same_packages_scope_and_status_inputs",
+    ),
+    (
+        "F:L646",
+        "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+        "renderer_preserves_packages_scope_with_one_response",
+        "same_packages_scope_and_status_inputs",
+    ),
+    (
+        "F:L647",
+        "inherited_scope_and_date_journeys_cover_all_16_literal_assertions",
+        "",
+        "candidate_live_http_fixture",
+    ),
+    (
+        "F:L665",
+        "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+        "renderer_explains_the_configured_ranking_strategy",
+        "same_source_label_values",
+    ),
+    (
+        "F:L668",
+        "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+        "renderer_omits_json_links_when_json_is_disabled",
+        "candidate_fixture_unreviewed",
+    ),
+    (
+        "F:L671",
+        "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+        "renderer_pagination_context_preserves_original_three_state_contract",
+        "candidate_typed_context_only",
+    ),
+    (
+        "F:L672",
+        "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+        "renderer_pagination_context_preserves_original_three_state_contract",
+        "candidate_typed_context_only",
+    ),
+    (
+        "F:L680",
+        "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+        "renderer_pagination_context_preserves_original_three_state_contract",
+        "candidate_typed_context_only",
+    ),
+    (
+        "F:L681",
+        "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+        "renderer_pagination_context_preserves_original_three_state_contract",
+        "candidate_typed_context_only",
+    ),
+    (
+        "F:L688",
+        "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+        "renderer_pagination_context_preserves_original_three_state_contract",
+        "candidate_typed_context_only",
+    ),
+    (
+        "F:L689",
+        "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+        "renderer_pagination_context_preserves_original_three_state_contract",
+        "candidate_typed_context_only",
+    ),
+    (
+        "F:L696",
+        "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+        "renderer_omits_json_links_when_json_is_disabled",
+        "same_json_disabled_predicates",
+    ),
+    (
+        "F:L697",
+        "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+        "renderer_omits_json_links_when_json_is_disabled",
+        "same_json_disabled_predicates",
+    ),
+    (
+        "F:L728",
+        "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+        "renderer_explains_the_configured_ranking_strategy",
+        "same_ranking_label_with_fixture_delta",
+    ),
+    (
+        "F:L732",
+        "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+        "renderer_explains_publication_entities_and_group_members",
+        "same_conflict_field_and_nonadjacent_group_links",
+    ),
+    (
+        "F:L733",
+        "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+        "renderer_explains_publication_entities_and_group_members",
+        "same_conflict_field_and_nonadjacent_group_links",
+    ),
+    (
+        "F:L778",
+        "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+        "renderer_explains_publication_entities_and_group_members",
+        "same_doi_pmid_values",
+    ),
+    (
+        "F:L779",
+        "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+        "renderer_explains_publication_entities_and_group_members",
+        "same_doi_pmid_values",
+    ),
+    (
+        "F:L533",
+        "landing_native_form_submits_query_and_scope_together_from_both_buttons",
+        "",
+        "same_form_action",
+    ),
+    (
+        "F:L598",
+        "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+        "",
+        "same_unavailable_notice_fixture",
+    ),
+    (
+        "F:L726",
+        "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+        "renderer_explains_the_configured_ranking_strategy",
+        "candidate_dom_presence",
+    ),
+    (
+        "F:L729",
+        "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
+        "renderer_explains_the_configured_ranking_strategy",
+        "same_ranking_caveat",
+    ),
+    (
+        "F:L734",
+        "inherited_scope_and_date_journeys_cover_all_16_literal_assertions",
+        "",
+        "candidate_live_http_fixture",
+    ),
+];
+const DIRECT_FORMATTER_RECEIPT_SUCCESSORS: [(&str, &str, &str, &str); 5] = [
+    (
+        "F:L599",
+        "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+        "source_availability_evidence",
+        "formatter-source-availability.json",
+    ),
+    (
+        "F:L600",
+        "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+        "source_availability_evidence",
+        "formatter-source-availability.json",
+    ),
+    (
+        "F:L601",
+        "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+        "source_availability_evidence",
+        "formatter-source-availability.json",
+    ),
+    (
+        "F:L602",
+        "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+        "source_availability_evidence",
+        "formatter-source-availability.json",
+    ),
+    (
+        "F:L603",
+        "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+        "source_availability_evidence",
+        "formatter-source-availability.json",
+    ),
+];
+const DIRECT_SIZE_SUCCESSOR_IDS: [&str; 3] = ["F:L801", "F:L802", "F:L803"];
+const CURRENT_MEDIA_SUCCESSOR_IDS: [&str; 4] = ["F:L828", "F:L829", "F:L830", "F:L831"];
 const HTTP_TESTS: [&str; 11] = [
     "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
     "inherited_scope_and_date_journeys_cover_all_16_literal_assertions",
@@ -45,7 +487,7 @@ const HTTP_TESTS: [&str; 11] = [
     "blank_optional_html_bounds_are_absent_and_machine_blanks_stay_rejected",
     "landing_native_form_submits_query_and_scope_together_from_both_buttons",
 ];
-const SOURCES: [(&str, &[u8]); 15] = [
+const SOURCES: [(&str, &[u8]); 19] = [
     ("crates/xtask/src/t03.rs", include_bytes!("t03.rs")),
     (
         "crates/ssx-http/src/portal.rs",
@@ -99,6 +541,13 @@ const SOURCES: [(&str, &[u8]); 15] = [
         "docs/rust-rewrite/t03/source-assertions-v1.json",
         SOURCE_ASSERTIONS,
     ),
+    (
+        "docs/rust-rewrite/t03/source-successor-crosswalk-v1.json",
+        SOURCE_SUCCESSOR_CROSSWALK,
+    ),
+    ("tests/test_formatter.py", LEGACY_FORMATTER_SOURCE),
+    ("tests/test_portal_browser.py", LEGACY_BROWSER_SOURCE),
+    (".github/workflows/ci.yml", PROTECTED_WORKFLOW),
     (
         "docs/rust-rewrite/t02/original-bindings.json",
         include_bytes!("../../../docs/rust-rewrite/t02/original-bindings.json"),
@@ -222,6 +671,1204 @@ fn validate_source_assertion_inventory(manifest: &Value) -> Result<()> {
     }
     Ok(())
 }
+fn source_bytes(path: &str) -> Option<&'static [u8]> {
+    SOURCES
+        .iter()
+        .find_map(|(candidate, bytes)| (*candidate == path).then_some(*bytes))
+}
+fn contract_region(runner: &str) -> Option<&str> {
+    let start = runner.find("async function runContract() {")?;
+    let remainder = &runner[start..];
+    let end = remainder.find("\nasync function runErrorScenario")?;
+    Some(&remainder[..end])
+}
+fn source_availability_region(runner: &str) -> Option<&str> {
+    let start = runner.find("async function runSourceAvailability() {")?;
+    let remainder = &runner[start..];
+    let end = remainder.find("\nasync function writeRuntimeEvidence")?;
+    Some(&remainder[..end])
+}
+fn contract_page_uses_desktop_viewport(contract: &str) -> bool {
+    let Some(first_journey) = contract.find("\n  await check(") else {
+        return false;
+    };
+    let setup = &contract[..first_journey];
+    let context = "const context = await newContext({ viewport: { width: 1440, height: 900 } });";
+    let page = "const page = await context.newPage();";
+    match (setup.find(context), setup.find(page)) {
+        (Some(context_at), Some(page_at)) => context_at < page_at,
+        _ => false,
+    }
+}
+fn workflow_job_block(workflow: &str, job_id: &str) -> Result<String> {
+    let header = format!("  {job_id}:");
+    let mut found = false;
+    let mut block = String::new();
+    for line in workflow.lines() {
+        if line == header {
+            need(!found, "duplicate protected workflow job")?;
+            found = true;
+        } else if found
+            && line.starts_with("  ")
+            && !line.starts_with("    ")
+            && line.ends_with(':')
+        {
+            break;
+        }
+        if found {
+            block.push_str(line);
+            block.push('\n');
+        }
+    }
+    need(found, "protected workflow job missing")?;
+    Ok(block)
+}
+fn test_body_calls(source: &str, test: &str, helper: &str) -> bool {
+    let marker = format!("fn {test}(");
+    let Some(start) = source.find(&marker) else {
+        return false;
+    };
+    let rest = &source[start..];
+    let Some(body_start) = rest.find('{') else {
+        return false;
+    };
+    let body = &rest[body_start..];
+    let end = body.find("\nfn ").unwrap_or(body.len());
+    body[..end].contains(&format!("{helper}("))
+}
+fn validate_source_successor_crosswalk(
+    manifest: &Value,
+    crosswalk: &Value,
+    workflow_bytes: &[u8],
+) -> Result<Value> {
+    exact_keys(
+        crosswalk,
+        &[
+            "schema",
+            "scope",
+            "source_inventory",
+            "source_files",
+            "native_target_contract",
+            "protected_workflow_contract",
+            "rows",
+        ],
+        "T03 source-successor crosswalk",
+    )?;
+    need(
+        crosswalk["schema"] == "T03_SOURCE_SUCCESSOR_CROSSWALK_V1"
+            && crosswalk["scope"].as_str().is_some_and(|scope| {
+                scope.contains("No row is accepted")
+                    && scope.contains("unmapped predicates remain explicit")
+            }),
+        "source-successor crosswalk identity or scope differs",
+    )?;
+    need(
+        crosswalk["source_inventory"]["path"] == "docs/rust-rewrite/t03/source-assertions-v1.json"
+            && crosswalk["source_inventory"]["sha256"] == hash(SOURCE_ASSERTIONS)
+            && crosswalk["source_inventory"]["row_count"] == 98
+            && manifest["rows"]
+                .as_array()
+                .is_some_and(|rows| rows.len() == 98)
+            && crosswalk["source_inventory"]["classification_counts"]
+                == manifest["totals"]["classification_counts"]
+            && crosswalk["source_inventory"]["all_original_assertions_accepted"] == false,
+        "source-successor crosswalk is not bound to the frozen 98-row inventory",
+    )?;
+    exact_keys(
+        &crosswalk["source_inventory"],
+        &[
+            "path",
+            "sha256",
+            "row_count",
+            "classification_counts",
+            "all_original_assertions_accepted",
+        ],
+        "T03 crosswalk source inventory",
+    )?;
+
+    let pins = crosswalk["source_files"]
+        .as_array()
+        .ok_or("T03 source-successor source pins missing")?;
+    let mut pinned_paths = BTreeSet::new();
+    for pin in pins {
+        let path = pin["path"]
+            .as_str()
+            .ok_or("T03 source-successor source path missing")?;
+        if path == "tests/test_formatter.py" || path == "tests/test_portal_browser.py" {
+            exact_keys(
+                pin,
+                &["path", "sha256", "baseline_commit", "git_blob"],
+                "T03 frozen legacy source pin",
+            )?;
+        } else {
+            exact_keys(pin, &["path", "sha256"], "T03 native source pin")?;
+        }
+        need(
+            pinned_paths.insert(path.to_owned()),
+            "duplicate T03 source-successor source pin",
+        )?;
+        let expected = pin["sha256"]
+            .as_str()
+            .ok_or("T03 source-successor source digest missing")?;
+        let bytes = source_bytes(path).ok_or("T03 crosswalk points outside source inventory")?;
+        need(
+            hash(bytes) == expected,
+            &format!("T03 source-successor source digest differs for {path}"),
+        )?;
+    }
+    need(
+        pins.len() == 6
+            && pinned_paths.contains("tests/test_formatter.py")
+            && pinned_paths.contains("tests/test_portal_browser.py")
+            && pinned_paths.contains("docs/rust-rewrite/t03/source-assertions-v1.json")
+            && pinned_paths.contains("crates/ssx-http/tests/t03.rs")
+            && pinned_paths.contains(CLIENT)
+            && pinned_paths.contains(".github/workflows/ci.yml"),
+        "T03 source-successor source inventory is incomplete",
+    )?;
+    let legacy_files = manifest["source_files"]
+        .as_array()
+        .ok_or("frozen legacy source identities missing")?;
+    need(
+        legacy_files.len() == 2,
+        "T03 frozen source audit must retain its two original source files",
+    )?;
+    for legacy in legacy_files {
+        let path = legacy["path"]
+            .as_str()
+            .ok_or("legacy source path missing")?;
+        let pin = pins
+            .iter()
+            .find(|pin| pin["path"] == path)
+            .ok_or("legacy source has no successor source pin")?;
+        need(
+            pin["baseline_commit"] == legacy["baseline_commit"]
+                && pin["git_blob"] == legacy["git_blob"]
+                && pin["sha256"] == legacy["sha256"]
+                && legacy["unchanged_at_audit_head"] == true,
+            "T03 source-successor crosswalk changed a legacy source identity",
+        )?;
+    }
+
+    let targets = &crosswalk["native_target_contract"];
+    exact_keys(
+        targets,
+        &[
+            "gate_source_path",
+            "gate_command",
+            "http_test_source_path",
+            "http_test_names",
+            "browser_source_path",
+            "browser_scenarios",
+            "browser_engines",
+            "validator_functions",
+            "test_source_sha256",
+            "browser_source_sha256",
+        ],
+        "T03 native target contract",
+    )?;
+    need(
+        targets["gate_source_path"] == "crates/xtask/src/t03.rs"
+            && targets["gate_command"] == "cargo xtask check T03"
+            && targets["http_test_source_path"] == "crates/ssx-http/tests/t03.rs"
+            && targets["http_test_names"] == json!(HTTP_TESTS)
+            && targets["browser_source_path"] == CLIENT
+            && targets["browser_scenarios"] == json!(SCENARIOS)
+            && targets["browser_engines"] == json!(ENGINES)
+            && targets["validator_functions"]
+                == json!([
+                    "retained_formatter_comparisons",
+                    "source_availability_evidence",
+                    "compact_formatter_budgets"
+                ]),
+        "T03 crosswalk points outside the registered native test and gate contract",
+    )?;
+    need(
+        targets["test_source_sha256"]
+            == hash(source_bytes("crates/ssx-http/tests/t03.rs").unwrap())
+            && targets["browser_source_sha256"] == hash(source_bytes(CLIENT).unwrap()),
+        "T03 crosswalk source/test identity pin differs",
+    )?;
+
+    let workflow = &crosswalk["protected_workflow_contract"];
+    exact_keys(
+        workflow,
+        &[
+            "path",
+            "sha256",
+            "job_id",
+            "job_name",
+            "command",
+            "dependent_job_id",
+            "requires_job_id",
+            "purpose",
+        ],
+        "T03 protected workflow contract",
+    )?;
+    let workflow_text = std::str::from_utf8(workflow_bytes)
+        .map_err(|error| format!("T03 workflow is not UTF-8: {error}"))?;
+    need(
+        workflow["path"] == ".github/workflows/ci.yml"
+            && workflow["sha256"] == hash(workflow_bytes)
+            && workflow["job_id"] == "native-t03-browser"
+            && workflow["job_name"] == "Native T03 browser acceptance"
+            && workflow["command"] == "cargo xtask check T03 --output"
+            && workflow["dependent_job_id"] == "integration-ci"
+            && workflow["requires_job_id"] == "native-t03-browser"
+            && workflow["purpose"].as_str().is_some_and(|text| {
+                text.contains("Protected CI dependency only")
+                    && text.contains("not itself attest hosted execution")
+            }),
+        "T03 protected workflow identity or digest differs",
+    )?;
+    let t03_job = workflow_job_block(workflow_text, "native-t03-browser")?;
+    need(
+        t03_job.contains("name: Native T03 browser acceptance")
+            && t03_job.contains("cargo xtask check T03 --output"),
+        "protected workflow T03 job no longer runs the registered gate",
+    )?;
+    let integration = workflow_job_block(workflow_text, "integration-ci")?;
+    let needs = integration
+        .split("    needs:")
+        .nth(1)
+        .ok_or("protected integration job dependency block missing")?;
+    need(
+        needs
+            .lines()
+            .skip(1)
+            .take_while(|line| line.is_empty() || line.starts_with("      - "))
+            .any(|line| line.trim() == "- native-t03-browser"),
+        "protected integration job no longer requires the T03 gate",
+    )?;
+
+    let original_rows = manifest["rows"]
+        .as_array()
+        .ok_or("frozen T03 source assertions missing")?;
+    let mapped_rows = crosswalk["rows"]
+        .as_array()
+        .ok_or("T03 source-successor rows missing")?;
+    need(
+        mapped_rows.len() == original_rows.len() && mapped_rows.len() == 98,
+        "T03 source-successor row count differs from the frozen audit",
+    )?;
+    let mut originals = BTreeMap::new();
+    for row in original_rows {
+        originals.insert(
+            row["id"]
+                .as_str()
+                .ok_or("frozen source assertion ID missing")?,
+            row,
+        );
+    }
+    let mut mapped_ids = BTreeSet::new();
+    let mut linked_literal_ids = BTreeSet::new();
+    let mut linked_browser_ids = BTreeSet::new();
+    let mut linked_direct_renderer_ids = BTreeSet::new();
+    let mut linked_direct_formatter_ids = BTreeSet::new();
+    let mut linked_direct_size_ids = BTreeSet::new();
+    let mut linked_current_media_ids = BTreeSet::new();
+    let mut linked_source_availability_ids = BTreeSet::new();
+    let mut disposition_counts = BTreeMap::<String, u64>::new();
+    for mapped in mapped_rows {
+        exact_keys(
+            mapped,
+            &[
+                "id",
+                "frozen_classification",
+                "original_assertion_accepted",
+                "disposition",
+                "links",
+                "historical_native_evidence_count",
+                "unmapped_reason",
+            ],
+            "T03 source-successor row",
+        )?;
+        let id = mapped["id"].as_str().ok_or("source-successor ID missing")?;
+        need(
+            mapped_ids.insert(id.to_owned()),
+            "duplicate T03 source-successor row ID",
+        )?;
+        let original = originals
+            .get(id)
+            .ok_or("unknown T03 source-successor row ID")?;
+        need(
+            mapped["frozen_classification"] == original["classification"]
+                && mapped["original_assertion_accepted"] == false
+                && mapped["historical_native_evidence_count"].as_u64()
+                    == original["native_evidence"]
+                        .as_array()
+                        .map(|rows| rows.len() as u64)
+                && original["original_assertion_accepted"] == false,
+            "T03 source-successor row changes a frozen classification or acceptance state",
+        )?;
+        let disposition = mapped["disposition"]
+            .as_str()
+            .ok_or("T03 source-successor disposition missing")?;
+        *disposition_counts
+            .entry(disposition.to_owned())
+            .or_default() += 1;
+        let links = mapped["links"]
+            .as_array()
+            .ok_or("T03 source-successor links missing")?;
+        match disposition {
+            "unmapped" | "historical_reference_only" => {
+                need(
+                    links.is_empty()
+                        && mapped["unmapped_reason"]
+                            .as_str()
+                            .is_some_and(|reason| !reason.is_empty()),
+                    "unmapped T03 source-successor row must retain its reason",
+                )?;
+            }
+            "candidate_http_literal_observation"
+            | "candidate_browser_journey"
+            | "candidate_native_test_or_gate" => {
+                need(
+                    !links.is_empty() && mapped["unmapped_reason"].is_null(),
+                    "candidate T03 source-successor row must contain links only",
+                )?;
+            }
+            _ => return Err("unknown or acceptance-claiming T03 successor disposition".into()),
+        }
+        let expected_link_kind = match disposition {
+            "candidate_http_literal_observation" => Some("retained_http_literal_observation"),
+            "candidate_browser_journey" => Some("native_browser_journey"),
+            "candidate_native_test_or_gate" => None,
+            _ => None,
+        };
+        if let Some(expected) = expected_link_kind {
+            need(
+                links.len() == 1 && links[0]["kind"] == expected,
+                "T03 successor disposition and link kind disagree",
+            )?;
+        }
+        if disposition == "candidate_native_test_or_gate" {
+            need(
+                links.len() == 1,
+                "T03 native candidate row must bind exactly one registered target",
+            )?;
+        }
+        for link in links {
+            match link["kind"].as_str() {
+                Some("retained_http_literal_observation") => {
+                    exact_keys(
+                        link,
+                        &[
+                            "kind",
+                            "gate_path",
+                            "validator",
+                            "producer_path",
+                            "producer_test",
+                            "receipt_group",
+                            "binding_id",
+                            "receipt_field",
+                            "relation",
+                            "fixture_equivalence",
+                            "note",
+                        ],
+                        "T03 HTTP literal link",
+                    )?;
+                    let gate_path = link["gate_path"]
+                        .as_str()
+                        .ok_or("HTTP gate source path missing")?;
+                    let producer_path = link["producer_path"]
+                        .as_str()
+                        .ok_or("HTTP producer source path missing")?;
+                    need(
+                        gate_path == "crates/xtask/src/t03.rs"
+                            && producer_path == "crates/ssx-http/tests/t03.rs"
+                            && source_bytes(gate_path).is_some()
+                            && source_bytes(producer_path).is_some()
+                            && link["validator"] == "retained_formatter_comparisons"
+                            && link["receipt_field"] == "observation.body"
+                            && link["relation"] == "literal_observation_only"
+                            && link["fixture_equivalence"] == "not_reviewed",
+                        "T03 HTTP literal observation has an invalid target or overclaim",
+                    )?;
+                    let producer = link["producer_test"]
+                        .as_str()
+                        .ok_or("HTTP producer test name missing")?;
+                    need(
+                        HTTP_TESTS.contains(&producer),
+                        "T03 HTTP observation references an unregistered test",
+                    )?;
+                    let group = link["receipt_group"]
+                        .as_str()
+                        .ok_or("HTTP receipt group missing")?;
+                    let binding = link["binding_id"]
+                        .as_str()
+                        .ok_or("HTTP binding ID missing")?;
+                    let mut found = None;
+                    for (registered_group, registered_binding, predicates) in
+                        RETAINED_FORMATTER_CHECKS
+                    {
+                        for &(line, present, literal) in *predicates {
+                            if format!("F:L{line}") == id
+                                && *registered_group == group
+                                && *registered_binding == binding
+                            {
+                                need(found.is_none(), "duplicate active T03 literal comparison")?;
+                                let kind = if present {
+                                    "contains"
+                                } else {
+                                    "does_not_contain"
+                                };
+                                need(
+                                    original["expectation"]
+                                        == json!({"kind":kind,"subject":"output","value":literal})
+                                        && original["source"]["line"] == line,
+                                    "T03 crosswalk literal differs from its frozen source predicate",
+                                )?;
+                                found = Some((line, literal));
+                            }
+                        }
+                    }
+                    need(
+                        found.is_some(),
+                        "T03 crosswalk points to no active retained literal check",
+                    )?;
+                    linked_literal_ids.insert(id.to_owned());
+                }
+                Some("native_browser_journey") => {
+                    linked_browser_ids.insert(id.to_owned());
+                    exact_keys(
+                        link,
+                        &[
+                            "kind",
+                            "path",
+                            "target_test_path",
+                            "scenario",
+                            "journey",
+                            "engines",
+                            "legacy_engines",
+                            "source_predicate",
+                            "source_viewport",
+                            "native_viewport",
+                            "runner_marker",
+                            "evidence_step",
+                            "relation",
+                            "note",
+                        ],
+                        "T03 browser journey link",
+                    )?;
+                    need(
+                        link["path"] == CLIENT
+                            && link["target_test_path"] == "crates/ssx-http/tests/t03.rs"
+                            && source_bytes(CLIENT).is_some()
+                            && source_bytes("crates/ssx-http/tests/t03.rs").is_some()
+                            && SCENARIOS.contains(&link["scenario"].as_str().unwrap_or(""))
+                            && link["engines"] == json!(ENGINES)
+                            && original["source"]["predicate"] == link["source_predicate"],
+                        "T03 browser candidate points outside its registered source/scenario/engine",
+                    )?;
+                    let journey = link["journey"]
+                        .as_str()
+                        .ok_or("T03 browser journey missing")?;
+                    let runner = std::str::from_utf8(source_bytes(CLIENT).unwrap())
+                        .map_err(|error| error.to_string())?;
+                    let (
+                        expected_scenario,
+                        expected_journey,
+                        expected_evidence_step,
+                        expected_relation,
+                        source_viewport,
+                        native_viewport,
+                        marker,
+                        legacy_engines,
+                        region,
+                    ) = if let Some(expected) = BROWSER_SOURCE_SUCCESSORS
+                        .iter()
+                        .find(|expected| expected.0 == id)
+                    {
+                        let contract = contract_region(runner)
+                            .ok_or("T03 browser contract function missing")?;
+                        (
+                            "contract",
+                            expected.1,
+                            "contract-check",
+                            expected.2,
+                            expected.3,
+                            expected.4,
+                            expected.5,
+                            if id.starts_with("B:") {
+                                json!(["chromium"])
+                            } else {
+                                json!([])
+                            },
+                            contract,
+                        )
+                    } else if let Some(expected) = SOURCE_AVAILABILITY_SUCCESSORS
+                        .iter()
+                        .find(|expected| expected.0 == id)
+                    {
+                        let region = source_availability_region(runner)
+                            .ok_or("T03 source-availability scenario missing")?;
+                        let legacy_engines = if id.starts_with("B:") {
+                            json!(["chromium"])
+                        } else {
+                            json!([])
+                        };
+                        (
+                            "source-availability",
+                            "source-availability",
+                            expected.1,
+                            expected.3,
+                            expected.2,
+                            "1440x900",
+                            expected.4,
+                            legacy_engines,
+                            region,
+                        )
+                    } else {
+                        return Err(
+                            "T03 browser source row is not in a reviewed scenario table".into()
+                        );
+                    };
+                    let marker_start = format!("await check('{journey}', async () => {{");
+                    let start = region
+                        .find(&marker_start)
+                        .ok_or("T03 browser journey is outside its registered scenario")?;
+                    let remainder = &region[start..];
+                    let block_end = remainder[marker_start.len()..]
+                        .find("\n  await check(")
+                        .map_or(remainder.len(), |offset| marker_start.len() + offset);
+                    let block = &remainder[..block_end];
+                    let source_scenario_registered = expected_scenario != "source-availability"
+                        || (runner.contains("'source-availability': ['source-availability']")
+                            && runner.contains("else if (scenario === 'source-availability') await runSourceAvailability();"));
+                    let evidence_step = link["evidence_step"].as_str().unwrap_or("");
+                    let evidence_block = if expected_scenario == "source-availability" {
+                        match evidence_step {
+                            "mixed-source-request" => {
+                                block.split("    const emptyScrape =").next().unwrap_or("")
+                            }
+                            "empty-scrape-request" => block
+                                .split("    const emptyScrape =")
+                                .nth(1)
+                                .unwrap_or("")
+                                .split("    const explanation =")
+                                .next()
+                                .unwrap_or(""),
+                            "jev-routing-request" => block
+                                .split("    const routed =")
+                                .nth(1)
+                                .unwrap_or("")
+                                .split("    const scoped =")
+                                .next()
+                                .unwrap_or(""),
+                            _ => "",
+                        }
+                    } else {
+                        block
+                    };
+                    let expected_viewport_present = match native_viewport {
+                        "1440x900" => {
+                            if expected_scenario == "contract" {
+                                contract_page_uses_desktop_viewport(region)
+                            } else {
+                                region.contains(
+                                    "newContext({ viewport: { width: 1440, height: 900 } })",
+                                ) && region.contains("const page = await context.newPage();")
+                            }
+                        }
+                        "390x844" => {
+                            block.contains("width: 390, height: 844")
+                                || block.contains("setViewportSize({ width: 390, height: 844 })")
+                        }
+                        _ => false,
+                    };
+                    if expected_scenario == "source-availability" {
+                        linked_source_availability_ids.insert(id.to_owned());
+                    }
+                    need(
+                        link["scenario"] == expected_scenario
+                            && journey == expected_journey
+                            && link["relation"] == expected_relation
+                            && link["source_viewport"] == source_viewport
+                            && link["native_viewport"] == native_viewport
+                            && link["runner_marker"] == marker
+                            && evidence_step == expected_evidence_step
+                            && link["legacy_engines"] == legacy_engines
+                            && region.matches(&marker_start).count() == 1
+                            && evidence_block.contains(marker)
+                            && expected_viewport_present
+                            && source_scenario_registered
+                            && link["relation"].as_str().is_some_and(|relation| {
+                                relation.contains("candidate") || relation.starts_with("same_")
+                            }),
+                        "T03 browser source ID, scenario, marker, viewport, engine matrix, or relation differs",
+                    )?;
+                }
+                Some("direct_renderer_test")
+                | Some("direct_size_assertion")
+                | Some("direct_size_receipt")
+                | Some("direct_formatter_receipt")
+                | Some("current_media_candidate") => {
+                    let keys: &[&str] = match link["kind"].as_str().unwrap() {
+                        "direct_renderer_test" => {
+                            &["kind", "path", "test", "helper", "relation", "note"]
+                        }
+                        "direct_size_assertion" => &[
+                            "kind",
+                            "path",
+                            "test",
+                            "gate_function",
+                            "limit_bytes",
+                            "relation",
+                            "note",
+                        ],
+                        "direct_size_receipt" => &[
+                            "kind",
+                            "path",
+                            "test",
+                            "helper",
+                            "gate_function",
+                            "limit_bytes",
+                            "relation",
+                            "note",
+                        ],
+                        "direct_formatter_receipt" => &[
+                            "kind",
+                            "path",
+                            "test",
+                            "gate_function",
+                            "receipt",
+                            "relation",
+                            "note",
+                        ],
+                        "current_media_candidate" => &[
+                            "kind",
+                            "path",
+                            "test",
+                            "browser_path",
+                            "scenario",
+                            "journey",
+                            "relation",
+                            "note",
+                        ],
+                        _ => unreachable!(),
+                    };
+                    exact_keys(link, keys, "T03 direct evidence link")?;
+                    let path = link["path"]
+                        .as_str()
+                        .ok_or("direct T03 test source path missing")?;
+                    let test = link["test"]
+                        .as_str()
+                        .ok_or("direct T03 test name missing")?;
+                    if link["kind"] == "direct_renderer_test" {
+                        linked_direct_renderer_ids.insert(id.to_owned());
+                        let helper = link["helper"].as_str().unwrap_or("");
+                        let expected = DIRECT_RENDERER_SOURCE_SUCCESSORS
+                            .iter()
+                            .find(|expected| expected.0 == id)
+                            .ok_or("T03 direct renderer row is not in the reviewed helper table")?;
+                        need(
+                            test == expected.1
+                                && helper == expected.2
+                                && link["relation"] == expected.3,
+                            "T03 direct renderer row maps to the wrong registered test/helper or fixture relation",
+                        )?;
+                    }
+                    if link["kind"] == "direct_formatter_receipt" {
+                        linked_direct_formatter_ids.insert(id.to_owned());
+                        let expected = DIRECT_FORMATTER_RECEIPT_SUCCESSORS
+                            .iter()
+                            .find(|expected| expected.0 == id)
+                            .ok_or("T03 direct formatter row is not in the reviewed producer-validator table")?;
+                        need(
+                            test == expected.1
+                                && link["gate_function"] == expected.2
+                                && link["receipt"] == expected.3
+                                && link["relation"] == "candidate_direct_input_review_pending",
+                            "T03 direct formatter receipt maps to the wrong producer test, validator, receipt, or relation",
+                        )?;
+                    }
+                    need(
+                        path == "crates/ssx-http/tests/t03.rs"
+                            && source_bytes(path).is_some()
+                            && HTTP_TESTS.contains(&test),
+                        "direct T03 candidate references an unregistered HTTP test",
+                    )?;
+                    if let Some(helper) = link["helper"].as_str() {
+                        let test_source = std::str::from_utf8(source_bytes(path).unwrap())
+                            .map_err(|error| error.to_string())?;
+                        need(
+                            test_source.contains(&format!("fn {helper}("))
+                                && test_body_calls(test_source, test, helper),
+                            "T03 renderer helper is no longer called by its registered test",
+                        )?;
+                    }
+                    if let Some(gate_function) = link["gate_function"].as_str() {
+                        need(
+                            source_bytes("crates/xtask/src/t03.rs")
+                                .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                                .is_some_and(|source| {
+                                    source.contains(&format!("fn {gate_function}("))
+                                }),
+                            "T03 direct receipt references an unregistered validator",
+                        )?;
+                    }
+                    if link["kind"] == "direct_size_assertion"
+                        || link["kind"] == "direct_size_receipt"
+                    {
+                        linked_direct_size_ids.insert(id.to_owned());
+                        let limit = link["limit_bytes"]
+                            .as_u64()
+                            .ok_or("T03 direct size limit missing")?;
+                        need(
+                            original["expectation"]["kind"] == "maximum"
+                                && original["expectation"]["value"].as_u64() == Some(limit),
+                            "T03 size candidate limit differs from the frozen predicate",
+                        )?;
+                        let gate_source =
+                            std::str::from_utf8(source_bytes("crates/xtask/src/t03.rs").unwrap())
+                                .map_err(|error| error.to_string())?;
+                        let producer_source = std::str::from_utf8(source_bytes(path).unwrap())
+                            .map_err(|error| error.to_string())?;
+                        match id {
+                            "F:L801" => need(
+                                limit == 30_720
+                                    && link["gate_function"] == "validate_budgets"
+                                    && producer_source
+                                        .contains("STYLE.len() + SCRIPT.len() <= 30 * 1024")
+                                    && gate_source
+                                        .contains("(\"css_js_uncompressed_bytes\", 30720.0)"),
+                                "T03 CSS/JS size candidate differs from the active 30 KiB limit",
+                            )?,
+                            "F:L802" => need(
+                                limit == 51_200
+                                    && link["gate_function"] == "compact_formatter_budgets"
+                                    && gate_source.contains("raw.len() <= 50 * 1024"),
+                                "T03 uncompressed formatter size candidate differs from the active 50 KiB limit",
+                            )?,
+                            "F:L803" => need(
+                                limit == 15_360
+                                    && link["gate_function"] == "compact_formatter_budgets"
+                                    && gate_source.contains("gzip_bytes <= 15 * 1024"),
+                                "T03 gzip formatter size candidate differs from the active 15 KiB limit",
+                            )?,
+                            _ => return Err("unexpected T03 direct size row".into()),
+                        }
+                    }
+                    if link["kind"] == "current_media_candidate" {
+                        linked_current_media_ids.insert(id.to_owned());
+                        need(
+                            link["browser_path"] == CLIENT
+                                && link["scenario"] == "contract"
+                                && link["journey"] == "partial-results"
+                                && SCENARIOS.contains(&"contract"),
+                            "T03 media candidate browser scope differs",
+                        )?;
+                    }
+                    need(
+                        link["relation"].as_str().is_some_and(|relation| {
+                            relation.contains("candidate") || relation.starts_with("same_")
+                        }),
+                        "T03 direct candidate link overclaims fixture equivalence",
+                    )?;
+                }
+                _ => return Err("unknown T03 source-successor link kind".into()),
+            }
+        }
+    }
+    need(
+        mapped_ids == originals.keys().map(|id| (*id).to_owned()).collect(),
+        "T03 source-successor IDs do not exactly cover the frozen inventory",
+    )?;
+    need(
+        linked_direct_renderer_ids
+            == DIRECT_RENDERER_SOURCE_SUCCESSORS
+                .iter()
+                .map(|row| row.0.to_owned())
+                .collect(),
+        "T03 direct renderer successor IDs differ from the reviewed helper table",
+    )?;
+    let expected_browser_ids: BTreeSet<String> = BROWSER_SOURCE_SUCCESSORS
+        .iter()
+        .map(|row| row.0.to_owned())
+        .chain(
+            SOURCE_AVAILABILITY_SUCCESSORS
+                .iter()
+                .map(|row| row.0.to_owned()),
+        )
+        .collect();
+    need(
+        linked_browser_ids == expected_browser_ids,
+        "T03 browser successor IDs differ from the reviewed scenario tables",
+    )?;
+    need(
+        linked_source_availability_ids
+            == SOURCE_AVAILABILITY_SUCCESSORS
+                .iter()
+                .map(|row| row.0.to_owned())
+                .collect(),
+        "T03 source-availability successor IDs differ from the reviewed scenario table",
+    )?;
+    need(
+        linked_direct_formatter_ids
+            == DIRECT_FORMATTER_RECEIPT_SUCCESSORS
+                .iter()
+                .map(|row| row.0.to_owned())
+                .collect(),
+        "T03 direct formatter receipt IDs differ from the reviewed producer-validator table",
+    )?;
+    need(
+        linked_direct_size_ids
+            == DIRECT_SIZE_SUCCESSOR_IDS
+                .iter()
+                .map(|id| (*id).to_owned())
+                .collect(),
+        "T03 direct size successor IDs differ from the reviewed size table",
+    )?;
+    need(
+        linked_current_media_ids
+            == CURRENT_MEDIA_SUCCESSOR_IDS
+                .iter()
+                .map(|id| (*id).to_owned())
+                .collect(),
+        "T03 current-media successor IDs differ from the reviewed candidate set",
+    )?;
+    let mut active_literal_ids = BTreeSet::new();
+    for (_, _, predicates) in RETAINED_FORMATTER_CHECKS {
+        for &(line, _, _) in *predicates {
+            active_literal_ids.insert(format!("F:L{line}"));
+        }
+    }
+    need(
+        linked_literal_ids == active_literal_ids,
+        "T03 source-successor literal links differ from the active gate comparisons",
+    )?;
+    Ok(json!({
+        "schema":crosswalk["schema"],
+        "sha256":hash(SOURCE_SUCCESSOR_CROSSWALK),
+        "source_inventory_sha256":hash(SOURCE_ASSERTIONS),
+        "row_count":mapped_rows.len(),
+        "dispositions":disposition_counts,
+        "active_literal_comparisons":linked_literal_ids,
+        "source_availability_successors":mapped_rows.iter().filter(|row| row["links"][0]["scenario"] == "source-availability").map(|row| json!({"id":row["id"],"scenario":row["links"][0]["scenario"],"journey":row["links"][0]["journey"],"engines":row["links"][0]["engines"],"legacy_engines":row["links"][0]["legacy_engines"],"source_viewport":row["links"][0]["source_viewport"],"native_viewport":row["links"][0]["native_viewport"],"runner_marker":row["links"][0]["runner_marker"],"evidence_step":row["links"][0]["evidence_step"],"relation":row["links"][0]["relation"]})).collect::<Vec<_>>(),
+        "direct_renderer_successors":mapped_rows.iter().filter(|row| row["links"][0]["kind"] == "direct_renderer_test").map(|row| json!({"id":row["id"],"test":row["links"][0]["test"],"helper":row["links"][0]["helper"],"relation":row["links"][0]["relation"]})).collect::<Vec<_>>(),
+        "original_assertions_accepted":0,
+        "protected_workflow":{"job":"native-t03-browser","required_by":"integration-ci","sha256":hash(workflow_bytes)}
+    }))
+}
+fn source_successor_crosswalk_controls(
+    manifest: &Value,
+    baseline: &Value,
+    workflow_bytes: &[u8],
+) -> Result<Value> {
+    let mut mutants = Vec::<(&str, Value, Vec<u8>)>::new();
+
+    let downgrade = |mut mutant: Value, id: &str| -> Result<Value> {
+        let row = mutant["rows"]
+            .as_array_mut()
+            .ok_or("crosswalk rows missing")?
+            .iter_mut()
+            .find(|row| row["id"] == id)
+            .ok_or("crosswalk row missing")?;
+        row["disposition"] = json!("unmapped");
+        row["links"] = json!([]);
+        row["unmapped_reason"] = json!("negative-control downgrade");
+        Ok(mutant)
+    };
+
+    let mut missing = baseline.clone();
+    missing["rows"]
+        .as_array_mut()
+        .ok_or("crosswalk rows missing")?
+        .pop();
+    mutants.push(("missing_row", missing, workflow_bytes.to_vec()));
+
+    let mut duplicate = baseline.clone();
+    duplicate["rows"][1]["id"] = duplicate["rows"][0]["id"].clone();
+    mutants.push(("duplicate_row", duplicate, workflow_bytes.to_vec()));
+
+    let mut unknown = baseline.clone();
+    unknown["rows"][0]["id"] = json!("F:L9999");
+    mutants.push(("unknown_row", unknown, workflow_bytes.to_vec()));
+
+    let mut accepted = baseline.clone();
+    accepted["rows"][0]["original_assertion_accepted"] = json!(true);
+    mutants.push(("false_acceptance", accepted, workflow_bytes.to_vec()));
+
+    let mut kind_mismatch = baseline.clone();
+    let row = kind_mismatch["rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["disposition"] == "candidate_browser_journey")
+        .ok_or("browser candidate row missing")?;
+    row["disposition"] = json!("candidate_http_literal_observation");
+    mutants.push((
+        "disposition_link_mismatch",
+        kind_mismatch,
+        workflow_bytes.to_vec(),
+    ));
+
+    let mut wrong_literal = baseline.clone();
+    let row = wrong_literal["rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["id"] == "F:L663")
+        .ok_or("F:L663 missing")?;
+    row["links"][0]["binding_id"] = json!("state-local");
+    mutants.push((
+        "wrong_literal_binding",
+        wrong_literal,
+        workflow_bytes.to_vec(),
+    ));
+
+    let mut wrong_browser = baseline.clone();
+    let row = wrong_browser["rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["id"] == "B:L52")
+        .ok_or("B:L52 missing")?;
+    row["links"][0]["journey"] = json!("unregistered-journey");
+    mutants.push((
+        "unregistered_browser_journey",
+        wrong_browser,
+        workflow_bytes.to_vec(),
+    ));
+
+    let mut wrong_registered_browser = baseline.clone();
+    let row = wrong_registered_browser["rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["id"] == "B:L52")
+        .ok_or("B:L52 missing")?;
+    row["links"][0]["journey"] = json!("page-two-history");
+    mutants.push((
+        "wrong_registered_browser_journey",
+        wrong_registered_browser,
+        workflow_bytes.to_vec(),
+    ));
+
+    let mut wrong_browser_predicate = baseline.clone();
+    let row = wrong_browser_predicate["rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["id"] == "B:L52")
+        .ok_or("B:L52 missing")?;
+    row["links"][0]["source_predicate"] = json!("a different source predicate");
+    mutants.push((
+        "wrong_browser_predicate",
+        wrong_browser_predicate,
+        workflow_bytes.to_vec(),
+    ));
+
+    let mut wrong_browser_viewport = baseline.clone();
+    let row = wrong_browser_viewport["rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["id"] == "B:L52")
+        .ok_or("B:L52 missing")?;
+    row["links"][0]["native_viewport"] = json!("1440x900");
+    mutants.push((
+        "wrong_browser_viewport",
+        wrong_browser_viewport,
+        workflow_bytes.to_vec(),
+    ));
+
+    let mut no_reason = baseline.clone();
+    let row = no_reason["rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["disposition"] == "unmapped")
+        .ok_or("unmapped row missing")?;
+    row["unmapped_reason"] = Value::Null;
+    mutants.push((
+        "missing_unmapped_reason",
+        no_reason,
+        workflow_bytes.to_vec(),
+    ));
+
+    let mut wrong_size_limit = baseline.clone();
+    let row = wrong_size_limit["rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["id"] == "F:L802")
+        .ok_or("F:L802 missing")?;
+    row["links"][0]["limit_bytes"] = json!(51_199);
+    mutants.push((
+        "wrong_size_limit",
+        wrong_size_limit,
+        workflow_bytes.to_vec(),
+    ));
+
+    let mut wrong_source_scenario = baseline.clone();
+    let row = wrong_source_scenario["rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["id"] == "F:L615")
+        .ok_or("F:L615 missing")?;
+    row["links"][0]["scenario"] = json!("contract");
+    mutants.push((
+        "wrong_source_availability_scenario",
+        wrong_source_scenario,
+        workflow_bytes.to_vec(),
+    ));
+
+    let mut wrong_source_marker = baseline.clone();
+    let row = wrong_source_marker["rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["id"] == "B:L103")
+        .ok_or("B:L103 missing")?;
+    row["links"][0]["runner_marker"] = json!("capturedHref equals expectedHref");
+    mutants.push((
+        "wrong_source_availability_marker",
+        wrong_source_marker,
+        workflow_bytes.to_vec(),
+    ));
+
+    let mut wrong_source_evidence_step = baseline.clone();
+    let row = wrong_source_evidence_step["rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["id"] == "F:L615")
+        .ok_or("F:L615 missing")?;
+    row["links"][0]["evidence_step"] = json!("mixed-source-request");
+    mutants.push((
+        "wrong_source_availability_evidence_step",
+        wrong_source_evidence_step,
+        workflow_bytes.to_vec(),
+    ));
+
+    let mut wrong_source_viewport = baseline.clone();
+    let row = wrong_source_viewport["rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["id"] == "B:L91")
+        .ok_or("B:L91 missing")?;
+    row["links"][0]["native_viewport"] = json!("1280x720");
+    mutants.push((
+        "wrong_source_availability_viewport",
+        wrong_source_viewport,
+        workflow_bytes.to_vec(),
+    ));
+
+    let mut wrong_source_engine_matrix = baseline.clone();
+    let row = wrong_source_engine_matrix["rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["id"] == "B:L94")
+        .ok_or("B:L94 missing")?;
+    row["links"][0]["engines"] = json!(["chromium"]);
+    mutants.push((
+        "wrong_source_availability_engine_matrix",
+        wrong_source_engine_matrix,
+        workflow_bytes.to_vec(),
+    ));
+
+    let mut wrong_direct_helper = baseline.clone();
+    let row = wrong_direct_helper["rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["id"] == "F:L585")
+        .ok_or("F:L585 missing")?;
+    row["links"][0]["helper"] = json!("renderer_omits_json_links_when_json_is_disabled");
+    mutants.push((
+        "wrong_direct_renderer_helper",
+        wrong_direct_helper,
+        workflow_bytes.to_vec(),
+    ));
+
+    let mut wrong_formatter_producer = baseline.clone();
+    let row = wrong_formatter_producer["rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["id"] == "F:L599")
+        .ok_or("F:L599 missing")?;
+    row["links"][0]["test"] =
+        json!("unavailable_machine_format_keeps_the_legacy_unknown_scope_summary");
+    mutants.push((
+        "wrong_direct_formatter_producer_test",
+        wrong_formatter_producer,
+        workflow_bytes.to_vec(),
+    ));
+
+    let mut wrong_formatter_validator = baseline.clone();
+    let row = wrong_formatter_validator["rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["id"] == "F:L599")
+        .ok_or("F:L599 missing")?;
+    row["links"][0]["gate_function"] = json!("validate_budgets");
+    mutants.push((
+        "wrong_direct_formatter_validator",
+        wrong_formatter_validator,
+        workflow_bytes.to_vec(),
+    ));
+
+    let mut deleted_formatter_link = baseline.clone();
+    deleted_formatter_link["rows"]
+        .as_array_mut()
+        .ok_or("crosswalk rows missing")?
+        .iter_mut()
+        .find(|row| row["id"] == "F:L599")
+        .ok_or("F:L599 missing")?["links"] = json!([]);
+    mutants.push((
+        "deleted_direct_formatter_receipt_link",
+        deleted_formatter_link,
+        workflow_bytes.to_vec(),
+    ));
+
+    mutants.push((
+        "downgraded_direct_formatter_receipt",
+        downgrade(baseline.clone(), "F:L599")?,
+        workflow_bytes.to_vec(),
+    ));
+    mutants.push((
+        "downgraded_direct_size_successor",
+        downgrade(baseline.clone(), "F:L801")?,
+        workflow_bytes.to_vec(),
+    ));
+    mutants.push((
+        "downgraded_current_media_successor",
+        downgrade(baseline.clone(), "F:L828")?,
+        workflow_bytes.to_vec(),
+    ));
+    mutants.push((
+        "downgraded_browser_successor",
+        downgrade(baseline.clone(), "B:L92")?,
+        workflow_bytes.to_vec(),
+    ));
+
+    let mut workflow = workflow_bytes.to_vec();
+    let changed = std::str::from_utf8(&workflow)
+        .map_err(|error| error.to_string())?
+        .replacen("- native-t03-browser", "- unrelated-job", 1);
+    workflow.clear();
+    workflow.extend_from_slice(changed.as_bytes());
+    let mut workflow_mutant = baseline.clone();
+    workflow_mutant["protected_workflow_contract"]["sha256"] = json!(hash(&workflow));
+    mutants.push(("workflow_dependency_drift", workflow_mutant, workflow));
+
+    let mut rejected = Vec::new();
+    for (name, mutant, workflow) in mutants {
+        need(
+            validate_source_successor_crosswalk(manifest, &mutant, &workflow).is_err(),
+            &format!("T03 source-successor negative control was accepted: {name}"),
+        )?;
+        rejected.push(name);
+    }
+    Ok(json!({"negative_controls":rejected,"all_rejected":true}))
+}
 fn sources(root: &Path) -> Result<Value> {
     let mut rows = Vec::new();
     for (path, embedded) in SOURCES {
@@ -285,6 +1932,72 @@ fn read_completion(
     let value = serde_json::from_slice(&raw).map_err(|e| format!("T03 receipt JSON: {e}"))?;
     Ok((path, value))
 }
+
+fn browser_failure_timing_record(
+    browser_dir: &Path,
+    stdout: &str,
+    scenario: &str,
+    engine: &str,
+    base_url: &str,
+    client_sha: &str,
+) -> Value {
+    let receipt_path = browser_dir.join(format!("{scenario}.browser-receipt.json"));
+    let raw = match fs::read(&receipt_path) {
+        Ok(raw) => raw,
+        Err(error) => {
+            return json!({
+                "plan":"T03",
+                "role":"browser-failure-timing-evidence",
+                "scenario":scenario,
+                "engine":engine,
+                "receipt_retained":false,
+                "error":error.to_string()
+            });
+        }
+    };
+    let receipt_sha = hash(&raw);
+    let completion_rows = completion_lines(stdout, "T03_BROWSER_COMPLETION ").unwrap_or_default();
+    let completion_matches = completion_rows.len() == 1
+        && completion_rows[0]["scenario"] == scenario
+        && completion_rows[0]["sha256"] == receipt_sha
+        && completion_rows[0]["receipt"] == receipt_path.to_string_lossy().as_ref();
+    let parsed = serde_json::from_slice::<Value>(&raw);
+    let (receipt_identity_matches, handoff_evidence, validation) = match parsed {
+        Ok(receipt) => {
+            let identity_matches = receipt["schema"] == "T03_BROWSER_V2"
+                && receipt["scenario"] == scenario
+                && receipt["base_url"] == base_url
+                && receipt["client_sha256"] == client_sha
+                && receipt["browser"]["name"] == engine;
+            let evidence = receipt
+                .pointer("/budgets/handoff_evidence")
+                .cloned()
+                .unwrap_or(Value::Null);
+            let validation = match validate_handoff_evidence(scenario, &evidence) {
+                Ok(p95) => json!({"valid":true,"recomputed_p95_ms":p95}),
+                Err(error) => json!({"valid":false,"error":error}),
+            };
+            (identity_matches, evidence, validation)
+        }
+        Err(error) => (
+            false,
+            Value::Null,
+            json!({"valid":false,"error":format!("receipt JSON malformed: {error}")}),
+        ),
+    };
+    json!({
+        "plan":"T03",
+        "role":"browser-failure-timing-evidence",
+        "scenario":scenario,
+        "engine":engine,
+        "receipt_sha256":receipt_sha,
+        "completion_matches_receipt":completion_matches,
+        "receipt_identity_matches":receipt_identity_matches,
+        "handoff_evidence":handoff_evidence,
+        "handoff_validation":validation
+    })
+}
+
 fn formatter_completion(base: &Path, process_dir: &Path, stdout: &str) -> Result<(Value, String)> {
     let markers = completion_lines(stdout, "T03_FORMATTER_RECEIPT ")?;
     need(
@@ -1532,11 +3245,100 @@ fn journey_ids(scenario: &str) -> Result<&'static [&'static str]> {
         _ => Err("T03 unknown browser scenario".into()),
     }
 }
+const HANDOFF_SAMPLE_IDS: [&str; 7] = [
+    "results-normal.search",
+    "empty-date-controls.apply-filters",
+    "page-two-history.initial-search",
+    "page-two-history.next-page",
+    "page-two-history.previous-page",
+    "page-two-history.refine-search",
+    "keyboard-only.keyboard-search",
+];
+
+fn validate_handoff_evidence(scenario: &str, evidence: &Value) -> Result<Option<f64>> {
+    exact_keys(
+        evidence,
+        &["definition", "samples"],
+        "navigation handoff evidence",
+    )?;
+    need(
+        evidence["definition"] == "navigation-dom-content-loaded-minus-response-end-v1",
+        "navigation handoff measurement definition",
+    )?;
+    let samples = evidence["samples"]
+        .as_array()
+        .ok_or("navigation handoff samples missing")?;
+    let expected: &[&str] = if scenario == "contract" {
+        &HANDOFF_SAMPLE_IDS
+    } else {
+        &[]
+    };
+    need(
+        samples.len() == expected.len(),
+        "navigation handoff sample count differs",
+    )?;
+    let mut durations = Vec::with_capacity(samples.len());
+    for (index, (sample, expected_id)) in samples.iter().zip(expected).enumerate() {
+        exact_keys(
+            sample,
+            &[
+                "id",
+                "order",
+                "response_end_ms",
+                "dom_content_loaded_event_end_ms",
+                "duration_ms",
+            ],
+            "navigation handoff sample",
+        )?;
+        let response_end = sample["response_end_ms"]
+            .as_f64()
+            .ok_or("navigation responseEnd missing")?;
+        let dom_content_loaded = sample["dom_content_loaded_event_end_ms"]
+            .as_f64()
+            .ok_or("navigation DOMContentLoaded missing")?;
+        let duration = sample["duration_ms"]
+            .as_f64()
+            .ok_or("navigation handoff duration missing")?;
+        let recomputed_duration = dom_content_loaded - response_end;
+        let duration_tolerance = 4.0
+            * f64::EPSILON
+            * dom_content_loaded
+                .abs()
+                .max(response_end.abs())
+                .max(duration.abs())
+                .max(1.0);
+        need(
+            sample["id"] == *expected_id
+                && sample["order"].as_u64() == Some(index as u64 + 1)
+                && response_end.is_finite()
+                && response_end >= 0.0
+                && dom_content_loaded.is_finite()
+                && dom_content_loaded >= response_end
+                && duration.is_finite()
+                && duration >= 0.0
+                && (duration - recomputed_duration).abs() <= duration_tolerance,
+            "navigation handoff identity, order, or timing fields differ",
+        )?;
+        durations.push(duration);
+    }
+    if durations.is_empty() {
+        return Ok(None);
+    }
+    durations.sort_by(f64::total_cmp);
+    let rank = (0.95 * durations.len() as f64).ceil() as usize;
+    Ok(Some(durations[rank.saturating_sub(1)]))
+}
+
 fn validate_budgets(scenario: &str, engine: &str, budgets: &Value) -> Result<()> {
+    let handoff_p95 = validate_handoff_evidence(scenario, &budgets["handoff_evidence"])?;
     if scenario != "contract" || engine != "chromium" {
         // Only the Chromium contract run carries the CDP-throttled performance
         // profile. Other engines run the same journeys without claiming it.
-        return exact_keys(budgets, &[], "non-profiled browser budgets");
+        return exact_keys(
+            budgets,
+            &["handoff_evidence"],
+            "non-profiled browser budgets",
+        );
     }
     exact_keys(
         budgets,
@@ -1551,6 +3353,7 @@ fn validate_budgets(scenario: &str, engine: &str, budgets: &Value) -> Result<()>
             "interaction_p95_ms",
             "interaction_evidence",
             "handoff_p95_ms",
+            "handoff_evidence",
         ],
         "budget",
     )?;
@@ -1586,6 +3389,10 @@ fn validate_budgets(scenario: &str, engine: &str, budgets: &Value) -> Result<()>
             ),
         )?;
     }
+    need(
+        handoff_p95.is_some() && budgets["handoff_p95_ms"]["observed"].as_f64() == handoff_p95,
+        "handoff p95 must be recomputed from all seven raw navigation samples",
+    )?;
     let evidence = &budgets["interaction_evidence"];
     exact_keys(
         evidence,
@@ -1989,7 +3796,7 @@ fn validate_browser(
         "browser receipt",
     )?;
     need(
-        receipt["schema"] == "T03_BROWSER_V1"
+        receipt["schema"] == "T03_BROWSER_V2"
             && receipt["scenario"] == scenario
             && receipt["base_url"] == base_url
             && receipt["client_sha256"] == client_sha,
@@ -3219,8 +5026,22 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     let manifest: Value = serde_json::from_slice(SOURCE_ASSERTIONS)
         .map_err(|error| format!("T03 source-assertion manifest JSON: {error}"))?;
     validate_source_assertion_inventory(&manifest)?;
+    let crosswalk: Value = serde_json::from_slice(SOURCE_SUCCESSOR_CROSSWALK)
+        .map_err(|error| format!("T03 source-successor crosswalk JSON: {error}"))?;
+    let crosswalk_evidence =
+        validate_source_successor_crosswalk(&manifest, &crosswalk, PROTECTED_WORKFLOW)?;
+    let crosswalk_controls =
+        source_successor_crosswalk_controls(&manifest, &crosswalk, PROTECTED_WORKFLOW)?;
     let before = sources(root)?;
     let source_sha = hash(&serde_json::to_vec(&before).map_err(|e| e.to_string())?);
+    records.push(json!({
+        "plan":"T03",
+        "role":"source-successor-crosswalk",
+        "source_sha256":source_sha,
+        "evidence":crosswalk_evidence,
+        "negative_controls":crosswalk_controls,
+        "scope":"additive candidate mapping; no frozen assertion accepted or retired"
+    }));
     let base = PathBuf::from(
         std::env::var_os("T03_EVIDENCE_DIR")
             .ok_or("T03_EVIDENCE_DIR must name the registered absolute evidence root")?,
@@ -3355,6 +5176,18 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
                 .env("T03_EVIDENCE_DIR", &browser_dir);
             let browser = capture(root, node, Duration::from_secs(600), records);
             if let Err(error) = &browser {
+                let stdout = records
+                    .last()
+                    .and_then(|command| command["stdout"].as_str())
+                    .unwrap_or("");
+                records.push(browser_failure_timing_record(
+                    &browser_dir,
+                    stdout,
+                    scenario,
+                    engine,
+                    &fixture.base_url,
+                    &client_sha,
+                ));
                 let receipt = browser_dir.join(format!("{scenario}.browser-receipt.json"));
                 if let Ok(bytes) = fs::read(&receipt)
                     && let Ok(receipt) = serde_json::from_slice::<Value>(&bytes)
@@ -3437,12 +5270,16 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        RETAINED_FORMATTER_CHECKS, SOURCE_ASSERTIONS, formatter_completion, hash,
+        CLIENT, HANDOFF_SAMPLE_IDS, PROTECTED_WORKFLOW, RETAINED_FORMATTER_CHECKS,
+        SOURCE_ASSERTIONS, SOURCE_SUCCESSOR_CROSSWALK, browser_failure_timing_record,
+        contract_page_uses_desktop_viewport, contract_region, formatter_completion, hash,
         retained_formatter_comparisons, roundtrip_controls, roundtrip_html_proof,
         roundtrip_machine_document, roundtrip_request_key, source_availability_evidence,
-        validate_browser_engine_calls, validate_budgets, validate_date_roundtrip_call_log,
-        validate_date_roundtrip_machine_proof, validate_engine_call, validate_http_error_evidence,
-        validate_source_assertion_inventory, validate_synthetic_media_response,
+        source_bytes, source_successor_crosswalk_controls, validate_browser_engine_calls,
+        validate_budgets, validate_date_roundtrip_call_log, validate_date_roundtrip_machine_proof,
+        validate_engine_call, validate_handoff_evidence, validate_http_error_evidence,
+        validate_source_assertion_inventory, validate_source_successor_crosswalk,
+        validate_synthetic_media_response,
     };
     use serde_json::{Value, json};
     use std::{
@@ -3451,6 +5288,243 @@ mod tests {
         time::{SystemTime, UNIX_EPOCH},
     };
     use url::Url;
+
+    fn source_crosswalk_inputs() -> (Value, Value) {
+        (
+            serde_json::from_slice(SOURCE_ASSERTIONS).unwrap(),
+            serde_json::from_slice(SOURCE_SUCCESSOR_CROSSWALK).unwrap(),
+        )
+    }
+
+    #[test]
+    fn source_successor_crosswalk_binds_all_rows_and_current_contracts() {
+        let (manifest, crosswalk) = source_crosswalk_inputs();
+        let evidence =
+            validate_source_successor_crosswalk(&manifest, &crosswalk, PROTECTED_WORKFLOW)
+                .expect("crosswalk must match immutable inventory and current T03 contracts");
+        assert_eq!(evidence["row_count"], 98);
+        assert_eq!(evidence["original_assertions_accepted"], 0);
+        assert_eq!(
+            evidence["source_availability_successors"]
+                .as_array()
+                .unwrap()
+                .len(),
+            9
+        );
+        assert_eq!(
+            evidence["direct_renderer_successors"]
+                .as_array()
+                .unwrap()
+                .len(),
+            33
+        );
+        assert_eq!(
+            evidence["active_literal_comparisons"]
+                .as_array()
+                .unwrap()
+                .len(),
+            18
+        );
+        let controls =
+            source_successor_crosswalk_controls(&manifest, &crosswalk, PROTECTED_WORKFLOW)
+                .expect("crosswalk negative controls must reject known drift");
+        assert_eq!(controls["negative_controls"].as_array().unwrap().len(), 26);
+    }
+
+    #[test]
+    fn handoff_sample_ids_bind_to_their_actual_browser_journeys() {
+        let expected = [
+            "results-normal.search",
+            "empty-date-controls.apply-filters",
+            "page-two-history.initial-search",
+            "page-two-history.next-page",
+            "page-two-history.previous-page",
+            "page-two-history.refine-search",
+            "keyboard-only.keyboard-search",
+        ];
+        assert_eq!(HANDOFF_SAMPLE_IDS, expected);
+
+        let runner = std::str::from_utf8(source_bytes(CLIENT).unwrap()).unwrap();
+        let contract = contract_region(runner).unwrap();
+        let identities = [
+            ("results-normal", "results-normal.search"),
+            ("empty-date-controls", "empty-date-controls.apply-filters"),
+            ("page-two-history", "page-two-history.initial-search"),
+            ("page-two-history", "page-two-history.next-page"),
+            ("page-two-history", "page-two-history.previous-page"),
+            ("page-two-history", "page-two-history.refine-search"),
+            ("keyboard-only", "keyboard-only.keyboard-search"),
+        ];
+        for (journey, id) in identities {
+            let marker = format!("await check('{journey}', async () => {{");
+            let start = contract
+                .find(&marker)
+                .unwrap_or_else(|| panic!("registered browser journey missing: {journey}"));
+            let remainder = &contract[start + marker.len()..];
+            let end = remainder
+                .find("\n  await check(")
+                .unwrap_or(remainder.len());
+            assert!(
+                remainder[..end].contains(&format!("'{id}'")),
+                "handoff sample {id} is not recorded inside journey {journey}"
+            );
+            assert_eq!(
+                contract.matches(&format!("'{id}'")).count(),
+                1,
+                "handoff sample ID must be unique: {id}"
+            );
+        }
+    }
+
+    #[test]
+    fn desktop_viewport_must_bind_to_contract_page_setup() {
+        let runner = String::from_utf8(source_bytes(CLIENT).unwrap().to_vec()).unwrap();
+        let contract = contract_region(&runner).unwrap();
+        assert!(contract_page_uses_desktop_viewport(contract));
+
+        let wrong_context = runner.replacen(
+            "const context = await newContext({ viewport: { width: 1440, height: 900 } });",
+            "const context = await newContext({ viewport: { width: 1280, height: 720 } });",
+            1,
+        );
+        let decoy = format!(
+            "{wrong_context}\nasync function unrelatedViewport() {{\n  return newContext({{ viewport: {{ width: 1440, height: 900 }} }});\n}}\n"
+        );
+        assert!(decoy.contains("viewport: { width: 1440, height: 900 }"));
+        assert!(!contract_page_uses_desktop_viewport(
+            contract_region(&decoy).unwrap()
+        ));
+    }
+
+    #[test]
+    fn source_successor_crosswalk_rejects_row_and_link_drift() {
+        let (manifest, baseline) = source_crosswalk_inputs();
+        let reject = |mutant: Value| {
+            assert!(
+                validate_source_successor_crosswalk(&manifest, &mutant, PROTECTED_WORKFLOW)
+                    .is_err()
+            );
+        };
+
+        let mut missing = baseline.clone();
+        missing["rows"].as_array_mut().unwrap().pop();
+        reject(missing);
+
+        let mut duplicate = baseline.clone();
+        duplicate["rows"][1]["id"] = duplicate["rows"][0]["id"].clone();
+        reject(duplicate);
+
+        let mut unknown = baseline.clone();
+        unknown["rows"][0]["id"] = json!("F:L9999");
+        reject(unknown);
+
+        let mut classification = baseline.clone();
+        classification["rows"][0]["frozen_classification"] =
+            json!("reviewed_intentional_difference");
+        reject(classification);
+
+        let mut accepted = baseline.clone();
+        accepted["rows"][0]["original_assertion_accepted"] = json!(true);
+        reject(accepted);
+
+        let mut literal = baseline.clone();
+        let row = literal["rows"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["id"] == "F:L663")
+            .unwrap();
+        row["links"][0]["binding_id"] = json!("state-local");
+        reject(literal);
+
+        let mut test_name = baseline.clone();
+        let row = test_name["rows"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["id"] == "F:L663")
+            .unwrap();
+        row["links"][0]["producer_test"] = json!("unregistered_test");
+        reject(test_name);
+
+        let mut browser_journey = baseline.clone();
+        let row = browser_journey["rows"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["id"] == "B:L52")
+            .unwrap();
+        row["links"][0]["journey"] = json!("unregistered-journey");
+        reject(browser_journey);
+
+        let mut wrong_registered_journey = baseline.clone();
+        let row = wrong_registered_journey["rows"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["id"] == "B:L52")
+            .unwrap();
+        row["links"][0]["journey"] = json!("page-two-history");
+        reject(wrong_registered_journey);
+
+        let mut wrong_viewport = baseline.clone();
+        let row = wrong_viewport["rows"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["id"] == "B:L52")
+            .unwrap();
+        row["links"][0]["native_viewport"] = json!("1440x900");
+        reject(wrong_viewport);
+
+        let mut wrong_size_limit = baseline.clone();
+        let row = wrong_size_limit["rows"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["id"] == "F:L802")
+            .unwrap();
+        row["links"][0]["limit_bytes"] = json!(51_199);
+        reject(wrong_size_limit);
+
+        let mut missing_reason = baseline.clone();
+        let row = missing_reason["rows"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["disposition"] == "unmapped")
+            .unwrap();
+        row["unmapped_reason"] = Value::Null;
+        reject(missing_reason);
+    }
+
+    #[test]
+    fn source_successor_crosswalk_rejects_workflow_and_inventory_drift() {
+        let (manifest, baseline) = source_crosswalk_inputs();
+        let mut digest = baseline.clone();
+        digest["protected_workflow_contract"]["sha256"] = json!("0".repeat(64));
+        assert!(
+            validate_source_successor_crosswalk(&manifest, &digest, PROTECTED_WORKFLOW).is_err()
+        );
+
+        let mut dependency = PROTECTED_WORKFLOW.to_vec();
+        let text = String::from_utf8(dependency.clone()).unwrap();
+        let changed = text.replacen("- native-t03-browser", "- unrelated-job", 1);
+        dependency.clear();
+        dependency.extend_from_slice(changed.as_bytes());
+        let mut updated_pin = baseline.clone();
+        updated_pin["protected_workflow_contract"]["sha256"] = json!(hash(&dependency));
+        assert!(
+            validate_source_successor_crosswalk(&manifest, &updated_pin, &dependency).is_err(),
+            "a digest-correct workflow that drops the required dependency must fail"
+        );
+
+        let mut inventory = baseline;
+        inventory["source_inventory"]["row_count"] = json!(97);
+        assert!(
+            validate_source_successor_crosswalk(&manifest, &inventory, PROTECTED_WORKFLOW).is_err()
+        );
+    }
 
     #[test]
     fn retained_formatter_predicates_reject_response_and_mapping_drift() {
@@ -3687,6 +5761,96 @@ mod tests {
         assert!(formatter_completion(base, &process_dir, &escaped_output).is_err());
     }
 
+    #[test]
+    fn failed_browser_receipt_retains_raw_handoff_samples_with_digest_binding() {
+        let directory = TestEvidenceDir::new();
+        let browser_dir = directory.0.join("browser");
+        fs::create_dir_all(&browser_dir).unwrap();
+        let receipt_path = browser_dir.join("contract.browser-receipt.json");
+        let mut budgets = passing_budgets();
+        budgets["handoff_evidence"]["samples"][6]["duration_ms"] = json!(194.4);
+        budgets["handoff_evidence"]["samples"][6]["dom_content_loaded_event_end_ms"] = json!(300.4);
+        budgets["handoff_p95_ms"]["observed"] = json!(194.4);
+        budgets["handoff_p95_ms"]["pass"] = json!(false);
+        let receipt = json!({
+            "schema":"T03_BROWSER_V2",
+            "scenario":"contract",
+            "base_url":"http://127.0.0.1:4321",
+            "client_sha256":"a".repeat(64),
+            "browser":{"name":"chromium"},
+            "budgets":budgets
+        });
+        let raw = serde_json::to_vec(&receipt).unwrap();
+        fs::write(&receipt_path, &raw).unwrap();
+        let completion = json!({
+            "scenario":"contract",
+            "receipt":receipt_path.to_string_lossy(),
+            "sha256":hash(&raw)
+        });
+        let stdout = format!(
+            "T03_BROWSER_COMPLETION {}\n",
+            serde_json::to_string(&completion).unwrap()
+        );
+
+        let record = browser_failure_timing_record(
+            &browser_dir,
+            &stdout,
+            "contract",
+            "chromium",
+            "http://127.0.0.1:4321",
+            &"a".repeat(64),
+        );
+        assert_eq!(record["completion_matches_receipt"], true);
+        assert_eq!(record["receipt_identity_matches"], true);
+        assert_eq!(record["handoff_validation"]["valid"], true);
+        assert_eq!(record["handoff_validation"]["recomputed_p95_ms"], 194.4);
+        assert_eq!(
+            record["handoff_evidence"]["samples"]
+                .as_array()
+                .unwrap()
+                .len(),
+            7
+        );
+        assert!(validate_budgets("contract", "chromium", &receipt["budgets"]).is_err());
+
+        let incomplete_dir = directory.0.join("incomplete");
+        fs::create_dir_all(&incomplete_dir).unwrap();
+        let incomplete_path = incomplete_dir.join("contract.browser-receipt.json");
+        let mut incomplete = receipt;
+        incomplete["budgets"]["handoff_evidence"]["samples"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        let incomplete_raw = serde_json::to_vec(&incomplete).unwrap();
+        fs::write(&incomplete_path, &incomplete_raw).unwrap();
+        let incomplete_completion = json!({
+            "scenario":"contract",
+            "receipt":incomplete_path.to_string_lossy(),
+            "sha256":hash(&incomplete_raw)
+        });
+        let incomplete_stdout = format!(
+            "T03_BROWSER_COMPLETION {}\n",
+            serde_json::to_string(&incomplete_completion).unwrap()
+        );
+        let incomplete_record = browser_failure_timing_record(
+            &incomplete_dir,
+            &incomplete_stdout,
+            "contract",
+            "chromium",
+            "http://127.0.0.1:4321",
+            &"a".repeat(64),
+        );
+        assert_eq!(incomplete_record["completion_matches_receipt"], true);
+        assert_eq!(incomplete_record["handoff_validation"]["valid"], false);
+        assert_eq!(
+            incomplete_record["handoff_evidence"]["samples"]
+                .as_array()
+                .unwrap()
+                .len(),
+            6
+        );
+    }
+
     fn roundtrip_url(
         query: &str,
         page: u64,
@@ -3777,6 +5941,22 @@ mod tests {
     }
 
     pub(super) fn passing_budgets() -> Value {
+        let handoff_durations = [10.0, 20.0, 30.0, 40.0, 50.0, 55.0, 60.0];
+        let handoff_samples: Vec<_> = HANDOFF_SAMPLE_IDS
+            .iter()
+            .enumerate()
+            .map(|(index, id)| {
+                let response_end = 100.0 + index as f64;
+                let duration = handoff_durations[index];
+                json!({
+                    "id":id,
+                    "order":index + 1,
+                    "response_end_ms":response_end,
+                    "dom_content_loaded_event_end_ms":response_end + duration,
+                    "duration_ms":duration
+                })
+            })
+            .collect();
         let readiness = || {
             let snapshot = || {
                 json!({
@@ -3864,7 +6044,11 @@ mod tests {
                     ]
                 }
             },
-            "handoff_p95_ms": {"observed": 60.0, "limit": 150.0, "pass": true}
+            "handoff_p95_ms": {"observed": 60.0, "limit": 150.0, "pass": true},
+            "handoff_evidence": {
+                "definition":"navigation-dom-content-loaded-minus-response-end-v1",
+                "samples":handoff_samples
+            }
         })
     }
 
@@ -3914,7 +6098,65 @@ mod tests {
     #[test]
     fn passing_budgets_validate() {
         validate_budgets("contract", "chromium", &passing_budgets()).expect("budgets pass");
-        validate_budgets("contract", "firefox", &json!({})).expect("non-profiled has no budgets");
+        let non_profiled = json!({
+            "handoff_evidence":passing_budgets()["handoff_evidence"]
+        });
+        validate_budgets("contract", "firefox", &non_profiled)
+            .expect("non-profiled journey has evidence but no budget claim");
+    }
+
+    #[test]
+    fn handoff_evidence_rejects_omitted_malformed_and_forged_samples() {
+        let valid = passing_budgets();
+        let evidence = &valid["handoff_evidence"];
+        assert_eq!(
+            validate_handoff_evidence("contract", evidence).unwrap(),
+            Some(60.0)
+        );
+
+        let mut fractional_timing = evidence.clone();
+        fractional_timing["samples"][0]["response_end_ms"] = json!(124.1);
+        fractional_timing["samples"][0]["dom_content_loaded_event_end_ms"] = json!(124.3);
+        fractional_timing["samples"][0]["duration_ms"] = json!(0.2);
+        validate_handoff_evidence("contract", &fractional_timing)
+            .expect("fractional JSON timings tolerate only subtraction roundoff");
+        fractional_timing["samples"][0]["duration_ms"] = json!(0.21);
+        assert!(validate_handoff_evidence("contract", &fractional_timing).is_err());
+
+        let mut omitted = evidence.clone();
+        omitted["samples"].as_array_mut().unwrap().pop();
+        assert!(validate_handoff_evidence("contract", &omitted).is_err());
+
+        for (pointer, value) in [
+            ("/samples/0/id", json!("unrelated-search")),
+            ("/samples/0/order", json!(2)),
+            ("/samples/0/response_end_ms", Value::Null),
+            ("/samples/0/dom_content_loaded_event_end_ms", json!(99.0)),
+            ("/samples/0/duration_ms", json!(11.0)),
+        ] {
+            let mut malformed = evidence.clone();
+            *malformed.pointer_mut(pointer).unwrap() = value;
+            assert!(
+                validate_handoff_evidence("contract", &malformed).is_err(),
+                "{pointer}"
+            );
+        }
+
+        let mut forged_p95 = valid.clone();
+        forged_p95["handoff_p95_ms"]["observed"] = json!(1.0);
+        assert!(validate_budgets("contract", "chromium", &forged_p95).is_err());
+
+        let mut failed_budget = valid.clone();
+        failed_budget["handoff_evidence"]["samples"][6]["duration_ms"] = json!(194.4);
+        failed_budget["handoff_evidence"]["samples"][6]["dom_content_loaded_event_end_ms"] =
+            json!(300.4);
+        assert_eq!(
+            validate_handoff_evidence("contract", &failed_budget["handoff_evidence"]).unwrap(),
+            Some(194.4)
+        );
+        failed_budget["handoff_p95_ms"]["observed"] = json!(194.4);
+        failed_budget["handoff_p95_ms"]["pass"] = json!(false);
+        assert!(validate_budgets("contract", "chromium", &failed_budget).is_err());
     }
 
     #[test]
