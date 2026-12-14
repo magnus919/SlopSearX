@@ -660,7 +660,7 @@
           "platform": "unix"
         },
         {
-          "name": "saved_package::tests::registered_origin_inspection_enforces_aggregate_traversal_limits",
+          "name": "saved_package::tests::registered_origin_inspection_counts_entries_across_both_roots",
           "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
           "platform": "unix"

@@ -21,7 +21,6 @@ const MAX_SIDECAR_BYTES: u64 = 2_000_000;
 const PLAN_NAME: &str = "acquisition-plan.json";
 const MAX_ORIGIN_ENTRIES: usize = 8_192;
 const MAX_ORIGIN_DIRECTORIES: usize = 1_024;
-const MAX_ORIGIN_FILES: usize = 8_192;
 const MAX_ORIGIN_DEPTH: usize = 32;
 const MAX_ORIGIN_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
 const REGISTERED_ORIGIN_PROTOCOL_SHA256: &str =
@@ -116,7 +115,6 @@ pub(super) fn read_private<P: NixPath + ?Sized>(
 struct OriginTraversalLimits {
     entries: usize,
     directories: usize,
-    files: usize,
     depth: usize,
     total_bytes: u64,
 }
@@ -124,7 +122,6 @@ struct OriginTraversalLimits {
 const REGISTERED_ORIGIN_LIMITS: OriginTraversalLimits = OriginTraversalLimits {
     entries: MAX_ORIGIN_ENTRIES,
     directories: MAX_ORIGIN_DIRECTORIES,
-    files: MAX_ORIGIN_FILES,
     depth: MAX_ORIGIN_DEPTH,
     total_bytes: MAX_ORIGIN_TOTAL_BYTES,
 };
@@ -133,7 +130,6 @@ const REGISTERED_ORIGIN_LIMITS: OriginTraversalLimits = OriginTraversalLimits {
 struct OriginTraversalBudget {
     entries: usize,
     directories: usize,
-    files: usize,
     total_bytes: u64,
 }
 
@@ -232,11 +228,6 @@ fn collect(
             }
             SFlag::S_IFREG => {
                 if let Some(limits) = limits {
-                    budget.files = budget
-                        .files
-                        .checked_add(1)
-                        .filter(|count| *count <= limits.files)
-                        .ok_or("saved corpus origin file count limit exceeded")?;
                     let bytes = u64::try_from(info.st_size)
                         .map_err(|_| "saved corpus file length is invalid")?;
                     if bytes > MAX_FILE_BYTES {
@@ -482,7 +473,6 @@ fn inspect_origin_package(
         "traversal_limits": {
             "entries": MAX_ORIGIN_ENTRIES,
             "directories": MAX_ORIGIN_DIRECTORIES,
-            "files": MAX_ORIGIN_FILES,
             "depth": MAX_ORIGIN_DEPTH,
             "file_bytes": MAX_FILE_BYTES,
             "total_bytes": MAX_ORIGIN_TOTAL_BYTES,
@@ -767,6 +757,7 @@ mod tests {
         assert_eq!(report["target_stage_eligible"], false);
         assert_eq!(report["authority"], "none");
         assert_eq!(report["import_performed"], false);
+        assert!(report["traversal_limits"].get("files").is_none());
         assert_eq!(report["quality_credit"], false);
         assert_eq!(report["traversal_limits"]["entries"], MAX_ORIGIN_ENTRIES);
         assert_eq!(
@@ -778,22 +769,36 @@ mod tests {
     }
 
     #[test]
-    fn registered_origin_inspection_enforces_aggregate_traversal_limits() {
+    fn registered_origin_inspection_counts_entries_across_both_roots() {
         let (_root, collection, capture) = fixture();
+        create_directory(&collection.join("empty-directory"));
+        create_directory(&capture.join("empty-directory"));
+        // Collection has five entries and capture has two; each is below six
+        // alone, while the shared budget includes empty directories in total.
         let limits = OriginTraversalLimits {
-            entries: 3,
+            entries: 6,
             directories: 10,
-            files: 10,
             depth: 10,
             total_bytes: 100,
         };
+        let mut collection_budget = OriginTraversalBudget::default();
+        tree_rows(
+            &collection,
+            "collection",
+            Some(limits),
+            &mut collection_budget,
+        )
+        .unwrap();
+        let mut capture_budget = OriginTraversalBudget::default();
+        tree_rows(&capture, "capture", Some(limits), &mut capture_budget).unwrap();
+        assert_eq!(collection_budget.entries, 5);
+        assert_eq!(capture_budget.entries, 2);
         assert_origin_limit_refusal(&collection, &capture, limits, "entry limit");
 
         let (_root, collection, capture) = fixture();
         let limits = OriginTraversalLimits {
             entries: 10,
             directories: 2,
-            files: 10,
             depth: 10,
             total_bytes: 100,
         };
@@ -803,17 +808,6 @@ mod tests {
         let limits = OriginTraversalLimits {
             entries: 10,
             directories: 10,
-            files: 3,
-            depth: 10,
-            total_bytes: 100,
-        };
-        assert_origin_limit_refusal(&collection, &capture, limits, "file count limit");
-
-        let (_root, collection, capture) = fixture();
-        let limits = OriginTraversalLimits {
-            entries: 10,
-            directories: 10,
-            files: 10,
             depth: 0,
             total_bytes: 100,
         };
@@ -823,7 +817,6 @@ mod tests {
         let limits = OriginTraversalLimits {
             entries: 10,
             directories: 10,
-            files: 10,
             depth: 10,
             total_bytes: 15,
         };
@@ -834,7 +827,6 @@ mod tests {
         let limits = OriginTraversalLimits {
             entries: 10,
             directories: 3,
-            files: 10,
             depth: 10,
             total_bytes: 100,
         };

@@ -53,13 +53,14 @@ This command grants no fresh-stage eligibility to any of them. The private
 origin package is not in the repository bundle, so the production command
 refuses missing or substituted package trees. The synthetic positive unit
 fixture exercises the same package inspection function with test-only pins; it
-is not historical evidence. The origin-only traversal caps total entries and
-files at 8,192, directories at 1,024, nesting at 32 levels, each file at 64 MB,
-and total bytes at 512 MiB. The file and byte ceilings match existing offline
-stage output-inventory controls; the entry, directory, and depth ceilings bound
-directory overhead and recursion. They are safety limits, not dimensions
-claimed by the historical protocol. The separate `verify-saved-package`
-behavior is unchanged.
+is not historical evidence. The origin-only traversal caps total entries
+(files and directories, including empty directories, across both roots) at
+8,192, directories at 1,024, nesting at 32 levels, each file at 64 MB, and
+total bytes at 512 MiB. The per-file and aggregate-byte ceilings match
+existing offline stage output-inventory controls; the entry, directory, and
+depth ceilings bound traversal overhead and recursion. They are safety limits,
+not dimensions claimed by the historical protocol. The separate
+`verify-saved-package` behavior is unchanged.
 
 The native verifier's active source inventory, accepted frozen-v4 triples, and
 acquisition policy are maintained together in the versioned

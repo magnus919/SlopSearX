@@ -150,12 +150,12 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
         "cli",
-        "cd215a72c9b80662cefbacb76aa745848db456b5aefa7b632a40b41cb9770f45",
+        "285f4fad45985336b2bc9a9d6788822b6bfdf6734495a9e5b6f18995811ee572",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
         "inspect_registered_origin_cli",
-        "cd215a72c9b80662cefbacb76aa745848db456b5aefa7b632a40b41cb9770f45",
+        "285f4fad45985336b2bc9a9d6788822b6bfdf6734495a9e5b6f18995811ee572",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_inputs.rs",
