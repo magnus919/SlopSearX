@@ -11,8 +11,15 @@ use ssx_json::{JsonProfile, canonical_json_text};
 use std::{io::Write, path::Path};
 
 const W0_CANDIDATES: usize = 40;
-const FROZEN_V1_SHA256: &str = "93ea486848ccdc7778a0ce49973773402d84fbb2ca1b9a64eaabf5f37da6e078";
+pub(super) const FROZEN_V1_SHA256: &str =
+    "93ea486848ccdc7778a0ce49973773402d84fbb2ca1b9a64eaabf5f37da6e078";
 pub(super) const NEUTRAL_ID: &str = "neutral-w0-first40";
+
+pub(super) struct PreparedW0Request {
+    pub(super) receipt: Value,
+    pub(super) input_bytes: Vec<u8>,
+    pub(super) source_pool_ids: Vec<String>,
+}
 
 fn neutral_input() -> Result<Value, String> {
     let input = selector_inputs::neutral_fixture(NEUTRAL_ID)?;
@@ -82,6 +89,16 @@ pub(super) fn prepare(root: &Path, pin: &str, id: &str, variant: &str) -> Result
     prepare_inputs(&inputs, pin, id, variant)
 }
 
+pub(super) fn prepare_for_replay(
+    root: &Path,
+    pin: &str,
+    id: &str,
+    variant: &str,
+) -> Result<PreparedW0Request, String> {
+    let inputs = selector_inputs::prepare(root, pin)?;
+    prepare_inputs_for_replay(&inputs, pin, id, variant)
+}
+
 pub(super) fn prepare_inputs(
     inputs: &Value,
     pin: &str,
@@ -98,6 +115,16 @@ pub(super) fn prepare_inputs_with_material(
     id: &str,
     variant: &str,
 ) -> Result<(Value, Vec<u8>), String> {
+    let prepared = prepare_inputs_for_replay(inputs, pin, id, variant)?;
+    Ok((prepared.receipt, prepared.input_bytes))
+}
+
+pub(super) fn prepare_inputs_for_replay(
+    inputs: &Value,
+    pin: &str,
+    id: &str,
+    variant: &str,
+) -> Result<PreparedW0Request, String> {
     let neutral;
     let (input, selector_id, snapshot_sha256, neutral_fixture_sha256) = if id == NEUTRAL_ID {
         if variant != "base" {
@@ -122,6 +149,7 @@ pub(super) fn prepare_inputs_with_material(
     let query = input["query"].as_str().ok_or("missing verified W0 query")?;
     let mut cards: Vec<ProjectedCard> =
         serde_json::from_value(input["candidates"].clone()).map_err(|_| "invalid W0 cards")?;
+    let source_pool_ids: Vec<_> = cards.iter().map(|card| card.id.clone()).collect();
     cards.truncate(W0_CANDIDATES);
     if cards.len() < 2 {
         return Err("W0 request requires at least two frozen cards".into());
@@ -162,7 +190,11 @@ pub(super) fn prepare_inputs_with_material(
         "fresh_execution_authorized": false,
         "quality_credit": false,
     });
-    Ok((receipt, input_bytes))
+    Ok(PreparedW0Request {
+        receipt,
+        input_bytes,
+        source_pool_ids,
+    })
 }
 
 #[cfg(test)]
@@ -191,5 +223,20 @@ mod tests {
             digest(&body),
             "bc98e9d0811e87b69bd83d16d3a4847c3a73f89129778d367167f0f4cd2b2a75"
         );
+    }
+
+    #[test]
+    fn private_source_pool_does_not_change_the_existing_request_receipt() {
+        let inputs = json!({});
+        let (receipt, input_bytes) =
+            prepare_inputs_with_material(&inputs, "snapshot-pin", NEUTRAL_ID, "base").unwrap();
+        let prepared =
+            prepare_inputs_for_replay(&inputs, "snapshot-pin", NEUTRAL_ID, "base").unwrap();
+
+        assert_eq!(prepared.receipt, receipt);
+        assert_eq!(prepared.input_bytes, input_bytes);
+        assert_eq!(prepared.source_pool_ids.len(), W0_CANDIDATES);
+        assert_eq!(prepared.source_pool_ids[0], "c0");
+        assert!(prepared.receipt.get("source_pool_ids").is_none());
     }
 }

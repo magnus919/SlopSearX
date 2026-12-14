@@ -58,6 +58,7 @@ pools of 41–80 results. Confirmation has not been acquired or scored.
 | [observed-control-baseline.json](observed-control-baseline.json) | Sanitized read-only source/configuration observations; no inference or quality probe |
 | [control-source-parity.json](control-source-parity.json) | Source comparison identifying the deployed V1 parser and unchanged projection helpers |
 | [w0-rerank-v1.py.txt](w0-rerank-v1.py.txt) | Exact public V1 source bytes for reproducible offline control replay |
+| [native-w0-response-replay.md](native-w0-response-replay.md) | Rust archived-response replay scope, private source-pool mapping and parity limits |
 | [execution-preparation.md](execution-preparation.md) | Offline-tested transport, archival and paired-consumer seams; remaining invocation prerequisites |
 | [candidate-runtime-identity.json](candidate-runtime-identity.json) | Expected public runtime projection; not a live health receipt or admission |
 | [selector-resource-collection.md](selector-resource-collection.md) | Collection of pinned selector observations; missing proof remains unknown |
@@ -67,9 +68,12 @@ The observed deployments differ: the stable configuration has no Jev reranker,
 while the experimental configuration enables it. The primary control is the
 configured experimental Jev V1 path; stable presence ordering is diagnostic.
 The original service projection and rubric match current main, but its newer
-response parser is not substituted for the deployed parser. The replay helper
-uses the pinned original V1 bytes and reports strict-parser compatibility and
-unknown usage separately.
+response parser is not substituted for the deployed parser. The Python control
+adapter replays supplied, hash-pinned V1 source offline. The Rust archived-
+response command uses its native parser implementation; a test checks the
+historical source artifact digest, but does not execute that Python source or
+claim complete runtime parity. See the
+[native replay limits](native-w0-response-replay.md).
 
 The new modules are deliberately offline:
 
