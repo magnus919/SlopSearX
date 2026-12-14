@@ -500,6 +500,9 @@ mod tests {
         let (_, marker_path) = write_claim(&input, &root);
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let endpoint = format!("http://{}/fixture", listener.local_addr().unwrap());
+        let response_body = (0..(MAX_FRAME * 2 + 17))
+            .map(|index| (index % 251) as u8)
+            .collect::<Vec<_>>();
         let client = owned_wire::client_builder()
             .https_only(false)
             .build()
@@ -550,14 +553,14 @@ mod tests {
                 .unwrap();
             let mut request_body = vec![0; content_length];
             socket.read_exact(&mut request_body).await.unwrap();
-            socket
-                .write_all(
-                    b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\npayload",
-                )
-                .await
-                .unwrap();
+            let response_headers = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                response_body.len()
+            );
+            socket.write_all(response_headers.as_bytes()).await.unwrap();
+            socket.write_all(&response_body).await.unwrap();
             drop(socket);
-            (listener, request_body)
+            (listener, request_body, response_body)
         });
 
         let mut output = Vec::new();
@@ -573,14 +576,41 @@ mod tests {
         let metadata_end = output.iter().position(|byte| *byte == b'\n').unwrap();
         let metadata: serde_json::Value = serde_json::from_slice(&output[..metadata_end]).unwrap();
         assert_eq!(metadata, json!({"content_encoding": [], "status": 200}));
-        assert_eq!(&output[metadata_end + 1..], b"\0\0\0\x07payload\0\0\0\0");
         assert_eq!(
             fs::read_to_string(&marker_path).unwrap(),
             input.permit_sha256
         );
 
-        let (listener, request_body) = server.await.unwrap();
+        let (listener, request_body, expected_response_body) = server.await.unwrap();
         assert_eq!(request_body, input.request_json.as_bytes());
+
+        let mut frame_offset = metadata_end + 1;
+        let mut frame_count = 0;
+        let mut decoded_response = Vec::new();
+        let mut saw_terminator = false;
+        while frame_offset + 4 <= output.len() {
+            let length =
+                u32::from_be_bytes(output[frame_offset..frame_offset + 4].try_into().unwrap())
+                    as usize;
+            frame_offset += 4;
+            if length == 0 {
+                saw_terminator = true;
+                break;
+            }
+            assert!(length <= MAX_FRAME, "response frame exceeded MAX_FRAME");
+            let frame_end = frame_offset.checked_add(length).unwrap();
+            assert!(frame_end <= output.len(), "truncated response frame");
+            decoded_response.extend_from_slice(&output[frame_offset..frame_end]);
+            frame_offset = frame_end;
+            frame_count += 1;
+        }
+        assert!(saw_terminator, "response stream omitted its terminator");
+        assert!(
+            frame_count > 1,
+            "large response did not use multiple frames"
+        );
+        assert_eq!(frame_offset, output.len(), "bytes followed the terminator");
+        assert_eq!(decoded_response, expected_response_body);
 
         let mut retry_request_built = false;
         let mut retry_output = Vec::new();
