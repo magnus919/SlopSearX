@@ -3,6 +3,11 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 #[cfg(unix)]
+use ssx_infra::coverage_guarded_driver::{
+    AdmissionVerifier, UntrustedStageFacts, UntrustedStageFactsInput, VerifiedAdmission,
+    prepare_no_call_selector_stage,
+};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::{
     collections::BTreeMap,
@@ -326,6 +331,22 @@ fn invoke_with_checkout(config: &Path, pin: &str, checkout: Option<&Path>) -> Ou
         command.arg("--checkout").arg(checkout);
     }
     command.output().unwrap()
+}
+
+#[cfg(unix)]
+fn inspect_guarded_driver(config: &Path, pin: &str, checkout: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        .args(["guarded-driver", "inspect", "--config"])
+        .arg(config)
+        .args(["--config-sha256", pin, "--checkout"])
+        .arg(checkout)
+        .output()
+        .unwrap()
+}
+
+#[cfg(unix)]
+fn set_private_directory_mode(path: &Path) {
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
 }
 
 #[cfg(unix)]
@@ -1268,6 +1289,184 @@ fn verify_operator_inputs_checkout_mode_binds_synthetic_registered_revision() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("operator-config-pin-mismatch"));
     assert!(output.stdout.is_empty());
+}
+
+#[cfg(unix)]
+struct TestGuardedAdmission {
+    mismatch_facts: bool,
+}
+
+#[cfg(unix)]
+impl AdmissionVerifier for TestGuardedAdmission {
+    fn verify(
+        &self,
+        facts: &UntrustedStageFacts,
+        _: &[u8],
+        expected_receipt_sha256: &str,
+        scope: &str,
+    ) -> Result<VerifiedAdmission, String> {
+        Ok(VerifiedAdmission {
+            status: "verified-admitted".into(),
+            scope: scope.into(),
+            stage_uuid: facts.stage_uuid().into(),
+            registration_sha256: facts.registration_sha256().into(),
+            receipt_sha256: expected_receipt_sha256.into(),
+            facts_sha256: if self.mismatch_facts {
+                "0".repeat(64)
+            } else {
+                facts.canonical_sha256()?
+            },
+            pins: facts.pins().clone(),
+        })
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn guarded_driver_inspection_derives_facts_and_no_call_api_binds_them() {
+    let scratch = Scratch::new();
+    let (config_path, _, artifacts) = registered_frozen_v4_config(&scratch, "confirmation");
+    let (checkout, _) = synthetic_frozen_checkout(&config_path, &artifacts, &scratch);
+    let mut config: Value = serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+    let development_stage_uuid = fresh_synthetic_stage_uuid();
+    let receipt_path = scratch.0.join("synthetic-development-binding.json");
+    let receipt = json!({
+        "schema": "coverage-study-development-gate-receipt/1",
+        "stage_uuid": development_stage_uuid,
+        "stage_kind": "development",
+        "status": "passed",
+        "protocol_sha256": sha256(&fs::read(&artifacts["protocol"]).unwrap()),
+        "source_revision": config["source_revision"],
+        "source_closure_sha256": sha256(&fs::read(&artifacts["qualified_source_closure"]).unwrap()),
+        "result_sha256": sha256(b"test-only synthetic receipt binding"),
+    });
+    let receipt_bytes = serde_json::to_vec(&receipt).unwrap();
+    fs::write(&receipt_path, &receipt_bytes).unwrap();
+    set_private_file_mode(&receipt_path);
+    config["development_receipt_sha256"] = json!(sha256(&receipt_bytes));
+    config["development_stage_uuid"] = json!(development_stage_uuid);
+    config["private_paths"]["development_pass_receipt"] = json!(receipt_path.to_string_lossy());
+    let config_bytes = serde_json::to_vec(&config).unwrap();
+    fs::write(&config_path, &config_bytes).unwrap();
+    set_private_file_mode(&config_path);
+    let config_pin = sha256(&config_bytes);
+
+    let output = inspect_guarded_driver(&config_path, &config_pin, &checkout);
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty());
+    let input: UntrustedStageFactsInput = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        input.development_receipt_binding_status,
+        "digest-schema-and-config-bindings-match-not-issuer-authenticated"
+    );
+    let receipt_pin = sha256(&receipt_bytes);
+    assert_eq!(
+        input.development_receipt_sha256.as_deref(),
+        Some(receipt_pin.as_str())
+    );
+    assert_eq!(
+        input.development_stage_uuid.as_deref(),
+        Some(development_stage_uuid.as_str())
+    );
+
+    let registration: Value =
+        serde_json::from_slice(&fs::read(&artifacts["initial_registration"]).unwrap()).unwrap();
+    let registration_operations: Vec<String> =
+        serde_json::from_value(registration["operation_ids"].clone()).unwrap();
+    let registration_skips: Vec<Option<String>> =
+        serde_json::from_value(registration["navigation_skip_reasons"].clone()).unwrap();
+    assert_eq!(input.operation_ids, registration_operations);
+    assert_eq!(input.navigation_skip_reasons, registration_skips);
+    let cohorts: Value = serde_json::from_slice(&fs::read(&artifacts["cohorts"]).unwrap()).unwrap();
+    let cohort_stage = cohorts["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|stage| stage["stage"] == "confirmation")
+        .unwrap();
+    let mut acquisition_calls = 0u64;
+    for task in cohort_stage["research_cases"].as_array().unwrap() {
+        for engine in task["pool_plan"]["engines"].as_array().unwrap() {
+            acquisition_calls += if engine == "wikipedia" { 2 } else { 1 };
+        }
+    }
+    acquisition_calls += cohort_stage["navigation_targets"].as_array().unwrap().len() as u64;
+    assert_eq!(input.acquisition_calls, acquisition_calls);
+    let capture: Value =
+        serde_json::from_slice(&fs::read(&artifacts["capture_plan"]).unwrap()).unwrap();
+    let scraper_calls: u64 = capture["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|task| task["scraper_calls"].as_u64().unwrap())
+        .sum();
+    assert_eq!(input.scraper_calls, scraper_calls);
+    assert_eq!(
+        input.health_calls,
+        capture["health_calls"].as_u64().unwrap()
+    );
+
+    let facts = UntrustedStageFacts::from_untrusted_inspection(input).unwrap();
+    let state = scratch.0.join("guarded-state");
+    fs::create_dir(&state).unwrap();
+    set_private_directory_mode(&state);
+    let admission_bytes = b"test-only injected O08 verifier fixture";
+    let verifier = TestGuardedAdmission {
+        mismatch_facts: false,
+    };
+    let result = prepare_no_call_selector_stage(
+        &facts,
+        admission_bytes,
+        &sha256(admission_bytes),
+        &verifier,
+        &state,
+    )
+    .unwrap();
+    assert_eq!(result.status, "no-call-skeleton-terminal");
+    assert_eq!(result.operation_count, facts.operation_ids().len());
+    assert!(!result.provider_dispatch);
+    assert!(!result.execution_authorized);
+
+    let denied = scratch.0.join("guarded-denied-state");
+    fs::create_dir(&denied).unwrap();
+    set_private_directory_mode(&denied);
+    let refusing = TestGuardedAdmission {
+        mismatch_facts: true,
+    };
+    assert_eq!(
+        prepare_no_call_selector_stage(
+            &facts,
+            admission_bytes,
+            &sha256(admission_bytes),
+            &refusing,
+            &denied,
+        )
+        .unwrap_err(),
+        "source-bound-admission-mismatch"
+    );
+    assert!(fs::read_dir(&denied).unwrap().next().is_none());
+
+    let mut mismatched_receipt = receipt;
+    mismatched_receipt["protocol_sha256"] = json!("f".repeat(64));
+    let mismatched_receipt_bytes = serde_json::to_vec(&mismatched_receipt).unwrap();
+    fs::write(&receipt_path, &mismatched_receipt_bytes).unwrap();
+    set_private_file_mode(&receipt_path);
+    config["development_receipt_sha256"] = json!(sha256(&mismatched_receipt_bytes));
+    let mismatched_config_bytes = serde_json::to_vec(&config).unwrap();
+    fs::write(&config_path, &mismatched_config_bytes).unwrap();
+    set_private_file_mode(&config_path);
+    let refused =
+        inspect_guarded_driver(&config_path, &sha256(&mismatched_config_bytes), &checkout);
+    assert!(!refused.status.success());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr)
+            .contains("operator-config-development-receipt-binding-mismatch")
+    );
+    assert!(refused.stdout.is_empty());
 }
 
 #[cfg(unix)]
@@ -3869,6 +4068,11 @@ fn coverage_replay_help_lists_operator_commands_once() {
     );
     assert_eq!(
         help.matches("ssx-coverage-replay guarded-driver --status")
+            .count(),
+        1
+    );
+    assert_eq!(
+        help.matches("ssx-coverage-replay guarded-driver inspect --config PATH --config-sha256 SHA256 --checkout PATH")
             .count(),
         1
     );

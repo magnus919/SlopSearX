@@ -8,7 +8,7 @@ The native command added for the first migration slice is:
 ssx-coverage-replay verify-operator-inputs --config PATH --config-sha256 SHA256
 ```
 
-It reads the private canonical config with the external SHA-256 pin, validates its required and optional key inventories and path forms, and reads each configured public artifact as a bounded regular file. It validates the capture protocol's native schema/bounds and cohort binding, the candidate identity's canonical shape, the stage's 8 research + 5 navigation task order, the registration's ordered selector operation inventory, the reconstructed compact acquisition plan pin, and the capture plan's stage/task/health/call-limit contract. The supported plan input mode is `live-acquisition/1`; other modes fail closed as not supported by this inspection command. The diagnostic separates `measured_artifact_sha256` from named `verified_pin_bindings`, and explicitly lists `measured_unbound_artifacts` (the candidate identity is shape-validated but has no static identity pin in the initial registration). Its status remains `operator-inputs-inspected`; it does not claim full preflight or authority.
+It reads the private canonical config with the external SHA-256 pin, validates its required and optional key inventories and path forms, and reads each configured public artifact as a bounded regular file. It validates the capture protocol's native schema/bounds and cohort binding, the candidate identity's canonical shape, the stage's 8 research + 5 navigation task order, the registration's ordered selector operation inventory, the reconstructed compact acquisition plan pin, and the capture plan's stage/task/health/call-limit contract. Supported plan modes are `live-acquisition/1` and the exact registered frozen-v4 triple for which both stage maps select `frozen-pool/1`; other modes fail closed. The diagnostic separates `measured_artifact_sha256` from named `verified_pin_bindings`, and explicitly lists `measured_unbound_artifacts` (the candidate identity is shape-validated but has no static identity pin in the initial registration). Its status remains `operator-inputs-inspected`; it does not claim full preflight or authority.
 
 The registration, protocol, and source-closure documents are checked recursively for duplicate JSON object keys before their fields or pins are interpreted. The protocol's stage-specific input-mode map must be absent or JSON `null` for this live-only command to consult the global input mode; any non-null stage map is rejected, including incomplete and malformed maps. A present global mode must be a string and must be `live-acquisition/1`. Configurations containing `saved_origin` or `native_frozen_collection` are rejected because this command only verifies live acquisition inputs. On non-Unix platforms the command refuses private-config inspection with `operator-config-private-file-validation-unavailable`: it does not emit a successful diagnostic where it cannot verify both restrictive permissions and file ownership. The positive registered-bundle checks therefore run only on Unix; a non-Unix test asserts the fail-closed result.
 
@@ -24,11 +24,14 @@ The separate [`offline registered frozen-stage replay`](o07/OFFLINE_FROZEN_STAGE
 
 The guarded-driver replacement is mapped prospectively in
 [`GUARDED_DRIVER_NATIVE_MAPPING.md`](o07/GUARDED_DRIVER_NATIVE_MAPPING.md).
-Its status CLI is a no-call diagnostic, and the importable native API requires
-a source-qualified external admission verifier before it writes a dry lease.
-The API consumes a preflight summary; it does not replace the full Python
-`coverage_study_core.preflight_stage` contract. The O08 verifier and remaining
-preflight/qualification work are separate dependencies, so the Python driver
-remains in place.
+Its read-only `guarded-driver inspect` command composes registered config,
+checkout, stage-plan, and confirmation receipt-binding checks, then emits
+explicitly untrusted stage facts. This is not a trusted receipt and does not
+replace the full Python `coverage_study_core.preflight_stage` contract or
+authenticate a receipt issuer. The importable no-call API requires an external
+typed O08 verifier bound to the complete facts before it writes the
+Python-compatible dry lease and terminal inventory. O08 issuance and
+verification remain separate dependencies, so the Python driver remains in
+place.
 
 Rollback is local to this operator-input and coordinator work: remove the associated CLI dispatch/help entries, `operator_inputs.rs` and `offline_stage.rs`, their executable-level tests and O07 gate entries, and these mapping notes. Keep the operator-input module if the coordinator is retained, since it verifies the config and development receipt consumed by the coordinator. No historical manifests, registrations, source materials, Python callables, or authority records are changed.

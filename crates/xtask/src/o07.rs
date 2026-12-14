@@ -2,7 +2,7 @@ use crate::{Result, command, source_snapshot, write_evidence};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector and source-capture inputs, research and W0 request compilation, archived response replay, registered selector stage replay, read-only operator config, referenced-file, explicit source-checkout, private-root metadata, and registered frozen-v4 input verification, plus the importable guarded-driver no-call admission handoff API. Frozen collection permit and lease compatibility, request-ledger compilation from existing HTTP artifacts, and source-capture scheduling, permit verification, fixture execution, and response and context archiving are tested offline. Native frozen-pool operation, guarded transport, admission, cutoff, and terminal evidence are tested with offline fixtures. The registered frozen-stage coordinator has end-to-end synthetic success, inconclusive, and resealed-binding refusal coverage; it remains offline replay only and does not calculate terminal gates or issue authority. The guarded-driver API requires a source-qualified external verifier and records a terminal dry lease only; its native preflight summary constructor checks shape but does not replace full Python static preflight. Operator input verification is not full Python static preflight and issues no trusted receipt or authority. Live provider qualification remains open";
+const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector and source-capture inputs, research and W0 request compilation, archived response replay, registered selector stage replay, read-only operator config, referenced-file, explicit source-checkout, private-root metadata, and registered frozen-v4 input verification. The guarded-driver inspection derives explicitly untrusted facts from registered config, checkout, and stage plans and checks confirmation receipt bindings; the importable no-call API still requires an external typed O08 verifier bound to the complete facts. Neither inspection nor API performs provider dispatch, full Python static preflight, issuer authentication, or authority issuance. Frozen collection permit and lease compatibility, request-ledger compilation from existing HTTP artifacts, and source-capture scheduling, permit verification, fixture execution, and response and context archiving are tested offline. Native frozen-pool operation, guarded transport, admission, cutoff, and terminal evidence are tested with offline fixtures. The registered frozen-stage coordinator has end-to-end synthetic success, inconclusive, and resealed-binding refusal coverage; it remains offline replay only and does not calculate terminal gates or issue authority. Live provider qualification remains open";
 
 const REQUIRED_TESTS: &[&str] = &[
     "answer_pairs::tests::native_answer_request_schedule_preserves_python_wire_bytes",
@@ -137,6 +137,8 @@ const REQUIRED_TESTS: &[&str] = &[
     #[cfg(unix)]
     "offline_stage_process_verifies_confirmation_receipt_and_rejects_resealed_mismatch",
     #[cfg(unix)]
+    "guarded_driver_inspection_derives_facts_and_no_call_api_binds_them",
+    #[cfg(unix)]
     "verify_operator_inputs_checkout_mode_rejects_unsafe_private_root_without_creation",
     #[cfg(unix)]
     "verify_operator_inputs_checkout_mode_rejects_wrong_revision_dirty_and_untracked",
@@ -206,15 +208,18 @@ const REQUIRED_TESTS: &[&str] = &[
 #[cfg(unix)]
 const GUARDED_DRIVER_TESTS: &[&str] = &[
     "coverage_guarded_driver::tests::no_call_stage_writes_private_ordered_dry_lease_and_terminal",
-    "coverage_guarded_driver::tests::no_call_stage_fails_closed_before_writes_without_verifier_or_on_binding_mismatch",
+    "coverage_guarded_driver::tests::no_call_stage_fails_closed_before_writes_on_stage_or_facts_binding_mismatch",
     "coverage_guarded_driver::tests::no_call_stage_checks_receipt_digest_before_verifier",
     "coverage_guarded_driver::tests::no_call_stage_one_shot_lease_blocks_replacement",
     "coverage_guarded_driver::tests::no_call_stage_rejects_unsafe_private_root_after_verification_without_writes",
-    "coverage_guarded_driver::tests::native_preflight_summary_rejects_bad_bounds_and_duplicate_operations",
+    "coverage_guarded_driver::tests::terminal_create_failure_preserves_the_exclusive_lease",
+    "coverage_guarded_driver::tests::untrusted_stage_facts_reject_bad_bounds_and_duplicate_operations",
 ];
 
 #[cfg(not(unix))]
-const GUARDED_DRIVER_TESTS: &[&str] = &[];
+const GUARDED_DRIVER_TESTS: &[&str] = &[
+    "coverage_guarded_driver::tests::no_call_stage_refuses_platforms_without_private_directory_guarantees",
+];
 
 fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     let stdout = command(
@@ -226,7 +231,6 @@ fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
             "--offline",
             "-p",
             "ssx-infra",
-            "--lib",
             "--bin",
             "ssx-coverage-replay",
             "--test",
@@ -243,7 +247,7 @@ fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     verify_replay_tests(&stdout, records)?;
 
     let stdout = command(
-        &root,
+        root,
         "cargo",
         &[
             "test",
@@ -259,7 +263,7 @@ fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     verify_required_tests(&stdout, GUARDED_DRIVER_TESTS, "O07 guarded-driver library")?;
     records.push(json!({
         "O07_guarded_driver_api": {
-            "scope": "typed no-call verifier handoff with durable private dry lease and terminal inventory; no provider dispatch",
+            "scope": "untrusted operator facts plus external facts-bound O08 verification and durable no-call artifacts; no provider dispatch",
             "completed_tests": GUARDED_DRIVER_TESTS,
         },
     }));
