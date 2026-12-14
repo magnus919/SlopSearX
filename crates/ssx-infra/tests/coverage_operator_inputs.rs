@@ -2638,7 +2638,12 @@ fn offline_stage_process_stops_at_inconclusive_acquisition() {
         .output()
         .unwrap();
     assert!(!result.status.success());
-    let receipt: Value = serde_json::from_slice(&result.stdout).unwrap();
+    let receipt: Value = serde_json::from_slice(&result.stdout).unwrap_or_else(|error| {
+        panic!(
+            "acquisition-inconclusive replay emitted no JSON receipt: {error}; stderr: {}",
+            String::from_utf8_lossy(&result.stderr)
+        )
+    });
     assert_eq!(receipt["status"], "offline-replay-inconclusive");
     assert_eq!(receipt["fixture_provenance"], "synthetic-offline-test");
     assert_eq!(
@@ -2704,7 +2709,12 @@ fn offline_stage_process_replays_complete_acquisition_to_inconclusive_selector()
         .output()
         .unwrap();
     assert!(!result.status.success());
-    let receipt: Value = serde_json::from_slice(&result.stdout).unwrap();
+    let receipt: Value = serde_json::from_slice(&result.stdout).unwrap_or_else(|error| {
+        panic!(
+            "selector-inconclusive replay emitted no JSON receipt: {error}; stderr: {}",
+            String::from_utf8_lossy(&result.stderr)
+        )
+    });
     assert_eq!(receipt["status"], "offline-replay-inconclusive");
     assert_eq!(receipt["acquisition"]["receipt"]["status"], "complete");
     assert_eq!(
@@ -2856,7 +2866,12 @@ fn offline_stage_process_continues_after_ordinary_capture_source_failure_without
         .output()
         .unwrap();
     assert!(!result.status.success());
-    let receipt: Value = serde_json::from_slice(&result.stdout).unwrap();
+    let receipt: Value = serde_json::from_slice(&result.stdout).unwrap_or_else(|error| {
+        panic!(
+            "source-failure replay emitted no JSON receipt: {error}; stderr: {}",
+            String::from_utf8_lossy(&result.stderr)
+        )
+    });
     assert_eq!(receipt["status"], "offline-replay-inconclusive");
     assert_eq!(
         receipt["capture_replay"]["receipt"]["status"],
