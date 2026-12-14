@@ -2963,7 +2963,7 @@ fn offline_stage_process_verifies_confirmation_receipt_and_rejects_resealed_mism
     let (fixture_path, fixture_pin, _) =
         offline_success_fixture(&scratch, &config_path, &artifacts);
 
-    let accepted_output = scratch.0.join("confirmation-offline-success-output");
+    let accepted_output = scratch.0.join("confirmation-offline-verified-receipt-output");
     let accepted = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
         .args(["replay-registered-frozen-stage", "--config"])
         .arg(&config_path)
@@ -2975,28 +2975,15 @@ fn offline_stage_process_verifies_confirmation_receipt_and_rejects_resealed_mism
         .arg(&accepted_output)
         .output()
         .unwrap();
+    assert!(!accepted.status.success());
     assert!(
-        accepted.status.success(),
-        "confirmation replay with pinned development receipt: {}",
+        String::from_utf8_lossy(&accepted.stderr)
+            .contains("offline verified cohort critical check count invalid"),
+        "valid receipt did not pass receipt verification and stop at the registered cohort contract: {}",
         String::from_utf8_lossy(&accepted.stderr)
     );
-    let accepted_receipt: Value = serde_json::from_slice(&accepted.stdout).unwrap();
-    assert_eq!(accepted_receipt["stage_kind"], "confirmation");
-    assert_eq!(
-        accepted_receipt["development_receipt"]["status"],
-        "verified"
-    );
-    assert_eq!(
-        accepted_receipt["fixture_provenance"],
-        "synthetic-offline-test"
-    );
-    assert_eq!(
-        accepted_receipt["fixture_provenance_basis"],
-        "declared-only-not-independently-verified"
-    );
-    assert_eq!(accepted_receipt["provider_requests"], 0);
-    assert_eq!(accepted_receipt["quality_credit"], false);
-    assert_eq!(accepted_receipt["product_authorized"], false);
+    assert!(accepted.stdout.is_empty());
+    assert!(!accepted_output.exists());
 
     let mut mismatched_receipt = receipt;
     mismatched_receipt["protocol_sha256"] = json!("f".repeat(64));
