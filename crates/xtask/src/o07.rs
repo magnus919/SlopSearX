@@ -179,6 +179,8 @@ const REQUIRED_TESTS: &[&str] = &[
     #[cfg(unix)]
     "saved_package::tests::registered_saved_origin_protocol_matches_its_public_registration_snapshots",
     #[cfg(unix)]
+    "saved_package::tests::test_temp_root::configured_root_requires_an_explicit_existing_non_symlink_directory",
+    #[cfg(unix)]
     "saved_package::tests::synthetic_registration_exercises_historical_package_inspection_without_authority",
     #[cfg(unix)]
     "saved_package::tests::registered_origin_inspection_counts_entries_across_both_roots",

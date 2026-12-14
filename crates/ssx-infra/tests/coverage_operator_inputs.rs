@@ -6,7 +6,6 @@ use sha2::{Digest, Sha256};
 use std::os::unix::fs::PermissionsExt;
 use std::{
     collections::BTreeMap,
-    ffi::OsString,
     fs,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
@@ -14,25 +13,13 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+#[path = "support/test_temp_root.rs"]
+mod test_temp_root;
+use test_temp_root::configured_scratch_root;
+
 static SCRATCH_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 const LEGACY_COMPACT_ACQUISITION_PLAN_SHA256: &str =
     "ba891f165859d7262ae3e691c8fe9512755ee06039524b5dc159c5dbd218fb51";
-
-fn configured_scratch_root(value: Option<OsString>) -> Result<PathBuf, &'static str> {
-    let message = "SLOPSEARX_TEST_TEMP_ROOT must be non-empty, absolute, and an existing non-symlink directory";
-    let root = value
-        .filter(|root| !root.is_empty())
-        .map(PathBuf::from)
-        .ok_or(message)?;
-    if !root.is_absolute() {
-        return Err(message);
-    }
-    let info = fs::symlink_metadata(&root).map_err(|_| message)?;
-    if !info.is_dir() || info.file_type().is_symlink() {
-        return Err(message);
-    }
-    Ok(root)
-}
 
 struct Scratch(PathBuf);
 impl Scratch {
@@ -56,8 +43,8 @@ impl Scratch {
 #[test]
 fn scratch_root_requires_explicit_nonempty_configuration() {
     assert!(configured_scratch_root(None).is_err());
-    assert!(configured_scratch_root(Some(OsString::new())).is_err());
-    assert!(configured_scratch_root(Some(OsString::from("relative-root"))).is_err());
+    assert!(configured_scratch_root(Some(std::ffi::OsString::new())).is_err());
+    assert!(configured_scratch_root(Some("relative-root".into())).is_err());
     let current = std::env::current_dir().unwrap();
     assert_eq!(
         configured_scratch_root(Some(current.clone().into_os_string())).unwrap(),

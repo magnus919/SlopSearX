@@ -729,6 +729,9 @@ pub(super) fn cli(
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod test_temp_root {
+        include!("../../../tests/support/test_temp_root.rs");
+    }
     use std::{
         fs::{self, DirBuilder, OpenOptions},
         os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt, symlink},
@@ -764,9 +767,9 @@ mod tests {
 
     fn fixture() -> (Scratch, PathBuf, PathBuf) {
         static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
-        let temp = std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir);
+        let temp =
+            test_temp_root::configured_scratch_root(std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT"))
+                .expect("configure SLOPSEARX_TEST_TEMP_ROOT for saved-package tests");
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()

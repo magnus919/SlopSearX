@@ -12,6 +12,7 @@ const LEDGER: &str =
 const O03: &str = include_str!("../../../docs/rust-rewrite/inventory/o03-active-tooling.json");
 const O07_GATE: &str = include_str!("../../xtask/src/o07.rs");
 const COVERAGE_REPLAY_MAIN: &str = include_str!("../src/bin/ssx-coverage-replay/main.rs");
+const SAVED_PACKAGE: &str = include_str!("../src/bin/ssx-coverage-replay/saved_package.rs");
 #[path = "o07_migration_ledger/test_links.rs"]
 mod test_links;
 use test_links::{REVIEWED_TEST_LINKS, ReviewedTestLink};
@@ -150,12 +151,12 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
         "cli",
-        "dcae5cbf762d874ba175745961dd9fddf5342bf05a165f9162d5719bff22a5d1",
+        "82df00640cfed9e4db1a0e8cb6853407be0c05c0c7a127fe229ab7095eca2ad1",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
         "inspect_registered_origin_cli",
-        "dcae5cbf762d874ba175745961dd9fddf5342bf05a165f9162d5719bff22a5d1",
+        "82df00640cfed9e4db1a0e8cb6853407be0c05c0c7a127fe229ab7095eca2ad1",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_inputs.rs",
@@ -297,7 +298,10 @@ fn source_matches_target(source_path: &str, target: &str) -> bool {
             || (source_path == "crates/ssx-infra/src/coverage_guarded_driver.rs"
                 && COVERAGE_REPLAY_MAIN.contains(
                     "#[path = \"../../coverage_guarded_driver.rs\"]\nmod coverage_guarded_driver;",
-                )),
+                ))
+            || (source_path == "crates/ssx-infra/tests/support/test_temp_root.rs"
+                && SAVED_PACKAGE
+                    .contains("include!(\"../../../tests/support/test_temp_root.rs\");")),
         target if target.starts_with("integration:") => {
             let target = &target[12..];
             source_path == format!("crates/ssx-infra/tests/{target}.rs")

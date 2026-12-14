@@ -654,6 +654,12 @@
           "platform": "unix"
         },
         {
+          "name": "saved_package::tests::test_temp_root::configured_root_requires_an_explicit_existing_non_symlink_directory",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/tests/support/test_temp_root.rs",
+          "platform": "unix"
+        },
+        {
           "name": "saved_package::tests::synthetic_registration_exercises_historical_package_inspection_without_authority",
           "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
