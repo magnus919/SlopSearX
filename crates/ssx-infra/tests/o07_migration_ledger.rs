@@ -30,7 +30,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition.rs",
         "cli",
-        "0e1e59d4d140d5ea573b9881e327ca9deb121056b98f71820dbcb38f8db7d214",
+        "2a9c86b3dcfcce1cf6a980cf07e3b63e045bc1463406f2255db69e3ce84f0a7c",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_execution.rs",
@@ -140,22 +140,22 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_checkout.rs",
         "verify_checkout_sources_with_pins",
-        "b37f1583793733b580097111f32113658c0024e7168d2a819061de993d6c2bc5",
+        "abbdc1e9638c1532067fb100e85fa09c7d90aa87eec72a0438130f60d17030b7",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_inputs.rs",
         "cli",
-        "251bac321fdbb3c2371e61e38b15289341396fd2470540a0a8c5bf87fd7efa62",
+        "c6dc1238e426fdf26df01c68b72b0934cac43a0487213ab37b7c77c5033f7f57",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
         "cli",
-        "6ca65ce5104b828b7495257b4609689546df51135c630792b41b8331b8f7d17f",
+        "dcae5cbf762d874ba175745961dd9fddf5342bf05a165f9162d5719bff22a5d1",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
         "inspect_registered_origin_cli",
-        "6ca65ce5104b828b7495257b4609689546df51135c630792b41b8331b8f7d17f",
+        "dcae5cbf762d874ba175745961dd9fddf5342bf05a165f9162d5719bff22a5d1",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_inputs.rs",

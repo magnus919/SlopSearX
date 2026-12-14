@@ -666,6 +666,18 @@
           "platform": "unix"
         },
         {
+          "name": "saved_package::tests::registered_origin_rejects_same_size_file_replacement_after_hashing",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "saved_package::tests::registered_origin_rejects_replaced_parent_and_changed_entry_inventory",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
+          "platform": "unix"
+        },
+        {
           "name": "inspect_saved_origin_cli_refuses_missing_and_substituted_public_archive",
           "target": "integration:coverage_operator_inputs",
           "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",

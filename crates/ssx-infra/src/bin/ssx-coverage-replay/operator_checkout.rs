@@ -86,8 +86,7 @@ pub struct PrivateRootsReport {
     pub roots: BTreeMap<String, PrivateRootState>,
 }
 
-#[cfg(unix)]
-fn valid_revision(value: &str) -> bool {
+pub(super) fn valid_revision(value: &str) -> bool {
     value.len() == 40
         && value
             .bytes()

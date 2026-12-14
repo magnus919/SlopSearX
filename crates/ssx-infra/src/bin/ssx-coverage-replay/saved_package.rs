@@ -1,7 +1,7 @@
 //! Verify the exact byte inventory of a legacy saved collection and capture package.
 
-use super::operator_inputs::{revision as valid_revision, uuid as valid_uuid};
 use super::transport::{digest, is_digest};
+use super::{acquisition::valid_uuid, operator_checkout::valid_revision};
 use nix::{
     NixPath,
     dir::Dir,
@@ -47,9 +47,33 @@ struct FileRow {
     tree: &'static str,
 }
 
+#[derive(Clone)]
+struct EntryObservation {
+    name: String,
+    stat: FileStat,
+    tree: &'static str,
+}
+
 fn identity_matches(first: &FileStat, second: &FileStat) -> bool {
     (first.st_dev, first.st_ino, first.st_mode, first.st_size)
         == (second.st_dev, second.st_ino, second.st_mode, second.st_size)
+}
+
+fn stable_stat_matches(first: &FileStat, second: &FileStat) -> bool {
+    first.st_dev == second.st_dev
+        && first.st_ino == second.st_ino
+        && first.st_nlink == second.st_nlink
+        && first.st_mode == second.st_mode
+        && first.st_uid == second.st_uid
+        && first.st_gid == second.st_gid
+        && first.st_rdev == second.st_rdev
+        && first.st_size == second.st_size
+        && first.st_blksize == second.st_blksize
+        && first.st_blocks == second.st_blocks
+        && first.st_mtime == second.st_mtime
+        && first.st_mtime_nsec == second.st_mtime_nsec
+        && first.st_ctime == second.st_ctime
+        && first.st_ctime_nsec == second.st_ctime_nsec
 }
 
 pub(super) fn directory_stat(dir: &Dir) -> Result<FileStat, String> {
@@ -128,6 +152,13 @@ struct OriginTraversalBudget {
     total_bytes: u64,
 }
 
+struct OriginTraversal<'a> {
+    limits: Option<OriginTraversalLimits>,
+    budget: &'a mut OriginTraversalBudget,
+    rows: Option<Vec<FileRow>>,
+    observations: Option<&'a mut Vec<EntryObservation>>,
+}
+
 fn directory_entries(
     dir: &mut Dir,
     limits: Option<OriginTraversalLimits>,
@@ -163,16 +194,19 @@ fn collect(
     prefix: &str,
     tree: &'static str,
     depth: usize,
-    limits: Option<OriginTraversalLimits>,
-    budget: &mut OriginTraversalBudget,
-    rows: &mut Vec<FileRow>,
+    traversal: &mut OriginTraversal<'_>,
 ) -> Result<(), String> {
-    if limits.is_some_and(|limits| depth > limits.depth) {
+    if traversal.limits.is_some_and(|limits| depth > limits.depth) {
         return Err("saved corpus origin directory depth limit exceeded".into());
     }
     // The origin inspection path caps entries before retaining them. The
     // existing verify-saved-package path preserves its historical behavior.
-    let entries = directory_entries(dir, limits, budget)?;
+    let directory_before = if traversal.limits.is_some() {
+        Some(fstat(&*dir).map_err(|error| error.to_string())?)
+    } else {
+        None
+    };
+    let entries = directory_entries(dir, traversal.limits, traversal.budget)?;
     for entry in entries {
         let entry = entry.file_name();
         let name = entry
@@ -187,10 +221,18 @@ fn collect(
             format!("{prefix}/{name}")
         };
         let info = entry_stat(dir, entry)?;
+        if let Some(observations) = traversal.observations.as_deref_mut() {
+            observations.push(EntryObservation {
+                name: relative.clone(),
+                stat: info,
+                tree,
+            });
+        }
         match SFlag::from_bits_truncate(info.st_mode) & SFlag::S_IFMT {
             SFlag::S_IFDIR => {
-                let child_depth = if let Some(limits) = limits {
-                    budget.directories = budget
+                let child_depth = if let Some(limits) = traversal.limits {
+                    traversal.budget.directories = traversal
+                        .budget
                         .directories
                         .checked_add(1)
                         .filter(|count| *count <= limits.directories)
@@ -208,21 +250,16 @@ fn collect(
                 if !identity_matches(&info, &opened) {
                     return Err("saved corpus directory changed before reading".into());
                 }
-                collect(
-                    &mut child,
-                    &relative,
-                    tree,
-                    child_depth,
-                    limits,
-                    budget,
-                    rows,
-                )?;
-                if !identity_matches(&opened, &entry_stat(dir, entry)?) {
+                collect(&mut child, &relative, tree, child_depth, traversal)?;
+                let current = entry_stat(dir, entry)?;
+                if (traversal.limits.is_some() && !stable_stat_matches(&opened, &current))
+                    || !identity_matches(&opened, &current)
+                {
                     return Err("saved corpus directory changed while reading".into());
                 }
             }
             SFlag::S_IFREG => {
-                if let Some(limits) = limits {
+                if let Some(limits) = traversal.limits {
                     let bytes = u64::try_from(info.st_size)
                         .map_err(|_| "saved corpus file length is invalid")?;
                     if bytes > MAX_FILE_BYTES {
@@ -231,27 +268,43 @@ fn collect(
                                 .into(),
                         );
                     }
-                    budget.total_bytes = budget
+                    traversal.budget.total_bytes = traversal
+                        .budget
                         .total_bytes
                         .checked_add(bytes)
                         .filter(|total| *total <= limits.total_bytes)
                         .ok_or("saved corpus origin aggregate byte limit exceeded")?;
                 }
-                let mut sha = Sha256::new();
-                let bytes =
-                    read_private(dir, entry, &info, MAX_FILE_BYTES, |chunk| sha.update(chunk))?;
-                rows.push(FileRow {
-                    bytes,
-                    name: relative,
-                    sha256: sha
-                        .finalize()
-                        .iter()
-                        .map(|byte| format!("{byte:02x}"))
-                        .collect(),
-                    tree,
-                });
+                if let Some(rows) = traversal.rows.as_mut() {
+                    let mut sha = Sha256::new();
+                    let bytes =
+                        read_private(dir, entry, &info, MAX_FILE_BYTES, |chunk| sha.update(chunk))?;
+                    rows.push(FileRow {
+                        bytes,
+                        name: relative,
+                        sha256: sha
+                            .finalize()
+                            .iter()
+                            .map(|byte| format!("{byte:02x}"))
+                            .collect(),
+                        tree,
+                    });
+                } else if info.st_mode & 0o7777 != 0o600
+                    || u64::try_from(info.st_size).map_or(true, |bytes| bytes > MAX_FILE_BYTES)
+                {
+                    return Err(
+                        "saved corpus file must be regular, mode 0600 and within the byte limit"
+                            .into(),
+                    );
+                }
             }
             _ => return Err("saved corpus contains a symlink or non-regular file".into()),
+        }
+    }
+    if let Some(directory_before) = directory_before {
+        let directory_after = fstat(&*dir).map_err(|error| error.to_string())?;
+        if !stable_stat_matches(&directory_before, &directory_after) {
+            return Err("saved corpus directory changed while reading".into());
         }
     }
     Ok(())
@@ -262,6 +315,8 @@ fn tree_rows(
     tree: &'static str,
     limits: Option<OriginTraversalLimits>,
     budget: &mut OriginTraversalBudget,
+    read_files: bool,
+    mut observations: Option<&mut Vec<EntryObservation>>,
 ) -> Result<Vec<FileRow>, String> {
     if let Some(limits) = limits {
         budget.directories = budget
@@ -273,13 +328,29 @@ fn tree_rows(
     let mut root =
         Dir::open(path, DIRECTORY_FLAGS, Mode::empty()).map_err(|error| error.to_string())?;
     let opened = directory_stat(&root)?;
-    let mut rows = Vec::new();
-    collect(&mut root, "", tree, 0, limits, budget, &mut rows)?;
+    if let Some(observations) = observations.as_deref_mut() {
+        observations.push(EntryObservation {
+            name: String::new(),
+            stat: opened,
+            tree,
+        });
+    }
+    let mut traversal = OriginTraversal {
+        limits,
+        budget,
+        rows: read_files.then(Vec::new),
+        observations,
+    };
+    collect(&mut root, "", tree, 0, &mut traversal)?;
     let current =
         Dir::open(path, DIRECTORY_FLAGS, Mode::empty()).map_err(|error| error.to_string())?;
-    if !identity_matches(&opened, &directory_stat(&current)?) {
+    let current_stat = directory_stat(&current)?;
+    if (limits.is_some() && !stable_stat_matches(&opened, &current_stat))
+        || (limits.is_none() && !identity_matches(&opened, &current_stat))
+    {
         return Err("saved corpus package root changed while reading".into());
     }
+    let mut rows = traversal.rows.unwrap_or_default();
     rows.sort_unstable_by(|left, right| left.name.cmp(&right.name));
     Ok(rows)
 }
@@ -303,16 +374,77 @@ fn verify_with_limits(
     limits: Option<OriginTraversalLimits>,
     expected: &str,
 ) -> Result<Vec<FileRow>, String> {
+    verify_with_limits_and_after_read(collection, capture, limits, expected, || {})
+}
+
+fn verify_with_limits_and_after_read(
+    collection: &Path,
+    capture: &Path,
+    limits: Option<OriginTraversalLimits>,
+    expected: &str,
+    after_read: impl FnOnce(),
+) -> Result<Vec<FileRow>, String> {
     if !is_digest(expected) {
         return Err("invalid saved corpus package SHA-256 pin".into());
     }
     let mut budget = OriginTraversalBudget::default();
-    let mut rows = tree_rows(collection, "collection", limits, &mut budget)?;
-    rows.extend(tree_rows(capture, "capture", limits, &mut budget)?);
+    let mut observations = limits.map(|_| Vec::new());
+    let mut rows = tree_rows(
+        collection,
+        "collection",
+        limits,
+        &mut budget,
+        true,
+        observations.as_mut(),
+    )?;
+    rows.extend(tree_rows(
+        capture,
+        "capture",
+        limits,
+        &mut budget,
+        true,
+        observations.as_mut(),
+    )?);
     let mut encoded = serde_json::to_vec(&rows).map_err(|error| error.to_string())?;
     encoded.push(b'\n');
     if digest(&encoded) != expected {
         return Err("saved corpus package digest mismatch".into());
+    }
+    after_read();
+    if let (Some(limits), Some(mut original)) = (limits, observations) {
+        original.sort_unstable_by(|left, right| {
+            (left.tree, &left.name).cmp(&(right.tree, &right.name))
+        });
+        let mut current = Vec::new();
+        let mut rewalk_budget = OriginTraversalBudget::default();
+        let _ = tree_rows(
+            collection,
+            "collection",
+            Some(limits),
+            &mut rewalk_budget,
+            false,
+            Some(&mut current),
+        )?;
+        let _ = tree_rows(
+            capture,
+            "capture",
+            Some(limits),
+            &mut rewalk_budget,
+            false,
+            Some(&mut current),
+        )?;
+        current.sort_unstable_by(|left, right| {
+            (left.tree, &left.name).cmp(&(right.tree, &right.name))
+        });
+        if original.len() != current.len()
+            || original.iter().zip(&current).any(|(before, after)| {
+                before.tree != after.tree
+                    || before.name != after.name
+                    || !stable_stat_matches(&before.stat, &after.stat)
+            })
+        {
+            return Err("saved corpus package changed after reading".into());
+        }
     }
     Ok(rows)
 }
@@ -475,6 +607,8 @@ fn inspect_origin_package(
         "schema": "slopsearx-saved-origin-inspection/1",
         "status": "historical-origin-package-verified",
         "scope": "historical-origin-package-integrity-only",
+        "inventory_observation": "entry identity and checked metadata matched on the bounded rewalk",
+        "inspection_limitations": "no locks or atomic snapshot; entries can change after their last observation",
         "registered_protocol_sha256": pin.protocol_sha256.as_str(),
         "origin_stage_uuid": pin.stage_uuid.as_str(),
         "origin_source_revision": pin.source_revision.as_str(),
@@ -789,6 +923,14 @@ mod tests {
         assert_eq!(report["status"], "historical-origin-package-verified");
         assert_eq!(report["scope"], "historical-origin-package-integrity-only");
         assert_eq!(
+            report["inventory_observation"],
+            "entry identity and checked metadata matched on the bounded rewalk"
+        );
+        assert_eq!(
+            report["inspection_limitations"],
+            "no locks or atomic snapshot; entries can change after their last observation"
+        );
+        assert_eq!(
             report["origin_stage_uuid"],
             "00000000-0000-4000-8000-000000000001"
         );
@@ -828,10 +970,20 @@ mod tests {
             "collection",
             Some(limits),
             &mut collection_budget,
+            true,
+            None,
         )
         .unwrap();
         let mut capture_budget = OriginTraversalBudget::default();
-        tree_rows(&capture, "capture", Some(limits), &mut capture_budget).unwrap();
+        tree_rows(
+            &capture,
+            "capture",
+            Some(limits),
+            &mut capture_budget,
+            true,
+            None,
+        )
+        .unwrap();
         assert_eq!(collection_budget.entries, 5);
         assert_eq!(capture_budget.entries, 2);
         assert_origin_limit_refusal(&collection, &capture, limits, "entry limit");
@@ -872,6 +1024,50 @@ mod tests {
             total_bytes: 100,
         };
         assert_origin_limit_refusal(&collection, &capture, limits, "directory count limit");
+    }
+
+    #[test]
+    fn registered_origin_rejects_same_size_file_replacement_after_hashing() {
+        let (_root, collection, capture) = fixture();
+        let original = collection.join("a/first");
+        let replacement = collection.join("a/replacement");
+        let result = verify_with_limits_and_after_read(
+            &collection,
+            &capture,
+            Some(REGISTERED_ORIGIN_LIMITS),
+            PACKAGE,
+            || {
+                drop(file(&replacement, b"evidencX"));
+                fs::rename(&replacement, &original).unwrap();
+            },
+        );
+        assert_eq!(
+            result.err().as_deref(),
+            Some("saved corpus package changed after reading")
+        );
+    }
+
+    #[test]
+    fn registered_origin_rejects_replaced_parent_and_changed_entry_inventory() {
+        let (root, collection, capture) = fixture();
+        let original_parent = collection.join("a");
+        let displaced_parent = root.0.join("displaced-a");
+        let replacement_parent = collection.join("a");
+        let result = verify_with_limits_and_after_read(
+            &collection,
+            &capture,
+            Some(REGISTERED_ORIGIN_LIMITS),
+            PACKAGE,
+            || {
+                fs::rename(&original_parent, &displaced_parent).unwrap();
+                create_directory(&replacement_parent);
+                drop(file(&replacement_parent.join("first"), b"evidence"));
+            },
+        );
+        assert_eq!(
+            result.err().as_deref(),
+            Some("saved corpus package changed after reading")
+        );
     }
 
     #[test]
@@ -980,6 +1176,8 @@ mod tests {
             "collection",
             None,
             &mut OriginTraversalBudget::default(),
+            true,
+            None,
         )
         .unwrap();
         let accepted = verify_plan(&collection, &capture, &rows, pin(None)).unwrap();

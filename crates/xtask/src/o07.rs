@@ -183,6 +183,10 @@ const REQUIRED_TESTS: &[&str] = &[
     #[cfg(unix)]
     "saved_package::tests::registered_origin_inspection_counts_entries_across_both_roots",
     #[cfg(unix)]
+    "saved_package::tests::registered_origin_rejects_same_size_file_replacement_after_hashing",
+    #[cfg(unix)]
+    "saved_package::tests::registered_origin_rejects_replaced_parent_and_changed_entry_inventory",
+    #[cfg(unix)]
     "verify_operator_inputs_refuses_nonprivate_config_and_symlink",
     #[cfg(not(unix))]
     "verify_operator_inputs_refuses_private_config_without_platform_guarantees",
