@@ -1,6 +1,50 @@
 use crate::{Result, command, source_snapshot, write_evidence};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+
+const LEDGER: &str =
+    include_str!("../../../docs/rust-rewrite/o07/o07-command-evidence-ledger.json");
+
+struct TestTarget {
+    ledger_name: &'static str,
+    cargo_flag: &'static str,
+    cargo_name: &'static str,
+}
+
+const TEST_TARGETS: &[TestTarget] = &[
+    TestTarget {
+        ledger_name: "integration:o07_migration_ledger",
+        cargo_flag: "--test",
+        cargo_name: "o07_migration_ledger",
+    },
+    TestTarget {
+        ledger_name: "bin:ssx-coverage-replay",
+        cargo_flag: "--bin",
+        cargo_name: "ssx-coverage-replay",
+    },
+    TestTarget {
+        ledger_name: "integration:coverage_engine_replay",
+        cargo_flag: "--test",
+        cargo_name: "coverage_engine_replay",
+    },
+    TestTarget {
+        ledger_name: "integration:coverage_acquisition_schedule",
+        cargo_flag: "--test",
+        cargo_name: "coverage_acquisition_schedule",
+    },
+    TestTarget {
+        ledger_name: "integration:coverage_operator_inputs",
+        cargo_flag: "--test",
+        cargo_name: "coverage_operator_inputs",
+    },
+    TestTarget {
+        ledger_name: "integration:coverage_operator_checkout",
+        cargo_flag: "--test",
+        cargo_name: "coverage_operator_checkout",
+    },
+];
 
 const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector and source-capture inputs, research and W0 request compilation, archived response replay, registered selector stage replay, read-only operator config, referenced-file, explicit source-checkout, private-root metadata, and registered frozen-v4 input verification. The guarded-driver inspection derives explicitly untrusted facts from registered config, checkout, and stage plans and checks confirmation receipt bindings; a test-only binary-local no-call seam checks matching facts against an external typed O08 verifier. Neither inspection nor the test-only seam performs provider dispatch, full Python static preflight, issuer authentication, or authority issuance. Frozen collection permit and lease compatibility, request-ledger compilation from existing HTTP artifacts, and source-capture scheduling, permit verification, fixture execution, and response and context archiving are tested offline. Native frozen-pool operation, guarded transport, admission, cutoff, and terminal evidence are tested with offline fixtures. The registered frozen-stage coordinator has end-to-end synthetic success, inconclusive, and resealed-binding refusal coverage; it remains offline replay only and does not calculate terminal gates or issue authority. Live provider qualification remains open";
 
@@ -88,6 +132,15 @@ const REQUIRED_TESTS: &[&str] = &[
     "native_w0_response_replay_binds_archives_and_preserves_v1_fallback",
     "native_coverage_response_replay_validates_distributions_and_reserves_facets",
     "native_selector_stage_binds_registered_inventory_and_paired_orders",
+    "o07_migration_ledger_matches_exact_frozen_owner_set_and_native_help",
+    "o07_migration_ledger_rejects_duplicate_unknown_and_unregistered_rows",
+    "o07_migration_ledger_rejects_overclaims_fake_cli_and_unknown_fields",
+    "o07_migration_ledger_cli_distinguishes_known_and_unknown_commands",
+    "o07_migration_ledger_rejects_unsafe_component_paths",
+    "o07_migration_ledger_rejects_component_source_hash_drift",
+    "o07_migration_ledger_rejects_reviewed_test_source_hash_drift",
+    #[cfg(unix)]
+    "o07_migration_ledger_rejects_component_symlinks",
     #[cfg(unix)]
     "verify_operator_inputs_refuses_historical_noncanonical_candidate_identity",
     #[cfg(unix)]
@@ -224,37 +277,172 @@ const GUARDED_DRIVER_TESTS: &[&str] = &[
 ];
 
 fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
-    let stdout = command(
-        root,
-        "cargo",
-        &[
-            "test",
-            "--locked",
-            "--offline",
-            "-p",
-            "ssx-infra",
-            "--bin",
-            "ssx-coverage-replay",
-            "--test",
-            "coverage_engine_replay",
-            "--test",
-            "coverage_acquisition_schedule",
-            "--test",
-            "coverage_operator_inputs",
-            "--test",
-            "coverage_operator_checkout",
-        ],
-        records,
-    )?;
-    verify_replay_tests(&stdout, records)?;
+    let ledger: Value = serde_json::from_str(LEDGER).map_err(|error| error.to_string())?;
+    let mut outputs = BTreeMap::new();
+    for target in TEST_TARGETS {
+        let stdout = command(
+            root,
+            "cargo",
+            &[
+                "test",
+                "--locked",
+                "--offline",
+                "-p",
+                "ssx-infra",
+                target.cargo_flag,
+                target.cargo_name,
+            ],
+            records,
+        )?;
+        verify_target_linked_tests(&ledger, target.ledger_name, &stdout)?;
+        records.push(target_evidence(root, &ledger, target.ledger_name, &stdout)?);
+        outputs.insert(target.ledger_name, stdout);
+    }
 
-    verify_required_tests(&stdout, GUARDED_DRIVER_TESTS, "O07 guarded-driver binary")?;
+    let aggregate = outputs
+        .values()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join("\n");
+    verify_replay_tests(&aggregate, records)?;
+
+    verify_required_tests(
+        &aggregate,
+        GUARDED_DRIVER_TESTS,
+        "O07 guarded-driver binary",
+    )?;
     records.push(json!({
         "O07_guarded_driver_no_call_handoff": {
             "scope": "binary-local untrusted facts and test-only typed O08 verifier seam with durable no-call artifacts; no production no-call path, public library API, trusted CLI receipt path, or provider dispatch",
             "completed_tests": GUARDED_DRIVER_TESTS,
         },
     }));
+    Ok(())
+}
+
+fn target_evidence(root: &Path, ledger: &Value, target: &str, stdout: &str) -> Result<Value> {
+    let completed_test_lines = test_pass_lines(stdout)?;
+    let mut source_files = BTreeMap::new();
+    for link in ledger_test_links(ledger)? {
+        if link["target"] != target || !platform_is_active(link["platform"].as_str().unwrap_or(""))
+        {
+            continue;
+        }
+        let path = link["source"]
+            .as_str()
+            .ok_or("ledger-test-source-invalid")?;
+        let bytes = std::fs::read(root.join(path)).map_err(|error| error.to_string())?;
+        let sha256 = sha256_hex(&bytes);
+        if let Some(previous) = source_files.get(path) {
+            if previous != &sha256 {
+                return Err("target-source-hash-changed-during-gate".into());
+            }
+        } else {
+            source_files.insert(path.to_owned(), sha256);
+        }
+    }
+    Ok(json!({
+        "O07_selected_test_target": {
+            "target": target,
+            "active_platform": active_platform(),
+            "test_output_sha256": sha256_hex(stdout.as_bytes()),
+            "completed_test_lines": completed_test_lines,
+            "linked_source_sha256": source_files,
+        }
+    }))
+}
+
+fn ledger_test_links(ledger: &Value) -> Result<Vec<&Value>> {
+    let mut links = Vec::new();
+    for entry in ledger["entries"]
+        .as_array()
+        .ok_or("ledger-entries-not-array")?
+    {
+        for link in entry["required_o07_tests"]
+            .as_array()
+            .ok_or("required-tests-not-array")?
+        {
+            links.push(link);
+        }
+    }
+    for link in ledger["regression_tests"]
+        .as_array()
+        .ok_or("ledger-regression-tests-not-array")?
+    {
+        links.push(link);
+    }
+    Ok(links)
+}
+
+fn platform_is_active(platform: &str) -> bool {
+    match platform {
+        "any" => true,
+        "unix" => cfg!(unix),
+        "linux" => cfg!(target_os = "linux"),
+        "non-unix" => !cfg!(unix),
+        _ => false,
+    }
+}
+
+fn active_platform() -> &'static str {
+    if cfg!(target_os = "linux") {
+        "linux"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(unix) {
+        "unix"
+    } else {
+        std::env::consts::OS
+    }
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut output = String::with_capacity(64);
+    for byte in Sha256::digest(bytes).iter().copied() {
+        output.push(HEX[(byte >> 4) as usize] as char);
+        output.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    output
+}
+
+fn test_pass_lines(stdout: &str) -> Result<BTreeSet<String>> {
+    let mut lines = BTreeSet::new();
+    for line in stdout.lines().filter(|line| line.starts_with("test ")) {
+        if line.starts_with("test result:") {
+            continue;
+        }
+        let (name, result) = line
+            .strip_prefix("test ")
+            .and_then(|line| line.split_once(" ... "))
+            .ok_or("cargo-test-output-line-malformed")?;
+        if result == "ok" && !lines.insert(format!("test {name} ... ok")) {
+            return Err(format!("duplicate cargo test pass line: {line}"));
+        }
+    }
+    Ok(lines)
+}
+
+fn verify_target_linked_tests(ledger: &Value, target: &str, stdout: &str) -> Result<()> {
+    let passed = test_pass_lines(stdout)?;
+    for link in ledger_test_links(ledger)? {
+        if link["target"] != target {
+            continue;
+        }
+        let platform = link["platform"]
+            .as_str()
+            .ok_or("ledger-test-platform-invalid")?;
+        if !platform_is_active(platform) {
+            continue;
+        }
+        let name = link["name"].as_str().ok_or("ledger-test-name-invalid")?;
+        let expected = format!("test {name} ... ok");
+        if !passed.contains(&expected)
+            || stdout.lines().filter(|line| *line == expected).count() != 1
+        {
+            return Err(format!("missing or duplicate target test pass: {name}"));
+        }
+    }
     Ok(())
 }
 
