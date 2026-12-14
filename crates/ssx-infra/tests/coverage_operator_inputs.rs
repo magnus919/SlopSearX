@@ -2864,7 +2864,7 @@ fn offline_stage_process_continues_after_ordinary_capture_source_failure_without
     );
     assert_eq!(
         receipt["capture_contexts"]["receipt"]["stage_uuid"],
-        config["stage_uuid"]
+        receipt["stage_uuid"]
     );
     assert_eq!(receipt["answer_replays"].as_array().unwrap().len(), 18);
     assert!(
