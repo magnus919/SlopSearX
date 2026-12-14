@@ -159,6 +159,18 @@ partial archive, credential-reflection suppression and terminal outcomes.
 The coordinator records `native-registered` for this wire path. Historical
 and explicit fixture transports retain their existing evidence meaning.
 
+The Python `_PinnedSelectorTransport` is the internal caller: it starts the
+digest-pinned child with `dispatch-registered-selector` and streams the permit,
+request, and credential over stdin. This Linux-only child route is deliberately
+omitted from the binary's advertised public usage. A process-level regression
+feeds malformed wire input and checks that Linux reaches the route-specific
+parser refusal before any permit authority or network send; on other platforms
+the same token falls through to the generic unknown-command refusal. The
+existing wire test separately proves that an absent or mismatched one-shot
+claim is refused without writing a dispatch marker. These checks do not verify
+the upstream issuer's admission, establish a valid admission, or qualify live
+provider behavior. The external issuer remains the authority for permits.
+
 ### Replay the registered selector stage
 
 Run `ssx-coverage-replay replay-selector-stage SNAPSHOTS SHA256 REGISTRATION SHA256 ARCHIVE INDEX SHA256`.

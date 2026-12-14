@@ -935,6 +935,12 @@
           "platform": "any"
         },
         {
+          "name": "dispatch_registered_selector_route_refuses_malformed_wire_before_authority_or_network",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "any"
+        },
+        {
           "name": "selector_wire::tests::selector_wire_requires_the_matching_permit_and_consumes_one_dispatch",
           "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_wire.rs",
@@ -1660,6 +1666,12 @@
         }
       ],
       "required_o07_tests": [
+        {
+          "name": "dispatch_registered_selector_route_refuses_malformed_wire_before_authority_or_network",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "any"
+        },
         {
           "name": "selector_wire::tests::selector_wire_requires_the_matching_permit_and_consumes_one_dispatch",
           "target": "bin:ssx-coverage-replay",

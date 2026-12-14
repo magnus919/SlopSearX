@@ -320,17 +320,26 @@ mod tests {
             .open(root.join(format!("{stem}.claim.json")))
             .unwrap();
         file.write_all(claim.to_string().as_bytes()).unwrap();
+        drop(file);
+        let claim_path = root.join(format!("{stem}.claim.json"));
+        let marker_path = root.join(format!("{stem}.native-dispatch"));
+        let mut mismatched_claim = claim.clone();
+        mismatched_claim["permit_sha256"] = json!("e".repeat(64));
+        fs::write(&claim_path, mismatched_claim.to_string()).unwrap();
+        assert_eq!(admit(&input, &root), Err("selector wire claim binding"));
+        assert!(!marker_path.exists());
+        fs::write(&claim_path, claim.to_string()).unwrap();
         let mut changed = fixture();
         changed.request_json.push(' ');
         assert_eq!(admit(&changed, &root), Err("selector wire permit binding"));
-        assert!(!root.join(format!("{stem}.native-dispatch")).exists());
+        assert!(!marker_path.exists());
         assert_eq!(admit(&input, &root), Ok(()));
         assert_eq!(
             admit(&input, &root),
             Err("selector wire dispatch already claimed or unavailable")
         );
         assert_eq!(
-            fs::read_to_string(root.join(format!("{stem}.native-dispatch"))).unwrap(),
+            fs::read_to_string(marker_path).unwrap(),
             input.permit_sha256
         );
     }
