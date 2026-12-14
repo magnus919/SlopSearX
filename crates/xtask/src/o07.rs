@@ -332,7 +332,7 @@ fn target_evidence(root: &Path, ledger: &Value, target: &str, stdout: &str) -> R
             .as_str()
             .ok_or("ledger-test-source-invalid")?;
         let bytes = std::fs::read(root.join(path)).map_err(|error| error.to_string())?;
-        let sha256 = format!("{:x}", Sha256::digest(bytes));
+        let sha256 = sha256_hex(&bytes);
         if let Some(previous) = source_files.get(path) {
             if previous != &sha256 {
                 return Err("target-source-hash-changed-during-gate".into());
@@ -345,7 +345,7 @@ fn target_evidence(root: &Path, ledger: &Value, target: &str, stdout: &str) -> R
         "O07_selected_test_target": {
             "target": target,
             "active_platform": active_platform(),
-            "test_output_sha256": format!("{:x}", Sha256::digest(stdout.as_bytes())),
+            "test_output_sha256": sha256_hex(stdout.as_bytes()),
             "completed_test_lines": completed_test_lines,
             "linked_source_sha256": source_files,
         }
@@ -394,6 +394,16 @@ fn active_platform() -> &'static str {
     } else {
         std::env::consts::OS
     }
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut output = String::with_capacity(64);
+    for byte in Sha256::digest(bytes).iter().copied() {
+        output.push(HEX[(byte >> 4) as usize] as char);
+        output.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    output
 }
 
 fn test_pass_lines(stdout: &str) -> Result<BTreeSet<String>> {

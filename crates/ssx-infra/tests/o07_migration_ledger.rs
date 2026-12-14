@@ -14,7 +14,7 @@ const O07_GATE: &str = include_str!("../../xtask/src/o07.rs");
 const COVERAGE_REPLAY_MAIN: &str = include_str!("../src/bin/ssx-coverage-replay/main.rs");
 #[path = "o07_migration_ledger/test_links.rs"]
 mod test_links;
-use test_links::REVIEWED_TEST_LINKS;
+use test_links::{REVIEWED_TEST_LINKS, ReviewedTestLink};
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 const EXPECTED_REGRESSION_TESTS: &[&str] = &[
     "o07_migration_ledger_matches_exact_frozen_owner_set_and_native_help",
@@ -349,11 +349,21 @@ fn validate_test_source_hash(
 ) -> Result<(), String> {
     let source_path = checked_repo_source(native_root, source_path, "crates/ssx-infra/")?;
     let source = fs::read(source_path).map_err(|_| "required-test-source-missing")?;
-    let actual_sha256 = format!("{:x}", Sha256::digest(source));
+    let actual_sha256 = sha256_hex(&source);
     if actual_sha256 != expected_sha256 {
         return Err("required-test-source-hash-mismatch".into());
     }
     Ok(())
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut output = String::with_capacity(64);
+    for byte in Sha256::digest(bytes).iter().copied() {
+        output.push(HEX[(byte >> 4) as usize] as char);
+        output.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    output
 }
 
 fn validate_test_link_registry_coverage(ledger: &Value) -> Result<(), String> {
@@ -419,7 +429,7 @@ fn validate_native_source_anchor(
         .ok_or("native-component-anchor-not-reviewed")?;
     let path = checked_repo_source(native_root, source_path, "crates/ssx-infra/src/")?;
     let source = std::fs::read(path).map_err(|_| "native-component-file-missing")?;
-    let actual_sha256 = format!("{:x}", Sha256::digest(source));
+    let actual_sha256 = sha256_hex(&source);
     if actual_sha256 != *expected_sha256 {
         return Err("native-component-source-hash-mismatch".into());
     }
