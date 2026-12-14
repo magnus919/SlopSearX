@@ -943,7 +943,8 @@
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "No composed lifecycle mapping. A Linux selector-dispatch implementation exists in source but is omitted from advertised usage/help and is not claimed as a documented CLI replacement."
+        "No composed lifecycle mapping. A Linux selector-dispatch implementation exists in source but is omitted from advertised usage/help and is not claimed as a documented CLI replacement.",
+        "Its existing fallback consumer synthesizes c0.. IDs from the length of ordered_source_ids instead of preserving source identities; rotated fallback identity is not validated by this Python caller."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,
@@ -1058,12 +1059,122 @@
       "legacy_symbols": [
         "replay_legacy_v1_control"
       ],
-      "completion_claim": "no_native_successor",
-      "native_surfaces": [],
-      "required_o07_tests": [],
-      "parity_boundary": "none",
+      "completion_claim": "partial_native_subset",
+      "native_surfaces": [
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "compile-w0-request",
+          "argument_contract": "SNAPSHOTS SHA256 OPERATION [base|repeat|rotate]",
+          "help_line": "ssx-coverage-replay compile-w0-request SNAPSHOTS SHA256 OPERATION [base|repeat|rotate]",
+          "platform": "any",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/w0_request.rs",
+              "symbol": "cli"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "replay-w0-response",
+          "argument_contract": "SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256",
+          "help_line": "ssx-coverage-replay replay-w0-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256",
+          "platform": "any",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/w0_response.rs",
+              "symbol": "cli"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "replay-selector-stage",
+          "argument_contract": "SNAPSHOTS SHA256 REGISTRATION SHA256 ARCHIVE INDEX SHA256",
+          "help_line": "ssx-coverage-replay replay-selector-stage SNAPSHOTS SHA256 REGISTRATION SHA256 ARCHIVE INDEX SHA256",
+          "platform": "any",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_stage.rs",
+              "symbol": "cli"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
+        }
+      ],
+      "required_o07_tests": [
+        {
+          "name": "native_w0_request_compiles_frozen_base_repeat_rotate_navigation_and_neutral",
+          "target": "integration:coverage_acquisition_schedule",
+          "source": "crates/ssx-infra/tests/coverage_acquisition_schedule.rs",
+          "platform": "any"
+        },
+        {
+          "name": "w0_request::tests::private_source_pool_does_not_change_the_existing_request_receipt",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/w0_request.rs",
+          "platform": "any"
+        },
+        {
+          "name": "native_w0_response_replay_binds_archives_and_preserves_v1_fallback",
+          "target": "integration:coverage_acquisition_schedule",
+          "source": "crates/ssx-infra/tests/coverage_acquisition_schedule.rs",
+          "platform": "any"
+        },
+        {
+          "name": "w0_response::tests::legacy_control_reorders_source_prefix_and_preserves_tail",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/w0_response.rs",
+          "platform": "any"
+        },
+        {
+          "name": "w0_response::tests::legacy_control_checks_archive_pins_before_response_replay",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/w0_response.rs",
+          "platform": "any"
+        },
+        {
+          "name": "w0_response::tests::legacy_control_invalid_response_falls_back_to_identity_with_unknown_usage",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/w0_response.rs",
+          "platform": "any"
+        },
+        {
+          "name": "w0_response::tests::rotated_fallback_keeps_variant_prefix_order_and_original_tail",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/w0_response.rs",
+          "platform": "any"
+        },
+        {
+          "name": "w0_response::tests::legacy_source_fixture_matches_the_registered_artifact_pin",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/w0_response.rs",
+          "platform": "any"
+        },
+        {
+          "name": "native_selector_stage_binds_registered_inventory_and_paired_orders",
+          "target": "integration:coverage_acquisition_schedule",
+          "source": "crates/ssx-infra/tests/coverage_acquisition_schedule.rs",
+          "platform": "any"
+        },
+        {
+          "name": "selector_stage::tests::w0_stage_appends_tail_once_for_ranked_and_rotated_fallback_orders",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_stage.rs",
+          "platform": "any"
+        }
+      ],
+      "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "No native frozen legacy-control replay; intent-ranking replay is different."
+        "This offline native subset compiles a pinned frozen W0 request, checks and replays one separately archived response, and composes the registered W0 stage order; it does not execute the Python replay_legacy_v1_control function, its HTTPX response.json parser bridge, or its current SearchService method-fingerprint gate.",
+        "The historical V1 Python bytes are checked only by a test fixture; the production Rust binary does not load, hash, or execute them, so runtime cross-language equivalence is not established.",
+        "The existing Python coverage_jev_execution.py consumer synthesizes c0.. IDs from ordered_source_ids length on fallback and therefore cannot validate rotated fallback identity. No Python caller change is included; this limitation remains open.",
+        "No live provider request, source acquisition, full runtime/source qualification, timing, or study-quality result is claimed."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,

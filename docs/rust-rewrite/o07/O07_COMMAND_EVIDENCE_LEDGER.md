@@ -11,3 +11,19 @@ The regression checks the exact 20-row `owner == O07` set and source blobs again
 The checker validates that component files stay under `crates/ssx-infra/src`, match exact reviewed SHA-256 pins, and do not resolve through symlinks. Component entries remain source-location pointers; they are not proof of CLI dispatch or runtime reachability. Required-test links must equal the reviewed tuples in `crates/ssx-infra/tests/o07_migration_ledger/test_links.rs`: full test name, Cargo target, source path, platform and source SHA-256. The checker hashes each linked source file and rejects missing, duplicate, changed or unreviewed links. These source associations are reviewed metadata; they do not infer semantic coverage or completeness. CLI probes check spelling/help plus safe missing-argument refusal (and the read-only status command); these checks do not prove a valid invocation's full behavior or cross-language parity. The O07 gate runs each selected Cargo target separately, checks the linked test's exact full `test <name> ... ok` line against its target and active platform, and records that target's output and linked source hashes. It also retains aggregate required-test assertions. These checks do not establish Python parity or retirement acceptance.
 
 `coverage_jev_execution.py` has no advertised selector-dispatch CLI mapping: an implementation branch exists in source, but the command is omitted from usage/help. The ledger does not treat that branch as a supported command replacement.
+
+`coverage_legacy_control.py` now has a `partial_native_subset` mapping for the
+offline `compile-w0-request`, `replay-w0-response`, and registered
+`replay-selector-stage` commands. Its links cover request/source identity,
+archive pinning, ranked and invalid-response fallback order, and the registered
+pool tail. This mapping does not execute `replay_legacy_v1_control`, its
+HTTPX response parser bridge, or its current `SearchService` method-fingerprint
+gate. The production Rust binary uses the native frozen-response parser; the
+historical Python bytes are checked only by a test fixture.
+
+The separate Python `coverage_jev_execution.py` fallback consumer synthesizes
+`c0..` identifiers from the count of `ordered_source_ids` instead of preserving
+those source identities. Its callback therefore cannot validate a rotated
+fallback identity; the native stage's source-identity check does not repair that
+Python caller or establish full parity. Neither row accepts Python retirement,
+live provider behavior, runtime qualification, or study-quality results.
