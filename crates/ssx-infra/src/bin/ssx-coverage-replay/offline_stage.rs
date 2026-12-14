@@ -4,7 +4,7 @@
 //! provider, imports Python, issues a gate receipt, or grants study authority.
 use super::{
     operator_inputs, read_bounded,
-    transport::{digest, is_digest},
+    transport::{MAX_BUNDLE_BYTES, digest, is_digest},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -34,6 +34,7 @@ const MAX_STEP_RUNTIME: Duration = Duration::from_secs(120);
 #[serde(deny_unknown_fields)]
 struct Fixture {
     schema: String,
+    provenance: String,
     stage_uuid: String,
     source_revision: String,
     acquisition: AcquisitionFixture,
@@ -291,12 +292,21 @@ fn run_step_with_timeout(arguments: &[OsString], timeout: Duration) -> Result<St
     if stderr_overflow {
         return Err("native replay diagnostics exceed coordinator bound".into());
     }
-    let value = serde_json::from_slice(&stdout_bytes)
-        .map_err(|_| "native replay step did not emit a JSON receipt")?;
+    let step_name = arguments
+        .first()
+        .and_then(|value| value.to_str())
+        .unwrap_or("unknown-step");
+    let step_stderr_sha256 = digest(&stderr_bytes);
+    let value = serde_json::from_slice(&stdout_bytes).map_err(|_| {
+        format!(
+            "native replay step {step_name} did not emit a JSON receipt (exit_success={}; stderr_sha256={step_stderr_sha256})",
+            status.is_some_and(|status| status.success())
+        )
+    })?;
     Ok(Step {
         value,
         exit_success: status.is_some_and(|status| status.success()),
-        stderr_sha256: digest(&stderr_bytes),
+        stderr_sha256: step_stderr_sha256,
     })
 }
 
@@ -354,6 +364,10 @@ fn validate_fixture(raw: &[u8], pin: &str) -> Result<Fixture, String> {
     let fixture: Fixture =
         serde_json::from_slice(raw).map_err(|_| "offline stage fixture schema invalid")?;
     if fixture.schema != FIXTURE_SCHEMA
+        || !matches!(
+            fixture.provenance.as_str(),
+            "synthetic-offline-test" | "pinned-recorded-offline"
+        )
         || !is_digest(&fixture.acquisition.replay_index_sha256)
         || !is_digest(&fixture.selector.archive_template_sha256)
         || !is_digest(&fixture.capture.fixture_sha256)
@@ -514,9 +528,13 @@ fn validate_pair_bindings(
         let result = selected_orders
             .get(task_id)
             .ok_or("offline answer pairs do not bind a completed selector task")?;
+        let expected_capture_inventory_sha256 = digest(
+            &serde_json::to_vec(&task["captures"])
+                .map_err(|_| "offline answer pair capture inventory invalid")?,
+        );
         if task["orders"]["w0"] != result["w0"]
             || task["orders"]["candidate"] != result["candidate"]
-            || task["expected_capture_inventory_sha256"] != capture_contexts["inventory_sha256"]
+            || task["expected_capture_inventory_sha256"] != expected_capture_inventory_sha256
             || task["captures"] != captured_tasks[task_id]
         {
             return Err("offline answer pair selector or capture binding mismatch".into());
@@ -556,6 +574,93 @@ fn validate_pair_bindings(
                 "offline answer pair card inventory differs from frozen acquisition".into(),
             );
         }
+    }
+    Ok(())
+}
+
+fn validate_pair_cohort_bindings(
+    pairs_input: &Value,
+    acquisition_manifest: &Value,
+) -> Result<(), String> {
+    let pairs = pairs_input
+        .as_array()
+        .ok_or("offline answer pair input must be a task array")?;
+    let cohort = acquisition_manifest["research_cases"]
+        .as_array()
+        .ok_or("offline verified cohort research inventory missing")?;
+    if pairs.len() != 8 || cohort.len() != 8 {
+        return Err("offline answer pair cohort inventory mismatch".into());
+    }
+    let mut by_id = BTreeMap::new();
+    for case in cohort {
+        let id = case["task_id"]
+            .as_str()
+            .ok_or("offline verified cohort task identity missing")?;
+        if by_id.insert(id, case).is_some() {
+            return Err("offline verified cohort task identity duplicated".into());
+        }
+    }
+    let mut seen = BTreeSet::new();
+    for (index, pair) in pairs.iter().enumerate() {
+        let id = pair["task_id"]
+            .as_str()
+            .ok_or("offline answer pair task identity missing")?;
+        let case = by_id
+            .get(id)
+            .ok_or("offline answer task is absent from verified cohort")?;
+        if !seen.insert(id) {
+            return Err("offline answer pair task identity duplicated".into());
+        }
+        if pair["task_index"].as_u64() != Some(index as u64 + 1)
+            || cohort[index]["task_id"].as_str() != Some(id)
+        {
+            return Err("offline answer task order differs from verified cohort".into());
+        }
+        let facets = case["critical_facets"]
+            .as_array()
+            .ok_or("offline verified cohort critical facets missing")?;
+        if facets.len() != 2 {
+            return Err("offline verified cohort critical facet count invalid".into());
+        }
+        let mut expected_checks = Vec::new();
+        for facet in facets {
+            let facet_id = facet["facet_id"]
+                .as_str()
+                .ok_or("offline verified cohort facet identity missing")?;
+            let checks = facet["critical_checks"]
+                .as_array()
+                .ok_or("offline verified cohort critical checks missing")?;
+            if checks.len() != 2 {
+                return Err("offline verified cohort critical check count invalid".into());
+            }
+            for (index, description) in checks.iter().enumerate() {
+                let description = description
+                    .as_str()
+                    .ok_or("offline verified cohort critical check invalid")?;
+                expected_checks.push(json!({
+                    "id": format!("{facet_id}-C{}", index + 1),
+                    "description": description,
+                }));
+            }
+        }
+        let expected_purpose = format!(
+            "{}\n{}",
+            case["task_question"]
+                .as_str()
+                .ok_or("offline verified cohort task question missing")?,
+            case["purpose"]
+                .as_str()
+                .ok_or("offline verified cohort purpose missing")?,
+        );
+        if pair["task_question"] != case["search_query"]
+            || pair["purpose"] != expected_purpose
+            || pair["critical_checks"] != json!(expected_checks)
+        {
+            return Err("offline answer task text or checks differ from verified cohort".into());
+        }
+    }
+    if seen.len() != by_id.len() {
+        return Err("offline answer pair cohort coverage mismatch".into());
     }
     Ok(())
 }
@@ -818,12 +923,38 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
     {
         return Err("offline stage fixture child pin mismatch".into());
     }
+    let replay_index_value: Value = serde_json::from_slice(&replay_index)
+        .map_err(|_| "offline acquisition replay index invalid")?;
+    let replay_operations = replay_index_value["operations"]
+        .as_array()
+        .ok_or("offline acquisition replay operation inventory missing")?;
+    for operation in replay_operations {
+        let bundle_pin = operation["bundle_sha256"]
+            .as_str()
+            .filter(|pin| is_digest(pin))
+            .ok_or("offline acquisition bundle pin invalid")?;
+        let bundle = read_fixture_file(
+            fixture_root,
+            &FixtureFile {
+                path: format!("{bundle_pin}.json"),
+                sha256: bundle_pin.to_owned(),
+            },
+            MAX_BUNDLE_BYTES,
+        )?;
+        let document: Value =
+            serde_json::from_slice(&bundle).map_err(|_| "offline acquisition bundle invalid")?;
+        let expected_mode = if fixture.provenance == "synthetic-offline-test" {
+            "synthetic-scenario"
+        } else {
+            "recorded-replay"
+        };
+        if document["mode"] != expected_mode {
+            return Err("offline acquisition bundle provenance mismatch".into());
+        }
+    }
     let selector_archive = resolve_directory(fixture_root, &fixture.selector.archive)?;
     let answer_archive = resolve_directory(fixture_root, &fixture.answers.archive)?;
-    let mut acquisition_index_path = PathBuf::from(&fixture.acquisition.replay_index.path);
-    if !acquisition_index_path.is_absolute() {
-        acquisition_index_path = fixture_root.join(acquisition_index_path);
-    }
+    let acquisition_index_path = fixture_root.join(&fixture.acquisition.replay_index.path);
     let protocol = verified
         .artifacts
         .get("protocol")
@@ -847,6 +978,10 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
     }
     let pairs_input: Value = serde_json::from_slice(&pairs_input_raw)
         .map_err(|_| "offline answer pair input invalid")?;
+    let verified_acquisition_manifest: Value =
+        serde_json::from_slice(&verified.acquisition_manifest)
+            .map_err(|_| "offline verified acquisition manifest invalid")?;
+    validate_pair_cohort_bindings(&pairs_input, &verified_acquisition_manifest)?;
 
     create_output_directory(output_root)?;
     let manifest_path = output_root.join("acquisition-manifest.json");
@@ -870,7 +1005,9 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
         snapshot_root.as_os_str(),
     ]))?;
     check_stage_binding(&acquisition_step.value, stage_uuid, source_revision)?;
-    if acquisition_step.value.get("stage").and_then(Value::as_str) != config["stage_kind"].as_str()
+    if acquisition_step.value["schema"] != "slopsearx-coverage-acquisition-stage-replay/1"
+        || acquisition_step.value.get("stage").and_then(Value::as_str)
+            != config["stage_kind"].as_str()
         || acquisition_step.value["manifest_sha256"] != acquisition_manifest_sha256
         || acquisition_step.value["acquisition_plan_sha256"] != digest(&verified.acquisition_plan)
     {
@@ -960,7 +1097,8 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
         OsStr::new(selector_index_sha256.as_str()),
     ]))?;
     check_stage_binding(&selector_step.value, stage_uuid, source_revision)?;
-    if selector_step.value["snapshot_index_sha256"] != snapshot_pin
+    if selector_step.value["schema"] != "slopsearx-coverage-selector-stage-replay/1"
+        || selector_step.value["snapshot_index_sha256"] != snapshot_pin
         || selector_step.value["registration_sha256"] != registration_sha256
         || selector_step.value["archive_index_sha256"] != selector_index_sha256
     {
@@ -982,6 +1120,8 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
             "checkout_source_sha256": checkout.source_sha256,
             "configured_private_roots": private_roots,
             "fixture_sha256": fixture_pin,
+            "fixture_provenance": fixture.provenance.as_str(),
+            "synthetic_fixture": fixture.provenance == "synthetic-offline-test",
             "status": "offline-replay-inconclusive",
             "provider_requests": 0,
             "fresh_execution_authorized": false,
@@ -1002,9 +1142,9 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
                 "answer_pairs_input_sha256": fixture.answers.pairs_input_sha256,
                 "answer_archive_receipt_sha256": fixture.answers.response_receipt_sha256,
             },
-            "acquisition": {"receipt": acquisition_step.value, "process_exit_success": acquisition_step.exit_success, "stderr_sha256": acquisition_step.stderr_sha256},
-            "selector_inputs": {"receipt": selector_inputs_step.value, "process_exit_success": selector_inputs_step.exit_success, "stderr_sha256": selector_inputs_step.stderr_sha256},
-            "selector_replay": {"receipt": selector_step.value, "process_exit_success": selector_step.exit_success, "stderr_sha256": selector_step.stderr_sha256},
+            "acquisition": {"fixture_provenance": fixture.provenance.as_str(), "synthetic_fixture": fixture.provenance == "synthetic-offline-test", "receipt": acquisition_step.value, "process_exit_success": acquisition_step.exit_success, "stderr_sha256": acquisition_step.stderr_sha256},
+            "selector_inputs": {"fixture_provenance": fixture.provenance.as_str(), "synthetic_fixture": fixture.provenance == "synthetic-offline-test", "receipt": selector_inputs_step.value, "process_exit_success": selector_inputs_step.exit_success, "stderr_sha256": selector_inputs_step.stderr_sha256},
+            "selector_replay": {"fixture_provenance": fixture.provenance.as_str(), "synthetic_fixture": fixture.provenance == "synthetic-offline-test", "receipt": selector_step.value, "process_exit_success": selector_step.exit_success, "stderr_sha256": selector_step.stderr_sha256},
             "downstream": {"status": "not-run-after-inconclusive-selector"},
             "terminal_handoff": {
                 "status": "native-gate-calculation-not-present",
@@ -1157,6 +1297,12 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
         pairs_input_path.as_os_str(),
         OsStr::new(fixture.answers.pairs_input_sha256.as_str()),
     ]))?;
+    if pairs_step.value["schema"] != "slopsearx-coverage-answer-pairs/1"
+        || pairs_step.value["input_sha256"] != fixture.answers.pairs_input_sha256
+        || pairs_step.value["provider_requests"] != 0
+    {
+        return Err("offline answer pair output binding mismatch".into());
+    }
     validate_pair_bindings(
         &pairs_input,
         &selector_inputs_step.value,
@@ -1164,18 +1310,21 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
         &contexts_step.value,
     )?;
     let pairs_output_path = output_root.join("answer-pairs.json");
-    let pairs_output_pin = write_value(&pairs_output_path, &pairs_step.value)?;
+    write_value(&pairs_output_path, &pairs_step.value)?;
+    let request_input = super::answer_pairs::request_schedule_input(&pairs_step.value)?;
+    let request_input_path = output_root.join("answer-request-input.json");
+    let request_input_pin = write_value(&request_input_path, &request_input)?;
     let request_step = run_step(&child_args(&[
         OsStr::new("prepare-answer-requests"),
-        pairs_output_path.as_os_str(),
-        OsStr::new(pairs_output_pin.as_str()),
+        request_input_path.as_os_str(),
+        OsStr::new(request_input_pin.as_str()),
     ]))?;
     let operations = request_step.value["operations"]
         .as_array()
         .filter(|rows| rows.len() == fixture.answers.response_receipt_sha256.len())
         .ok_or("offline answer response inventory incomplete")?;
     if request_step.value["schema"] != "slopsearx-coverage-answer-request-schedule/1"
-        || request_step.value["input_sha256"] != pairs_output_pin
+        || request_step.value["input_sha256"] != request_input_pin
         || request_step.value["provider_requests"] != 0
     {
         return Err("offline answer request schedule binding mismatch".into());
@@ -1240,6 +1389,8 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
             && matches!(status, "readiness-complete" | "answer-structurally-valid");
         answer_replays.push(json!({
             "operation_id": id,
+            "fixture_provenance": fixture.provenance.as_str(),
+            "synthetic_fixture": fixture.provenance == "synthetic-offline-test",
             "status": status,
             "receipt": replay_step.value,
             "process_exit_success": replay_step.exit_success,
@@ -1286,6 +1437,8 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
         "checkout_source_sha256": checkout.source_sha256,
         "configured_private_roots": private_roots,
         "fixture_sha256": fixture_pin,
+        "fixture_provenance": fixture.provenance.as_str(),
+        "synthetic_fixture": fixture.provenance == "synthetic-offline-test",
         "status": if complete { "offline-replay-complete-awaiting-native-gate-calculation" } else { "offline-replay-inconclusive" },
         "provider_requests": 0,
         "fresh_execution_authorized": false,
@@ -1306,13 +1459,14 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
             "answer_pairs_input_sha256": fixture.answers.pairs_input_sha256,
             "answer_archive_receipt_sha256": fixture.answers.response_receipt_sha256,
         },
-        "acquisition": {"receipt": acquisition_step.value, "process_exit_success": acquisition_step.exit_success, "stderr_sha256": acquisition_step.stderr_sha256},
-        "selector_inputs": {"receipt": selector_inputs_step.value, "process_exit_success": selector_inputs_step.exit_success, "stderr_sha256": selector_inputs_step.stderr_sha256},
-        "selector_replay": {"receipt": selector_step.value, "process_exit_success": selector_step.exit_success, "stderr_sha256": selector_step.stderr_sha256},
-        "capture_replay": {"receipt": capture_step.value, "process_exit_success": capture_step.exit_success, "stderr_sha256": capture_step.stderr_sha256},
-        "capture_contexts": {"receipt": contexts_step.value, "process_exit_success": contexts_step.exit_success, "stderr_sha256": contexts_step.stderr_sha256},
-        "answer_pairs": {"receipt": pairs_step.value, "process_exit_success": pairs_step.exit_success, "stderr_sha256": pairs_step.stderr_sha256},
-        "answer_requests": {"receipt": request_step.value, "process_exit_success": request_step.exit_success, "stderr_sha256": request_step.stderr_sha256},
+        "acquisition": {"fixture_provenance": fixture.provenance.as_str(), "synthetic_fixture": fixture.provenance == "synthetic-offline-test", "receipt": acquisition_step.value, "process_exit_success": acquisition_step.exit_success, "stderr_sha256": acquisition_step.stderr_sha256},
+        "selector_inputs": {"fixture_provenance": fixture.provenance.as_str(), "synthetic_fixture": fixture.provenance == "synthetic-offline-test", "receipt": selector_inputs_step.value, "process_exit_success": selector_inputs_step.exit_success, "stderr_sha256": selector_inputs_step.stderr_sha256},
+        "selector_replay": {"fixture_provenance": fixture.provenance.as_str(), "synthetic_fixture": fixture.provenance == "synthetic-offline-test", "receipt": selector_step.value, "process_exit_success": selector_step.exit_success, "stderr_sha256": selector_step.stderr_sha256},
+        "capture_schedule": {"fixture_provenance": fixture.provenance.as_str(), "synthetic_fixture": fixture.provenance == "synthetic-offline-test", "receipt": capture_schedule_step.value, "process_exit_success": capture_schedule_step.exit_success, "stderr_sha256": capture_schedule_step.stderr_sha256},
+        "capture_replay": {"fixture_provenance": fixture.provenance.as_str(), "synthetic_fixture": fixture.provenance == "synthetic-offline-test", "receipt": capture_step.value, "process_exit_success": capture_step.exit_success, "stderr_sha256": capture_step.stderr_sha256},
+        "capture_contexts": {"fixture_provenance": fixture.provenance.as_str(), "synthetic_fixture": fixture.provenance == "synthetic-offline-test", "receipt": contexts_step.value, "process_exit_success": contexts_step.exit_success, "stderr_sha256": contexts_step.stderr_sha256},
+        "answer_pairs": {"fixture_provenance": fixture.provenance.as_str(), "synthetic_fixture": fixture.provenance == "synthetic-offline-test", "receipt": pairs_step.value, "process_exit_success": pairs_step.exit_success, "stderr_sha256": pairs_step.stderr_sha256},
+        "answer_requests": {"fixture_provenance": fixture.provenance.as_str(), "synthetic_fixture": fixture.provenance == "synthetic-offline-test", "receipt": request_step.value, "process_exit_success": request_step.exit_success, "stderr_sha256": request_step.stderr_sha256},
         "answer_replays": answer_replays,
         "terminal_handoff": {
             "status": "native-gate-calculation-not-present",
@@ -1489,6 +1643,59 @@ mod tests {
             json!({"fresh_execution_authorized": true}),
         ] {
             assert!(check_no_authority_claims(&value).is_err());
+        }
+    }
+
+    #[test]
+    fn answer_task_text_and_checks_bind_to_registered_cohort() {
+        let cases = (1..=8)
+            .map(|index| {
+                json!({
+                    "task_id": format!("D27-R{index:02}"),
+                    "search_query": "API deprecation strategy",
+                    "task_question": "How should an internal platform retire an API?",
+                    "purpose": "Find evidence on migration readiness.",
+                    "critical_facets": [
+                        {"facet_id": "D27-Q01-F1", "critical_checks": ["What inventory is collected?", "How are unknown consumers treated?"]},
+                        {"facet_id": "D27-Q01-F2", "critical_checks": ["What is the notice period?", "How is impact checked?"]},
+                    ],
+                })
+            })
+            .collect::<Vec<_>>();
+        let cohort = json!({"research_cases": cases});
+        let pairs = (1..=8)
+            .map(|index| {
+                json!({
+                    "task_index": index,
+                    "task_id": format!("D27-R{index:02}"),
+                    "task_question": "API deprecation strategy",
+                    "purpose": "How should an internal platform retire an API?\nFind evidence on migration readiness.",
+                    "critical_checks": [
+                        {"id": "D27-Q01-F1-C1", "description": "What inventory is collected?"},
+                        {"id": "D27-Q01-F1-C2", "description": "How are unknown consumers treated?"},
+                        {"id": "D27-Q01-F2-C1", "description": "What is the notice period?"},
+                        {"id": "D27-Q01-F2-C2", "description": "How is impact checked?"},
+                    ],
+                })
+            })
+            .collect::<Vec<_>>();
+        let valid = json!(pairs);
+        validate_pair_cohort_bindings(&valid, &cohort).unwrap();
+
+        for (field, replacement) in [
+            ("task_question", json!("resealed wrong question")),
+            ("purpose", json!("resealed wrong purpose")),
+            (
+                "critical_checks",
+                json!([{"id": "D27-Q01-F1-C1", "description": "resealed wrong check"}]),
+            ),
+        ] {
+            let mut tampered = valid.clone();
+            tampered[0][field] = replacement;
+            assert!(
+                validate_pair_cohort_bindings(&tampered, &cohort).is_err(),
+                "accepted resealed {field}"
+            );
         }
     }
 

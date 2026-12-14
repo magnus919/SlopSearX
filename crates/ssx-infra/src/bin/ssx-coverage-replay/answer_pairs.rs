@@ -269,6 +269,70 @@ pub(super) fn cli(input: &Path, input_sha256: &str) -> Result<(), String> {
 
 const ANSWER_PROMPT_SHA256: &str =
     "6b32ce442150ee69531ed5f440619b616ed08187d89dac7d756acadedbace425";
+const ANSWER_PROMPT: &str =
+    include_str!("../../../../../docs/experiments/evidence/EXP-100/answerer-prompt.txt");
+
+pub(super) fn request_schedule_input(pairs: &Value) -> Result<Value, String> {
+    if digest(ANSWER_PROMPT.as_bytes()) != ANSWER_PROMPT_SHA256
+        || pairs["schema"] != "slopsearx-coverage-answer-pairs/1"
+        || pairs["provider_requests"] != 0
+    {
+        return Err("answer request pair input binding invalid".into());
+    }
+    let pair_rows = pairs["pairs"]
+        .as_array()
+        .filter(|rows| rows.len() == MAX_TASKS)
+        .ok_or("answer request pair inventory invalid")?;
+    let mut seen_tasks = BTreeSet::new();
+    let mut tasks = Vec::with_capacity(pair_rows.len());
+    for pair in pair_rows {
+        let task_id = pair["task_id"]
+            .as_str()
+            .ok_or("answer request pair task identity invalid")?;
+        if !identifier(task_id) || !seen_tasks.insert(task_id) {
+            return Err("answer request pair task identity invalid".into());
+        }
+        let answers = pair["answers"]
+            .as_array()
+            .filter(|answers| answers.len() == ARMS.len())
+            .ok_or("answer request pair arms invalid")?;
+        let mut task = None;
+        let mut compiled_answers = Vec::with_capacity(ARMS.len());
+        for (answer, expected_arm) in answers.iter().zip(ARMS) {
+            if answer["arm"] != expected_arm {
+                return Err("answer request pair arms invalid".into());
+            }
+            let body = &answer["body"];
+            let body_task = body
+                .get("task")
+                .and_then(Value::as_object)
+                .ok_or("answer request pair task input invalid")?;
+            if body_task.get("task_id").and_then(Value::as_str) != Some(task_id)
+                || task
+                    .as_ref()
+                    .is_some_and(|previous| previous != &body["task"])
+            {
+                return Err("answer request pair task binding invalid".into());
+            }
+            let body_json = serde_json::to_string(body)
+                .map_err(|_| "answer request pair body serialization failed")?;
+            if answer["body_sha256"].as_str() != Some(digest(body_json.as_bytes()).as_str()) {
+                return Err("answer request pair body digest mismatch".into());
+            }
+            task.get_or_insert_with(|| body["task"].clone());
+            compiled_answers.push(json!({
+                "arm": expected_arm,
+                "body_json": body_json,
+                "body_sha256": answer["body_sha256"],
+            }));
+        }
+        tasks.push(json!({
+            "task": task.ok_or("answer request pair task missing")?,
+            "answers": compiled_answers,
+        }));
+    }
+    Ok(json!({"prompt": ANSWER_PROMPT, "tasks": tasks}))
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

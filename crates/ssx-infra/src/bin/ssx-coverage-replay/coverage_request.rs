@@ -232,8 +232,8 @@ pub(super) fn request_sha256(input: &Value) -> Result<String, String> {
     Ok(digest(&compile(input)?.body))
 }
 
-pub(super) fn cli(root: &Path, pin: &str, id: &str) -> Result<(), String> {
-    let (output, _, _) = prepare(root, pin, id, "base")?;
+pub(super) fn cli(root: &Path, pin: &str, id: &str, variant: &str) -> Result<(), String> {
+    let (output, _, _) = prepare(root, pin, id, variant)?;
     std::io::stdout()
         .lock()
         .write_all(&document(&output)?)

@@ -1148,22 +1148,22 @@ pub(super) fn verify(
         directories,
     };
     let report = json!({
-            "measured_artifact_sha256": artifacts,
-            "measured_unbound_artifacts": ["candidate_identity"],
-            "registered_plan": {
-                "acquisition_plan_sha256": acquisition_plan_sha256,
-                "pool_input_mode": pool_input_mode,
-                "task_ids": task_ids,
-                "operation_ids": operation_ids,
-                "capture_scraper_calls": capture_scraper_calls,
-                "capture_health_calls": 1,
-            },
-            "config_sha256": config_sha256,
-            "initial_registration_sha256": config["initial_registration_sha256"],
-            "scope": "config-registered-input-and-plan-checks-only",
-            "status": "operator-inputs-inspected",
-            "verified_pin_bindings": verified_bindings,
-        });
+        "measured_artifact_sha256": artifacts,
+        "measured_unbound_artifacts": ["candidate_identity"],
+        "registered_plan": {
+            "acquisition_plan_sha256": acquisition_plan_sha256,
+            "pool_input_mode": pool_input_mode,
+            "task_ids": task_ids,
+            "operation_ids": operation_ids,
+            "capture_scraper_calls": capture_scraper_calls,
+            "capture_health_calls": 1,
+        },
+        "config_sha256": config_sha256,
+        "initial_registration_sha256": config["initial_registration_sha256"],
+        "scope": "config-registered-input-and-plan-checks-only",
+        "status": "operator-inputs-inspected",
+        "verified_pin_bindings": verified_bindings,
+    });
     Ok(VerifiedOperatorInputs {
         config: Value::Object(config.clone()),
         report,
@@ -1249,4 +1249,121 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
     stdout
         .write_all(b"\n")
         .map_err(|_| "operator-inputs-output-failed".into())
+}
+
+/// Verify the sealed development pass required before a confirmation replay.
+/// This is deliberately read-only and issues no development or confirmation result.
+pub(super) fn verify_development_receipt(
+    verified: &VerifiedOperatorInputs,
+) -> Result<Value, String> {
+    let config = object(&verified.config, "operator-config-schema-invalid")?;
+    if config.get("stage_kind").and_then(Value::as_str) != Some("confirmation") {
+        return Ok(json!({"status": "not-required", "verified": false}));
+    }
+    let private_paths = object(
+        config
+            .get("private_paths")
+            .ok_or("operator-config-path-inventory-invalid")?,
+        "operator-config-path-inventory-invalid",
+    )?;
+    let receipt_path = private_paths
+        .get("development_pass_receipt")
+        .ok_or("operator-config-development-receipt-binding-incomplete")?;
+    let receipt_path = Path::new(string(receipt_path, "operator-config-path-invalid")?);
+    let expected_sha256 = string(
+        config
+            .get("development_receipt_sha256")
+            .ok_or("operator-config-development-receipt-binding-incomplete")?,
+        "operator-config-development-receipt-pin-invalid",
+    )?;
+    let expected_stage_uuid = string(
+        config
+            .get("development_stage_uuid")
+            .ok_or("operator-config-development-receipt-binding-incomplete")?,
+        "operator-config-development-stage-uuid-invalid",
+    )?;
+    let raw = read_file(receipt_path, 16_384, true)?;
+    if sha256(&raw) != expected_sha256 {
+        return Err("operator-config-development-receipt-digest-mismatch".into());
+    }
+    super::capture_schedule::validate_unique_json_keys(&raw)
+        .map_err(|_| "operator-config-development-receipt-json-invalid")?;
+    let receipt: Value = serde_json::from_slice(&raw)
+        .map_err(|_| "operator-config-development-receipt-json-invalid")?;
+    let receipt = object(
+        &receipt,
+        "operator-config-development-receipt-schema-invalid",
+    )?;
+    let expected_keys: BTreeSet<&str> = [
+        "schema",
+        "stage_uuid",
+        "stage_kind",
+        "status",
+        "protocol_sha256",
+        "source_revision",
+        "source_closure_sha256",
+        "result_sha256",
+    ]
+    .into_iter()
+    .collect();
+    if receipt.keys().map(String::as_str).collect::<BTreeSet<_>>() != expected_keys {
+        return Err("operator-config-development-receipt-schema-invalid".into());
+    }
+    let development_uuid = canonical_uuid(
+        receipt
+            .get("stage_uuid")
+            .ok_or("operator-config-development-receipt-schema-invalid")?,
+    )
+    .map_err(|_| "operator-config-development-receipt-stage-invalid")?;
+    let current_uuid = canonical_uuid(
+        config
+            .get("stage_uuid")
+            .ok_or("operator-config-stage-identity-invalid")?,
+    )
+    .map_err(|_| "operator-config-stage-identity-invalid")?;
+    let forbidden = config["forbidden_stage_uuids"]
+        .as_array()
+        .ok_or("operator-config-forbidden-stage-inventory-invalid")?;
+    let forbidden_uuids = forbidden
+        .iter()
+        .map(|value| canonical_uuid(value))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "operator-config-forbidden-stage-inventory-invalid")?;
+    if receipt.get("schema").and_then(Value::as_str)
+        != Some("coverage-study-development-gate-receipt/1")
+        || development_uuid != expected_stage_uuid
+        || development_uuid == current_uuid
+        || forbidden_uuids.contains(&development_uuid)
+        || receipt.get("stage_kind").and_then(Value::as_str) != Some("development")
+        || receipt.get("status").and_then(Value::as_str) != Some("passed")
+    {
+        return Err("operator-config-development-stage-not-passed".into());
+    }
+    let protocol_sha256 = verified
+        .artifact_sha256
+        .get("protocol")
+        .ok_or("operator-protocol-document-unavailable")?;
+    let closure_sha256 = verified
+        .artifact_sha256
+        .get("qualified_source_closure")
+        .ok_or("operator-source-closure-document-unavailable")?;
+    if receipt.get("protocol_sha256").and_then(Value::as_str) != Some(protocol_sha256)
+        || receipt.get("source_revision").and_then(Value::as_str)
+            != config.get("source_revision").and_then(Value::as_str)
+        || receipt.get("source_closure_sha256").and_then(Value::as_str) != Some(closure_sha256)
+    {
+        return Err("operator-config-development-receipt-binding-mismatch".into());
+    }
+    let result_sha256 = receipt
+        .get("result_sha256")
+        .and_then(Value::as_str)
+        .filter(|pin| digest(pin))
+        .ok_or("operator-config-development-receipt-schema-invalid")?;
+    Ok(json!({
+        "status": "verified",
+        "verified": true,
+        "receipt_sha256": expected_sha256,
+        "development_stage_uuid": development_uuid,
+        "result_sha256": result_sha256,
+    }))
 }

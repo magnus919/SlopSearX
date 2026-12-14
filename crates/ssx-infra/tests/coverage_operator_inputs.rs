@@ -1,4 +1,5 @@
 //! Exercise the read-only operator input command against the checked-in prospective bundle.
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 #[cfg(unix)]
@@ -1456,6 +1457,899 @@ fn offline_stage_process_rejects_pinned_invalid_fixture_before_output_creation()
 }
 
 #[cfg(unix)]
+fn fixture_request_url(base: &str, pairs: &[(&str, String)]) -> String {
+    let mut url = url::Url::parse(base).unwrap();
+    {
+        let mut query = url.query_pairs_mut();
+        for (name, value) in pairs {
+            query.append_pair(name, value);
+        }
+    }
+    url.to_string()
+}
+
+#[cfg(unix)]
+fn synthetic_http_scenario(engine: &str, scenario_id: &str, url: String, body: &[u8]) -> Value {
+    json!({
+        "scenario_id": scenario_id,
+        "engine": engine,
+        "request": {"method": "GET", "url": url},
+        "outcome": {
+            "kind": "http",
+            "status_code": 200,
+            "headers": {"content-type": "application/json"},
+            "body_base64": STANDARD.encode(body),
+            "body_sha256": sha256(body),
+        },
+    })
+}
+
+#[cfg(unix)]
+fn synthetic_acquisition_scenarios(operation: &Value, ordinal: usize) -> Vec<Value> {
+    let operation_id = operation["operation_id"].as_str().unwrap();
+    let query = operation["query"].as_str().unwrap();
+    let navigation = operation["kind"] == "navigation";
+    let count = if navigation {
+        2
+    } else if operation["engines"].as_array().unwrap().len() == 4 {
+        11
+    } else {
+        20
+    };
+    let repo_for = |index: usize| {
+        if navigation && index == 0 {
+            url::Url::parse(operation["target_url"].as_str().unwrap())
+                .unwrap()
+                .path()
+                .trim_start_matches('/')
+                .to_owned()
+        } else {
+            format!("fixture/{}-{index}", operation_id.to_ascii_lowercase())
+        }
+    };
+    let mut scenarios = Vec::new();
+    for engine in operation["engines"].as_array().unwrap() {
+        let engine = engine.as_str().unwrap();
+        match engine {
+            "github" => {
+                let items = (0..count)
+                    .map(|index| {
+                        let repo = repo_for(index);
+                        json!({
+                            "full_name": repo,
+                            "html_url": format!("https://github.com/{repo}"),
+                            "description": format!("Deterministic synthetic source {index} for {operation_id}"),
+                            "stargazers_count": 100 - index,
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                let body =
+                    serde_json::to_vec(&json!({"total_count": count, "items": items})).unwrap();
+                let url = fixture_request_url(
+                    "https://api.github.com/search/repositories",
+                    &[
+                        ("q", query.to_owned()),
+                        ("per_page", "20".into()),
+                        ("page", "1".into()),
+                    ],
+                );
+                scenarios.push(synthetic_http_scenario(
+                    "github",
+                    &format!("{operation_id}-github"),
+                    url,
+                    &body,
+                ));
+            }
+            "openalex" => {
+                let results = (0..count)
+                    .map(|index| {
+                        let work_id = ordinal * 100 + index;
+                        json!({
+                            "id": format!("https://openalex.org/W{work_id}"),
+                            "doi": null,
+                            "title": format!("Synthetic scholarly work {work_id}"),
+                            "relevance_score": 1.0,
+                            "publication_date": "2025-01-01",
+                            "abstract_inverted_index": {"Deterministic": [0], "fixture": [1], "evidence.": [2]},
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                let body = serde_json::to_vec(&json!({"results": results})).unwrap();
+                let url = fixture_request_url(
+                    "https://api.openalex.org/works",
+                    &[("search", query.to_owned()), ("per_page", "20".into())],
+                );
+                scenarios.push(synthetic_http_scenario(
+                    "openalex",
+                    &format!("{operation_id}-openalex"),
+                    url,
+                    &body,
+                ));
+            }
+            "arxiv" => {
+                let entries = (0..count)
+                    .map(|index| {
+                        let paper = ordinal * 100 + index;
+                        format!(
+                            "<entry><id>https://arxiv.org/abs/2301.{paper:05}</id><updated>2025-01-01T00:00:00Z</updated><published>2025-01-01T00:00:00Z</published><title>Synthetic arXiv paper {paper}</title><summary>Deterministic offline evidence for the registered research task.</summary><author><name>Fixture Author</name></author></entry>"
+                        )
+                    })
+                    .collect::<String>();
+                let body = format!(
+                    "<feed xmlns=\"http://www.w3.org/2005/Atom\" xmlns:arxiv=\"http://arxiv.org/schemas/atom\">{entries}</feed>"
+                );
+                let parameters = ssx_infra::adapters::scholarly_wire::arxiv_query(query);
+                let url = fixture_request_url(
+                    "https://export.arxiv.org/api/query",
+                    &[
+                        ("search_query", parameters),
+                        ("start", "0".into()),
+                        ("max_results", "20".into()),
+                        ("sortBy", "relevance".into()),
+                        ("sortOrder", "descending".into()),
+                    ],
+                );
+                scenarios.push(synthetic_http_scenario(
+                    "arxiv",
+                    &format!("{operation_id}-arxiv"),
+                    url,
+                    body.as_bytes(),
+                ));
+            }
+            "wikipedia" => {
+                let titles = (0..count)
+                    .map(|index| format!("Synthetic_{}_{}", ordinal, index))
+                    .collect::<Vec<_>>();
+                let first_body = serde_json::to_vec(&json!([
+                    query,
+                    titles
+                        .iter()
+                        .map(|title| title.replace('_', " "))
+                        .collect::<Vec<_>>(),
+                    titles
+                        .iter()
+                        .map(|_| "Deterministic synthetic encyclopedia evidence")
+                        .collect::<Vec<_>>(),
+                    titles
+                        .iter()
+                        .map(|title| format!("https://en.wikipedia.org/wiki/{title}"))
+                        .collect::<Vec<_>>(),
+                ]))
+                .unwrap();
+                let first_url = fixture_request_url(
+                    "https://en.wikipedia.org/w/api.php",
+                    &[
+                        ("action", "opensearch".into()),
+                        ("search", query.to_owned()),
+                        ("limit", "20".into()),
+                        ("format", "json".into()),
+                        ("origin", "*".into()),
+                    ],
+                );
+                scenarios.push(synthetic_http_scenario(
+                    "wikipedia",
+                    &format!("{operation_id}-wikipedia-search"),
+                    first_url,
+                    &first_body,
+                ));
+                let title_list = titles
+                    .iter()
+                    .map(|title| title.replace('_', " "))
+                    .collect::<Vec<_>>()
+                    .join("|");
+                let pages = titles
+                    .iter()
+                    .enumerate()
+                    .map(|(index, title)| {
+                        (index.to_string(), json!({
+                            "title": title.replace('_', " "),
+                            "extract": format!("Deterministic synthetic encyclopedia evidence for {operation_id} item {index}."),
+                            "pageprops": {},
+                        }))
+                    })
+                    .collect::<serde_json::Map<_, _>>();
+                let detail_body = serde_json::to_vec(&json!({"query": {"pages": pages}})).unwrap();
+                let detail_url = fixture_request_url(
+                    "https://en.wikipedia.org/w/api.php",
+                    &[
+                        ("action", "query".into()),
+                        ("titles", title_list),
+                        ("prop", "extracts|pageimages|pageprops".into()),
+                        ("exintro", "1".into()),
+                        ("explaintext", "1".into()),
+                        ("pithumbsize", "300".into()),
+                        ("format", "json".into()),
+                        ("origin", "*".into()),
+                    ],
+                );
+                scenarios.push(synthetic_http_scenario(
+                    "wikipedia",
+                    &format!("{operation_id}-wikipedia-details"),
+                    detail_url,
+                    &detail_body,
+                ));
+            }
+            _ => panic!("unexpected registered acquisition engine {engine}"),
+        }
+    }
+    scenarios
+}
+
+#[cfg(unix)]
+fn write_pinned_archive_response(
+    archive_root: &Path,
+    stage_uuid: &str,
+    source_revision: &str,
+    operation_id: &str,
+    request_sha256: &str,
+    response_body: &[u8],
+) -> String {
+    use std::os::unix::fs::PermissionsExt;
+
+    let stage = archive_root.join(stage_uuid);
+    let slot = stage.join(operation_id);
+    fs::create_dir_all(&slot).unwrap();
+    for directory in [archive_root, &stage, &slot] {
+        fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let receipt = json!({
+        "schema": "intent-ranking-response-archive/1",
+        "stage_uuid": stage_uuid,
+        "operation_id": operation_id,
+        "request_body_sha256": request_sha256,
+        "source_revision": source_revision,
+        "complete": true,
+        "status": "complete",
+        "http_status": 200,
+        "response_body_sha256": sha256(response_body),
+        "response_body_bytes": response_body.len(),
+    });
+    let mut receipt_bytes = serde_json::to_vec(&receipt).unwrap();
+    receipt_bytes.push(b'\n');
+    let receipt_pin = sha256(&receipt_bytes);
+    let receipt_path = slot.join("receipt.json");
+    let response_path = slot.join("response.bin");
+    fs::write(&receipt_path, receipt_bytes).unwrap();
+    fs::write(&response_path, response_body).unwrap();
+    for file in [receipt_path, response_path] {
+        fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    receipt_pin
+}
+
+#[cfg(unix)]
+fn selector_success_response(request: &Value, w0: bool) -> Vec<u8> {
+    if w0 {
+        let candidates = request["candidate_source_ids"].as_array().unwrap();
+        let answers = candidates
+            .iter()
+            .enumerate()
+            .map(|(index, _)| {
+                (
+                    format!("c{index}"),
+                    json!({"type": "score", "score": 9 - index % 10}),
+                )
+            })
+            .collect::<serde_json::Map<_, _>>();
+        return serde_json::to_vec(&json!({
+            "model": "jev-1.13.0",
+            "answers": answers,
+            "usage": {"input_tokens": 12, "output_tokens": 3},
+        }))
+        .unwrap();
+    }
+    let compiled: Value = serde_json::from_str(request["request_json"].as_str().unwrap()).unwrap();
+    let question_ids = compiled["questions"].as_object().unwrap().keys();
+    let candidate_ids = question_ids
+        .filter_map(|key| key.strip_prefix("score:"))
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let mut answers = serde_json::Map::new();
+    for id in candidate_ids {
+        let legend = compiled["questions"][format!("score:{id}")]["criteria"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .map(|(index, text)| (index.to_string(), text.clone()))
+            .collect::<serde_json::Map<_, _>>();
+        let probabilities = (0..10)
+            .map(|index| (index.to_string(), json!(usize::from(index == 5))))
+            .collect::<serde_json::Map<_, _>>();
+        answers.insert(
+            format!("score:{id}"),
+            json!({"type":"score","score":5,"legend":legend,"probabilities":probabilities,"confidence":1}),
+        );
+        let profile_options = compiled["questions"][format!("profile:{id}")]["criteria"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(|key| (key.clone(), json!(usize::from(key == "none"))))
+            .collect::<serde_json::Map<_, _>>();
+        answers.insert(
+            format!("profile:{id}"),
+            json!({"type":"choice","choice":"none","probabilities":profile_options,"confidence":1}),
+        );
+    }
+    serde_json::to_vec(&json!({
+        "model": compiled["model"],
+        "answers": answers,
+        "usage": {"input_tokens": 12, "output_tokens": 3},
+    }))
+    .unwrap()
+}
+
+#[cfg(unix)]
+fn compile_registered_selector_request(
+    snapshots: &Path,
+    snapshot_pin: &str,
+    selector_operation_id: &str,
+    task_ids: &[Value],
+) -> (Value, bool) {
+    let binary = env!("CARGO_BIN_EXE_ssx-coverage-replay");
+    let (task_id, variant, w0) = if selector_operation_id == "neutral-w0-first40" {
+        ("neutral-w0-first40".to_owned(), "base".to_owned(), true)
+    } else if selector_operation_id == "neutral-candidate-80" {
+        ("neutral-candidate-80".to_owned(), "base".to_owned(), false)
+    } else if selector_operation_id.starts_with("research-") {
+        let fields = selector_operation_id.split('-').collect::<Vec<_>>();
+        assert_eq!(fields.len(), 4);
+        let ordinal: usize = fields[1].parse().unwrap();
+        (
+            task_ids[ordinal - 1].as_str().unwrap().to_owned(),
+            fields[2].to_owned(),
+            fields[3] == "w0",
+        )
+    } else {
+        let fields = selector_operation_id.split('-').collect::<Vec<_>>();
+        assert_eq!(fields.len(), 3);
+        let ordinal: usize = fields[1].parse().unwrap();
+        (
+            task_ids[8 + ordinal - 1].as_str().unwrap().to_owned(),
+            "base".into(),
+            true,
+        )
+    };
+    let mut command = std::process::Command::new(binary);
+    command
+        .arg(if w0 {
+            "compile-w0-request"
+        } else {
+            "compile-coverage-request"
+        })
+        .arg(snapshots)
+        .arg(snapshot_pin)
+        .arg(task_id);
+    if w0 || variant != "base" {
+        command.arg(variant);
+    }
+    let output = command.output().unwrap();
+    assert!(
+        output.status.success(),
+        "compile selector request {selector_operation_id}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    (serde_json::from_slice(&output.stdout).unwrap(), w0)
+}
+
+#[cfg(unix)]
+fn write_json_document(path: &Path, value: &Value) -> String {
+    let mut raw = serde_json::to_vec(value).unwrap();
+    raw.push(b'\n');
+    fs::write(path, &raw).unwrap();
+    sha256(&raw)
+}
+
+#[cfg(unix)]
+fn accepted_process(command: &mut std::process::Command, label: &str) -> Value {
+    let output = command.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{label}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[cfg(unix)]
+fn offline_success_fixture(
+    scratch: &Scratch,
+    config_path: &Path,
+    artifacts: &BTreeMap<String, PathBuf>,
+) -> (PathBuf, String, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (fixture_path, _, root) = offline_inconclusive_fixture(scratch, config_path, artifacts);
+    let binary = env!("CARGO_BIN_EXE_ssx-coverage-replay");
+    let config: Value = serde_json::from_slice(&fs::read(config_path).unwrap()).unwrap();
+    let registration_bytes = fs::read(&artifacts["initial_registration"]).unwrap();
+    let registration: Value = serde_json::from_slice(&registration_bytes).unwrap();
+    let stage_uuid = config["stage_uuid"].as_str().unwrap();
+    let source_revision = config["source_revision"].as_str().unwrap();
+    let stage_kind = config["stage_kind"].as_str().unwrap();
+    let cohorts_bytes = fs::read(&artifacts["cohorts"]).unwrap();
+    let cohorts_sha256 = sha256(&cohorts_bytes);
+    let cohorts: Value = serde_json::from_slice(&cohorts_bytes).unwrap();
+    let cohort_stage = cohorts["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["stage"] == stage_kind)
+        .unwrap();
+    let manifest_path = root.join("acquisition-manifest.json");
+    let manifest_sha256 = sha256(&fs::read(&manifest_path).unwrap());
+    let plan_path = root.join("acquisition-plan.json");
+    let schedule = accepted_process(
+        std::process::Command::new(binary)
+            .arg("prepare-acquisition")
+            .arg(&manifest_path)
+            .arg(&manifest_sha256)
+            .arg(&plan_path),
+        "prepare synthetic success acquisition schedule",
+    );
+    let acquisition_operations = schedule["operations"].as_array().unwrap();
+    let mut index_operations = Vec::new();
+    for (ordinal, operation) in acquisition_operations.iter().enumerate() {
+        let scenarios = synthetic_acquisition_scenarios(operation, ordinal + 1);
+        let bundle = json!({
+            "schema": "slopsearx-coverage-engine-replay/1",
+            "mode": "synthetic-scenario",
+            "scenarios": scenarios,
+        });
+        let bundle_bytes = serde_json::to_vec(&bundle).unwrap();
+        let bundle_sha256 = sha256(&bundle_bytes);
+        fs::write(root.join(format!("{bundle_sha256}.json")), &bundle_bytes).unwrap();
+        index_operations.push(json!({
+            "operation_id": operation["operation_id"],
+            "bundle_sha256": bundle_sha256,
+        }));
+    }
+    let replay_index = json!({
+        "schema": "slopsearx-coverage-acquisition-replay-index/1",
+        "stage_uuid": stage_uuid,
+        "manifest_sha256": manifest_sha256,
+        "operations": index_operations,
+    });
+    let replay_index_path = root.join("acquisition-replay-index.json");
+    let replay_index_sha256 = write_json_document(&replay_index_path, &replay_index);
+
+    let preview_root = root.join("preview-snapshots");
+    let _ = fs::remove_dir_all(&preview_root);
+    let acquisition_receipt = accepted_process(
+        std::process::Command::new(binary)
+            .arg("replay-acquisition-stage")
+            .arg(&manifest_path)
+            .arg(&manifest_sha256)
+            .arg(&plan_path)
+            .arg(&replay_index_path)
+            .arg(&replay_index_sha256)
+            .args(["--snapshots"])
+            .arg(&preview_root),
+        "replay synthetic success acquisition",
+    );
+    assert_eq!(acquisition_receipt["status"], "complete");
+    assert_eq!(acquisition_receipt["provider_requests"], 0);
+    let snapshot_pin = acquisition_receipt["snapshot_index"]["sha256"]
+        .as_str()
+        .unwrap();
+    let selector_inputs = accepted_process(
+        std::process::Command::new(binary)
+            .arg("prepare-selector-inputs")
+            .arg(&preview_root)
+            .arg(snapshot_pin),
+        "prepare synthetic success selector inputs",
+    );
+    assert_eq!(selector_inputs["status"], "complete");
+
+    let selector_archive = root.join("selector-archive");
+    let _ = fs::remove_dir_all(&selector_archive);
+    fs::create_dir(&selector_archive).unwrap();
+    fs::set_permissions(&selector_archive, fs::Permissions::from_mode(0o700)).unwrap();
+    let task_ids = registration["task_ids"].as_array().unwrap();
+    let mut selector_slots = Vec::new();
+    for selector_operation_id in registration["operation_ids"].as_array().unwrap() {
+        let selector_operation_id = selector_operation_id.as_str().unwrap();
+        let (request, w0) = compile_registered_selector_request(
+            &preview_root,
+            snapshot_pin,
+            selector_operation_id,
+            task_ids,
+        );
+        assert_eq!(request["snapshot_index_sha256"], snapshot_pin);
+        let response = selector_success_response(&request, w0);
+        let receipt_pin = write_pinned_archive_response(
+            &selector_archive,
+            stage_uuid,
+            source_revision,
+            selector_operation_id,
+            request["request_sha256"].as_str().unwrap(),
+            &response,
+        );
+        selector_slots.push(json!({
+            "operation_id": selector_operation_id,
+            "receipt_sha256": receipt_pin,
+        }));
+    }
+    let selector_template = json!({
+        "schema": "slopsearx-coverage-offline-selector-archive-template/1",
+        "stage_uuid": stage_uuid,
+        "source_revision": source_revision,
+        "registration_sha256": sha256(&registration_bytes),
+        "operations": selector_slots,
+    });
+    let template_path = root.join("selector-archive-template.json");
+    let template_sha256 = write_json_document(&template_path, &selector_template);
+    let selector_index = json!({
+        "schema": "slopsearx-coverage-selector-archive-index/1",
+        "stage_uuid": stage_uuid,
+        "source_revision": source_revision,
+        "registration_sha256": sha256(&registration_bytes),
+        "snapshot_index_sha256": snapshot_pin,
+        "operations": selector_slots,
+    });
+    let selector_index_path = root.join("selector-archive-index.json");
+    let selector_index_sha256 = write_json_document(&selector_index_path, &selector_index);
+    let selector_receipt = accepted_process(
+        std::process::Command::new(binary)
+            .arg("replay-selector-stage")
+            .arg(&preview_root)
+            .arg(snapshot_pin)
+            .arg(&artifacts["initial_registration"])
+            .arg(sha256(&registration_bytes))
+            .arg(&selector_archive)
+            .arg(&selector_index_path)
+            .arg(&selector_index_sha256),
+        "replay synthetic success selector archive",
+    );
+    assert_eq!(selector_receipt["status"], "complete");
+
+    let mut source_rows = Vec::new();
+    let selector_input_operations = selector_inputs["operations"].as_array().unwrap();
+    for (operation_index, operation) in selector_input_operations.iter().enumerate() {
+        if operation["kind"] != "research" {
+            continue;
+        }
+        let snapshot_path = preview_root.join(format!("operation-{:02}.json", operation_index + 1));
+        let snapshot: Value = serde_json::from_slice(&fs::read(snapshot_path).unwrap()).unwrap();
+        let results = snapshot["operation"]["canonical_response"]["results"]
+            .as_array()
+            .unwrap();
+        let task_id = operation["operation_id"].as_str().unwrap();
+        for (index, result) in results.iter().enumerate() {
+            let url = result["url"].as_str().unwrap();
+            let source_id = format!(
+                "s-{}",
+                sha256(ssx_application::normalise_url(url).as_bytes())
+            );
+            source_rows.push(json!({
+                "engine": result["engine"],
+                "result_index": index + 1,
+                "source_id": source_id,
+                "task_id": task_id,
+                "title": result["title"],
+                "url": url,
+            }));
+        }
+    }
+    let identity_bytes = fs::read(&artifacts["candidate_identity"]).unwrap();
+    let protocol_bytes = fs::read(&artifacts["protocol"]).unwrap();
+    let protocol_sha256 = sha256(&protocol_bytes);
+    let capture_manifest = json!({
+        "candidate_endpoint_sha256": sha256(b"explicit synthetic local test fixture endpoint"),
+        "candidate_identity_sha256": sha256(&identity_bytes),
+        "cohorts_sha256": cohorts_sha256,
+        "protocol_sha256": protocol_sha256,
+        "schema": "coverage-source-capture-manifest/1",
+        "source_revision": source_revision,
+        "sources": source_rows,
+        "stage": stage_kind,
+        "stage_uuid": stage_uuid,
+    });
+    let capture_manifest_path = root.join("capture-manifest.json");
+    let capture_manifest_sha256 = write_json_document(&capture_manifest_path, &capture_manifest);
+    let capture_schedule = accepted_process(
+        std::process::Command::new(binary)
+            .arg("prepare-source-capture")
+            .arg(&capture_manifest_path)
+            .arg(&capture_manifest_sha256)
+            .arg(&artifacts["protocol"])
+            .arg(&protocol_sha256),
+        "prepare synthetic capture fixture schedule",
+    );
+    let identity: Value = serde_json::from_slice(&identity_bytes).unwrap();
+    let health_body = serde_json::to_string(&json!({
+        "status": "ok",
+        "runtime": identity["runtime"],
+    }))
+    .unwrap();
+    let scrapes = capture_schedule["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|operation| !operation["request"].is_null())
+        .map(|operation| json!({
+            "operation_id": operation["operation_id"],
+            "request_body_sha256": operation["request"]["body_sha256"],
+            "result": {
+                "kind": "response",
+                "status": 200,
+                "body": serde_json::to_string(&json!({
+                    "success": true,
+                    "data": {"markdown": format!("Synthetic deterministic context for {}. This fixture creates no authoritative evidence.", operation["operation_id"])},
+                })).unwrap(),
+            },
+        }))
+        .collect::<Vec<_>>();
+    let capture_fixture = json!({
+        "schema": "slopsearx-coverage-source-capture-fixture/1",
+        "stage_uuid": stage_uuid,
+        "manifest_sha256": capture_manifest_sha256,
+        "health": {
+            "operation_id": "health",
+            "request_body_sha256": sha256(b""),
+            "result": {"kind": "response", "status": 200, "body": health_body},
+        },
+        "scrapes": scrapes,
+    });
+    let capture_fixture_path = root.join("capture-fixture.json");
+    let capture_fixture_sha256 = write_json_document(&capture_fixture_path, &capture_fixture);
+    let capture_archive = root.join("capture-archive");
+    let capture_replay = accepted_process(
+        std::process::Command::new(binary)
+            .arg("replay-source-capture")
+            .arg(&capture_manifest_path)
+            .arg(&capture_manifest_sha256)
+            .arg(&artifacts["protocol"])
+            .arg(&protocol_sha256)
+            .arg(&artifacts["candidate_identity"])
+            .arg(&capture_fixture_path)
+            .arg(&capture_fixture_sha256)
+            .args(["--archive"])
+            .arg(&capture_archive),
+        "replay synthetic source capture",
+    );
+    assert_eq!(capture_replay["status"], "complete");
+    let mut inventory_sources = Vec::new();
+    let mut context_artifacts = serde_json::Map::new();
+    for (source, replay) in capture_manifest["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(capture_replay["sources"].as_array().unwrap())
+    {
+        let mut row = source.as_object().unwrap().clone();
+        for key in [
+            "status",
+            "context_artifact",
+            "context_artifact_sha256",
+            "context_sha256",
+            "context_characters",
+        ] {
+            if let Some(value) = replay.get(key) {
+                row.insert(key.to_owned(), value.clone());
+            }
+        }
+        if let Some(name) = row.get("context_artifact").and_then(Value::as_str) {
+            let bytes = fs::read(capture_archive.join(stage_uuid).join(name)).unwrap();
+            assert_eq!(
+                sha256(&bytes),
+                row["context_artifact_sha256"].as_str().unwrap()
+            );
+            context_artifacts.insert(
+                name.to_owned(),
+                Value::String(String::from_utf8(bytes).unwrap()),
+            );
+        }
+        inventory_sources.push(Value::Object(row));
+    }
+    let inventory = json!({
+        "schema": "coverage-source-capture-inventory/1",
+        "stage_uuid": stage_uuid,
+        "status": "complete",
+        "sources": inventory_sources,
+    });
+    let mut inventory_bytes = serde_json::to_vec(&inventory).unwrap();
+    inventory_bytes.push(b'\n');
+    let contexts_input = json!({
+        "stage_uuid": stage_uuid,
+        "inventory_json": String::from_utf8(inventory_bytes.clone()).unwrap(),
+        "inventory_sha256": sha256(&inventory_bytes),
+        "context_artifacts": context_artifacts,
+    });
+    let contexts_input_path = root.join("capture-contexts-input.json");
+    let contexts_input_sha256 = write_json_document(&contexts_input_path, &contexts_input);
+    let contexts = accepted_process(
+        std::process::Command::new(binary)
+            .arg("project-capture-contexts")
+            .arg(&contexts_input_path)
+            .arg(&contexts_input_sha256),
+        "project synthetic capture contexts",
+    );
+
+    let research_cases = cohort_stage["research_cases"].as_array().unwrap();
+    let mut pairs = Vec::new();
+    for (index, case) in research_cases.iter().enumerate() {
+        let task_id = case["task_id"].as_str().unwrap();
+        let selector_input = selector_input_operations
+            .iter()
+            .find(|row| row["operation_id"] == task_id)
+            .unwrap();
+        let candidates = selector_input["selector_input"]["candidates"]
+            .as_array()
+            .unwrap();
+        let mut source_id_by_card_id = serde_json::Map::new();
+        let mut card_ids = Vec::new();
+        for candidate in candidates {
+            let card_id = candidate["id"].as_str().unwrap();
+            let url = candidate["url"].as_str().unwrap();
+            let source_id = format!(
+                "s-{}",
+                sha256(ssx_application::normalise_url(url).as_bytes())
+            );
+            source_id_by_card_id.insert(card_id.to_owned(), json!(source_id));
+            card_ids.push(card_id.to_owned());
+        }
+        let mut critical_checks = Vec::new();
+        for facet in case["critical_facets"].as_array().unwrap() {
+            let facet_id = facet["facet_id"].as_str().unwrap();
+            for (check_index, description) in facet["critical_checks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .enumerate()
+            {
+                critical_checks.push(json!({
+                    "id": format!("{facet_id}-C{}", check_index + 1),
+                    "description": description,
+                }));
+            }
+        }
+        pairs.push(json!({
+            "task_index": index + 1,
+            "task_id": task_id,
+            "task_question": case["search_query"],
+            "purpose": format!("{}\n{}", case["task_question"].as_str().unwrap(), case["purpose"].as_str().unwrap()),
+            "critical_checks": critical_checks,
+            "card_ids": card_ids,
+            "source_id_by_card_id": source_id_by_card_id,
+            "captures": contexts["tasks"][task_id],
+            "expected_capture_inventory_sha256": sha256(
+                &serde_json::to_vec(&contexts["tasks"][task_id]).unwrap()
+            ),
+            "orders": selector_receipt["research_orders"][task_id],
+        }));
+    }
+    let pairs_input_path = root.join("answer-pairs-input.json");
+    let pairs_input_bytes = serde_json::to_vec(&pairs).unwrap();
+    fs::write(&pairs_input_path, &pairs_input_bytes).unwrap();
+    let pairs_input_sha256 = sha256(&pairs_input_bytes);
+    let pairs_output = accepted_process(
+        std::process::Command::new(binary)
+            .arg("prepare-answer-pairs")
+            .arg(&pairs_input_path)
+            .arg(&pairs_input_sha256),
+        "prepare synthetic answer pairs",
+    );
+
+    let prompt = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/experiments/evidence/EXP-100/answerer-prompt.txt"),
+    )
+    .unwrap();
+    assert_eq!(
+        sha256(prompt.as_bytes()),
+        "6b32ce442150ee69531ed5f440619b616ed08187d89dac7d756acadedbace425"
+    );
+    let request_tasks = pairs_output["pairs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|pair| {
+            let answers = pair["answers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|answer| {
+                    let body_json = serde_json::to_string(&answer["body"]).unwrap();
+                    json!({
+                        "arm": answer["arm"],
+                        "body_json": body_json,
+                        "body_sha256": answer["body_sha256"],
+                    })
+                })
+                .collect::<Vec<_>>();
+            json!({
+                "task": pair["answers"][0]["body"]["task"],
+                "answers": answers,
+            })
+        })
+        .collect::<Vec<_>>();
+    let request_schedule = json!({"prompt": prompt, "tasks": request_tasks});
+    let pairs_output_path = root.join("answer-pairs.json");
+    let pairs_output_sha256 = write_json_document(&pairs_output_path, &request_schedule);
+    let requests = accepted_process(
+        std::process::Command::new(binary)
+            .arg("prepare-answer-requests")
+            .arg(&pairs_output_path)
+            .arg(&pairs_output_sha256),
+        "compile synthetic answer requests",
+    );
+    let answer_archive = root.join("answer-archive");
+    let _ = fs::remove_dir_all(&answer_archive);
+    fs::create_dir(&answer_archive).unwrap();
+    fs::set_permissions(&answer_archive, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut answer_receipts = serde_json::Map::new();
+    for operation in requests["operations"].as_array().unwrap() {
+        let operation_id = operation["operation_id"].as_str().unwrap();
+        let content =
+            if operation_id.starts_with("readiness-") {
+                json!({"ready": true})
+            } else {
+                let body = operation_id.strip_prefix("answer-").unwrap();
+                let (task_id, _) = body.rsplit_once('-').unwrap();
+                let checks = pairs
+                .iter()
+                .find(|pair| pair["task_id"] == task_id)
+                .unwrap()["critical_checks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|check| json!({
+                    "facet_id": check["id"],
+                    "conclusion": "The synthetic fixture does not establish external evidence.",
+                    "claims": [],
+                }))
+                .collect::<Vec<_>>();
+                json!({"facets": checks})
+            };
+        let response_body = serde_json::to_vec(&json!({
+            "choices": [{"message": {"content": content.to_string()}}],
+            "usage": {"prompt_tokens": 12, "completion_tokens": 3, "total_tokens": 15},
+        }))
+        .unwrap();
+        let receipt_pin = write_pinned_archive_response(
+            &answer_archive,
+            stage_uuid,
+            source_revision,
+            operation_id,
+            operation["request_sha256"].as_str().unwrap(),
+            &response_body,
+        );
+        answer_receipts.insert(operation_id.to_owned(), json!(receipt_pin));
+    }
+
+    let mut fixture: Value = serde_json::from_slice(&fs::read(&fixture_path).unwrap()).unwrap();
+    fixture["provenance"] = json!("synthetic-offline-test");
+    fixture["acquisition"]["replay_index"] = json!({
+        "path": "acquisition-replay-index.json",
+        "sha256": replay_index_sha256,
+    });
+    fixture["acquisition"]["replay_index_sha256"] = json!(replay_index_sha256);
+    fixture["selector"]["archive_template"] = json!({
+        "path": "selector-archive-template.json",
+        "sha256": template_sha256,
+    });
+    fixture["selector"]["archive_template_sha256"] = json!(template_sha256);
+    fixture["capture"]["manifest"] = json!({
+        "path": "capture-manifest.json",
+        "sha256": capture_manifest_sha256,
+    });
+    fixture["capture"]["fixture"] = json!({
+        "path": "capture-fixture.json",
+        "sha256": capture_fixture_sha256,
+    });
+    fixture["capture"]["fixture_sha256"] = json!(capture_fixture_sha256);
+    fixture["answers"]["pairs_input"] = json!({
+        "path": "answer-pairs-input.json",
+        "sha256": pairs_input_sha256,
+    });
+    fixture["answers"]["pairs_input_sha256"] = json!(pairs_input_sha256);
+    fixture["answers"]["response_receipt_sha256"] = Value::Object(answer_receipts);
+    let fixture_sha256 = write_json_document(&fixture_path, &fixture);
+    (fixture_path, fixture_sha256, root)
+}
+
+#[cfg(unix)]
 fn offline_inconclusive_fixture(
     scratch: &Scratch,
     config_path: &Path,
@@ -1654,9 +2548,30 @@ fn offline_inconclusive_fixture(
         .as_array()
         .unwrap()
         .iter()
-        .map(|row| {
+        .enumerate()
+        .map(|(index, row)| {
+            let mut critical_checks = Vec::new();
+            for facet in row["critical_facets"].as_array().unwrap() {
+                let facet_id = facet["facet_id"].as_str().unwrap();
+                for (check_index, description) in facet["critical_checks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .enumerate()
+                {
+                    critical_checks.push(json!({
+                        "id": format!("{facet_id}-C{}", check_index + 1),
+                        "description": description,
+                    }));
+                }
+            }
+            let task_question = row["task_question"].as_str().unwrap();
             json!({
+                "task_index": index + 1,
                 "task_id": row["task_id"],
+                "task_question": row["search_query"],
+                "purpose": format!("{}\n{}", task_question, row["purpose"].as_str().unwrap()),
+                "critical_checks": critical_checks,
                 "source_id_by_card_id": {},
             })
         })
@@ -1670,6 +2585,7 @@ fn offline_inconclusive_fixture(
 
     let fixture = json!({
         "schema": "slopsearx-coverage-offline-stage-fixture/1",
+        "provenance": "synthetic-offline-test",
         "stage_uuid": stage_uuid,
         "source_revision": source_revision,
         "acquisition": {
@@ -1722,7 +2638,12 @@ fn offline_stage_process_replays_registered_acquisition_to_inconclusive_selector
         .output()
         .unwrap();
     assert!(!result.status.success());
-    let receipt: Value = serde_json::from_slice(&result.stdout).unwrap();
+    let receipt: Value = serde_json::from_slice(&result.stdout).unwrap_or_else(|error| {
+        panic!(
+            "inconclusive replay emitted no JSON receipt: {error}; stderr: {}",
+            String::from_utf8_lossy(&result.stderr)
+        )
+    });
     assert_eq!(receipt["status"], "offline-replay-inconclusive");
     assert_eq!(receipt["provider_requests"], 0);
     assert_eq!(receipt["fresh_execution_authorized"], false);
@@ -1781,6 +2702,156 @@ fn offline_stage_process_replays_registered_acquisition_to_inconclusive_selector
             .contains("offline capture inventory differs from frozen result count")
     );
     assert!(!tampered_output.join("offline-stage-replay.json").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn offline_stage_process_completes_synthetic_registered_replay_and_rejects_resealed_task_tamper() {
+    let scratch = Scratch::new();
+    let (config, _config_pin, artifacts) = registered_frozen_v4_config(&scratch, "development");
+    let (checkout, config_pin) = synthetic_frozen_checkout(&config, &artifacts, &scratch);
+    let (fixture_path, fixture_pin, fixture_root) =
+        offline_success_fixture(&scratch, &config, &artifacts);
+    let output = scratch.0.join("offline-success-output");
+    let result = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        .args(["replay-registered-frozen-stage", "--config"])
+        .arg(&config)
+        .args(["--config-sha256", &config_pin, "--checkout"])
+        .arg(&checkout)
+        .args(["--fixture"])
+        .arg(&fixture_path)
+        .args(["--fixture-sha256", &fixture_pin, "--output-directory"])
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "offline coordinator success fixture: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let receipt: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(
+        receipt["status"],
+        "offline-replay-complete-awaiting-native-gate-calculation"
+    );
+    assert_eq!(receipt["fixture_provenance"], "synthetic-offline-test");
+    assert_eq!(receipt["synthetic_fixture"], true);
+    assert_eq!(receipt["provider_requests"], 0);
+    assert_eq!(receipt["fresh_execution_authorized"], false);
+    assert_eq!(receipt["quality_credit"], false);
+    assert_eq!(receipt["product_authorized"], false);
+    assert_eq!(receipt["acquisition"]["receipt"]["status"], "complete");
+    assert_eq!(receipt["selector_inputs"]["receipt"]["status"], "complete");
+    assert_eq!(receipt["selector_replay"]["receipt"]["status"], "complete");
+    assert_eq!(receipt["capture_replay"]["receipt"]["status"], "complete");
+    assert_eq!(
+        receipt["capture_contexts"]["receipt"]["schema"],
+        "slopsearx-coverage-capture-contexts/1"
+    );
+    assert_eq!(
+        receipt["capture_contexts"]["receipt"]["provider_requests"],
+        0
+    );
+    assert_eq!(
+        receipt["answer_pairs"]["receipt"]["schema"],
+        "slopsearx-coverage-answer-pairs/1"
+    );
+    assert_eq!(
+        receipt["answer_requests"]["receipt"]["schema"],
+        "slopsearx-coverage-answer-request-schedule/1"
+    );
+    assert_eq!(receipt["answer_replays"].as_array().unwrap().len(), 18);
+    assert!(
+        receipt["answer_replays"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| {
+                row["process_exit_success"] == true
+                    && matches!(
+                        row["status"].as_str(),
+                        Some("readiness-complete" | "answer-structurally-valid")
+                    )
+                    && row["receipt"]["provider_requests"] == 0
+            })
+    );
+    assert_eq!(
+        receipt["terminal_handoff"]["status"],
+        "native-gate-calculation-not-present"
+    );
+    assert_eq!(receipt["terminal_handoff"]["authority_created"], false);
+    let generated_snapshot_pin = receipt["acquisition"]["receipt"]["snapshot_index"]["sha256"]
+        .as_str()
+        .unwrap();
+    assert_eq!(
+        receipt["selector_inputs"]["receipt"]["snapshot_index_sha256"],
+        generated_snapshot_pin
+    );
+    assert_eq!(
+        receipt["selector_replay"]["receipt"]["snapshot_index_sha256"],
+        generated_snapshot_pin
+    );
+    let inventory_bytes = fs::read(output.join("artifact-inventory.json")).unwrap();
+    assert_eq!(
+        sha256(&inventory_bytes),
+        receipt["artifact_inventory"]["sha256"]
+    );
+    assert!(
+        receipt["artifact_inventory"]["file_count"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+
+    let pair_input_path = fixture_root.join("answer-pairs-input.json");
+    let original_pairs: Value =
+        serde_json::from_slice(&fs::read(&pair_input_path).unwrap()).unwrap();
+    let original_fixture: Value =
+        serde_json::from_slice(&fs::read(&fixture_path).unwrap()).unwrap();
+    for (case, field, replacement) in [
+        (
+            "query",
+            "task_question",
+            json!("a resealed question that differs from the registered cohort"),
+        ),
+        (
+            "check",
+            "critical_checks",
+            json!([{"id": "D27-Q01-F1-C1", "description": "a resealed check outside the registered cohort"}]),
+        ),
+    ] {
+        let mut pairs = original_pairs.clone();
+        pairs[0][field] = replacement;
+        let pairs_bytes = serde_json::to_vec(&pairs).unwrap();
+        fs::write(&pair_input_path, &pairs_bytes).unwrap();
+        let pairs_pin = sha256(&pairs_bytes);
+        let mut fixture = original_fixture.clone();
+        fixture["answers"]["pairs_input"]["sha256"] = json!(pairs_pin);
+        fixture["answers"]["pairs_input_sha256"] = json!(pairs_pin);
+        let fixture_pin = write_json_document(&fixture_path, &fixture);
+        let tampered_output = scratch
+            .0
+            .join(format!("offline-resealed-{case}-tamper-output"));
+        let tampered = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+            .args(["replay-registered-frozen-stage", "--config"])
+            .arg(&config)
+            .args(["--config-sha256", &config_pin, "--checkout"])
+            .arg(&checkout)
+            .args(["--fixture"])
+            .arg(&fixture_path)
+            .args(["--fixture-sha256", &fixture_pin, "--output-directory"])
+            .arg(&tampered_output)
+            .output()
+            .unwrap();
+        assert!(!tampered.status.success(), "accepted resealed {case}");
+        assert!(
+            String::from_utf8_lossy(&tampered.stderr)
+                .contains("offline answer task text or checks differ from verified cohort"),
+            "resealed {case} did not fail at cohort binding: {}",
+            String::from_utf8_lossy(&tampered.stderr)
+        );
+        assert!(!tampered_output.exists());
+    }
 }
 
 #[cfg(unix)]
