@@ -750,13 +750,14 @@ fn validate(
                     }
                     let help_line = string(&surface["help_line"], "native-help-line")?;
                     let expected_prefix = format!("ssx-coverage-replay {command}");
-                    if !help_line.starts_with(&expected_prefix) {
-                        return Err("native-help-contract-command-mismatch".into());
-                    }
-                    let actual_arguments = help_line
+                    let command_suffix = help_line
                         .strip_prefix(&expected_prefix)
-                        .ok_or("native-help-contract-command-mismatch")?
-                        .trim();
+                        .ok_or("native-help-contract-command-mismatch")?;
+                    let actual_arguments = match command_suffix.chars().next() {
+                        None => "",
+                        Some(separator) if separator.is_whitespace() => command_suffix.trim(),
+                        Some(_) => return Err("native-help-contract-command-mismatch".into()),
+                    };
                     if surface["argument_contract"] != actual_arguments {
                         return Err("native-command-arguments-drift".into());
                     }
@@ -820,7 +821,12 @@ fn validate(
                 return Err("duplicate-required-test-link".into());
             }
         }
-        if entry["residual_gaps"].as_array().is_none_or(Vec::is_empty) {
+        if entry["residual_gaps"].as_array().is_none_or(|gaps| {
+            gaps.is_empty()
+                || gaps
+                    .iter()
+                    .any(|gap| gap.as_str().is_none_or(|text| text.trim().is_empty()))
+        }) {
             return Err("residual-gap-required".into());
         }
     }
@@ -1064,6 +1070,38 @@ fn o07_migration_ledger_rejects_overclaims_fake_cli_and_unknown_fields() {
         validate(&fake_cli, &inventory, &help, O07_GATE, false).unwrap_err(),
         "native-command-not-in-binary-help"
     );
+
+    let mut suffix_only_help = ledger.clone();
+    let replay_surface = suffix_only_help["entries"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|entry| entry["legacy_path"] == "scripts/coverage_engine_replay.py")
+        .unwrap()["native_surfaces"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|surface| surface["command"] == "replay")
+        .unwrap();
+    replay_surface["help_line"] = json!(
+        "ssx-coverage-replay replay-acquisition-stage MANIFEST SHA256 ACQUISITION_PLAN INDEX SHA256 [--snapshots DIRECTORY] [--admission DESCRIPTOR SHA256 LEASE_DIRECTORY]"
+    );
+    replay_surface["argument_contract"] = json!(
+        "-acquisition-stage MANIFEST SHA256 ACQUISITION_PLAN INDEX SHA256 [--snapshots DIRECTORY] [--admission DESCRIPTOR SHA256 LEASE_DIRECTORY]"
+    );
+    assert_eq!(
+        validate(&suffix_only_help, &inventory, &help, O07_GATE, false).unwrap_err(),
+        "native-help-contract-command-mismatch"
+    );
+
+    for invalid_gaps in [json!([]), json!([""]), json!(["  	  "]), json!([42])] {
+        let mut invalid_residual = ledger.clone();
+        invalid_residual["entries"][0]["residual_gaps"] = invalid_gaps;
+        assert_eq!(
+            validate(&invalid_residual, &inventory, &help, O07_GATE, false).unwrap_err(),
+            "residual-gap-required"
+        );
+    }
 
     let mut duplicate_surface = ledger.clone();
     let surface = duplicate_surface["entries"][0]["native_surfaces"][0].clone();
