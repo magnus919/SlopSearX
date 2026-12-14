@@ -2,7 +2,7 @@ use crate::{Result, command, source_snapshot, write_evidence};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector and source-capture inputs, research and W0 request compilation, archived response replay, registered selector stage replay, and read-only operator config, referenced-file, explicit source-checkout, private-root metadata, and registered frozen-v4 input verification. Frozen collection permit and lease compatibility, request-ledger compilation from existing HTTP artifacts, and source-capture scheduling, permit verification, fixture execution, and response and context archiving are tested offline. Native frozen-pool operation, guarded transport, admission, cutoff, and terminal evidence are tested with offline fixtures. Operator input verification is not full Python static preflight and issues no trusted receipt or authority. Live provider qualification remains open";
+const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector and source-capture inputs, research and W0 request compilation, archived response replay, registered selector stage replay, and read-only operator config, referenced-file, explicit source-checkout, private-root metadata, and registered frozen-v4 input verification. Frozen collection permit and lease compatibility, request-ledger compilation from existing HTTP artifacts, and source-capture scheduling, permit verification, fixture execution, and response and context archiving are tested offline. Native frozen-pool operation, guarded transport, admission, cutoff, and terminal evidence are tested with offline fixtures. The registered frozen-stage coordinator has end-to-end synthetic success, inconclusive, and resealed-binding refusal coverage; it remains offline replay only and does not calculate terminal gates or issue authority. Operator input verification is not full Python static preflight and issues no trusted receipt or authority. Live provider qualification remains open";
 
 const REQUIRED_TESTS: &[&str] = &[
     "answer_pairs::tests::native_answer_request_schedule_preserves_python_wire_bytes",
@@ -122,13 +122,27 @@ const REQUIRED_TESTS: &[&str] = &[
     #[cfg(unix)]
     "verify_operator_inputs_frozen_v4_refuses_mode_companion_and_source_pin_drift",
     #[cfg(unix)]
+    "offline_stage_process_rejects_pinned_invalid_fixture_before_output_creation",
+    #[cfg(unix)]
+    "offline_stage_process_stops_at_inconclusive_acquisition",
+    #[cfg(unix)]
+    "offline_stage_process_replays_complete_acquisition_to_inconclusive_selector",
+    #[cfg(unix)]
+    "offline_stage_process_stops_after_terminal_incomplete_capture",
+    #[cfg(unix)]
+    "offline_stage_process_continues_after_ordinary_capture_source_failure_without_gate_credit",
+    #[cfg(unix)]
+    "offline_stage_process_completes_synthetic_registered_replay_and_rejects_resealed_task_tamper",
+    #[cfg(unix)]
+    "offline_stage_process_verifies_confirmation_receipt_and_rejects_resealed_mismatch",
+    #[cfg(unix)]
     "verify_operator_inputs_checkout_mode_rejects_unsafe_private_root_without_creation",
     #[cfg(unix)]
     "verify_operator_inputs_checkout_mode_rejects_wrong_revision_dirty_and_untracked",
     #[cfg(unix)]
     "verify_operator_inputs_checkout_mode_rejects_include_before_helper_execution",
     "scratch_root_requires_explicit_nonempty_configuration",
-    "verify_operator_inputs_help_lists_command_once",
+    "coverage_replay_help_lists_operator_commands_once",
     "checkout_scratch_root_requires_absolute_existing_real_directory",
     #[cfg(unix)]
     "checkout_scratch_root_rejects_symlink_directory",
