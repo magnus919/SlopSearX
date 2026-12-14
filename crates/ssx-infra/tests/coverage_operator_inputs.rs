@@ -3312,7 +3312,7 @@ fn verify_operator_inputs_refuses_private_config_without_platform_guarantees() {
 }
 
 #[test]
-fn verify_operator_inputs_help_lists_command_once() {
+fn coverage_replay_help_lists_operator_commands_once() {
     let output = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
         .arg("--help")
         .output()
@@ -3329,6 +3329,13 @@ fn verify_operator_inputs_help_lists_command_once() {
     assert_eq!(
         help.matches(
             "ssx-coverage-replay verify-operator-inputs --config PATH --config-sha256 SHA256 [--checkout PATH]"
+        )
+        .count(),
+        1
+    );
+    assert_eq!(
+        help.matches(
+            "ssx-coverage-replay replay-registered-frozen-stage --config PATH --config-sha256 SHA256 --checkout PATH --fixture PATH --fixture-sha256 SHA256 --output-directory PATH"
         )
         .count(),
         1

@@ -91,6 +91,10 @@ use transport::{Engine, EngineReplay, MAX_BUNDLE_BYTES};
 
 const USAGE: &str = "Usage: ssx-coverage-replay replay --plan PLAN --plan-sha256 SHA256 --input BUNDLE --input-sha256 SHA256 --output RECEIPT\n       ssx-coverage-replay BUNDLE SHA256 PLAN.json\n       ssx-coverage-replay verify-operator-inputs --config PATH --config-sha256 SHA256 [--checkout PATH]\n       ssx-coverage-replay prepare-acquisition MANIFEST SHA256 ACQUISITION_PLAN\n       ssx-coverage-replay prepare-answer-pairs INPUT SHA256\n       ssx-coverage-replay prepare-answer-requests INPUT SHA256\n       ssx-coverage-replay replay-registered-answer INPUT SHA256 ARCHIVE\n       ssx-coverage-replay dispatch-registered-answer LEASE_DIRECTORY (Linux)\n       ssx-coverage-replay project-capture-contexts INPUT SHA256\n       ssx-coverage-replay prepare-source-capture MANIFEST SHA256 PROTOCOL SHA256 [--permit RECEIPT SHA256 CANDIDATE_IDENTITY]\n       ssx-coverage-replay replay-source-capture MANIFEST SHA256 PROTOCOL SHA256 CANDIDATE_IDENTITY FIXTURE SHA256 [--archive DIRECTORY]\n       ssx-coverage-replay source-capture-source-sha256 (Linux)\n       ssx-coverage-replay capture-sources MANIFEST SHA256 PROTOCOL SHA256 CANDIDATE_IDENTITY ADMISSION SHA256 CANDIDATE_HTTPS_URL LEASE_DIRECTORY RECEIPT_DIRECTORY [--token-file PATH] (Linux)\n       ssx-coverage-replay replay-acquisition-operation MANIFEST SHA256 ACQUISITION_PLAN OPERATION BUNDLE SHA256\n       ssx-coverage-replay replay-acquisition-stage MANIFEST SHA256 ACQUISITION_PLAN INDEX SHA256 [--snapshots DIRECTORY] [--admission DESCRIPTOR SHA256 LEASE_DIRECTORY]\n       ssx-coverage-replay compile-frozen-collection-receipts COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 (Unix)\n       ssx-coverage-replay collect-frozen-pools INPUT_DIRECTORY DESCRIPTOR_SHA256 COLLECTION LEASE_DIRECTORY (Linux)\n       ssx-coverage-replay publish-frozen-collection-receipts COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 STAGE_CLOCK (Linux)\n       ssx-coverage-replay compile-frozen-request-ledger COLLECTION MANIFEST_SHA256 ATTEMPTS (Unix)\n       ssx-coverage-replay prepare-collected-selector-inputs COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 EVIDENCE_SHA256 (Unix)\n       ssx-coverage-replay compile-collected-selector-request COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 EVIDENCE_SHA256 OPERATION ARM VARIANT (Unix)\n       ssx-coverage-replay replay-collected-selector-response COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 EVIDENCE_SHA256 OPERATION ARM VARIANT ARCHIVE RECEIPT_SHA256 (Unix)\n       ssx-coverage-replay prepare-selector-inputs SNAPSHOTS SHA256\n       ssx-coverage-replay compile-coverage-request SNAPSHOTS SHA256 OPERATION [base|repeat|rotate]\n       ssx-coverage-replay compile-w0-request SNAPSHOTS SHA256 OPERATION [base|repeat|rotate]\n       ssx-coverage-replay replay-w0-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-coverage-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-selector-stage SNAPSHOTS SHA256 REGISTRATION SHA256 ARCHIVE INDEX SHA256\n       ssx-coverage-replay replay-intent-ranking MANIFEST SHA256 STAGE_UUID SOURCE_REVISION ARCHIVE_ROOT OP1[,OP2...] [--result-sha256 SHA256]\n       ssx-coverage-replay verify-saved-package COLLECTION CAPTURE SHA256 [--plan SHA256 [SIDECAR]] [--runner-source SHA256 SIDECAR] (Unix)";
 const MAX_PLAN_BYTES: usize = 64 * 1024;
+const OFFLINE_STAGE_USAGE: &str = concat!(
+    "ssx-coverage-replay replay-registered-frozen-stage --config PATH --config-sha256 SHA256 ",
+    "--checkout PATH --fixture PATH --fixture-sha256 SHA256 --output-directory PATH"
+);
 const MAX_DISPATCHES: usize = 32;
 const PLAN_DEADLINE: Duration = Duration::from_secs(30);
 
@@ -426,9 +430,7 @@ fn finish_replay(complete: bool) -> Result<(), String> {
 async fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() == 1 && args[0] == OsStr::new("--help") {
-        println!(
-            "{USAGE}\n       ssx-coverage-replay replay-registered-frozen-stage --config PATH --config-sha256 SHA256 --checkout PATH --fixture PATH --fixture-sha256 SHA256 --output-directory PATH"
-        );
+        println!("{USAGE}\n       {OFFLINE_STAGE_USAGE}");
         return Ok(());
     }
     if let [command, options @ ..] = args.as_slice()
