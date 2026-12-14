@@ -676,9 +676,16 @@ fn validate(
                     reason,
                     "private_supporting_callable_not_independent_workflow_entrypoint"
                         | "additional_public_callable_not_separately_mapped_in_this_ledger"
+                        | "test_only_binary_local_verifier_seam_has_no_production_importable_replacement"
                 )
             {
                 return Err("legacy-symbol-exclusion-invalid".into());
+            }
+            if (name == "prepare_no_call_selector_stage")
+                != (reason
+                    == "test_only_binary_local_verifier_seam_has_no_production_importable_replacement")
+            {
+                return Err("legacy-symbol-exclusion-reason-mismatch".into());
             }
             if name.starts_with('_')
                 != (reason == "private_supporting_callable_not_independent_workflow_entrypoint")
@@ -993,6 +1000,25 @@ fn o07_migration_ledger_rejects_duplicate_unknown_and_unregistered_rows() {
     assert_eq!(
         validate(&incomplete_symbols, &inventory, &help, O07_GATE, false).unwrap_err(),
         "legacy-symbol-coverage-incomplete"
+    );
+
+    let mut misclassified_test_api = ledger.clone();
+    let guarded_entry = misclassified_test_api["entries"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|entry| entry["legacy_path"] == "scripts/coverage_guarded_driver.py")
+        .unwrap();
+    let exclusion = guarded_entry["excluded_legacy_symbols"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|exclusion| exclusion["name"] == "prepare_no_call_selector_stage")
+        .unwrap();
+    exclusion["reason"] = json!("additional_public_callable_not_separately_mapped_in_this_ledger");
+    assert_eq!(
+        validate(&misclassified_test_api, &inventory, &help, O07_GATE, false).unwrap_err(),
+        "legacy-symbol-exclusion-reason-mismatch"
     );
 
     let mut duplicate_inventory = inventory.clone();
