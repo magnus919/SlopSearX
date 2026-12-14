@@ -1,5 +1,8 @@
 //! Verify the exact byte inventory of a legacy saved collection and capture package.
 
+use super::operator_inputs::{
+    digest as valid_digest, revision as valid_revision, uuid as valid_uuid,
+};
 use super::transport::{digest, is_digest};
 use nix::{
     NixPath,
@@ -25,12 +28,6 @@ const MAX_ORIGIN_DEPTH: usize = 32;
 const MAX_ORIGIN_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
 const REGISTERED_ORIGIN_PROTOCOL_SHA256: &str =
     "647d1a09b9594f04798a9b891e609ed710c37111da62ecbf3e8e34d1b183c2bb";
-const REGISTERED_ORIGIN_STAGE_UUID: &str = "8a0d2ff4-aa6f-4780-b720-0d1b7c273e8b";
-const REGISTERED_ORIGIN_SOURCE_REVISION: &str = "d1d4cd35cb1e5653404d605345377e4447938704";
-const REGISTERED_ORIGIN_PACKAGE_SHA256: &str =
-    "c86991cf20eda03037fcfdc9e2989ded6a3e7a6cc91994d653e406a4aec7f558";
-const REGISTERED_CAPTURE_PRODUCER_SHA256: &str =
-    "a3aa05578c593965d7fb5bd7791d882a111b0385c7cf7312151be74e0cef7b69";
 const REGISTERED_ORIGIN_PROTOCOL: &[u8] = include_bytes!(
     "../../../../../docs/experiments/evidence/coverage-first-study/saved-development-method-materials/protocol.json"
 );
@@ -368,16 +365,17 @@ pub(super) struct RunnerSourcePin<'a> {
     pub(super) sidecar: &'a Path,
 }
 
-struct OriginRegistrationPin<'a> {
-    protocol_sha256: &'a str,
-    stage_uuid: &'a str,
-    source_revision: &'a str,
-    package_sha256: &'a str,
-    capture_producer_source_sha256: &'a str,
+struct OriginRegistrationPin {
+    protocol_sha256: String,
+    stage_uuid: String,
+    source_revision: String,
+    package_sha256: String,
+    capture_producer_source_sha256: String,
 }
 
-fn registered_origin_pin() -> Result<OriginRegistrationPin<'static>, String> {
-    if digest(REGISTERED_ORIGIN_PROTOCOL) != REGISTERED_ORIGIN_PROTOCOL_SHA256 {
+fn registered_origin_pin() -> Result<OriginRegistrationPin, String> {
+    let protocol_sha256 = digest(REGISTERED_ORIGIN_PROTOCOL);
+    if protocol_sha256 != REGISTERED_ORIGIN_PROTOCOL_SHA256 {
         return Err("registered saved-origin protocol pin mismatch".into());
     }
     super::capture_schedule::validate_unique_json_keys(REGISTERED_ORIGIN_PROTOCOL)
@@ -387,6 +385,22 @@ fn registered_origin_pin() -> Result<OriginRegistrationPin<'static>, String> {
     let origin = protocol
         .get("saved_development_origin")
         .and_then(serde_json::Value::as_object)
+        .ok_or("registered saved-origin protocol binding is invalid")?;
+    let stage_uuid = origin
+        .get("stage_uuid")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("registered saved-origin protocol binding is invalid")?;
+    let source_revision = origin
+        .get("source_revision")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("registered saved-origin protocol binding is invalid")?;
+    let package_sha256 = origin
+        .get("package_sha256")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("registered saved-origin protocol binding is invalid")?;
+    let capture_producer_source_sha256 = origin
+        .get("capture_producer_source_sha256")
+        .and_then(serde_json::Value::as_str)
         .ok_or("registered saved-origin protocol binding is invalid")?;
     if protocol.get("schema").and_then(serde_json::Value::as_str)
         != Some("coverage-first-study-protocol/3")
@@ -413,20 +427,21 @@ fn registered_origin_pin() -> Result<OriginRegistrationPin<'static>, String> {
             .and_then(serde_json::Value::as_str)
             != Some("development-only")
         || origin.len() != 6
-        || origin.get("stage_uuid").and_then(serde_json::Value::as_str)
-            != Some(REGISTERED_ORIGIN_STAGE_UUID)
-        || origin
-            .get("source_revision")
-            .and_then(serde_json::Value::as_str)
-            != Some(REGISTERED_ORIGIN_SOURCE_REVISION)
-        || origin
-            .get("package_sha256")
-            .and_then(serde_json::Value::as_str)
-            != Some(REGISTERED_ORIGIN_PACKAGE_SHA256)
-        || origin
-            .get("capture_producer_source_sha256")
-            .and_then(serde_json::Value::as_str)
-            != Some(REGISTERED_CAPTURE_PRODUCER_SHA256)
+        || origin.keys().any(|key| {
+            !matches!(
+                key.as_str(),
+                "stage_uuid"
+                    | "source_revision"
+                    | "package_sha256"
+                    | "capture_producer_source_sha256"
+                    | "historical_grades_reused"
+                    | "original_quality_credit"
+            )
+        })
+        || !valid_uuid(stage_uuid)
+        || !valid_revision(source_revision)
+        || !valid_digest(package_sha256)
+        || !valid_digest(capture_producer_source_sha256)
         || origin
             .get("historical_grades_reused")
             .and_then(serde_json::Value::as_bool)
@@ -439,34 +454,34 @@ fn registered_origin_pin() -> Result<OriginRegistrationPin<'static>, String> {
         return Err("registered saved-origin protocol binding is invalid".into());
     }
     Ok(OriginRegistrationPin {
-        protocol_sha256: REGISTERED_ORIGIN_PROTOCOL_SHA256,
-        stage_uuid: REGISTERED_ORIGIN_STAGE_UUID,
-        source_revision: REGISTERED_ORIGIN_SOURCE_REVISION,
-        package_sha256: REGISTERED_ORIGIN_PACKAGE_SHA256,
-        capture_producer_source_sha256: REGISTERED_CAPTURE_PRODUCER_SHA256,
+        protocol_sha256,
+        stage_uuid: stage_uuid.to_owned(),
+        source_revision: source_revision.to_owned(),
+        package_sha256: package_sha256.to_owned(),
+        capture_producer_source_sha256: capture_producer_source_sha256.to_owned(),
     })
 }
 
 fn inspect_origin_package(
     collection: &Path,
     capture: &Path,
-    pin: &OriginRegistrationPin<'_>,
+    pin: &OriginRegistrationPin,
 ) -> Result<serde_json::Value, String> {
     let rows = verify_registered_origin(
         collection,
         capture,
         REGISTERED_ORIGIN_LIMITS,
-        pin.package_sha256,
+        &pin.package_sha256,
     )?;
     Ok(serde_json::json!({
         "schema": "slopsearx-saved-origin-inspection/1",
         "status": "historical-origin-package-verified",
         "scope": "historical-origin-package-integrity-only",
-        "registered_protocol_sha256": pin.protocol_sha256,
-        "origin_stage_uuid": pin.stage_uuid,
-        "origin_source_revision": pin.source_revision,
-        "origin_package_sha256": pin.package_sha256,
-        "registered_capture_producer_source_sha256": pin.capture_producer_source_sha256,
+        "registered_protocol_sha256": pin.protocol_sha256.as_str(),
+        "origin_stage_uuid": pin.stage_uuid.as_str(),
+        "origin_source_revision": pin.source_revision.as_str(),
+        "origin_package_sha256": pin.package_sha256.as_str(),
+        "registered_capture_producer_source_sha256": pin.capture_producer_source_sha256.as_str(),
         "capture_producer_source": "not independently verified; only its public protocol pin is recorded",
         "historical_operation_runner_source": "not verified; no public source-sidecar digest is registered",
         "acquisition_plan": "not verified; no origin acquisition-plan digest is registered",
@@ -654,13 +669,15 @@ mod tests {
     }
 
     #[cfg(test)]
-    fn synthetic_test_registration() -> OriginRegistrationPin<'static> {
+    fn synthetic_test_registration() -> OriginRegistrationPin {
         OriginRegistrationPin {
-            protocol_sha256: "3333333333333333333333333333333333333333333333333333333333333333",
-            stage_uuid: "00000000-0000-4000-8000-000000000001",
-            source_revision: "1111111111111111111111111111111111111111",
-            package_sha256: PACKAGE,
-            capture_producer_source_sha256: "2222222222222222222222222222222222222222222222222222222222222222",
+            protocol_sha256: "3333333333333333333333333333333333333333333333333333333333333333"
+                .into(),
+            stage_uuid: "00000000-0000-4000-8000-000000000001".into(),
+            source_revision: "1111111111111111111111111111111111111111".into(),
+            package_sha256: PACKAGE.into(),
+            capture_producer_source_sha256:
+                "2222222222222222222222222222222222222222222222222222222222222222".into(),
         }
     }
 
@@ -668,13 +685,23 @@ mod tests {
     fn registered_saved_origin_pin_matches_the_checked_in_public_protocol() {
         let pin = registered_origin_pin().unwrap();
         assert_eq!(pin.protocol_sha256, REGISTERED_ORIGIN_PROTOCOL_SHA256);
-        assert_eq!(pin.stage_uuid, REGISTERED_ORIGIN_STAGE_UUID);
-        assert_eq!(pin.source_revision, REGISTERED_ORIGIN_SOURCE_REVISION);
-        assert_eq!(pin.package_sha256, REGISTERED_ORIGIN_PACKAGE_SHA256);
+        assert_eq!(pin.stage_uuid, "8a0d2ff4-aa6f-4780-b720-0d1b7c273e8b");
+        assert_eq!(
+            pin.source_revision,
+            "d1d4cd35cb1e5653404d605345377e4447938704"
+        );
+        assert_eq!(
+            pin.package_sha256,
+            "c86991cf20eda03037fcfdc9e2989ded6a3e7a6cc91994d653e406a4aec7f558"
+        );
         assert_eq!(
             pin.capture_producer_source_sha256,
-            REGISTERED_CAPTURE_PRODUCER_SHA256
+            "a3aa05578c593965d7fb5bd7791d882a111b0385c7cf7312151be74e0cef7b69"
         );
+        assert!(valid_uuid(&pin.stage_uuid));
+        assert!(valid_revision(&pin.source_revision));
+        assert!(valid_digest(&pin.package_sha256));
+        assert!(valid_digest(&pin.capture_producer_source_sha256));
     }
 
     #[test]
@@ -687,6 +714,22 @@ mod tests {
         assert_eq!(digest(&origin_protocol), REGISTERED_ORIGIN_PROTOCOL_SHA256);
         let origin_protocol_value: serde_json::Value =
             serde_json::from_slice(&origin_protocol).unwrap();
+        assert_eq!(
+            origin_protocol_value["saved_development_origin"]["stage_uuid"],
+            "8a0d2ff4-aa6f-4780-b720-0d1b7c273e8b"
+        );
+        assert_eq!(
+            origin_protocol_value["saved_development_origin"]["source_revision"],
+            "d1d4cd35cb1e5653404d605345377e4447938704"
+        );
+        assert_eq!(
+            origin_protocol_value["saved_development_origin"]["package_sha256"],
+            "c86991cf20eda03037fcfdc9e2989ded6a3e7a6cc91994d653e406a4aec7f558"
+        );
+        assert_eq!(
+            origin_protocol_value["saved_development_origin"]["capture_producer_source_sha256"],
+            "a3aa05578c593965d7fb5bd7791d882a111b0385c7cf7312151be74e0cef7b69"
+        );
         for snapshot in [
             "schema-fixed-registration-2026-10-15",
             "atomic-handoff-registration-2026-10-15",

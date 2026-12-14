@@ -145,17 +145,17 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_inputs.rs",
         "cli",
-        "082c75887a8024d858233dd0490dfd77a442f11af4c4ba302646b381700b6ce0",
+        "5cde5fec84ab68e5b69b6f461edf2a5cc51e4f57668f37358a15b311feb2f9cd",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
         "cli",
-        "285f4fad45985336b2bc9a9d6788822b6bfdf6734495a9e5b6f18995811ee572",
+        "972e224aaee1e6d9c8383633b9bcc8e5c16fcfb2b54e1df16151a4c00596f9ed",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
         "inspect_registered_origin_cli",
-        "285f4fad45985336b2bc9a9d6788822b6bfdf6734495a9e5b6f18995811ee572",
+        "972e224aaee1e6d9c8383633b9bcc8e5c16fcfb2b54e1df16151a4c00596f9ed",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_inputs.rs",

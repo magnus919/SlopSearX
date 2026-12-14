@@ -55,10 +55,11 @@ refuses missing or substituted package trees. The synthetic positive unit
 fixture exercises the same package inspection function with test-only pins; it
 is not historical evidence. The origin-only traversal caps total entries
 (files and directories, including empty directories, across both roots) at
-8,192, directories at 1,024, nesting at 32 levels, each file at 64 MB, and
-total bytes at 512 MiB. The per-file and aggregate-byte ceilings match
-existing offline stage output-inventory controls; the entry, directory, and
-depth ceilings bound traversal overhead and recursion. They are safety limits,
+8,192, directories at 1,024, nesting at 32 levels, each file at 64,000,000
+bytes, and total bytes at 512 MiB. The per-file origin limit is stricter than
+the offline-stage 64 MiB per-file limit; the 512 MiB aggregate limit matches.
+The entry, directory, and depth ceilings bound traversal overhead and
+recursion. They are safety limits,
 not dimensions claimed by the historical protocol. The separate
 `verify-saved-package` behavior is unchanged.
 
