@@ -11,6 +11,7 @@ use rmcp::{
     },
 };
 use serde_json::{Value, json};
+use ssx_application::policy::ScopeProposal;
 use ssx_application::snapshot::{SnapshotService, SnapshotTtl};
 use ssx_domain::{PublicationDateProof, TenantId, storage};
 use ssx_infra::valkey::snapshot::{RandomSnapshotIds, SystemSnapshotClock, ValkeySnapshots};
@@ -20,7 +21,11 @@ use ssx_mcp::{
     search_surface::{DiscoveryState, SearchState, SearchSurface},
 };
 use std::{
-    sync::{Arc, atomic::Ordering},
+    collections::{BTreeMap, BTreeSet},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use tokio_util::sync::CancellationToken;
@@ -389,6 +394,74 @@ async fn authenticated_science_openalex_dates_preserve_wire_proof_and_valkey_cac
     drop(conn);
     client.cancel().await.unwrap();
     fixture.close().await;
+    assert_native_workflow_composes_only_selected_openalex_and_drains_it().await;
+}
+
+async fn assert_native_workflow_composes_only_selected_openalex_and_drains_it() {
+    let core = FixtureCore::new(Mode::Audited, 200, equal_body(), Some(1)).await;
+    let url = core.valkey_url().to_owned();
+    let store = Arc::new(ssx_infra::valkey::Valkey::new(&url, Duration::from_millis(300)).unwrap());
+
+    let disabled_env = BTreeMap::from([
+        ("MCP_NATIVE_ENGINES".into(), "openalex".into()),
+        ("MCP_NATIVE_TENANTS".into(), "default".into()),
+        ("ENGINE_OPENALEX_ENABLED".into(), "false".into()),
+    ]);
+    let disabled = ssx_mcp::workflow_runtime::assemble(
+        store.clone(),
+        BTreeSet::from([TenantId::new("default").unwrap()]),
+        Arc::new(AtomicBool::new(false)),
+        &disabled_env,
+    )
+    .await
+    .err()
+    .expect("disabled selected adapter must fail startup");
+    assert!(
+        disabled
+            .to_string()
+            .contains("selected adapter is disabled by configuration")
+    );
+
+    let env = BTreeMap::from([
+        ("MCP_NATIVE_ENGINES".into(), "openalex".into()),
+        ("MCP_NATIVE_TENANTS".into(), "default".into()),
+        (
+            "ENGINE_OPENALEX_BASE_URL".into(),
+            core.upstream.base_url().to_owned(),
+        ),
+    ]);
+    let (registry, runtime, owner) = ssx_mcp::workflow_runtime::assemble(
+        store,
+        BTreeSet::from([TenantId::new("default").unwrap()]),
+        Arc::new(AtomicBool::new(false)),
+        &env,
+    )
+    .await
+    .expect("selected OpenAlex workflow runtime");
+    assert!(runtime.registry.instantiate("openalex").is_some());
+    assert!(runtime.registry.instantiate("arxiv").is_none());
+    assert!(runtime.registry.instantiate("semanticscholar").is_none());
+
+    let response = runtime
+        .search
+        .search(ScopeProposal::generic(ssx_domain::SearchRequest {
+            query: "runtime fixture".into(),
+            engines: Some(vec!["openalex".into()]),
+            date_from: Some("2024-02-29".into()),
+            date_to: Some("2024-02-29".into()),
+            ..Default::default()
+        }))
+        .await
+        .expect("private OpenAlex request through MCP composition");
+    assert_eq!(response.results.len(), 1);
+    assert_eq!(response.results[0].title, "date 1");
+    assert_eq!(response.results[0].url, "https://openalex.org/1");
+    assert_eq!(core.upstream.lines().len(), 1);
+
+    owner.stop_admission();
+    registry.close().await;
+    runtime.shutdown().await.expect("join MCP search helpers");
+    core.close().await;
 }
 
 #[tokio::test]

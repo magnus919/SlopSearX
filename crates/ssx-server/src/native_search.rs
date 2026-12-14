@@ -105,9 +105,9 @@ pub async fn serve(
         }
     })
     .await;
-    let parser = runtime.shutdown_html_parser().await;
+    let shutdown = runtime.shutdown().await;
     serving?;
-    parser.map_err(io::Error::other)?;
+    shutdown.map_err(io::Error::other)?;
     Ok(())
 }
 

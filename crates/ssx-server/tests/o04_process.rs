@@ -2,6 +2,7 @@
 #![cfg(unix)]
 
 use serde_json::Value;
+use ssx_infra::valkey::search_runtime::{CONFIGURED_SEARCH_ENGINES, DEFAULT_SEARCH_ENGINES};
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
@@ -276,8 +277,56 @@ fn http_get(address: SocketAddr, path: &str) -> (u16, String) {
     (status, body.to_owned())
 }
 
+fn bounded_output(command: &mut Command) -> std::process::Output {
+    let mut child = command.spawn().expect("start bounded refusal process");
+    let deadline = Instant::now() + PROCESS_TIMEOUT;
+    loop {
+        if child.try_wait().unwrap().is_some() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("startup refusal process exceeded its deadline");
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    child
+        .wait_with_output()
+        .expect("collect bounded process output")
+}
+
 #[test]
 fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
+    assert_eq!(
+        CONFIGURED_SEARCH_ENGINES,
+        [
+            "wikipedia",
+            "npm",
+            "crates",
+            "pypi",
+            "rubygems",
+            "dockerhub",
+            "nvd",
+            "github",
+            "duckduckgo",
+            "google",
+            "openalex",
+        ]
+    );
+    assert_eq!(
+        DEFAULT_SEARCH_ENGINES,
+        [
+            "wikipedia",
+            "npm",
+            "crates",
+            "pypi",
+            "rubygems",
+            "dockerhub",
+            "nvd",
+            "github",
+        ]
+    );
     let scratch = Scratch::create();
     let (_store, socket) = private_valkey(&scratch.0);
     let (upstream, fixture) = mediawiki_fixture();
@@ -291,6 +340,33 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
     );
     let (duckduckgo_upstream, duckduckgo_fixture) = duckduckgo_fixture();
     let (google_upstream, google_fixture) = google_fixture();
+    let (openalex_upstream, openalex_fixture) = single_upstream_fixture(
+        "application/json",
+        r#"{"results":[{"id":"https://openalex.org/W1","title":"OpenAlex fixture","publication_date":"2024-02-29"}]}"#,
+    );
+    let isolated_bin = scratch.0.join("isolated/bin");
+    fs::create_dir_all(&isolated_bin).unwrap();
+    let isolated_server = isolated_bin.join(format!("ssx-server{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(SERVER, &isolated_server).expect("copy packaged server into isolated bin");
+    use std::os::unix::fs::PermissionsExt;
+    assert_ne!(
+        fs::metadata(&isolated_server).unwrap().permissions().mode() & 0o111,
+        0
+    );
+    let html_helper = Path::new(SERVER)
+        .parent()
+        .unwrap()
+        .join(format!("ssx-html-parser{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(
+        html_helper,
+        isolated_bin.join(format!("ssx-html-parser{}", std::env::consts::EXE_SUFFIX)),
+    )
+    .expect("copy selected HTML helper");
+    assert!(
+        !isolated_bin
+            .join(format!("ssx-atom-parser{}", std::env::consts::EXE_SUFFIX))
+            .exists()
+    );
     let config = scratch.0.join("config.yml");
     fs::write(
         &config,
@@ -302,18 +378,128 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
                 "  npm:\n    enabled: false\n  crates:\n    enabled: false\n",
                 "  pypi:\n    enabled: false\n  nvd:\n    enabled: false\n  github:\n    enabled: false\n",
                 "  duckduckgo:\n    enabled: true\n    base_url: http://{duckduckgo}/search\n    timeout_ms: 2500\n    max_results: 1\n",
-                "  google:\n    enabled: true\n    base_url: http://{google}/search\n    timeout_ms: 2500\n    max_results: 1\n"
+                "  google:\n    enabled: true\n    base_url: http://{google}/search\n    timeout_ms: 2500\n    max_results: 1\n",
+                "  openalex:\n    enabled: true\n    base_url: http://{openalex}\n    timeout_ms: 2500\n    max_results: 1\n"
             ),
             fixture = upstream,
             rubygems = rubygems_upstream,
             dockerhub = dockerhub_upstream,
             duckduckgo = duckduckgo_upstream,
-            google = google_upstream
+            google = google_upstream,
+            openalex = openalex_upstream
         ),
     )
     .unwrap();
+
+    let disabled_config = scratch.0.join("disabled.yml");
+    fs::write(
+        &disabled_config,
+        format!(
+            "engines:\n  openalex:\n    enabled: false\n    base_url: http://{openalex}\n",
+            openalex = openalex_upstream
+        ),
+    )
+    .unwrap();
+    let denied = bounded_output(
+        Command::new(&isolated_server)
+            .args(["--listen", "127.0.0.1:0", "--engine", "openalex"])
+            .env_clear()
+            .env("SLOPSEARX_CONFIG", &disabled_config)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped()),
+    );
+    assert!(!denied.status.success());
+    assert!(
+        String::from_utf8_lossy(&denied.stderr)
+            .contains("native search cannot select an adapter disabled by configuration")
+    );
+
+    let no_call_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    no_call_listener.set_nonblocking(true).unwrap();
+    let no_call_upstream = no_call_listener.local_addr().unwrap();
+    let malformed = scratch.0.join("malformed.yml");
+    fs::write(
+        &malformed,
+        format!(
+            "engines:\n  openalex:\n    enabled: true\n    base_url: http://{openalex}\n    timeout_ms: invalid\n",
+            openalex = no_call_upstream
+        ),
+    )
+    .unwrap();
+    let denied = bounded_output(
+        Command::new(&isolated_server)
+            .args(["--listen", "127.0.0.1:0", "--engine", "openalex"])
+            .env_clear()
+            .env("VALKEY_URL", format!("unix://{}", socket.display()))
+            .env("SLOPSEARX_CONFIG", &malformed)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped()),
+    );
+    assert!(!denied.status.success());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("invalid integer setting"));
+    assert!(matches!(
+        no_call_listener.accept(),
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
+    ));
+
+    let mut default_server = Process(
+        Command::new(&isolated_server)
+            .args(["--listen", "127.0.0.1:0"])
+            .env_clear()
+            .env("VALKEY_URL", format!("unix://{}", socket.display()))
+            .env("SLOPSEARX_CONFIG", &config)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("start existing default engine selection"),
+    );
+    let stdout = default_server.0.stdout.take().unwrap();
+    let (tx, startup) = mpsc::channel();
+    let reader = thread::spawn(move || {
+        let mut line = String::new();
+        let result = BufReader::new(stdout).read_line(&mut line).map(|_| line);
+        let _ = tx.send(result);
+    });
+    let line = startup
+        .recv_timeout(PROCESS_TIMEOUT)
+        .expect("default server startup")
+        .unwrap();
+    reader.join().unwrap();
+    let startup: Value = serde_json::from_str(&line).expect("default server startup record");
+    let default_address: SocketAddr = startup["address"].as_str().unwrap().parse().unwrap();
+    let (status, body) = http_get(default_address, "/config");
+    assert_eq!(status, 200);
+    let default_config: Value = serde_json::from_str(&body).unwrap();
+    let active: std::collections::BTreeSet<_> = default_config["engines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|engine| engine["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        active,
+        std::collections::BTreeSet::from(["dockerhub", "rubygems", "wikipedia"]),
+        "default selection remains the existing configured subset and omits OpenAlex"
+    );
+    assert!(
+        Command::new("/bin/kill")
+            .args(["-TERM", &default_server.0.id().to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let deadline = Instant::now() + PROCESS_TIMEOUT;
+    loop {
+        if let Some(exit) = default_server.0.try_wait().unwrap() {
+            assert!(exit.success(), "default native shutdown: {exit}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "default server failed to drain");
+        thread::sleep(Duration::from_millis(10));
+    }
+
     let mut server = Process(
-        Command::new(SERVER)
+        Command::new(&isolated_server)
             .args([
                 "--listen",
                 "127.0.0.1:0",
@@ -327,6 +513,8 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
                 "duckduckgo",
                 "--engine",
                 "google",
+                "--engine",
+                "openalex",
             ])
             .env_clear()
             .env("VALKEY_URL", format!("unix://{}", socket.display()))
@@ -381,6 +569,7 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
             "dockerhub",
             "duckduckgo",
             "google",
+            "openalex",
             "rubygems",
             "wikipedia",
         ])
@@ -474,6 +663,25 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
     assert!(request.contains("q=private+google+query"));
     assert!(request.contains("hl=en"));
     assert!(request.contains("num=1"));
+
+    let (status, body) = http_get(
+        address,
+        "/search?q=fixture&engines=openalex&date_from=2024-02-29&format=json",
+    );
+    assert_eq!(status, 200, "{body}");
+    let response: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(response["results"][0]["title"], "OpenAlex fixture");
+    assert_eq!(response["results"][0]["url"], "https://openalex.org/W1");
+    assert_eq!(response["results"][0]["publishedDate"], "2024-02-29");
+    let request = openalex_fixture.join().unwrap();
+    assert!(
+        request.starts_with("GET /works?search=fixture"),
+        "{request}"
+    );
+    assert!(
+        request.contains("from_publication_date%3A2024-02-29"),
+        "{request}"
+    );
 
     assert!(
         Command::new("/bin/kill")
