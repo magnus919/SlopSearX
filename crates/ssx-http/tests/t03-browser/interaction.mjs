@@ -2,6 +2,25 @@ import assert from 'node:assert/strict';
 
 export const INTERACTION_DEFINITION = 'trusted-event-timestamp-to-state-and-next-frame-v1';
 
+const NON_METRIC_BUDGET_FIELDS = new Set([
+  'profile',
+  'cls_samples',
+  'interaction_evidence',
+  'handoff_evidence',
+]);
+
+export function collectBudgetFailures(budgets) {
+  const failures = [];
+  for (const [name, result] of Object.entries(budgets)) {
+    if (NON_METRIC_BUDGET_FIELDS.has(name)) continue;
+    if (!result || typeof result !== 'object' || typeof result.pass !== 'boolean') {
+      throw new TypeError(`budget ${name} is not a metric`);
+    }
+    if (!result.pass) failures.push({ name, observed: result.observed, limit: result.limit });
+  }
+  return failures;
+}
+
 const READINESS_OBSERVATION_GRACE_MS = 1000;
 const TRANSIENT_RESTORE_TIMEOUT_MS = 1000;
 

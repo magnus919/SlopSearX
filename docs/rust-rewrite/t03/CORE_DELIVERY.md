@@ -71,6 +71,27 @@ the embedded `T03.json` digest is
 browser and Playwright versions passed two preceding runs, and T03/browser
 sources matched; the cause remains unknown. The 100 ms budget is unchanged.
 
+The subsequent #1420 T03 run `49344027298` recorded a Chromium contract
+handoff P95 of `194.40000000002328 ms` against the existing 150 ms limit. Its
+artifact `16789031964` contains only `T03.json` (archive SHA-256
+`67899bcff5f1050fbda35fa97909f2bd01c986c6157b9628fa299b298baca7b5`; extracted
+file SHA-256
+`e1dee13106f0d6100152e203f53280e8e4ebc28a9305a12709d16eb73f484361`). The
+browser receipt and individual samples were not retained, so the cause and
+sample-level distribution are unknown. Network transfer is excluded from this
+metric: it is navigation `domContentLoadedEventEnd - responseEnd` under the
+existing Fast 3G emulation and 4x CPU throttle. The 150 ms limit and nearest-rank
+P95 calculation are unchanged.
+
+New `T03_BROWSER_V2` receipts retain the ordered raw responseEnd,
+DOMContentLoaded, and derived duration values for all seven existing measured
+navigations, including when the browser command fails. The xtask validator
+checks each navigation identity and order, recomputes each duration and P95,
+and rejects missing, malformed or inconsistent samples. This adds diagnostic
+evidence for future runs; it cannot reconstruct the missing samples from
+`49344027298` or explain its outlier. Firefox and WebKit receipts retain the
+same navigation samples but still make no throttled performance-budget claim.
+
 The exact-main [T03 job](https://github.com/magnus919/SlopSearX/actions/runs/45969208731/job/140405204440)
 passed on `ee12cbf2e0baa99939671a04789ca8c4e287d95f`. Its
 [artifact](https://github.com/magnus919/SlopSearX/actions/runs/45969208731/artifacts/15184591478)

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { measureInteraction, timingControls, INTERACTION_DEFINITION } from './interaction.mjs';
+import { collectBudgetFailures, measureInteraction, timingControls, INTERACTION_DEFINITION } from './interaction.mjs';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, lstatSync, existsSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -279,18 +279,34 @@ async function navigate(page, pathname) {
   return response;
 }
 
-async function navigateBy(page, action) {
+async function navigateBy(page, action, id) {
   const navigation = page.waitForNavigation({ waitUntil: 'domcontentloaded' });
   await action();
   const response = await navigation;
   assert(response, 'form/link activation did not produce a navigation response');
   const handoff = await page.evaluate(() => {
     const entry = performance.getEntriesByType('navigation')[0];
-    if (!entry || !Number.isFinite(entry.domContentLoadedEventEnd) || !Number.isFinite(entry.responseEnd)) return null;
-    return entry.domContentLoadedEventEnd - entry.responseEnd;
+    const responseEnd = Number.isFinite(entry?.responseEnd) ? entry.responseEnd : null;
+    const domContentLoaded = Number.isFinite(entry?.domContentLoadedEventEnd)
+      ? entry.domContentLoadedEventEnd
+      : null;
+    return {
+      response_end_ms: responseEnd,
+      dom_content_loaded_event_end_ms: domContentLoaded,
+      duration_ms: responseEnd !== null && domContentLoaded !== null
+        ? domContentLoaded - responseEnd
+        : null,
+    };
   });
-  handoffSamples.push(handoff);
+  handoffSamples.push({ id, order: handoffSamples.length + 1, ...handoff });
   return response;
+}
+
+function handoffEvidence() {
+  return {
+    definition: 'navigation-dom-content-loaded-minus-response-end-v1',
+    samples: handoffSamples,
+  };
 }
 
 async function navigateWithoutBudgetSample(page, action) {
@@ -502,13 +518,13 @@ async function applyContractProfile(context, page, throttled) {
   profiledBudgetPages.add(page);
 }
 
-async function landingAndSearch(page, query = 'valkey', category = 'general') {
+async function landingAndSearch(page, query = 'valkey', category = 'general', handoffId) {
   await navigate(page, '/');
   const input = page.getByRole('searchbox', { name: 'Search SlopSearX' });
   const scope = page.locator('form#portal-landing-search select[name="categories"]');
   await input.fill(query);
   await scope.selectOption(category);
-  const response = await navigateBy(page, () => input.press('Enter'));
+  const response = await navigateBy(page, () => input.press('Enter'), handoffId);
   assert.equal(response.status(), 200);
   const url = new URL(page.url());
   assert.equal(url.searchParams.get('q'), query);
@@ -554,7 +570,7 @@ async function collectContractBudgets(landingMetric, resultsMetric, page) {
   const htmlBytes = Buffer.byteLength(landingMetric.html, 'utf8');
   const gzipBytes = gzipSync(Buffer.from(landingMetric.html, 'utf8')).byteLength;
   const cssJsBytes = Buffer.byteLength(landingMetric.style, 'utf8') + Buffer.byteLength(landingMetric.script, 'utf8');
-  const handoffP95 = percentile95(handoffSamples);
+  const handoffP95 = percentile95(handoffSamples.map((sample) => sample.duration_ms));
   const interactionP95 = percentile95(interactionSamples.map((sample) => sample.duration_ms));
   budgets = {
     profile: 'synthetic offline T03 fixture; Chromium; Fast 3G emulation (150 ms, 1.6 Mbit/s down, 750 Kbit/s up); 4x CPU throttle; no browser zoom emulation',
@@ -572,9 +588,8 @@ async function collectContractBudgets(landingMetric, resultsMetric, page) {
     interaction_evidence: { definition: INTERACTION_DEFINITION, samples: interactionSamples, controls: interactionControls },
     handoff_p95_ms: metric(handoffP95, 150),
   };
-  for (const [name, result] of Object.entries(budgets)) {
-    if (name === 'profile' || name === 'cls_samples' || name === 'interaction_evidence') continue;
-    if (!result.pass) addFailure(`budget-${name}`, `observed ${result.observed}, limit ${result.limit}`);
+  for (const failure of collectBudgetFailures(budgets)) {
+    addFailure(`budget-${failure.name}`, `observed ${failure.observed}, limit ${failure.limit}`);
   }
 }
 
@@ -615,7 +630,7 @@ async function runContract() {
   });
 
   await check('results-normal', async () => {
-    const response = await landingAndSearch(page, 'valkey', 'general');
+    const response = await landingAndSearch(page, 'valkey', 'general', 'results-normal.search');
     assert.equal(response.status(), 200);
     assert.equal(await page.getByRole('heading', { level: 1 }).innerText(), 'valkey');
     const cards = page.locator('article[data-result-card]');
@@ -701,7 +716,11 @@ async function runContract() {
     assert.deepEqual(dateEntries, [['date_from', ''], ['date_to', '']]);
     await screenshot(page, 'contract-empty-date-controls.png');
 
-    const submitted = await navigateBy(page, () => page.getByRole('button', { name: 'Apply filters' }).click());
+    const submitted = await navigateBy(
+      page,
+      () => page.getByRole('button', { name: 'Apply filters' }).click(),
+      'empty-date-controls.apply-filters',
+    );
     assert.equal(submitted.status(), 200);
     const submittedUrl = new URL(page.url());
     for (const name of ['date_from', 'date_to']) {
@@ -947,8 +966,12 @@ async function runContract() {
   });
 
   await check('page-two-history', async () => {
-    await landingAndSearch(page, 'valkey', 'general');
-    await navigateBy(page, () => page.getByRole('link', { name: 'Try next result page' }).click());
+    await landingAndSearch(page, 'valkey', 'general', 'page-two-history.initial-search');
+    await navigateBy(
+      page,
+      () => page.getByRole('link', { name: 'Try next result page' }).click(),
+      'page-two-history.next-page',
+    );
     assert.equal(new URL(page.url()).searchParams.get('pageno'), '2');
     assert.equal(new URL(page.url()).searchParams.get('q'), 'valkey');
     assert.equal(await page.getByRole('heading', { level: 1 }).innerText(), 'valkey');
@@ -965,11 +988,11 @@ async function runContract() {
       assert.equal(target.searchParams.get('categories'), 'general');
       assert.equal(target.searchParams.get('pageno'), expectedPage);
     }
-    await navigateBy(page, () => previous.click());
+    await navigateBy(page, () => previous.click(), 'page-two-history.previous-page');
     assert.equal(new URL(page.url()).searchParams.get('pageno'), '1');
     const input = page.getByRole('searchbox', { name: 'Search SlopSearX' });
     await input.fill('history');
-    await navigateBy(page, () => input.press('Enter'));
+    await navigateBy(page, () => input.press('Enter'), 'page-two-history.refine-search');
     assert.equal(new URL(page.url()).searchParams.get('q'), 'history');
     await page.goBack({ waitUntil: 'domcontentloaded' });
     assert.equal(new URL(page.url()).searchParams.get('q'), 'valkey');
@@ -1046,7 +1069,11 @@ async function runContract() {
       };
     });
     assert.equal(tabFocus.focused, true, `Tab should focus the search button: ${JSON.stringify(tabFocus)}`);
-    await navigateBy(page, () => page.keyboard.press('Enter'));
+    await navigateBy(
+      page,
+      () => page.keyboard.press('Enter'),
+      'dark-darker-storage.keyboard-search',
+    );
     assert.equal(new URL(page.url()).searchParams.get('q'), 'keyboard');
     await page.locator('a.brand').focus();
     await keyboardAndMeasure(page, 'j');
@@ -1383,7 +1410,7 @@ async function main() {
   const receiptPath = pathFor(`${scenario}.browser-receipt.json`);
   const clientHash = sha256(readFileSync(sourcePath));
   const receipt = {
-    schema: 'T03_BROWSER_V1',
+    schema: 'T03_BROWSER_V2',
     scenario,
     base_url: baseUrl,
     client_sha256: clientHash,
@@ -1401,7 +1428,7 @@ async function main() {
     page_errors: pageErrors,
     browser_closed: browserClosed,
     artifacts,
-    budgets,
+    budgets: { ...budgets, handoff_evidence: handoffEvidence() },
   };
   const receiptBytes = Buffer.from(`${JSON.stringify(receipt, null, 2)}\n`);
   writeFileSync(receiptPath, receiptBytes, { flag: 'wx' });
@@ -1433,7 +1460,7 @@ main().catch(async (error) => {
       await writeRuntimeEvidence();
       const receiptPath = pathFor(`${scenario}.browser-receipt.json`);
       const receipt = {
-        schema: 'T03_BROWSER_V1',
+        schema: 'T03_BROWSER_V2',
         scenario,
         base_url: baseUrl,
         client_sha256: sha256(readFileSync(sourcePath)),
@@ -1448,7 +1475,7 @@ main().catch(async (error) => {
         search_summary_visible: searchSummaryVisible,
         browser_closed: browserClosed,
         artifacts,
-        budgets,
+        budgets: { ...budgets, handoff_evidence: handoffEvidence() },
       };
       const bytes = Buffer.from(`${JSON.stringify(receipt, null, 2)}\n`);
       writeFileSync(receiptPath, bytes, { flag: 'wx' });

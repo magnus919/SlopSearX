@@ -36,7 +36,7 @@
     },
     {
       "path": "crates/ssx-http/tests/t03-browser/run.mjs",
-      "sha256": "4eee946cb28a881d004fb54fb425d88cb570819d41d16be3cde72b06775a5d1c"
+      "sha256": "e8d21ac7997808ea1d0e7566fcdf23e212a5e75b4d186cf2d8145eb40cbf362f"
     },
     {
       "path": ".github/workflows/ci.yml",
@@ -80,7 +80,7 @@
       "compact_formatter_budgets"
     ],
     "test_source_sha256": "1fd8f23a05cba913a5c76a26dca5bd4bcbd0ba0b8c74dcf9ace6d3bd9454ba84",
-    "browser_source_sha256": "4eee946cb28a881d004fb54fb425d88cb570819d41d16be3cde72b06775a5d1c"
+    "browser_source_sha256": "e8d21ac7997808ea1d0e7566fcdf23e212a5e75b4d186cf2d8145eb40cbf362f"
   },
   "protected_workflow_contract": {
     "path": ".github/workflows/ci.yml",

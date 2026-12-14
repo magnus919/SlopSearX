@@ -440,6 +440,38 @@ const DIRECT_RENDERER_SOURCE_SUCCESSORS: [(&str, &str, &str, &str); 33] = [
         "candidate_live_http_fixture",
     ),
 ];
+const DIRECT_FORMATTER_RECEIPT_SUCCESSORS: [(&str, &str, &str, &str); 5] = [
+    (
+        "F:L599",
+        "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+        "source_availability_evidence",
+        "formatter-source-availability.json",
+    ),
+    (
+        "F:L600",
+        "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+        "source_availability_evidence",
+        "formatter-source-availability.json",
+    ),
+    (
+        "F:L601",
+        "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+        "source_availability_evidence",
+        "formatter-source-availability.json",
+    ),
+    (
+        "F:L602",
+        "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+        "source_availability_evidence",
+        "formatter-source-availability.json",
+    ),
+    (
+        "F:L603",
+        "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+        "source_availability_evidence",
+        "formatter-source-availability.json",
+    ),
+];
 const HTTP_TESTS: [&str; 11] = [
     "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
     "inherited_scope_and_date_journeys_cover_all_16_literal_assertions",
@@ -1330,6 +1362,19 @@ fn validate_source_successor_crosswalk(
                             "T03 direct renderer row maps to the wrong registered test/helper or fixture relation",
                         )?;
                     }
+                    if link["kind"] == "direct_formatter_receipt" {
+                        let expected = DIRECT_FORMATTER_RECEIPT_SUCCESSORS
+                            .iter()
+                            .find(|expected| expected.0 == id)
+                            .ok_or("T03 direct formatter row is not in the reviewed producer-validator table")?;
+                        need(
+                            test == expected.1
+                                && link["gate_function"] == expected.2
+                                && link["receipt"] == expected.3
+                                && link["relation"] == "candidate_direct_input_review_pending",
+                            "T03 direct formatter receipt maps to the wrong producer test, validator, receipt, or relation",
+                        )?;
+                    }
                     need(
                         path == "crates/ssx-http/tests/t03.rs"
                             && source_bytes(path).is_some()
@@ -1681,6 +1726,35 @@ fn source_successor_crosswalk_controls(
         workflow_bytes.to_vec(),
     ));
 
+    let mut wrong_formatter_producer = baseline.clone();
+    let row = wrong_formatter_producer["rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["id"] == "F:L599")
+        .ok_or("F:L599 missing")?;
+    row["links"][0]["test"] =
+        json!("unavailable_machine_format_keeps_the_legacy_unknown_scope_summary");
+    mutants.push((
+        "wrong_direct_formatter_producer_test",
+        wrong_formatter_producer,
+        workflow_bytes.to_vec(),
+    ));
+
+    let mut wrong_formatter_validator = baseline.clone();
+    let row = wrong_formatter_validator["rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["id"] == "F:L599")
+        .ok_or("F:L599 missing")?;
+    row["links"][0]["gate_function"] = json!("validate_budgets");
+    mutants.push((
+        "wrong_direct_formatter_validator",
+        wrong_formatter_validator,
+        workflow_bytes.to_vec(),
+    ));
+
     let mut workflow = workflow_bytes.to_vec();
     let changed = std::str::from_utf8(&workflow)
         .map_err(|error| error.to_string())?
@@ -1764,6 +1838,72 @@ fn read_completion(
     let value = serde_json::from_slice(&raw).map_err(|e| format!("T03 receipt JSON: {e}"))?;
     Ok((path, value))
 }
+
+fn browser_failure_timing_record(
+    browser_dir: &Path,
+    stdout: &str,
+    scenario: &str,
+    engine: &str,
+    base_url: &str,
+    client_sha: &str,
+) -> Value {
+    let receipt_path = browser_dir.join(format!("{scenario}.browser-receipt.json"));
+    let raw = match fs::read(&receipt_path) {
+        Ok(raw) => raw,
+        Err(error) => {
+            return json!({
+                "plan":"T03",
+                "role":"browser-failure-timing-evidence",
+                "scenario":scenario,
+                "engine":engine,
+                "receipt_retained":false,
+                "error":error.to_string()
+            });
+        }
+    };
+    let receipt_sha = hash(&raw);
+    let completion_rows = completion_lines(stdout, "T03_BROWSER_COMPLETION ").unwrap_or_default();
+    let completion_matches = completion_rows.len() == 1
+        && completion_rows[0]["scenario"] == scenario
+        && completion_rows[0]["sha256"] == receipt_sha
+        && completion_rows[0]["receipt"] == receipt_path.to_string_lossy().as_ref();
+    let parsed = serde_json::from_slice::<Value>(&raw);
+    let (receipt_identity_matches, handoff_evidence, validation) = match parsed {
+        Ok(receipt) => {
+            let identity_matches = receipt["schema"] == "T03_BROWSER_V2"
+                && receipt["scenario"] == scenario
+                && receipt["base_url"] == base_url
+                && receipt["client_sha256"] == client_sha
+                && receipt["browser"]["name"] == engine;
+            let evidence = receipt
+                .pointer("/budgets/handoff_evidence")
+                .cloned()
+                .unwrap_or(Value::Null);
+            let validation = match validate_handoff_evidence(scenario, &evidence) {
+                Ok(p95) => json!({"valid":true,"recomputed_p95_ms":p95}),
+                Err(error) => json!({"valid":false,"error":error}),
+            };
+            (identity_matches, evidence, validation)
+        }
+        Err(error) => (
+            false,
+            Value::Null,
+            json!({"valid":false,"error":format!("receipt JSON malformed: {error}")}),
+        ),
+    };
+    json!({
+        "plan":"T03",
+        "role":"browser-failure-timing-evidence",
+        "scenario":scenario,
+        "engine":engine,
+        "receipt_sha256":receipt_sha,
+        "completion_matches_receipt":completion_matches,
+        "receipt_identity_matches":receipt_identity_matches,
+        "handoff_evidence":handoff_evidence,
+        "handoff_validation":validation
+    })
+}
+
 fn formatter_completion(base: &Path, process_dir: &Path, stdout: &str) -> Result<(Value, String)> {
     let markers = completion_lines(stdout, "T03_FORMATTER_RECEIPT ")?;
     need(
@@ -3011,11 +3151,100 @@ fn journey_ids(scenario: &str) -> Result<&'static [&'static str]> {
         _ => Err("T03 unknown browser scenario".into()),
     }
 }
+const HANDOFF_SAMPLE_IDS: [&str; 7] = [
+    "results-normal.search",
+    "empty-date-controls.apply-filters",
+    "page-two-history.initial-search",
+    "page-two-history.next-page",
+    "page-two-history.previous-page",
+    "page-two-history.refine-search",
+    "dark-darker-storage.keyboard-search",
+];
+
+fn validate_handoff_evidence(scenario: &str, evidence: &Value) -> Result<Option<f64>> {
+    exact_keys(
+        evidence,
+        &["definition", "samples"],
+        "navigation handoff evidence",
+    )?;
+    need(
+        evidence["definition"] == "navigation-dom-content-loaded-minus-response-end-v1",
+        "navigation handoff measurement definition",
+    )?;
+    let samples = evidence["samples"]
+        .as_array()
+        .ok_or("navigation handoff samples missing")?;
+    let expected: &[&str] = if scenario == "contract" {
+        &HANDOFF_SAMPLE_IDS
+    } else {
+        &[]
+    };
+    need(
+        samples.len() == expected.len(),
+        "navigation handoff sample count differs",
+    )?;
+    let mut durations = Vec::with_capacity(samples.len());
+    for (index, (sample, expected_id)) in samples.iter().zip(expected).enumerate() {
+        exact_keys(
+            sample,
+            &[
+                "id",
+                "order",
+                "response_end_ms",
+                "dom_content_loaded_event_end_ms",
+                "duration_ms",
+            ],
+            "navigation handoff sample",
+        )?;
+        let response_end = sample["response_end_ms"]
+            .as_f64()
+            .ok_or("navigation responseEnd missing")?;
+        let dom_content_loaded = sample["dom_content_loaded_event_end_ms"]
+            .as_f64()
+            .ok_or("navigation DOMContentLoaded missing")?;
+        let duration = sample["duration_ms"]
+            .as_f64()
+            .ok_or("navigation handoff duration missing")?;
+        let recomputed_duration = dom_content_loaded - response_end;
+        let duration_tolerance = 4.0
+            * f64::EPSILON
+            * dom_content_loaded
+                .abs()
+                .max(response_end.abs())
+                .max(duration.abs())
+                .max(1.0);
+        need(
+            sample["id"] == *expected_id
+                && sample["order"].as_u64() == Some(index as u64 + 1)
+                && response_end.is_finite()
+                && response_end >= 0.0
+                && dom_content_loaded.is_finite()
+                && dom_content_loaded >= response_end
+                && duration.is_finite()
+                && duration >= 0.0
+                && (duration - recomputed_duration).abs() <= duration_tolerance,
+            "navigation handoff identity, order, or timing fields differ",
+        )?;
+        durations.push(duration);
+    }
+    if durations.is_empty() {
+        return Ok(None);
+    }
+    durations.sort_by(f64::total_cmp);
+    let rank = (0.95 * durations.len() as f64).ceil() as usize;
+    Ok(Some(durations[rank.saturating_sub(1)]))
+}
+
 fn validate_budgets(scenario: &str, engine: &str, budgets: &Value) -> Result<()> {
+    let handoff_p95 = validate_handoff_evidence(scenario, &budgets["handoff_evidence"])?;
     if scenario != "contract" || engine != "chromium" {
         // Only the Chromium contract run carries the CDP-throttled performance
         // profile. Other engines run the same journeys without claiming it.
-        return exact_keys(budgets, &[], "non-profiled browser budgets");
+        return exact_keys(
+            budgets,
+            &["handoff_evidence"],
+            "non-profiled browser budgets",
+        );
     }
     exact_keys(
         budgets,
@@ -3030,6 +3259,7 @@ fn validate_budgets(scenario: &str, engine: &str, budgets: &Value) -> Result<()>
             "interaction_p95_ms",
             "interaction_evidence",
             "handoff_p95_ms",
+            "handoff_evidence",
         ],
         "budget",
     )?;
@@ -3065,6 +3295,10 @@ fn validate_budgets(scenario: &str, engine: &str, budgets: &Value) -> Result<()>
             ),
         )?;
     }
+    need(
+        handoff_p95.is_some() && budgets["handoff_p95_ms"]["observed"].as_f64() == handoff_p95,
+        "handoff p95 must be recomputed from all seven raw navigation samples",
+    )?;
     let evidence = &budgets["interaction_evidence"];
     exact_keys(
         evidence,
@@ -3468,7 +3702,7 @@ fn validate_browser(
         "browser receipt",
     )?;
     need(
-        receipt["schema"] == "T03_BROWSER_V1"
+        receipt["schema"] == "T03_BROWSER_V2"
             && receipt["scenario"] == scenario
             && receipt["base_url"] == base_url
             && receipt["client_sha256"] == client_sha,
@@ -4848,6 +5082,18 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
                 .env("T03_EVIDENCE_DIR", &browser_dir);
             let browser = capture(root, node, Duration::from_secs(600), records);
             if let Err(error) = &browser {
+                let stdout = records
+                    .last()
+                    .and_then(|command| command["stdout"].as_str())
+                    .unwrap_or("");
+                records.push(browser_failure_timing_record(
+                    &browser_dir,
+                    stdout,
+                    scenario,
+                    engine,
+                    &fixture.base_url,
+                    &client_sha,
+                ));
                 let receipt = browser_dir.join(format!("{scenario}.browser-receipt.json"));
                 if let Ok(bytes) = fs::read(&receipt)
                     && let Ok(receipt) = serde_json::from_slice::<Value>(&bytes)
@@ -4930,13 +5176,14 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        CLIENT, PROTECTED_WORKFLOW, RETAINED_FORMATTER_CHECKS, SOURCE_ASSERTIONS,
-        SOURCE_SUCCESSOR_CROSSWALK, contract_page_uses_desktop_viewport, contract_region,
-        formatter_completion, hash, retained_formatter_comparisons, roundtrip_controls,
-        roundtrip_html_proof, roundtrip_machine_document, roundtrip_request_key,
-        source_availability_evidence, source_bytes, source_successor_crosswalk_controls,
-        validate_browser_engine_calls, validate_budgets, validate_date_roundtrip_call_log,
-        validate_date_roundtrip_machine_proof, validate_engine_call, validate_http_error_evidence,
+        CLIENT, HANDOFF_SAMPLE_IDS, PROTECTED_WORKFLOW, RETAINED_FORMATTER_CHECKS,
+        SOURCE_ASSERTIONS, SOURCE_SUCCESSOR_CROSSWALK, browser_failure_timing_record,
+        contract_page_uses_desktop_viewport, contract_region, formatter_completion, hash,
+        retained_formatter_comparisons, roundtrip_controls, roundtrip_html_proof,
+        roundtrip_machine_document, roundtrip_request_key, source_availability_evidence,
+        source_bytes, source_successor_crosswalk_controls, validate_browser_engine_calls,
+        validate_budgets, validate_date_roundtrip_call_log, validate_date_roundtrip_machine_proof,
+        validate_engine_call, validate_handoff_evidence, validate_http_error_evidence,
         validate_source_assertion_inventory, validate_source_successor_crosswalk,
         validate_synthetic_media_response,
     };
@@ -4987,7 +5234,7 @@ mod tests {
         let controls =
             source_successor_crosswalk_controls(&manifest, &crosswalk, PROTECTED_WORKFLOW)
                 .expect("crosswalk negative controls must reject known drift");
-        assert_eq!(controls["negative_controls"].as_array().unwrap().len(), 19);
+        assert_eq!(controls["negative_controls"].as_array().unwrap().len(), 21);
     }
 
     #[test]
@@ -5375,6 +5622,96 @@ mod tests {
         assert!(formatter_completion(base, &process_dir, &escaped_output).is_err());
     }
 
+    #[test]
+    fn failed_browser_receipt_retains_raw_handoff_samples_with_digest_binding() {
+        let directory = TestEvidenceDir::new();
+        let browser_dir = directory.0.join("browser");
+        fs::create_dir_all(&browser_dir).unwrap();
+        let receipt_path = browser_dir.join("contract.browser-receipt.json");
+        let mut budgets = passing_budgets();
+        budgets["handoff_evidence"]["samples"][6]["duration_ms"] = json!(194.4);
+        budgets["handoff_evidence"]["samples"][6]["dom_content_loaded_event_end_ms"] = json!(300.4);
+        budgets["handoff_p95_ms"]["observed"] = json!(194.4);
+        budgets["handoff_p95_ms"]["pass"] = json!(false);
+        let receipt = json!({
+            "schema":"T03_BROWSER_V2",
+            "scenario":"contract",
+            "base_url":"http://127.0.0.1:4321",
+            "client_sha256":"a".repeat(64),
+            "browser":{"name":"chromium"},
+            "budgets":budgets
+        });
+        let raw = serde_json::to_vec(&receipt).unwrap();
+        fs::write(&receipt_path, &raw).unwrap();
+        let completion = json!({
+            "scenario":"contract",
+            "receipt":receipt_path.to_string_lossy(),
+            "sha256":hash(&raw)
+        });
+        let stdout = format!(
+            "T03_BROWSER_COMPLETION {}\n",
+            serde_json::to_string(&completion).unwrap()
+        );
+
+        let record = browser_failure_timing_record(
+            &browser_dir,
+            &stdout,
+            "contract",
+            "chromium",
+            "http://127.0.0.1:4321",
+            &"a".repeat(64),
+        );
+        assert_eq!(record["completion_matches_receipt"], true);
+        assert_eq!(record["receipt_identity_matches"], true);
+        assert_eq!(record["handoff_validation"]["valid"], true);
+        assert_eq!(record["handoff_validation"]["recomputed_p95_ms"], 194.4);
+        assert_eq!(
+            record["handoff_evidence"]["samples"]
+                .as_array()
+                .unwrap()
+                .len(),
+            7
+        );
+        assert!(validate_budgets("contract", "chromium", &receipt["budgets"]).is_err());
+
+        let incomplete_dir = directory.0.join("incomplete");
+        fs::create_dir_all(&incomplete_dir).unwrap();
+        let incomplete_path = incomplete_dir.join("contract.browser-receipt.json");
+        let mut incomplete = receipt;
+        incomplete["budgets"]["handoff_evidence"]["samples"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        let incomplete_raw = serde_json::to_vec(&incomplete).unwrap();
+        fs::write(&incomplete_path, &incomplete_raw).unwrap();
+        let incomplete_completion = json!({
+            "scenario":"contract",
+            "receipt":incomplete_path.to_string_lossy(),
+            "sha256":hash(&incomplete_raw)
+        });
+        let incomplete_stdout = format!(
+            "T03_BROWSER_COMPLETION {}\n",
+            serde_json::to_string(&incomplete_completion).unwrap()
+        );
+        let incomplete_record = browser_failure_timing_record(
+            &incomplete_dir,
+            &incomplete_stdout,
+            "contract",
+            "chromium",
+            "http://127.0.0.1:4321",
+            &"a".repeat(64),
+        );
+        assert_eq!(incomplete_record["completion_matches_receipt"], true);
+        assert_eq!(incomplete_record["handoff_validation"]["valid"], false);
+        assert_eq!(
+            incomplete_record["handoff_evidence"]["samples"]
+                .as_array()
+                .unwrap()
+                .len(),
+            6
+        );
+    }
+
     fn roundtrip_url(
         query: &str,
         page: u64,
@@ -5465,6 +5802,22 @@ mod tests {
     }
 
     pub(super) fn passing_budgets() -> Value {
+        let handoff_durations = [10.0, 20.0, 30.0, 40.0, 50.0, 55.0, 60.0];
+        let handoff_samples: Vec<_> = HANDOFF_SAMPLE_IDS
+            .iter()
+            .enumerate()
+            .map(|(index, id)| {
+                let response_end = 100.0 + index as f64;
+                let duration = handoff_durations[index];
+                json!({
+                    "id":id,
+                    "order":index + 1,
+                    "response_end_ms":response_end,
+                    "dom_content_loaded_event_end_ms":response_end + duration,
+                    "duration_ms":duration
+                })
+            })
+            .collect();
         let readiness = || {
             let snapshot = || {
                 json!({
@@ -5552,7 +5905,11 @@ mod tests {
                     ]
                 }
             },
-            "handoff_p95_ms": {"observed": 60.0, "limit": 150.0, "pass": true}
+            "handoff_p95_ms": {"observed": 60.0, "limit": 150.0, "pass": true},
+            "handoff_evidence": {
+                "definition":"navigation-dom-content-loaded-minus-response-end-v1",
+                "samples":handoff_samples
+            }
         })
     }
 
@@ -5602,7 +5959,65 @@ mod tests {
     #[test]
     fn passing_budgets_validate() {
         validate_budgets("contract", "chromium", &passing_budgets()).expect("budgets pass");
-        validate_budgets("contract", "firefox", &json!({})).expect("non-profiled has no budgets");
+        let non_profiled = json!({
+            "handoff_evidence":passing_budgets()["handoff_evidence"]
+        });
+        validate_budgets("contract", "firefox", &non_profiled)
+            .expect("non-profiled journey has evidence but no budget claim");
+    }
+
+    #[test]
+    fn handoff_evidence_rejects_omitted_malformed_and_forged_samples() {
+        let valid = passing_budgets();
+        let evidence = &valid["handoff_evidence"];
+        assert_eq!(
+            validate_handoff_evidence("contract", evidence).unwrap(),
+            Some(60.0)
+        );
+
+        let mut fractional_timing = evidence.clone();
+        fractional_timing["samples"][0]["response_end_ms"] = json!(124.1);
+        fractional_timing["samples"][0]["dom_content_loaded_event_end_ms"] = json!(124.3);
+        fractional_timing["samples"][0]["duration_ms"] = json!(0.2);
+        validate_handoff_evidence("contract", &fractional_timing)
+            .expect("fractional JSON timings tolerate only subtraction roundoff");
+        fractional_timing["samples"][0]["duration_ms"] = json!(0.21);
+        assert!(validate_handoff_evidence("contract", &fractional_timing).is_err());
+
+        let mut omitted = evidence.clone();
+        omitted["samples"].as_array_mut().unwrap().pop();
+        assert!(validate_handoff_evidence("contract", &omitted).is_err());
+
+        for (pointer, value) in [
+            ("/samples/0/id", json!("unrelated-search")),
+            ("/samples/0/order", json!(2)),
+            ("/samples/0/response_end_ms", Value::Null),
+            ("/samples/0/dom_content_loaded_event_end_ms", json!(99.0)),
+            ("/samples/0/duration_ms", json!(11.0)),
+        ] {
+            let mut malformed = evidence.clone();
+            *malformed.pointer_mut(pointer).unwrap() = value;
+            assert!(
+                validate_handoff_evidence("contract", &malformed).is_err(),
+                "{pointer}"
+            );
+        }
+
+        let mut forged_p95 = valid.clone();
+        forged_p95["handoff_p95_ms"]["observed"] = json!(1.0);
+        assert!(validate_budgets("contract", "chromium", &forged_p95).is_err());
+
+        let mut failed_budget = valid.clone();
+        failed_budget["handoff_evidence"]["samples"][6]["duration_ms"] = json!(194.4);
+        failed_budget["handoff_evidence"]["samples"][6]["dom_content_loaded_event_end_ms"] =
+            json!(300.4);
+        assert_eq!(
+            validate_handoff_evidence("contract", &failed_budget["handoff_evidence"]).unwrap(),
+            Some(194.4)
+        );
+        failed_budget["handoff_p95_ms"]["observed"] = json!(194.4);
+        failed_budget["handoff_p95_ms"]["pass"] = json!(false);
+        assert!(validate_budgets("contract", "chromium", &failed_budget).is_err());
     }
 
     #[test]

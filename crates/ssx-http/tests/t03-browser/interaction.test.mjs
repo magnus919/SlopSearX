@@ -1,6 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { timingControls } from './interaction.mjs';
+import { collectBudgetFailures, timingControls } from './interaction.mjs';
+
+test('budget loop ignores navigation evidence and reports only failed metrics', () => {
+  const failures = collectBudgetFailures({
+    profile: 'Chromium',
+    cls_samples: { landing: 0, results: 0 },
+    interaction_evidence: { samples: [] },
+    handoff_evidence: { samples: [{ duration_ms: 194.4 }] },
+    fcp_ms: { observed: 900, limit: 1500, pass: true },
+    handoff_p95_ms: { observed: 194.4, limit: 150, pass: false },
+  });
+  assert.deepEqual(failures, [{ name: 'handoff_p95_ms', observed: 194.4, limit: 150 }]);
+  assert.throws(
+    () => collectBudgetFailures({ unexpected_nested_value: { value: 1 } }),
+    /is not a metric/,
+  );
+});
 
 function transientReadiness() {
   const snapshot = (x) => ({
