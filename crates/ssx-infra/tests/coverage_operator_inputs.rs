@@ -2629,8 +2629,7 @@ fn reseal_answer_archive_for_capture_source_failure(
     use std::os::unix::fs::PermissionsExt;
 
     let fixture: Value = serde_json::from_slice(&fs::read(fixture_path).unwrap()).unwrap();
-    let pairs_path =
-        fixture_root.join(&fixture["answers"]["pairs_input"]["path"].as_str().unwrap());
+    let pairs_path = fixture_root.join(fixture["answers"]["pairs_input"]["path"].as_str().unwrap());
     let mut pairs: Value = serde_json::from_slice(&fs::read(&pairs_path).unwrap()).unwrap();
     let task = pairs
         .as_array_mut()
