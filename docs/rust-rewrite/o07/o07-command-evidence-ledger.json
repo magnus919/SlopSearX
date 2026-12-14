@@ -1890,7 +1890,25 @@
       ],
       "required_o07_tests": [
         {
-          "name": "offline_stage_process_replays_registered_acquisition_to_inconclusive_selector",
+          "name": "offline_stage_process_stops_at_inconclusive_acquisition",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "offline_stage_process_replays_complete_acquisition_to_inconclusive_selector",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "offline_stage_process_stops_after_terminal_incomplete_capture",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "offline_stage_process_continues_after_ordinary_capture_source_failure_without_gate_credit",
           "target": "integration:coverage_operator_inputs",
           "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
           "platform": "unix"
@@ -1900,17 +1918,13 @@
           "target": "integration:coverage_operator_inputs",
           "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
           "platform": "unix"
-        },
-        {
-          "name": "offline_stage_process_verifies_confirmation_receipt_and_rejects_resealed_mismatch",
-          "target": "integration:coverage_operator_inputs",
-          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
-          "platform": "unix"
         }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "Offline replay only; no live gate, assessor, O08, full orchestration."
+        "Offline composition only: no terminal-gate calculation, development-pass or O08 authority receipt, or product/study execution authorization.",
+        "Inconclusive acquisition/selector and terminal-incomplete capture stop before later children; ordinary capture source failures continue context and answer archival but leave the aggregate inconclusive with no gate credit.",
+        "The complete composition path uses synthetic fixtures; no recorded-provider origin or live qualification is claimed."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,
@@ -2203,7 +2217,8 @@
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "Not every dynamic Python preflight branch or authority issuance."
+        "Native operator inspection is a bounded static and registered-input subset, not full Python preflight: dynamic runtime/environment/module checks, private-root creation, and authority issuance remain absent.",
+        "Both registered C27 frozen-v4 process cases use synthetic development receipts; receipt binding verifies, then the legacy cohort contract rejects one critical check per facet where two are required. No successful C27 coordinator receipt or pass is established."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,
