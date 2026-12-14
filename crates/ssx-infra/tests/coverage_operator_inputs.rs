@@ -328,6 +328,47 @@ fn invoke_with_checkout(config: &Path, pin: &str, checkout: Option<&Path>) -> Ou
     command.output().unwrap()
 }
 
+#[cfg(unix)]
+#[test]
+fn inspect_saved_origin_cli_refuses_missing_and_substituted_public_archive() {
+    let scratch = Scratch::new();
+    let missing_collection = scratch.0.join("missing-registered-origin-collection");
+    let missing_capture = scratch.0.join("missing-registered-origin-capture");
+    let missing = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        .args(["inspect-saved-origin"])
+        .arg(&missing_collection)
+        .arg(&missing_capture)
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+    assert!(missing.stdout.is_empty());
+
+    let collection = scratch.0.join("substituted-origin-collection");
+    let capture = scratch.0.join("substituted-origin-capture");
+    fs::create_dir(&collection).unwrap();
+    fs::create_dir(&capture).unwrap();
+    fs::set_permissions(&collection, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(&capture, fs::Permissions::from_mode(0o700)).unwrap();
+    let collection_file = collection.join("substituted-pool.json");
+    let capture_file = capture.join("substituted-inventory.json");
+    fs::write(&collection_file, b"not the registered saved origin\n").unwrap();
+    fs::write(&capture_file, b"{}\n").unwrap();
+    set_private_file_mode(&collection_file);
+    set_private_file_mode(&capture_file);
+    let substituted = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        .args(["inspect-saved-origin"])
+        .arg(&collection)
+        .arg(&capture)
+        .output()
+        .unwrap();
+    assert!(!substituted.status.success());
+    assert!(substituted.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&substituted.stderr)
+            .contains("saved corpus package digest mismatch")
+    );
+}
+
 #[test]
 fn dispatch_registered_selector_route_refuses_malformed_wire_before_authority_or_network() {
     let scratch = Scratch::new();
@@ -4110,6 +4151,11 @@ fn coverage_replay_help_lists_operator_commands_once() {
     );
     assert_eq!(
         help.matches("ssx-coverage-replay guarded-driver --status")
+            .count(),
+        1
+    );
+    assert_eq!(
+        help.matches("ssx-coverage-replay inspect-saved-origin COLLECTION CAPTURE")
             .count(),
         1
     );

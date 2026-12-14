@@ -37,6 +37,30 @@ shape-checked and accepted only for that frozen mode; it is never launched or
 treated as qualified dispatch. Mixed, saved-corpus, and other per-stage input
 modes remain unsupported.
 
+The separate `ssx-coverage-replay inspect-saved-origin COLLECTION CAPTURE`
+command performs historical package-integrity inspection only. It embeds and
+checks the exact public saved-development protocol and uses that protocol's
+origin stage, source revision, and package SHA-256 with the existing no-follow
+package-tree verifier. Its report explicitly denies target-stage eligibility,
+authority, import, and quality credit, and reports zero current search/capture
+calls. The protocol does not pin the origin acquisition-plan or historical
+runner sidecars, so this command reports both as unverified and does not accept
+caller-provided replacement pins. The earlier schema-fixed target registration
+is retired. The later atomic-handoff target was invoked and terminated at
+selector-map admission, and that target identity is retired. A still-later
+float-compatible registration is only prospective, unadmitted, and uninvoked.
+This command grants no fresh-stage eligibility to any of them. The private
+origin package is not in the repository bundle, so the production command
+refuses missing or substituted package trees. The synthetic positive unit
+fixture exercises the same package inspection function with test-only pins; it
+is not historical evidence. The origin-only traversal caps total entries and
+files at 8,192, directories at 1,024, nesting at 32 levels, each file at 64 MB,
+and total bytes at 512 MiB. The file and byte ceilings match existing offline
+stage output-inventory controls; the entry, directory, and depth ceilings bound
+directory overhead and recursion. They are safety limits, not dimensions
+claimed by the historical protocol. The separate `verify-saved-package`
+behavior is unchanged.
+
 The native verifier's active source inventory, accepted frozen-v4 triples, and
 acquisition policy are maintained together in the versioned
 `operator_frozen_data.json` embedded into the executable. Rust integration
