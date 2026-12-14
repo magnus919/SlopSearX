@@ -426,7 +426,7 @@ async fn assert_native_workflow_composes_only_selected_openalex_and_drains_it() 
         ("MCP_NATIVE_TENANTS".into(), "default".into()),
         (
             "ENGINE_OPENALEX_BASE_URL".into(),
-            core.upstream.base.clone(),
+            core.upstream.base_url().to_owned(),
         ),
     ]);
     let (registry, runtime, owner) = ssx_mcp::workflow_runtime::assemble(
