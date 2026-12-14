@@ -287,7 +287,15 @@ mod tests {
         "../../../../../docs/experiments/evidence/coverage-first-study/w0-rerank-v1.py.txt"
     );
 
-    fn fixture() -> (Vec<String>, Vec<String>, Vec<Candidate>, Vec<u8>, Vec<u8>) {
+    struct Fixture {
+        source_pool: Vec<String>,
+        candidate_sources: Vec<String>,
+        candidates: Vec<Candidate>,
+        request: Vec<u8>,
+        response: Vec<u8>,
+    }
+
+    fn fixture() -> Fixture {
         let source_pool: Vec<_> = (0..42).map(|index| format!("source-{index}")).collect();
         let candidate_sources = source_pool[..40].to_vec();
         let candidates: Vec<_> = (0..40)
@@ -315,12 +323,24 @@ mod tests {
         })
         .to_string()
         .into_bytes();
-        (source_pool, candidate_sources, candidates, body, response)
+        Fixture {
+            source_pool,
+            candidate_sources,
+            candidates,
+            request: body,
+            response,
+        }
     }
 
     #[tokio::test]
     async fn legacy_control_reorders_source_prefix_and_preserves_tail() {
-        let (pool, candidate_sources, candidates, request, response) = fixture();
+        let Fixture {
+            source_pool: pool,
+            candidate_sources,
+            candidates,
+            request,
+            response,
+        } = fixture();
         let replay = replay_control(
             "legacy control fixture",
             &pool,
@@ -362,7 +382,13 @@ mod tests {
 
     #[tokio::test]
     async fn legacy_control_checks_archive_pins_before_response_replay() {
-        let (pool, candidate_sources, candidates, request, response) = fixture();
+        let Fixture {
+            source_pool: pool,
+            candidate_sources,
+            candidates,
+            request,
+            response,
+        } = fixture();
 
         assert!(
             replay_control(
@@ -422,7 +448,13 @@ mod tests {
 
     #[tokio::test]
     async fn legacy_control_invalid_response_falls_back_to_identity_with_unknown_usage() {
-        let (pool, candidate_sources, candidates, request, _) = fixture();
+        let Fixture {
+            source_pool: pool,
+            candidate_sources,
+            candidates,
+            request,
+            response: _,
+        } = fixture();
         let response = b"not JSON";
         let replay = replay_control(
             "legacy control fixture",
@@ -449,7 +481,13 @@ mod tests {
 
     #[tokio::test]
     async fn rotated_fallback_keeps_variant_prefix_order_and_original_tail() {
-        let (pool, mut candidate_sources, candidates, request, _) = fixture();
+        let Fixture {
+            source_pool: pool,
+            mut candidate_sources,
+            candidates,
+            request,
+            response: _,
+        } = fixture();
         candidate_sources.rotate_left(1);
         let response = b"not JSON";
         let replay = replay_control(
