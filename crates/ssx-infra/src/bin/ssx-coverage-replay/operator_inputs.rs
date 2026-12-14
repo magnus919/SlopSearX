@@ -160,7 +160,7 @@ fn sha256(bytes: &[u8]) -> String {
         .collect()
 }
 
-pub(super) fn digest(value: &str) -> bool {
+fn digest(value: &str) -> bool {
     value.len() == 64
         && value
             .bytes()

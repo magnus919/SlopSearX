@@ -1,8 +1,6 @@
 //! Verify the exact byte inventory of a legacy saved collection and capture package.
 
-use super::operator_inputs::{
-    digest as valid_digest, revision as valid_revision, uuid as valid_uuid,
-};
+use super::operator_inputs::{revision as valid_revision, uuid as valid_uuid};
 use super::transport::{digest, is_digest};
 use nix::{
     NixPath,
@@ -440,8 +438,8 @@ fn registered_origin_pin() -> Result<OriginRegistrationPin, String> {
         })
         || !valid_uuid(stage_uuid)
         || !valid_revision(source_revision)
-        || !valid_digest(package_sha256)
-        || !valid_digest(capture_producer_source_sha256)
+        || !is_digest(package_sha256)
+        || !is_digest(capture_producer_source_sha256)
         || origin
             .get("historical_grades_reused")
             .and_then(serde_json::Value::as_bool)
@@ -700,8 +698,8 @@ mod tests {
         );
         assert!(valid_uuid(&pin.stage_uuid));
         assert!(valid_revision(&pin.source_revision));
-        assert!(valid_digest(&pin.package_sha256));
-        assert!(valid_digest(&pin.capture_producer_source_sha256));
+        assert!(is_digest(&pin.package_sha256));
+        assert!(is_digest(&pin.capture_producer_source_sha256));
     }
 
     #[test]
