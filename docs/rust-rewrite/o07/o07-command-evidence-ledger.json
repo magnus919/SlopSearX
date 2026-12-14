@@ -945,6 +945,12 @@
           "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_wire.rs",
           "platform": "unix"
+        },
+        {
+          "name": "selector_wire::tests::selector_wire_admission_streams_once_over_loopback_with_bound_frames",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_wire.rs",
+          "platform": "unix"
         }
       ],
       "parity_boundary": "tested-subset-only",
@@ -1674,6 +1680,12 @@
         },
         {
           "name": "selector_wire::tests::selector_wire_requires_the_matching_permit_and_consumes_one_dispatch",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_wire.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "selector_wire::tests::selector_wire_admission_streams_once_over_loopback_with_bound_frames",
           "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_wire.rs",
           "platform": "unix"

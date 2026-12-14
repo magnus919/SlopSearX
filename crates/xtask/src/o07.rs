@@ -59,6 +59,8 @@ const REQUIRED_TESTS: &[&str] = &[
     #[cfg(unix)]
     "selector_wire::tests::selector_wire_requires_the_matching_permit_and_consumes_one_dispatch",
     #[cfg(unix)]
+    "selector_wire::tests::selector_wire_admission_streams_once_over_loopback_with_bound_frames",
+    #[cfg(unix)]
     "selector_wire::tests::selector_wire_streams_encoded_response_without_following_redirect",
     "capture_contexts::tests::native_capture_contexts_resolve_aliases_and_preserve_unavailable_sources",
     "capture_contexts::tests::native_capture_contexts_reject_stale_stage_pins_and_duplicate_rows",

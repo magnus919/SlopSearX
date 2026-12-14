@@ -171,6 +171,16 @@ claim is refused without writing a dispatch marker. These checks do not verify
 the upstream issuer's admission, establish a valid admission, or qualify live
 provider behavior. The external issuer remains the authority for permits.
 
+An offline loopback regression exercises the combined native path with a
+synthetic private claim and bearer value. A changed request is refused before
+claim consumption and before any loopback connection. A matching request
+consumes one claim, sends the exact bound body once, checks response metadata
+and framed payload, and refuses a retry. An already-expired deadline consumes
+the one-shot claim but sends no request. The fixture listener binds only to
+`127.0.0.1`; production still uses its fixed HTTPS endpoint and has no
+endpoint override. This tests local admission-to-framing behavior only, not
+issuer validity, provider behavior, O08, or archival authority.
+
 ### Replay the registered selector stage
 
 Run `ssx-coverage-replay replay-selector-stage SNAPSHOTS SHA256 REGISTRATION SHA256 ARCHIVE INDEX SHA256`.
