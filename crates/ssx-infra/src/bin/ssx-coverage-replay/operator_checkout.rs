@@ -623,6 +623,7 @@ fn source_paths(
     checkout: &Path,
     configured_paths: &BTreeMap<String, PathBuf>,
     frozen_pool_mode: bool,
+    source_pins: Option<&BTreeMap<String, String>>,
 ) -> Result<BTreeMap<&'static str, PathBuf>, &'static str> {
     let mut sources = SOURCES
         .iter()
@@ -637,20 +638,36 @@ fn source_paths(
         .join("slopsearx/rerank.py")
         .canonicalize()
         .map_err(|_| "operator-checkout-source-path-unavailable")?;
-    if configured_rerank == default_rerank {
-        return Ok(sources);
-    }
-    if frozen_pool_mode {
+    if configured_rerank != default_rerank && frozen_pool_mode {
         let frozen_rerank = checkout
             .join(FROZEN_RERANK_SOURCE)
             .canonicalize()
             .map_err(|_| "operator-checkout-source-path-unavailable")?;
         if configured_rerank == frozen_rerank {
             sources.insert("production_rerank_source", frozen_rerank);
-            return Ok(sources);
         }
     }
-    Err("operator-checkout-source-path-mismatch")
+    if sources["production_rerank_source"]
+        .canonicalize()
+        .map_err(|_| "operator-checkout-source-path-unavailable")?
+        != configured_rerank
+    {
+        return Err("operator-checkout-source-path-mismatch");
+    }
+    if let Some(pins) = source_pins {
+        let expected = super::operator_frozen_data::data()
+            .qualified_source_pins
+            .iter()
+            .map(|pin| pin.name.as_str())
+            .collect::<BTreeSet<_>>();
+        if pins.keys().map(String::as_str).collect::<BTreeSet<_>>() != expected {
+            return Err("operator-checkout-qualified-source-inventory-invalid");
+        }
+        for pin in &super::operator_frozen_data::data().qualified_source_pins {
+            sources.insert(pin.name.as_str(), checkout.join(&pin.path));
+        }
+    }
+    Ok(sources)
 }
 
 /// Verify the named checkout and bind registered source bytes to both its
@@ -658,6 +675,8 @@ fn source_paths(
 /// configured hooks, fsmonitor, filters, submodule helpers, and external diffs
 /// are not run.
 #[cfg(not(unix))]
+#[cfg(test)]
+#[allow(dead_code)]
 pub fn verify_checkout_sources(
     _checkout: &Path,
     _expected_revision: &str,
@@ -668,13 +687,46 @@ pub fn verify_checkout_sources(
     Err("operator-checkout-verification-unavailable")
 }
 
+#[cfg(not(unix))]
+pub fn verify_checkout_sources_with_pins(
+    _checkout: &Path,
+    _expected_revision: &str,
+    _configured_paths: &BTreeMap<String, PathBuf>,
+    _material_bytes: &BTreeMap<String, Vec<u8>>,
+    _frozen_pool_mode: bool,
+    _source_pins: Option<&BTreeMap<String, String>>,
+) -> Result<CheckoutReport, &'static str> {
+    Err("operator-checkout-verification-unavailable")
+}
+
 #[cfg(unix)]
+#[cfg(test)]
+#[allow(dead_code)]
 pub fn verify_checkout_sources(
     checkout: &Path,
     expected_revision: &str,
     configured_paths: &BTreeMap<String, PathBuf>,
     material_bytes: &BTreeMap<String, Vec<u8>>,
     frozen_pool_mode: bool,
+) -> Result<CheckoutReport, &'static str> {
+    verify_checkout_sources_with_pins(
+        checkout,
+        expected_revision,
+        configured_paths,
+        material_bytes,
+        frozen_pool_mode,
+        None,
+    )
+}
+
+#[cfg(unix)]
+pub fn verify_checkout_sources_with_pins(
+    checkout: &Path,
+    expected_revision: &str,
+    configured_paths: &BTreeMap<String, PathBuf>,
+    material_bytes: &BTreeMap<String, Vec<u8>>,
+    frozen_pool_mode: bool,
+    source_pins: Option<&BTreeMap<String, String>>,
 ) -> Result<CheckoutReport, &'static str> {
     if !valid_revision(expected_revision) {
         return Err("operator-checkout-revision-invalid");
@@ -733,37 +785,36 @@ pub fn verify_checkout_sources(
         return Err("operator-checkout-not-clean");
     }
 
-    let paths = source_paths(&checkout, configured_paths, frozen_pool_mode)?;
-    if paths.keys().any(|key| !configured_paths.contains_key(*key))
-        || paths.keys().any(|key| !material_bytes.contains_key(*key))
-    {
+    let paths = source_paths(&checkout, configured_paths, frozen_pool_mode, source_pins)?;
+    if paths.keys().any(|key| {
+        !configured_paths.contains_key(*key)
+            && !source_pins.is_some_and(|pins| pins.contains_key(*key))
+    }) || paths.keys().any(|key| {
+        !material_bytes.contains_key(*key)
+            && !source_pins.is_some_and(|pins| pins.contains_key(*key))
+    }) {
         return Err("operator-checkout-source-inventory-invalid");
     }
     let mut source_sha256 = BTreeMap::new();
     for (name, expected_path) in paths {
-        let configured_path = configured_paths
-            .get(name)
-            .ok_or("operator-checkout-source-inventory-invalid")?;
-        if !configured_path.is_absolute() {
-            return Err("operator-checkout-source-path-invalid");
-        }
-        let configured = configured_path
-            .canonicalize()
-            .map_err(|_| "operator-checkout-source-path-unavailable")?;
         let expected = expected_path
             .canonicalize()
             .map_err(|_| "operator-checkout-source-path-unavailable")?;
-        let configured_info = fs::symlink_metadata(
-            configured_paths
-                .get(name)
-                .ok_or("operator-checkout-source-inventory-invalid")?,
-        )
-        .map_err(|_| "operator-checkout-source-path-unavailable")?;
-        if configured_info.file_type().is_symlink() || !configured_info.is_file() {
-            return Err("operator-checkout-source-file-invalid");
-        }
-        if configured != expected {
-            return Err("operator-checkout-source-path-mismatch");
+        if let Some(configured_path) = configured_paths.get(name) {
+            if !configured_path.is_absolute() {
+                return Err("operator-checkout-source-path-invalid");
+            }
+            let configured = configured_path
+                .canonicalize()
+                .map_err(|_| "operator-checkout-source-path-unavailable")?;
+            let configured_info = fs::symlink_metadata(configured_path)
+                .map_err(|_| "operator-checkout-source-path-unavailable")?;
+            if configured_info.file_type().is_symlink() || !configured_info.is_file() {
+                return Err("operator-checkout-source-file-invalid");
+            }
+            if configured != expected {
+                return Err("operator-checkout-source-path-mismatch");
+            }
         }
         let relative = expected
             .strip_prefix(&checkout)
@@ -772,15 +823,23 @@ pub fn verify_checkout_sources(
             .to_str()
             .ok_or("operator-checkout-source-path-invalid")?
             .replace(std::path::MAIN_SEPARATOR, "/");
-        let working = material_bytes
-            .get(name)
-            .ok_or("operator-checkout-source-inventory-invalid")?;
-        if working.len() > MAX_SOURCE_BYTES {
+        let registered_bytes = material_bytes.get(name);
+        let source_pin = source_pins.and_then(|pins| pins.get(name));
+        if registered_bytes.is_none() && source_pin.is_none() {
+            return Err("operator-checkout-source-inventory-invalid");
+        }
+        if registered_bytes.is_some_and(|working| working.len() > MAX_SOURCE_BYTES) {
             return Err("operator-checkout-source-file-over-cap");
         }
         let (working_current, working_len) = read_working_source(&expected, MAX_SOURCE_BYTES)?;
-        if working_current.as_slice() != working.as_slice() || working_len != working.len() as u64 {
+        if registered_bytes.is_some_and(|working| {
+            working_current.as_slice() != working.as_slice() || working_len != working.len() as u64
+        }) {
             return Err("operator-checkout-source-material-mismatch");
+        }
+        let working_sha256 = sha256(&working_current);
+        if source_pin.is_some_and(|pin| pin != &working_sha256) {
+            return Err("operator-checkout-qualified-source-pin-mismatch");
         }
         let object = format!("{expected_revision}:{relative}");
         let size = git_text(&checkout, &["cat-file", "-s", &object], 128)?;
@@ -793,12 +852,13 @@ pub fn verify_checkout_sources(
         }
         let committed = run_git(&checkout, &["cat-file", "blob", &object], MAX_SOURCE_BYTES)?;
         if committed.len() != committed_size
-            || committed.as_slice() != working.as_slice()
             || committed.as_slice() != working_current.as_slice()
+            || registered_bytes.is_some_and(|working| committed.as_slice() != working.as_slice())
+            || source_pin.is_some_and(|pin| pin != &sha256(&committed))
         {
             return Err("operator-checkout-committed-source-mismatch");
         }
-        source_sha256.insert(name.to_string(), sha256(working));
+        source_sha256.insert(name.to_string(), working_sha256);
     }
     reject_external_filters(&checkout)?;
     let final_revision = git_text(&checkout, &["rev-parse", "--verify", "HEAD^{commit}"], 128)?

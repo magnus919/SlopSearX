@@ -44,6 +44,7 @@ mod frozen_pools;
 mod frozen_request_ledger;
 mod intent_replay;
 mod operator_checkout;
+mod operator_frozen_data;
 mod operator_inputs;
 #[cfg(any(target_os = "linux", test))]
 mod owned_wire;

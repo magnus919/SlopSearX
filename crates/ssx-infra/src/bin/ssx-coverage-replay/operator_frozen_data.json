@@ -1,0 +1,67 @@
+{
+  "schema": "slopsearx-operator-frozen-data/1",
+  "qualified_source_pins": [
+    {"name": "coverage_study_core", "path": "scripts/coverage_study_core.py"},
+    {"name": "coverage_gate_calculation", "path": "scripts/coverage_gate_calculation.py"},
+    {"name": "coverage_stage_orchestration", "path": "scripts/coverage_stage_orchestration.py"},
+    {"name": "coverage_stage_finalization", "path": "scripts/coverage_stage_finalization.py"},
+    {"name": "coverage_operator_runner", "path": "scripts/coverage_operator_runner.py"},
+    {"name": "coverage_operator_handoff", "path": "scripts/coverage_operator_handoff.py"},
+    {"name": "coverage_atomic_io", "path": "scripts/coverage_atomic_io.py"},
+    {"name": "coverage_stage_runtime", "path": "scripts/coverage_stage_runtime.py"},
+    {"name": "coverage_local_authority", "path": "scripts/coverage_local_authority.py"},
+    {"name": "coverage_frozen_pool_inputs", "path": "scripts/coverage_frozen_pool_inputs.py"},
+    {"name": "coverage_frozen_pool_collect", "path": "scripts/coverage_frozen_pool_collect.py"},
+    {"name": "coverage_resource_evidence", "path": "scripts/coverage_resource_evidence.py"},
+    {"name": "coverage_pipeline_inputs", "path": "scripts/coverage_pipeline_inputs.py"},
+    {"name": "coverage_selector_input_map", "path": "scripts/coverage_selector_input_map.py"},
+    {"name": "coverage_band_companion", "path": "scripts/coverage_band_companion.py"},
+    {"name": "coverage_late_registration", "path": "scripts/coverage_late_registration.py"}
+  ],
+  "saved_corpus_source_pin_additions": [
+    {"name": "coverage_saved_corpus", "path": "scripts/coverage_saved_corpus.py"},
+    {"name": "coverage_assessment_checkpoint", "path": "scripts/coverage_assessment_checkpoint.py"}
+  ],
+  "frozen_v4_materials": [
+    {
+      "material_set": "research-task-use-method-materials",
+      "protocol_sha256": "9278fa98aa0de47fcb9a83a0f7067ef002671012e7995a6907b144ce66ecd37f",
+      "cohorts_sha256": "4ae302eaebd54d9fe2c3bbd49d243811d07ffd2135c207698db1742644355b72",
+      "companion_sha256": "84a536d20291749232e8a07f1f10adc66f87a5e15ac16bfad6a574dfc691fd7c"
+    },
+    {
+      "material_set": "input-corrected-method-materials",
+      "protocol_sha256": "cfac29e7d406dc4c7e45030fafeb6ba466923cfeb19b34e427d344507c9d9ba9",
+      "cohorts_sha256": "ad731b5d99907242dbc7c6be0c671049e179df76d50a2148886e7e34b6b28b30",
+      "companion_sha256": "5b802406687af0a3c1cd318a4f5dfc6250f2643e81547d2739f7521e81740ed2"
+    }
+  ],
+  "frozen_v4_acquisition_profile": {
+    "execution_profile": "coverage-acquisition-profile/2",
+    "timeout_seconds": 30,
+    "logical_query_timeout_seconds": 30,
+    "ordinary_failure_policy": "continue-planned-operations",
+    "pool_failure": "Retain every actual provider and acquisition outcome. Admit only a complete provenance-verified natural corpus with all declared slots, registered bands and exact navigation targets. Provider availability is separate; no replacements, concatenation, trimming, padding, engine substitution or retry.",
+    "retries": 0,
+    "max_physical_http_calls": 53,
+    "per_engine_results": 20,
+    "response_bytes": 2000000,
+    "pacing_seconds": 7,
+    "arxiv_physical_pacing_seconds": 3,
+    "brave_calls": 0,
+    "brave_remaining_reserved": 2,
+    "engines": ["arxiv", "openalex", "github", "wikipedia"],
+    "categories": ["reference"],
+    "adapter_calls_maximum": {"arxiv": 2, "github": 1, "openalex": 1, "wikipedia": 2},
+    "credentials": "keyless public acquisition; no provider key loaded before admitted model phase",
+    "rate_limit_policy": "An actual dispatched HTTP 429 installs a stage-local cooldown for that engine; later suppression is reported as a rate-limited engine outcome with zero physical dispatch and a reference to the original denial, never as another HTTP response.",
+    "finalization_reserve_seconds": 300
+  },
+  "python_resolved_profile": {
+    "identifier": "coverage-acquisition-profile/2",
+    "manifest_schema": "coverage-live-acquisition-manifest/2",
+    "request_timeout_seconds": 30.0,
+    "logical_query_timeout_seconds": 30.0,
+    "continue_after_ordinary_failure": true
+  }
+}

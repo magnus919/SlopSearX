@@ -2,7 +2,7 @@ use crate::{Result, command, source_snapshot, write_evidence};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector and source-capture inputs, research and W0 request compilation, archived response replay, registered selector stage replay, and read-only operator config, referenced-file, explicit source-checkout, and private-root metadata verification. Frozen collection permit and lease compatibility, request-ledger compilation from existing HTTP artifacts, and source-capture scheduling, permit verification, fixture execution, and response and context archiving are tested offline. Native frozen-pool operation, guarded transport, admission, cutoff, and terminal evidence are tested with offline fixtures. Operator input verification is not full Python static preflight and issues no trusted receipt or authority. Live provider qualification remains open";
+const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector and source-capture inputs, research and W0 request compilation, archived response replay, registered selector stage replay, and read-only operator config, referenced-file, explicit source-checkout, private-root metadata, and registered frozen-v4 input verification. Frozen collection permit and lease compatibility, request-ledger compilation from existing HTTP artifacts, and source-capture scheduling, permit verification, fixture execution, and response and context archiving are tested offline. Native frozen-pool operation, guarded transport, admission, cutoff, and terminal evidence are tested with offline fixtures. Operator input verification is not full Python static preflight and issues no trusted receipt or authority. Live provider qualification remains open";
 
 const REQUIRED_TESTS: &[&str] = &[
     "answer_pairs::tests::native_answer_request_schedule_preserves_python_wire_bytes",
@@ -114,6 +114,13 @@ const REQUIRED_TESTS: &[&str] = &[
     "verify_operator_inputs_refuses_private_config_without_platform_guarantees",
     #[cfg(unix)]
     "verify_operator_inputs_checkout_mode_binds_synthetic_registered_revision",
+    #[cfg(unix)]
+    "verify_operator_inputs_inspects_both_registered_frozen_v4_triples_for_both_stage_kinds",
+    "operator_frozen_data_matches_approved_legacy_sources_and_registered_artifact_bytes",
+    #[cfg(unix)]
+    "verify_operator_inputs_rejects_cross_mixed_registered_frozen_v4_triples",
+    #[cfg(unix)]
+    "verify_operator_inputs_frozen_v4_refuses_mode_companion_and_source_pin_drift",
     #[cfg(unix)]
     "verify_operator_inputs_checkout_mode_rejects_unsafe_private_root_without_creation",
     #[cfg(unix)]
