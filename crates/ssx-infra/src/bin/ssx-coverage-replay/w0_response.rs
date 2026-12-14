@@ -1,17 +1,11 @@
 //! Replay the frozen V1 control response without provider access.
-use super::{frozen_pools::document, response_archive::read_archive, w0_request};
+use super::{
+    frozen_pools::document, response_archive::read_archive, transport::digest, w0_request,
+};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use ssx_application::rerank::{Candidate, MAX_CANDIDATES};
 use ssx_infra::rerank::{JevReranker, MAX_RESPONSE_BYTES, replay_frozen_w0_response};
 use std::{io::Write, path::Path};
-
-fn digest(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
 
 #[derive(Debug)]
 struct ControlReplay {
