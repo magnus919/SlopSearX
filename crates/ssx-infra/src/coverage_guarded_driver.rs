@@ -1,4 +1,4 @@
-//! Durable no-call admission handoff for the guarded coverage study driver.
+//! Internal, typed no-call admission handoff for the guarded coverage study binary.
 //!
 //! This API does not execute providers. Its stage facts are untrusted input
 //! produced by the read-only native operator inspection command. A caller must
@@ -7,19 +7,23 @@
 //! The verifier is a trust boundary: a digest or a caller-supplied status alone
 //! is never accepted as admission.
 
+use super::guarded_driver::{MAX_ACQUISITION_CALLS, MAX_CAPTURE_CALLS};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+#[cfg(test)]
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(test)]
 use std::path::Path;
 
+#[cfg(test)]
 const LEASE_SCHEMA: &str = "coverage-no-call-selector-lease/1";
+#[cfg(test)]
 const TERMINAL_SCHEMA: &str = "coverage-no-call-terminal-inventory/1";
+#[cfg(test)]
 const DISPATCH_GAP: &str = "qualified-end-to-end-study-orchestration-unavailable";
+#[cfg(test)]
 const MAX_RECEIPT_BYTES: usize = 16_384;
-const MAX_OPERATIONS: usize = 39;
-const MAX_ACQUISITION_CALLS: u64 = 53;
-const MAX_CAPTURE_CALLS: u64 = 640;
 const PIN_NAMES: &[&str] = &[
     "protocol",
     "qualified_source_closure",
@@ -56,11 +60,7 @@ const FROZEN_CHECKOUT_SOURCE_NAMES: &[&str] = &[
     "coverage_band_companion",
     "coverage_late_registration",
 ];
-const NAVIGATION_SKIP_REASONS: &[&str] = &[
-    "production-arity-lt-2",
-    "production-sensitive-query",
-    "production-too-long",
-];
+#[cfg(test)]
 const UNMET_REQUIREMENTS: &[&str] = &[
     "source-reference-closure-verifier",
     "source-qualified-live-acquisition-and-capture-admissions",
@@ -76,7 +76,7 @@ const UNMET_REQUIREMENTS: &[&str] = &[
 /// receipt issuer is authentic. The external admission verifier must check the
 /// complete facts object and its source bindings before this API writes files.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct UntrustedStageFacts {
+pub(super) struct UntrustedStageFacts {
     schema: String,
     inspection_scope: String,
     config_sha256: String,
@@ -106,31 +106,38 @@ pub struct UntrustedStageFacts {
 /// `guarded-driver inspect`; tests may build controlled summaries.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct UntrustedStageFactsInput {
-    pub schema: String,
-    pub inspection_scope: String,
-    pub config_sha256: String,
-    pub checkout_source_sha256: BTreeMap<String, String>,
-    pub development_receipt_binding_status: String,
-    pub development_receipt_sha256: Option<String>,
-    pub development_stage_uuid: Option<String>,
-    pub development_result_sha256: Option<String>,
-    pub stage_uuid: String,
-    pub stage_kind: String,
-    pub source_revision: String,
-    pub registration_sha256: String,
-    pub pins: BTreeMap<String, String>,
-    pub navigation_skip_reasons: Vec<Option<String>>,
-    pub operation_ids: Vec<String>,
-    pub acquisition_calls: u64,
-    pub scraper_calls: u64,
-    pub health_calls: u64,
-    pub selector_input_map_required: bool,
-    pub selector_input_map_schema: Option<String>,
+pub(super) struct UntrustedStageFactsInput {
+    pub(super) schema: String,
+    pub(super) inspection_scope: String,
+    pub(super) config_sha256: String,
+    pub(super) checkout_source_sha256: BTreeMap<String, String>,
+    pub(super) development_receipt_binding_status: String,
+    pub(super) development_receipt_sha256: Option<String>,
+    pub(super) development_stage_uuid: Option<String>,
+    pub(super) development_result_sha256: Option<String>,
+    pub(super) stage_uuid: String,
+    pub(super) stage_kind: String,
+    pub(super) source_revision: String,
+    pub(super) registration_sha256: String,
+    pub(super) pins: BTreeMap<String, String>,
+    pub(super) navigation_skip_reasons: Vec<Option<String>>,
+    pub(super) operation_ids: Vec<String>,
+    pub(super) acquisition_calls: u64,
+    pub(super) scraper_calls: u64,
+    pub(super) health_calls: u64,
+    pub(super) selector_input_map_required: bool,
+    pub(super) selector_input_map_schema: Option<String>,
 }
 
 impl UntrustedStageFacts {
-    pub fn from_untrusted_inspection(input: UntrustedStageFactsInput) -> Result<Self, String> {
+    pub(super) fn from_untrusted_inspection(
+        input: UntrustedStageFactsInput,
+    ) -> Result<Self, String> {
+        let expected_operation_ids = super::selector_stage::expected_registered_operation_ids(
+            8,
+            &input.navigation_skip_reasons,
+        )
+        .map_err(|_| "untrusted-inspection-stage-facts-invalid".to_string())?;
         let receipt_binding_valid = match input.stage_kind.as_str() {
             "development" => {
                 input.development_receipt_binding_status == "not-required"
@@ -191,17 +198,11 @@ impl UntrustedStageFacts {
                 .keys()
                 .any(|name| !PIN_NAMES.contains(&name.as_str()))
             || input.pins.values().any(|pin| !valid_digest(pin))
-            || !(1..=MAX_OPERATIONS).contains(&input.operation_ids.len())
             || input.operation_ids.iter().any(|id| !valid_operation_id(id))
             || input.operation_ids.iter().collect::<BTreeSet<_>>().len()
                 != input.operation_ids.len()
             || input.navigation_skip_reasons.len() != 5
-            || input
-                .navigation_skip_reasons
-                .iter()
-                .flatten()
-                .any(|reason| !NAVIGATION_SKIP_REASONS.contains(&reason.as_str()))
-            || input.operation_ids != expected_operation_ids(&input.navigation_skip_reasons)
+            || input.operation_ids != expected_operation_ids
             || input.acquisition_calls > MAX_ACQUISITION_CALLS
             || input.scraper_calls > MAX_CAPTURE_CALLS
             || input.health_calls != 1
@@ -243,75 +244,35 @@ impl UntrustedStageFacts {
         })
     }
 
-    pub fn stage_uuid(&self) -> &str {
-        &self.stage_uuid
-    }
-
-    pub fn stage_kind(&self) -> &str {
-        &self.stage_kind
-    }
-
-    pub fn source_revision(&self) -> &str {
-        &self.source_revision
-    }
-
-    pub fn registration_sha256(&self) -> &str {
-        &self.registration_sha256
-    }
-
-    pub fn pins(&self) -> &BTreeMap<String, String> {
-        &self.pins
-    }
-
+    #[cfg(test)]
     pub fn canonical_json_bytes(&self) -> Result<Vec<u8>, String> {
         let value = serde_json::to_value(self).map_err(|_| "untrusted-stage-facts-invalid")?;
         canonical_json(&value)
     }
 
+    #[cfg(test)]
     pub fn canonical_sha256(&self) -> Result<String, String> {
         Ok(digest(&self.canonical_json_bytes()?))
-    }
-
-    pub fn operation_ids(&self) -> &[String] {
-        &self.operation_ids
-    }
-
-    pub fn acquisition_calls(&self) -> u64 {
-        self.acquisition_calls
-    }
-
-    pub fn scraper_calls(&self) -> u64 {
-        self.scraper_calls
-    }
-
-    pub fn health_calls(&self) -> u64 {
-        self.health_calls
-    }
-
-    pub fn selector_input_map_required(&self) -> bool {
-        self.selector_input_map_required
-    }
-
-    pub fn selector_input_map_schema(&self) -> Option<&str> {
-        self.selector_input_map_schema.as_deref()
     }
 }
 
 /// The verified result returned by a source-qualified external O08 verifier.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct VerifiedAdmission {
-    pub status: String,
-    pub scope: String,
-    pub stage_uuid: String,
-    pub registration_sha256: String,
-    pub receipt_sha256: String,
-    pub facts_sha256: String,
-    pub pins: BTreeMap<String, String>,
+#[cfg(test)]
+pub(super) struct VerifiedAdmission {
+    status: String,
+    scope: String,
+    stage_uuid: String,
+    registration_sha256: String,
+    receipt_sha256: String,
+    facts_sha256: String,
+    pins: BTreeMap<String, String>,
 }
 
 /// External authority verification dependency. Implementations must validate
 /// the issuer and source binding; callers cannot substitute a boolean or hash.
-pub trait AdmissionVerifier {
+#[cfg(test)]
+pub(super) trait AdmissionVerifier {
     fn verify(
         &self,
         facts: &UntrustedStageFacts,
@@ -322,16 +283,17 @@ pub trait AdmissionVerifier {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct NoCallResult {
-    pub status: String,
-    pub stage_uuid: String,
-    pub admission_scope: String,
-    pub lease_sha256: String,
-    pub terminal_inventory_sha256: String,
-    pub operation_count: usize,
-    pub unmet_requirements: Vec<String>,
-    pub provider_dispatch: bool,
-    pub execution_authorized: bool,
+#[cfg(test)]
+pub(super) struct NoCallResult {
+    status: String,
+    stage_uuid: String,
+    admission_scope: String,
+    lease_sha256: String,
+    terminal_inventory_sha256: String,
+    operation_count: usize,
+    unmet_requirements: Vec<String>,
+    provider_dispatch: bool,
+    execution_authorized: bool,
 }
 
 /// Verify an externally supplied admission, then consume a durable dry lease.
@@ -339,7 +301,8 @@ pub struct NoCallResult {
 /// No provider request is dispatched. The lease and terminal inventory are
 /// written in legacy order and with create-new semantics; a failed second
 /// write leaves the first lease in place, making retries fail closed.
-pub fn prepare_no_call_selector_stage(
+#[cfg(test)]
+pub(super) fn prepare_no_call_selector_stage(
     facts: &UntrustedStageFacts,
     admission_receipt_bytes: &[u8],
     expected_admission_receipt_sha256: &str,
@@ -445,7 +408,7 @@ pub fn prepare_no_call_selector_stage(
 }
 
 /// Legacy guarded-driver status, scoped to this no-call interface.
-pub fn status_report() -> Value {
+pub(super) fn status_report() -> Value {
     json!({
         "status_scope": "coverage-guarded-driver-only",
         "status": "skeleton-no-call",
@@ -465,6 +428,7 @@ pub fn status_report() -> Value {
     })
 }
 
+#[cfg(test)]
 fn canonical_json(value: &Value) -> Result<Vec<u8>, String> {
     ssx_json::canonical::canonical_json_text(
         &value.to_string(),
@@ -473,6 +437,7 @@ fn canonical_json(value: &Value) -> Result<Vec<u8>, String> {
     .map_err(|_| "driver-record-json-invalid".into())
 }
 
+#[cfg(test)]
 fn digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
@@ -507,31 +472,11 @@ fn valid_operation_id(value: &str) -> bool {
         && value.as_bytes()[0].is_ascii_alphanumeric()
 }
 
-fn expected_operation_ids(skip_reasons: &[Option<String>]) -> Vec<String> {
-    let mut ids = vec!["neutral-w0-first40".into(), "neutral-candidate-80".into()];
-    for task in 1..=8 {
-        ids.push(format!("research-{task:02}-base-w0"));
-        ids.push(format!("research-{task:02}-base-candidate"));
-    }
-    for task in [1, 4, 7, 8] {
-        for variant in ["repeat", "rotate"] {
-            ids.push(format!("research-{task:02}-{variant}-w0"));
-            ids.push(format!("research-{task:02}-{variant}-candidate"));
-        }
-    }
-    for (task, reason) in skip_reasons.iter().enumerate() {
-        if reason.is_none() {
-            ids.push(format!("navigation-{:02}-w0", task + 1));
-        }
-    }
-    ids
-}
-
 fn lower_hex(value: u8) -> bool {
     value.is_ascii_digit() || (b'a'..=b'f').contains(&value)
 }
 
-#[cfg(unix)]
+#[cfg(all(test, unix))]
 fn open_private_root(path: &Path) -> Result<std::os::fd::OwnedFd, String> {
     use nix::{
         fcntl::{OFlag, open},
@@ -563,12 +508,12 @@ fn open_private_root(path: &Path) -> Result<std::os::fd::OwnedFd, String> {
     Ok(fd)
 }
 
-#[cfg(not(unix))]
+#[cfg(all(test, not(unix)))]
 fn open_private_root(_: &Path) -> Result<(), String> {
     Err("private-state-directory-validation-unavailable".into())
 }
 
-#[cfg(unix)]
+#[cfg(all(test, unix))]
 fn write_exclusive(root: &impl std::os::fd::AsFd, name: &str, bytes: &[u8]) -> Result<(), String> {
     use nix::{
         errno::Errno,
@@ -595,7 +540,7 @@ fn write_exclusive(root: &impl std::os::fd::AsFd, name: &str, bytes: &[u8]) -> R
     fsync(root).map_err(|_| "private-state-directory-fsync-failed".into())
 }
 
-#[cfg(not(unix))]
+#[cfg(all(test, not(unix)))]
 fn write_exclusive(_: &(), _: &str, _: &[u8]) -> Result<(), String> {
     Err("private-state-directory-validation-unavailable".into())
 }
@@ -689,7 +634,11 @@ mod tests {
                 .map(|(index, name)| ((*name).into(), format!("{:x}", index + 1).repeat(64)))
                 .collect(),
             navigation_skip_reasons: vec![None, None, None, None, None],
-            operation_ids: expected_operation_ids(&[None, None, None, None, None]),
+            operation_ids: crate::selector_stage::expected_registered_operation_ids(
+                8,
+                &[None, None, None, None, None],
+            )
+            .unwrap(),
             acquisition_calls: 13,
             scraper_calls: 26,
             health_calls: 1,
@@ -741,6 +690,53 @@ mod tests {
         pin: &str,
     ) -> Result<NoCallResult, String> {
         prepare_no_call_selector_stage(&prepared(), receipt, pin, verifier, root)
+    }
+
+    fn call_facts(
+        facts: &UntrustedStageFacts,
+        root: &Path,
+        verifier: &dyn AdmissionVerifier,
+        receipt: &[u8],
+        pin: &str,
+    ) -> Result<NoCallResult, String> {
+        prepare_no_call_selector_stage(facts, receipt, pin, verifier, root)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn serialized_untrusted_facts_bind_to_no_call_verifier_before_writes() {
+        // The CLI writes this same Serialize type with serde_json::to_writer;
+        // its registered-output field shape is covered by the CLI integration test.
+        let emitted = serde_json::to_vec(&prepared()).unwrap();
+        let input: UntrustedStageFactsInput = serde_json::from_slice(&emitted).unwrap();
+        let facts = UntrustedStageFacts::from_untrusted_inspection(input).unwrap();
+        let receipt = b"test-only injected verifier fixture";
+        let pin = digest(receipt);
+
+        let accepted_root = TestRoot::new();
+        let accepted = TestAdmission {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+            mismatch: false,
+            mismatch_facts: false,
+        };
+        let result = call_facts(&facts, &accepted_root.0, &accepted, receipt, &pin).unwrap();
+        assert_eq!(result.status, "no-call-skeleton-terminal");
+        assert!(!result.provider_dispatch);
+        assert!(!result.execution_authorized);
+        assert_eq!(accepted.calls.load(Ordering::SeqCst), 1);
+
+        let refused_root = TestRoot::new();
+        let mismatched = TestAdmission {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+            mismatch: false,
+            mismatch_facts: true,
+        };
+        assert_eq!(
+            call_facts(&facts, &refused_root.0, &mismatched, receipt, &pin).unwrap_err(),
+            "source-bound-admission-mismatch"
+        );
+        assert_eq!(mismatched.calls.load(Ordering::SeqCst), 1);
+        assert!(std::fs::read_dir(&refused_root.0).unwrap().next().is_none());
     }
 
     #[cfg(unix)]

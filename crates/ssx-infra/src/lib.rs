@@ -115,9 +115,6 @@ mod tests {
 
 pub mod browser_identity;
 
-/// Native, no-call guarded coverage-driver contract.
-pub mod coverage_guarded_driver;
-
 /// Deadline-owned backend-neutral native worker lifecycle.
 pub mod process_pool;
 

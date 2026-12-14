@@ -33,6 +33,8 @@ mod capture_schedule;
 #[cfg(any(target_os = "linux", test))]
 #[path = "../../coverage_collection.rs"]
 mod coverage_collection;
+#[path = "../../coverage_guarded_driver.rs"]
+mod coverage_guarded_driver;
 mod coverage_request;
 mod coverage_response;
 #[cfg(unix)]
@@ -450,11 +452,8 @@ async fn main() -> Result<(), String> {
         && flag == OsStr::new("--status")
     {
         let mut stdout = std::io::stdout().lock();
-        serde_json::to_writer(
-            &mut stdout,
-            &ssx_infra::coverage_guarded_driver::status_report(),
-        )
-        .map_err(|_| "guarded driver status serialization failed")?;
+        serde_json::to_writer(&mut stdout, &coverage_guarded_driver::status_report())
+            .map_err(|_| "guarded driver status serialization failed")?;
         stdout
             .write_all(b"\n")
             .map_err(|_| "guarded driver status output failed".to_string())?;

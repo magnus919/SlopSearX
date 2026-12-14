@@ -1,8 +1,8 @@
 //! Read-only native producer for explicitly untrusted guarded-driver facts.
 
+use super::coverage_guarded_driver::{UntrustedStageFacts, UntrustedStageFactsInput};
 use super::{operator_checkout, operator_inputs};
 use serde_json::Value;
-use ssx_infra::coverage_guarded_driver::{UntrustedStageFacts, UntrustedStageFactsInput};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
@@ -11,8 +11,8 @@ use std::{
 
 const INSPECTION_SCOPE: &str = "registered-config-checkout-stage-plans-and-receipt-binding-only";
 const FACTS_SCHEMA: &str = "coverage-guarded-driver-untrusted-stage-facts/1";
-const MAX_ACQUISITION_CALLS: u64 = 53;
-const MAX_CAPTURE_CALLS: u64 = 640;
+pub(super) const MAX_ACQUISITION_CALLS: u64 = 53;
+pub(super) const MAX_CAPTURE_CALLS: u64 = 640;
 
 fn strings(value: &Value, error: &'static str) -> Result<Vec<String>, String> {
     value
