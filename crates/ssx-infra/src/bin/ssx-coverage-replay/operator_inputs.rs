@@ -79,6 +79,9 @@ const CHECKOUT_SOURCE_PATHS: &[&str] = &[
     "production_rerank_source",
     "dependency_lock",
 ];
+
+type StageTaskPlans = (Vec<String>, Vec<String>, String, u64, Vec<u8>, Vec<u8>);
+
 pub(super) struct CheckoutInputs {
     pub(super) source_revision: String,
     pub(super) frozen_pool_mode: bool,
@@ -465,7 +468,7 @@ fn stage_tasks_and_plans(
     registration: &Map<String, Value>,
     artifacts: &BTreeMap<String, Vec<u8>>,
     expected_pool_input_mode: &str,
-) -> Result<(Vec<String>, Vec<String>, String, u64, Vec<u8>, Vec<u8>), String> {
+) -> Result<StageTaskPlans, String> {
     let cohort_bytes = artifacts
         .get("cohorts")
         .ok_or("operator-cohort-document-unavailable")?;
