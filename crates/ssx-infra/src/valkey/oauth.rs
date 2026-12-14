@@ -1,4 +1,5 @@
 //! T04 authority. No local fallback, implicit retries or endpoint validation.
+pub use super::census_support::TtlObservation;
 use super::{Failure, Read, Valkey};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use ssx_domain::oauth::*;
@@ -106,6 +107,80 @@ pub struct OAuthStore {
     prefix: String,
     ttls: OAuthTtls,
 }
+
+/// One bounded read-only observation from the legacy Python OAuth namespace.
+/// Values, raw keys, and identifiers are never included in the returned rows.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LegacyOAuthCensusPage {
+    pub kind: LegacyOAuthKind,
+    pub next_cursor: u64,
+    pub returned_records: usize,
+    pub records: Vec<LegacyOAuthCensusRecord>,
+    /// A sequential scan and reads, not a transactional snapshot.
+    pub consistency: &'static str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LegacyOAuthKind {
+    Client,
+    Code,
+    Access,
+    Refresh,
+}
+
+impl LegacyOAuthKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Client => "client",
+            Self::Code => "code",
+            Self::Access => "access",
+            Self::Refresh => "refresh",
+        }
+    }
+
+    fn embedded_id_field(self) -> &'static str {
+        match self {
+            Self::Client => "client_id",
+            Self::Code => "code",
+            Self::Access | Self::Refresh => "token",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LegacyOAuthCensusRecord {
+    /// SHA-256 of the exact legacy key bytes; the raw identifier is omitted.
+    pub record_id: String,
+    /// SHA-256 of exact persisted value bytes when a bounded string read succeeded.
+    pub content_sha256: Option<String>,
+    pub value_status: LegacyOAuthValueStatus,
+    pub record_ttl: TtlObservation,
+    /// Hashes allow cross-page binding checks without disclosing OAuth values.
+    pub identity_id_sha256: Option<String>,
+    pub identity_matches_key: Option<bool>,
+    pub client_id_sha256: Option<String>,
+    pub counterpart_id_sha256: Option<String>,
+    pub logical_expiry_seconds: Option<f64>,
+    pub logically_expired: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LegacyOAuthValueStatus {
+    IdentityMatchesKey,
+    MissingDuringObservation,
+    WrongType,
+    Oversized,
+    MalformedJson,
+    MalformedRecord,
+    IdentityMismatch,
+}
+
+const LEGACY_OAUTH_SCAN_COUNT: usize = 32;
+const LEGACY_OAUTH_MAX_PAGE_KEYS: usize = 128;
+const LEGACY_OAUTH_MAX_KEY_BYTES: usize = 8_192;
+const LEGACY_OAUTH_MAX_RECORD_BYTES: usize = 65_536;
 fn error(e: Failure) -> OAuthError {
     match e {
         Failure::Closed => OAuthError::Closed,
@@ -173,6 +248,146 @@ impl OAuthStore {
     }
     async fn now(&self) -> Result<u64, OAuthError> {
         Ok(self.store.quota_time().await.map_err(error)?.milliseconds())
+    }
+
+    /// Inspect one bounded page of legacy Python OAuth records. The old
+    /// namespace is global and has no authority partition, so this method
+    /// does not infer tenant or authority ownership. Call once per kind with
+    /// that kind's cursor, and repeat the full pass before reconciliation.
+    pub async fn legacy_census_page(
+        &self,
+        kind: LegacyOAuthKind,
+        cursor: u64,
+    ) -> Result<LegacyOAuthCensusPage, Failure> {
+        let prefix = format!("mcp:oauth:{}:", kind.as_str());
+        let mut scan = redis::cmd("SCAN");
+        scan.arg(cursor)
+            .arg("MATCH")
+            .arg(super::keys::literal_scan_prefix(&prefix))
+            .arg("COUNT")
+            .arg(LEGACY_OAUTH_SCAN_COUNT);
+        let (next_cursor, names): (u64, Vec<String>) =
+            redis::from_redis_value(self.store.execute(scan, false).await?)
+                .map_err(|_| Failure::Malformed)?;
+        // SCAN COUNT is a hint, not a maximum. Reject an oversized server reply
+        // before returning any page or cursor so no caller mistakes it for complete.
+        if names.len() > LEGACY_OAUTH_MAX_PAGE_KEYS
+            || names
+                .iter()
+                .any(|name| name.len() > LEGACY_OAUTH_MAX_KEY_BYTES)
+        {
+            return Err(Failure::Malformed);
+        }
+        let names: BTreeSet<_> = names.into_iter().collect();
+        let now = self.store.quota_time().await?.milliseconds();
+        let mut records = Vec::with_capacity(names.len());
+        for name in names {
+            let suffix = name.strip_prefix(&prefix).ok_or(Failure::Malformed)?;
+            records.push(self.observe_legacy_record(kind, &name, suffix, now).await?);
+        }
+        Ok(LegacyOAuthCensusPage {
+            kind,
+            next_cursor,
+            returned_records: records.len(),
+            records,
+            consistency: "sequential_read_only_not_transactional",
+        })
+    }
+
+    async fn observe_legacy_record(
+        &self,
+        kind: LegacyOAuthKind,
+        key: &str,
+        key_id: &str,
+        now_ms: u64,
+    ) -> Result<LegacyOAuthCensusRecord, Failure> {
+        let mut observation = LegacyOAuthCensusRecord {
+            record_id: super::census_support::digest(key.as_bytes()),
+            content_sha256: None,
+            value_status: LegacyOAuthValueStatus::MissingDuringObservation,
+            record_ttl: super::census_support::ttl(self.store.as_ref(), key).await?,
+            identity_id_sha256: None,
+            identity_matches_key: None,
+            client_id_sha256: None,
+            counterpart_id_sha256: None,
+            logical_expiry_seconds: None,
+            logically_expired: None,
+        };
+        let mut type_cmd = redis::cmd("TYPE");
+        type_cmd.arg(key);
+        let key_type: String = redis::from_redis_value(self.store.execute(type_cmd, false).await?)
+            .map_err(|_| Failure::Malformed)?;
+        match key_type.as_str() {
+            "none" => {}
+            "string" => {
+                let mut value_cmd = redis::cmd("GETRANGE");
+                value_cmd.arg(key).arg(0).arg(LEGACY_OAUTH_MAX_RECORD_BYTES);
+                let raw: Vec<u8> =
+                    redis::from_redis_value(self.store.execute(value_cmd, false).await?)
+                        .map_err(|_| Failure::Malformed)?;
+                let mut after_cmd = redis::cmd("TYPE");
+                after_cmd.arg(key);
+                let after_type: String =
+                    redis::from_redis_value(self.store.execute(after_cmd, false).await?)
+                        .map_err(|_| Failure::Malformed)?;
+                match after_type.as_str() {
+                    "none" => {}
+                    "string" if raw.len() > LEGACY_OAUTH_MAX_RECORD_BYTES => {
+                        observation.value_status = LegacyOAuthValueStatus::Oversized;
+                    }
+                    "string" => {
+                        observation.content_sha256 = Some(super::census_support::digest(&raw));
+                        let value = match serde_json::from_slice::<serde_json::Value>(&raw) {
+                            Ok(value) if value.is_object() => value,
+                            Ok(_) => {
+                                observation.value_status = LegacyOAuthValueStatus::MalformedRecord;
+                                return Ok(observation);
+                            }
+                            Err(_) => {
+                                observation.value_status = LegacyOAuthValueStatus::MalformedJson;
+                                return Ok(observation);
+                            }
+                        };
+                        let embedded = value[kind.embedded_id_field()]
+                            .as_str()
+                            .filter(|value| !value.is_empty());
+                        observation.identity_id_sha256 =
+                            embedded.map(|v| super::census_support::digest(v.as_bytes()));
+                        observation.identity_matches_key = embedded.map(|value| value == key_id);
+                        observation.value_status = match observation.identity_matches_key {
+                            None => LegacyOAuthValueStatus::MalformedRecord,
+                            Some(false) => LegacyOAuthValueStatus::IdentityMismatch,
+                            Some(true) => LegacyOAuthValueStatus::IdentityMatchesKey,
+                        };
+                        observation.client_id_sha256 = value["client_id"]
+                            .as_str()
+                            .filter(|value| !value.is_empty())
+                            .map(|v| super::census_support::digest(v.as_bytes()));
+                        let counterpart_field = match kind {
+                            LegacyOAuthKind::Access => Some("refresh_token"),
+                            LegacyOAuthKind::Refresh => Some("access_token"),
+                            _ => None,
+                        };
+                        observation.counterpart_id_sha256 = counterpart_field
+                            .and_then(|field| value[field].as_str())
+                            .filter(|value| !value.is_empty())
+                            .map(|v| super::census_support::digest(v.as_bytes()));
+                        let expiry = if kind == LegacyOAuthKind::Client {
+                            None
+                        } else {
+                            value["expires_at"]
+                                .as_f64()
+                                .filter(|v| v.is_finite() && *v >= 0.0)
+                        };
+                        observation.logical_expiry_seconds = expiry;
+                        observation.logically_expired = expiry.map(|v| v <= now_ms as f64 / 1000.0);
+                    }
+                    _ => observation.value_status = LegacyOAuthValueStatus::WrongType,
+                }
+            }
+            _ => observation.value_status = LegacyOAuthValueStatus::WrongType,
+        }
+        Ok(observation)
     }
     async fn read<T: DeserializeOwned>(
         &self,

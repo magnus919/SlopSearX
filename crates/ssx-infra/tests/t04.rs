@@ -1,6 +1,9 @@
 //! T04 private real-Valkey qualification; no live providers or shared state.
 use ssx_domain::oauth::*;
-use ssx_infra::valkey::{Valkey, oauth::OAuthStore};
+use ssx_infra::valkey::{
+    Valkey,
+    oauth::{LegacyOAuthKind, LegacyOAuthValueStatus, OAuthStore},
+};
 use std::{
     fs,
     io::Read as _,
@@ -143,6 +146,13 @@ fn get(s: &Server, key: &str) -> String {
         .query(&mut s.connection())
         .unwrap()
 }
+fn sha256(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
 fn set(s: &Server, key: &str, value: &str) {
     redis::cmd("SET")
         .arg(key)
@@ -150,6 +160,324 @@ fn set(s: &Server, key: &str, value: &str) {
         .query::<()>(&mut s.connection())
         .unwrap();
 }
+
+async fn legacy_rows(
+    store: &OAuthStore,
+    kind: LegacyOAuthKind,
+) -> Vec<ssx_infra::valkey::oauth::LegacyOAuthCensusRecord> {
+    let mut cursor = 0;
+    let mut records = Vec::new();
+    for _ in 0..128 {
+        let page = store.legacy_census_page(kind, cursor).await.unwrap();
+        assert_eq!(page.kind, kind);
+        assert_eq!(page.returned_records, page.records.len());
+        assert_eq!(page.consistency, "sequential_read_only_not_transactional");
+        records.extend(page.records);
+        cursor = page.next_cursor;
+        if cursor == 0 {
+            return records;
+        }
+    }
+    panic!("legacy OAuth census exceeded the test page bound");
+}
+
+#[tokio::test]
+async fn legacy_oauth_census_is_bounded_redacted_and_read_only() {
+    let server = Server::start();
+    let store = oauth(&server, OAuthTtls::default());
+    let client_id = "private-client-identifier";
+    let code = "private-authorization-code";
+    let access = "private-access-token";
+    let refresh = "private-refresh-token";
+    let client_key = format!("mcp:oauth:client:{client_id}");
+    let code_key = format!("mcp:oauth:code:{code}");
+    let access_key = format!("mcp:oauth:access:{access}");
+    let refresh_key = format!("mcp:oauth:refresh:{refresh}");
+    let source: serde_json::Value =
+        serde_json::from_str(include_str!("../../xtask/fixtures/t04/source.json")).unwrap();
+    let client_source = source["clients"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["input"]["client_id"] == "complete")
+        .unwrap();
+    let mut client_payload = client_source["expected"].clone();
+    client_payload["client_id"] = client_id.into();
+    client_payload["client_secret"] = "private-client-secret".into();
+    let client_value = client_payload.to_string();
+    let now_seconds = server.store().quota_time().await.unwrap().milliseconds() / 1000;
+    let mut code_payload = source["flow"]["code"].clone();
+    code_payload["code"] = code.into();
+    code_payload["client_id"] = client_id.into();
+    code_payload["expires_at"] = ((now_seconds + 600) as f64).into();
+    let code_value = code_payload.to_string();
+    let mut access_payload = source["flow"]["access"].clone();
+    access_payload["token"] = access.into();
+    access_payload["client_id"] = client_id.into();
+    access_payload["expires_at"] = (now_seconds + 3600).into();
+    access_payload["refresh_token"] = refresh.into();
+    let access_value = access_payload.to_string();
+    let mut refresh_payload = source["flow"]["refresh"].clone();
+    refresh_payload["token"] = refresh.into();
+    refresh_payload["client_id"] = client_id.into();
+    refresh_payload["expires_at"] = (now_seconds + 2_592_000).into();
+    refresh_payload["access_token"] = access.into();
+    let refresh_value = refresh_payload.to_string();
+    for (key, value, ttl) in [
+        (&client_key, &client_value, 2_592_000),
+        (&code_key, &code_value, 600),
+        (&access_key, &access_value, 3600),
+        (&refresh_key, &refresh_value, 2_592_000),
+    ] {
+        redis::cmd("SETEX")
+            .arg(key)
+            .arg(ttl)
+            .arg(value)
+            .query::<()>(&mut server.connection())
+            .unwrap();
+    }
+    let expired_code = serde_json::json!({
+        "code": "expired-private-code",
+        "client_id": client_id,
+        "scopes": [],
+        "expires_at": now_seconds.saturating_sub(10),
+        "code_challenge": "synthetic-expired-challenge",
+        "redirect_uri": "http://localhost/callback",
+        "redirect_uri_provided_explicitly": true,
+        "resource": null,
+        "subject": null
+    })
+    .to_string();
+    set(
+        &server,
+        "mcp:oauth:code:expired-private-code",
+        &expired_code,
+    );
+    let mismatched_client = serde_json::json!({
+        "client_id": "different-private-client",
+        "client_secret": "private-mismatch-secret",
+        "redirect_uris": ["http://localhost/callback"]
+    })
+    .to_string();
+    set(
+        &server,
+        "mcp:oauth:client:wrong-binding-client",
+        &mismatched_client,
+    );
+    set(&server, "mcp:oauth:client:", r#"{"client_id":""}"#);
+    set(&server, "mcp:oauth:client:empty-value", "");
+    set(&server, "mcp:oauth:code:malformed", "not-json");
+    let oversized_value = format!(
+        r#"{{"code":"oversized","padding":"{}"}}"#,
+        "x".repeat(65_537)
+    );
+    set(&server, "mcp:oauth:code:oversized", &oversized_value);
+    set(
+        &server,
+        "mcp:oauth:code:missing-expiry",
+        r#"{"code":"missing-expiry"}"#,
+    );
+    for index in 0..129 {
+        let page_code = format!("synthetic-page-code-{index:03}");
+        let page_value = serde_json::json!({"code": page_code}).to_string();
+        set(&server, &format!("mcp:oauth:code:{page_code}"), &page_value);
+    }
+    redis::cmd("SADD")
+        .arg("mcp:oauth:refresh:wrong-type")
+        .arg("fixture")
+        .query::<()>(&mut server.connection())
+        .unwrap();
+
+    let clients = legacy_rows(&store, LegacyOAuthKind::Client).await;
+    let codes = legacy_rows(&store, LegacyOAuthKind::Code).await;
+    let accesses = legacy_rows(&store, LegacyOAuthKind::Access).await;
+    let refreshes = legacy_rows(&store, LegacyOAuthKind::Refresh).await;
+    assert_eq!(codes.len(), 134);
+    let client_row = clients
+        .iter()
+        .find(|v| v.identity_matches_key == Some(true))
+        .unwrap();
+    let code_row = codes
+        .iter()
+        .find(|v| {
+            v.identity_matches_key == Some(true)
+                && v.client_id_sha256 == client_row.identity_id_sha256
+                && v.logically_expired == Some(false)
+        })
+        .unwrap();
+    let access_row = accesses
+        .iter()
+        .find(|v| v.identity_matches_key == Some(true))
+        .unwrap();
+    let refresh_row = refreshes
+        .iter()
+        .find(|v| v.identity_matches_key == Some(true))
+        .unwrap();
+    assert_eq!(
+        client_row.value_status,
+        LegacyOAuthValueStatus::IdentityMatchesKey
+    );
+    assert_eq!(
+        code_row.value_status,
+        LegacyOAuthValueStatus::IdentityMatchesKey
+    );
+    assert_eq!(
+        access_row.value_status,
+        LegacyOAuthValueStatus::IdentityMatchesKey
+    );
+    assert_eq!(
+        refresh_row.value_status,
+        LegacyOAuthValueStatus::IdentityMatchesKey
+    );
+    assert_eq!(
+        access_row.counterpart_id_sha256,
+        refresh_row.identity_id_sha256
+    );
+    assert_eq!(
+        refresh_row.counterpart_id_sha256,
+        access_row.identity_id_sha256
+    );
+    assert_eq!(access_row.client_id_sha256, client_row.identity_id_sha256);
+    assert_eq!(code_row.client_id_sha256, client_row.identity_id_sha256);
+    let client_digest = sha256(client_value.as_bytes());
+    assert_eq!(
+        client_row.content_sha256.as_deref(),
+        Some(client_digest.as_str())
+    );
+    assert_eq!(client_row.record_id, sha256(client_key.as_bytes()));
+    assert!(code_row.logical_expiry_seconds.is_some());
+    assert_eq!(code_row.logically_expired, Some(false));
+    assert!(matches!(
+        code_row.record_ttl,
+        ssx_infra::valkey::oauth::TtlObservation::ExpiresInMs(_)
+    ));
+    let expired = codes
+        .iter()
+        .find(|v| v.logically_expired == Some(true))
+        .unwrap();
+    assert_eq!(
+        expired.record_ttl,
+        ssx_infra::valkey::oauth::TtlObservation::Persistent
+    );
+    let missing_expiry = codes
+        .iter()
+        .find(|v| v.identity_matches_key == Some(true) && v.logical_expiry_seconds.is_none())
+        .unwrap();
+    assert_eq!(missing_expiry.logically_expired, None);
+    assert!(clients.iter().any(|v| {
+        v.value_status == LegacyOAuthValueStatus::MalformedRecord
+            && v.identity_id_sha256.is_none()
+            && v.identity_matches_key.is_none()
+    }));
+    let empty_value = clients
+        .iter()
+        .find(|v| v.value_status == LegacyOAuthValueStatus::MalformedJson)
+        .unwrap();
+    assert_eq!(
+        empty_value.content_sha256.as_deref(),
+        Some(sha256(b"").as_str())
+    );
+    assert!(
+        clients
+            .iter()
+            .any(|v| v.value_status == LegacyOAuthValueStatus::IdentityMismatch)
+    );
+    assert!(
+        codes
+            .iter()
+            .any(|v| v.value_status == LegacyOAuthValueStatus::MalformedJson)
+    );
+    let oversized = codes
+        .iter()
+        .find(|v| v.value_status == LegacyOAuthValueStatus::Oversized)
+        .unwrap();
+    assert!(oversized.content_sha256.is_none());
+    assert!(
+        refreshes
+            .iter()
+            .any(|v| v.value_status == LegacyOAuthValueStatus::WrongType)
+    );
+    let output = serde_json::to_string(&(&clients, &codes, &accesses, &refreshes)).unwrap();
+    for secret in [
+        client_id,
+        code,
+        access,
+        refresh,
+        "private-client-secret",
+        "operator",
+        "expired-private-code",
+        "different-private-client",
+        "wrong-binding-client",
+        "private-mismatch-secret",
+    ] {
+        assert!(
+            !output.contains(secret),
+            "census exposed a private fixture value"
+        );
+    }
+    for index in 0..129 {
+        assert!(!output.contains(&format!("synthetic-page-code-{index:03}")));
+    }
+    assert_eq!(get(&server, &client_key), client_value);
+    assert_eq!(get(&server, &code_key), code_value);
+    assert_eq!(get(&server, &access_key), access_value);
+    assert_eq!(get(&server, &refresh_key), refresh_value);
+    let wrong_type: String = redis::cmd("TYPE")
+        .arg("mcp:oauth:refresh:wrong-type")
+        .query(&mut server.connection())
+        .unwrap();
+    assert_eq!(wrong_type, "set");
+    assert_eq!(
+        store.get_client(client_id).await,
+        Err(OAuthError::Denied(Denial::Missing))
+    );
+    assert_eq!(
+        store
+            .load_code(&Secret::new(code.to_owned()).unwrap())
+            .await,
+        Err(OAuthError::Denied(Denial::Missing))
+    );
+    assert_eq!(
+        store
+            .load_token(TokenKind::Access, &Secret::new(access.to_owned()).unwrap())
+            .await,
+        Err(OAuthError::Denied(Denial::Missing))
+    );
+    assert_eq!(
+        store
+            .load_token(
+                TokenKind::Refresh,
+                &Secret::new(refresh.to_owned()).unwrap()
+            )
+            .await,
+        Err(OAuthError::Denied(Denial::Missing))
+    );
+
+    let key_server = Server::start();
+    set(
+        &key_server,
+        &format!("mcp:oauth:code:{}", "k".repeat(8_193)),
+        r#"{"code":"oversized-key"}"#,
+    );
+    let key_store = oauth(&key_server, OAuthTtls::default());
+    let mut cursor = 0;
+    let mut rejected_oversized_key = false;
+    for _ in 0..128 {
+        match key_store
+            .legacy_census_page(LegacyOAuthKind::Code, cursor)
+            .await
+        {
+            Err(_) => {
+                rejected_oversized_key = true;
+                break;
+            }
+            Ok(page) if page.next_cursor == 0 => break,
+            Ok(page) => cursor = page.next_cursor,
+        }
+    }
+    assert!(rejected_oversized_key);
+}
+
 #[tokio::test]
 async fn empty_existing_records_are_collisions_and_preflight_is_nonmutating() {
     let server = Server::start();

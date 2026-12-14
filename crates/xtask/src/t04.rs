@@ -38,6 +38,7 @@ const TESTS: &[&str] = &[
     "empty_existing_records_are_collisions_and_preflight_is_nonmutating",
     "expiry_is_valkey_authoritative_and_outage_never_falls_back",
     "independent_instances_single_use_and_exact_binding",
+    "legacy_oauth_census_is_bounded_redacted_and_read_only",
     "lost_write_response_is_unknown_and_never_retried",
     "malformed_asymmetric_links_never_delete_unrelated_pair",
     "malformed_schema_and_oversize_records_fail_without_writes",
@@ -119,7 +120,7 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
         &["test", "--locked", "-p", "ssx-infra", "--test", "t04"],
         records,
     )?;
-    if !output.contains("14 passed; 0 failed; 0 ignored") {
+    if !output.contains("15 passed; 0 failed; 0 ignored") {
         return Err("T04 native integration tests missing or ignored".into());
     }
     let domain_list = command(
@@ -171,7 +172,7 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     if !docs.contains("1 passed; 0 failed; 0 ignored") {
         return Err("T04 credential serialization negative missing".into());
     }
-    records.push(json!({"kind":"t04_authority","source_baseline":BASELINE,"corpus_sha256":CORPUS,"private_valkey_tests":13,"scope":"state transitions only; no endpoint, provider or deployment claim"}));
+    records.push(json!({"kind":"t04_authority","source_baseline":BASELINE,"corpus_sha256":CORPUS,"private_valkey_tests":14,"scope":"state transitions and read-only legacy OAuth census only; no endpoint, migration, reverse-compatibility, provider or deployment claim"}));
     Ok(())
 }
 #[cfg(test)]

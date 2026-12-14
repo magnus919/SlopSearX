@@ -138,6 +138,9 @@ legacy state through the agreed rollback horizon; rollback of new credentials
 requires reauthorization against the legacy issuer. G04/G07 own rehearsal,
 operator authorization, downtime/reauthorization communication and rollback.
 No production migration, flush, deployment or provider use is authorized here.
+The initial G04 OAuth census primitive and its synthetic private-Valkey fixture
+are documented in [`g04/oauth-inventory.md`](../g04/oauth-inventory.md); it is
+inventory preparation only and does not change this migration boundary.
 
 Portal impact: this state-only module is not wired into public HTTP/MCP or browser
 sessions. T05 must qualify browser-visible authorization errors and transport
