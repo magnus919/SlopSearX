@@ -1,8 +1,7 @@
 {
-  "schema": "slopsearx-o07-command-evidence-ledger/1",
+  "schema": "slopsearx-o07-command-evidence-ledger/2",
   "source_inventory": "docs/rust-rewrite/inventory/o03-active-tooling.json",
-  "inventory_semantics": "Frozen O03 source authority; additive prospective mapping only; does not edit O03.",
-  "baseline_revision": "c9c6bbb8288acc436f73f3883cb907e72de09ff6",
+  "inventory_semantics": "Frozen O03 source authority; additive prospective mapping only; revision identity is recorded by Git and the exact clean-source O07 receipt, not by a free-form ledger field.",
   "owner": "O07",
   "entry_count": 20,
   "python_retirement_accepted": false,
@@ -2380,7 +2379,7 @@
       "legacy_symbols": [
         "replay_manifest"
       ],
-      "completion_claim": "exact_replay_fixture",
+      "completion_claim": "partial_native_subset",
       "native_surfaces": [
         {
           "kind": "cli",
@@ -2406,9 +2405,10 @@
           "platform": "any"
         }
       ],
-      "parity_boundary": "independent-golden-fixture",
+      "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "Only replay_manifest; O03 generic proposal remains pending owner acceptance."
+        "Only replay_manifest; O03 generic proposal remains pending owner acceptance.",
+        "The native replay test does not call the legacy Python callable or establish an independent Python-versus-Rust result-byte golden."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,
@@ -2464,6 +2464,24 @@
       "target": "integration:o07_migration_ledger",
       "source": "crates/ssx-infra/tests/o07_migration_ledger.rs",
       "platform": "any"
+    },
+    {
+      "name": "o07_migration_ledger_rejects_unsafe_component_paths",
+      "target": "integration:o07_migration_ledger",
+      "source": "crates/ssx-infra/tests/o07_migration_ledger.rs",
+      "platform": "any"
+    },
+    {
+      "name": "o07_migration_ledger_rejects_component_comment_symbols",
+      "target": "integration:o07_migration_ledger",
+      "source": "crates/ssx-infra/tests/o07_migration_ledger.rs",
+      "platform": "any"
+    },
+    {
+      "name": "o07_migration_ledger_rejects_component_symlinks",
+      "target": "integration:o07_migration_ledger",
+      "source": "crates/ssx-infra/tests/o07_migration_ledger.rs",
+      "platform": "unix"
     }
   ]
 }

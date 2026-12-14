@@ -1,7 +1,10 @@
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::fs;
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const LEDGER: &str =
     include_str!("../../../docs/rust-rewrite/o07/o07-command-evidence-ledger.json");
@@ -13,7 +16,164 @@ const EXPECTED_REGRESSION_TESTS: &[&str] = &[
     "o07_migration_ledger_rejects_duplicate_unknown_and_unregistered_rows",
     "o07_migration_ledger_rejects_overclaims_fake_cli_and_unknown_fields",
     "o07_migration_ledger_cli_distinguishes_known_and_unknown_commands",
+    "o07_migration_ledger_rejects_unsafe_component_paths",
+    "o07_migration_ledger_rejects_component_comment_symbols",
+    "o07_migration_ledger_rejects_component_symlinks",
 ];
+
+static SCRATCH_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Self {
+        let root = std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .expect("configure SLOPSEARX_TEST_TEMP_ROOT for migration ledger tests");
+        assert!(root.is_absolute(), "test temp root must be absolute");
+        let metadata = fs::symlink_metadata(&root).expect("inspect test temp root");
+        assert!(metadata.is_dir() && !metadata.file_type().is_symlink());
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock after epoch")
+            .as_nanos();
+        let sequence = SCRATCH_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let path = root.join(format!(
+            "ssx-o07-ledger-{}-{nonce}-{sequence}",
+            std::process::id()
+        ));
+        fs::create_dir(&path).expect("create private test scratch");
+        Self(path)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn checked_repo_source(root: &Path, source_path: &str, prefix: &str) -> Result<PathBuf, String> {
+    if !source_path.starts_with(prefix)
+        || source_path.contains('\\')
+        || source_path
+            .split('/')
+            .any(|segment| segment.is_empty() || segment == "." || segment == "..")
+    {
+        return Err("native-source-path-invalid".into());
+    }
+    let relative = Path::new(source_path);
+    if relative.is_absolute()
+        || relative
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
+    {
+        return Err("native-source-path-invalid".into());
+    }
+    let canonical_root = root
+        .canonicalize()
+        .map_err(|_| "native-source-root-unavailable")?;
+    let mut path = canonical_root.clone();
+    let segments = source_path.split('/').collect::<Vec<_>>();
+    for (index, segment) in segments.iter().enumerate() {
+        path.push(segment);
+        let metadata = fs::symlink_metadata(&path).map_err(|_| "native-source-file-missing")?;
+        if metadata.file_type().is_symlink() {
+            return Err("native-source-path-symlink".into());
+        }
+        let final_segment = index + 1 == segments.len();
+        if (final_segment && !metadata.is_file()) || (!final_segment && !metadata.is_dir()) {
+            return Err("native-source-path-type-invalid".into());
+        }
+    }
+    let canonical_path = path
+        .canonicalize()
+        .map_err(|_| "native-source-file-missing")?;
+    if !canonical_path.starts_with(&canonical_root) {
+        return Err("native-source-path-invalid".into());
+    }
+    Ok(canonical_path)
+}
+
+fn declaration_line(line: &str, keyword: &str, name: &str) -> bool {
+    let mut line = line.trim_start();
+    if line.starts_with("//") || line.starts_with("/*") || line.starts_with('*') {
+        return false;
+    }
+    for visibility in ["pub(super) ", "pub(crate) ", "pub "] {
+        if let Some(rest) = line.strip_prefix(visibility) {
+            line = rest;
+            break;
+        }
+    }
+    if keyword == "fn" {
+        line = line.strip_prefix("async ").unwrap_or(line);
+    }
+    let Some(rest) = line.strip_prefix(keyword) else {
+        return false;
+    };
+    if !rest.chars().next().is_some_and(char::is_whitespace) {
+        return false;
+    }
+    let rest = rest.trim_start();
+    let identifier_end = rest
+        .find(|character: char| !(character.is_ascii_alphanumeric() || character == '_'))
+        .unwrap_or(rest.len());
+    if &rest[..identifier_end] != name {
+        return false;
+    }
+    match keyword {
+        "fn" => matches!(rest[identifier_end..].chars().next(), Some('(' | '<')),
+        "const" | "static" => rest[identifier_end..].starts_with(':'),
+        "struct" | "enum" | "type" | "trait" => matches!(
+            rest[identifier_end..].chars().next(),
+            Some(' ' | '\t' | '{' | '<' | ';')
+        ),
+        _ => false,
+    }
+}
+
+fn declared_symbol(source: &str, symbol: &str) -> bool {
+    let name = symbol.split_whitespace().last().unwrap_or_default();
+    if name.is_empty()
+        || !name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    {
+        return false;
+    }
+    let keyword = if symbol.contains(" fn ") || symbol.starts_with("fn ") {
+        "fn"
+    } else if symbol.starts_with("GUARDED_DRIVER_USAGE") {
+        "const"
+    } else {
+        ""
+    };
+    let keywords: &[&str] = if !keyword.is_empty() {
+        &[keyword]
+    } else {
+        &["fn", "struct", "enum", "const", "static", "type", "trait"]
+    };
+    let matches = source
+        .lines()
+        .filter(|line| {
+            keywords
+                .iter()
+                .any(|keyword| declaration_line(line, keyword, name))
+        })
+        .count();
+    if symbol.starts_with("pub(super) fn ") {
+        source.lines().any(|line| {
+            let line = line.trim_start();
+            !line.starts_with("//")
+                && line.starts_with(symbol)
+                && matches!(line[symbol.len()..].chars().next(), Some('(' | '<'))
+        })
+    } else {
+        matches > 0
+    }
+}
 
 fn selected_targets(o07_source: &str) -> Result<BTreeSet<String>, String> {
     let marker = "const REPLAY_TEST_TARGETS: &[&str] = &[";
@@ -70,18 +230,18 @@ fn source_test_platform(source: &str, name: &str) -> Result<&'static str, String
         .rsplit("::")
         .next()
         .ok_or("required-test-name-invalid")?;
-    let marker = format!("fn {function_name}(");
     let lines = source.lines().collect::<Vec<_>>();
     let matches = lines
         .iter()
         .enumerate()
-        .filter(|(_, line)| line.contains(&marker))
+        .filter(|(_, line)| declaration_line(line, "fn", function_name))
         .map(|(index, _)| index)
         .collect::<Vec<_>>();
     if matches.len() != 1 {
         return Err("required-test-function-not-unique-in-source".into());
     }
     let mut index = matches[0];
+    let mut is_test = false;
     let mut cfg = None;
     while index > 0 {
         index -= 1;
@@ -89,9 +249,13 @@ fn source_test_platform(source: &str, name: &str) -> Result<&'static str, String
         if !attribute.starts_with("#[") {
             break;
         }
+        is_test |= attribute == "#[test]" || attribute.starts_with("#[tokio::test");
         if attribute.starts_with("#[cfg(") {
             cfg = Some(attribute);
         }
+    }
+    if !is_test {
+        return Err("required-test-function-is-not-a-test".into());
     }
     match cfg {
         None => Ok("any"),
@@ -182,8 +346,15 @@ fn validate_test_link<'a>(
     if o07_source.matches(&format!("\"{name}\"")).count() != 1 {
         return Err("required-test-not-uniquely-registered-in-o07".into());
     }
-    let source = std::fs::read_to_string(native_root.join(source_path))
-        .map_err(|_| "required-test-source-missing")?;
+    let prefix = match target {
+        "lib" => "crates/ssx-infra/src/",
+        "bin:ssx-coverage-replay" => "crates/ssx-infra/src/bin/ssx-coverage-replay/",
+        target if target.starts_with("integration:") => "crates/ssx-infra/tests/",
+        _ => return Err("required-test-target-not-selected".into()),
+    };
+    let source_path = checked_repo_source(native_root, source_path, prefix)?;
+    let source =
+        std::fs::read_to_string(source_path).map_err(|_| "required-test-source-missing")?;
     let source_platform = source_test_platform(&source, name)?;
     let gate_platform = gate_test_platform(o07_source, name)?;
     let source_supports_gate = match source_platform {
@@ -206,11 +377,11 @@ fn validate_components(surface: &Value, native_root: &Path) -> Result<(), String
         .ok_or("native-components-empty")?;
     for component in components {
         object_keys(component, &["path", "symbol"], "native-component")?;
-        let path = Path::new(component["path"].as_str().ok_or("component-path-invalid")?);
+        let path = string(&component["path"], "component-path")?;
         let symbol = string(&component["symbol"], "component-symbol")?;
-        let source = std::fs::read_to_string(native_root.join(path))
-            .map_err(|_| "native-component-file-missing")?;
-        if !source.contains(symbol) {
+        let path = checked_repo_source(native_root, path, "crates/ssx-infra/src/")?;
+        let source = std::fs::read_to_string(path).map_err(|_| "native-component-file-missing")?;
+        if !declared_symbol(&source, symbol) {
             return Err("native-component-symbol-missing".into());
         }
     }
@@ -319,7 +490,6 @@ fn validate(
             "schema",
             "source_inventory",
             "inventory_semantics",
-            "baseline_revision",
             "owner",
             "entry_count",
             "python_retirement_accepted",
@@ -329,7 +499,7 @@ fn validate(
         ],
         "ledger",
     )?;
-    if ledger["schema"] != "slopsearx-o07-command-evidence-ledger/1"
+    if ledger["schema"] != "slopsearx-o07-command-evidence-ledger/2"
         || ledger["source_inventory"] != "docs/rust-rewrite/inventory/o03-active-tooling.json"
         || ledger["owner"] != "O07"
         || ledger["entry_count"] != 20
@@ -461,7 +631,6 @@ fn validate(
         let status = string(&entry["completion_claim"], "completion-claim")?;
         let expected_parity = match status {
             "documented_native_successor" => "native-fixture-no-cross-language-golden",
-            "exact_replay_fixture" => "independent-golden-fixture",
             "partial_native_subset" => "tested-subset-only",
             "no_native_successor" => "none",
             _ => return Err("unsupported-completion-claim".into()),
@@ -547,11 +716,12 @@ fn validate(
                     {
                         return Err("native-library-contract-invalid".into());
                     }
-                    let path = Path::new(string(&surface["path"], "library-path")?);
+                    let path = string(&surface["path"], "library-path")?;
                     let symbol = string(&surface["symbol"], "library-symbol")?;
-                    let source = std::fs::read_to_string(native_root.join(path))
-                        .map_err(|_| "native-library-file-missing")?;
-                    if !source.contains(symbol) {
+                    let path = checked_repo_source(native_root, path, "crates/ssx-infra/src/")?;
+                    let source =
+                        std::fs::read_to_string(path).map_err(|_| "native-library-file-missing")?;
+                    if !declared_symbol(&source, symbol) {
                         return Err("native-library-symbol-missing".into());
                     }
                 }
@@ -639,6 +809,23 @@ fn o07_migration_ledger_rejects_duplicate_unknown_and_unregistered_rows() {
         "required-test-target-not-selected"
     );
 
+    let mut globally_registered_but_wrong_test = ledger.clone();
+    globally_registered_but_wrong_test["regression_tests"][0]["target"] =
+        json!("integration:coverage_engine_replay");
+    globally_registered_but_wrong_test["regression_tests"][0]["source"] =
+        json!("crates/ssx-infra/tests/coverage_engine_replay.rs");
+    assert_eq!(
+        validate(
+            &globally_registered_but_wrong_test,
+            &inventory,
+            &help,
+            O07_GATE,
+            false
+        )
+        .unwrap_err(),
+        "required-test-function-not-unique-in-source"
+    );
+
     let mut incomplete_symbols = ledger.clone();
     incomplete_symbols["entries"][0]["excluded_legacy_symbols"]
         .as_array_mut()
@@ -710,6 +897,27 @@ fn o07_migration_ledger_rejects_overclaims_fake_cli_and_unknown_fields() {
         validate(&unknown_field, &inventory, &help, O07_GATE, false).unwrap_err(),
         "entry-field-inventory"
     );
+
+    let mut unsupported_golden = inputs().0;
+    let ranking_entry = unsupported_golden["entries"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|entry| entry["legacy_path"] == "scripts/intent_ranking_replay.py")
+        .unwrap();
+    ranking_entry["completion_claim"] = json!("exact_replay_fixture");
+    ranking_entry["parity_boundary"] = json!("independent-golden-fixture");
+    assert_eq!(
+        validate(&unsupported_golden, &inventory, &help, O07_GATE, false).unwrap_err(),
+        "unsupported-completion-claim"
+    );
+
+    let mut invalid_revision = inputs().0;
+    invalid_revision["baseline_revision"] = json!("not-a-commit");
+    assert_eq!(
+        validate(&invalid_revision, &inventory, &help, O07_GATE, false).unwrap_err(),
+        "ledger-field-inventory"
+    );
 }
 
 #[test]
@@ -730,4 +938,56 @@ fn o07_migration_ledger_cli_distinguishes_known_and_unknown_commands() {
     assert!(unknown.stdout.is_empty());
     assert!(String::from_utf8_lossy(&unknown.stderr).contains("Usage: ssx-coverage-replay"));
     assert!(!String::from_utf8_lossy(&unknown.stderr).contains("usage: verify-operator-inputs"));
+}
+
+#[test]
+fn o07_migration_ledger_rejects_unsafe_component_paths() {
+    let root = PathBuf::from(ROOT).join("../..");
+    for path in [
+        "crates/ssx-infra/src/../../../../Cargo.toml",
+        "/etc/passwd",
+        "crates\\ssx-infra\\src\\main.rs",
+    ] {
+        assert_eq!(
+            checked_repo_source(&root, path, "crates/ssx-infra/src/").unwrap_err(),
+            "native-source-path-invalid"
+        );
+    }
+}
+
+#[test]
+fn o07_migration_ledger_rejects_component_comment_symbols() {
+    let scratch = Scratch::new();
+    let source = "crates/ssx-infra/src/bin/ssx-coverage-replay/comment_only.rs";
+    let path = scratch.0.join(source);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(
+        &path,
+        "//! cli is only a comment, not a declaration.\npub struct OtherType;\n",
+    )
+    .unwrap();
+    let surface = json!({"components":[{"path":source,"symbol":"cli"}]});
+    assert_eq!(
+        validate_components(&surface, &scratch.0).unwrap_err(),
+        "native-component-symbol-missing"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn o07_migration_ledger_rejects_component_symlinks() {
+    use std::os::unix::fs::symlink;
+
+    let scratch = Scratch::new();
+    let source = "crates/ssx-infra/src/bin/ssx-coverage-replay/linked.rs";
+    let link = scratch.0.join(source);
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    let outside = scratch.0.join("outside.rs");
+    fs::write(&outside, "pub(super) fn cli() {}\n").unwrap();
+    symlink(&outside, &link).unwrap();
+    let surface = json!({"components":[{"path":source,"symbol":"cli"}]});
+    assert_eq!(
+        validate_components(&surface, &scratch.0).unwrap_err(),
+        "native-source-path-symlink"
+    );
 }

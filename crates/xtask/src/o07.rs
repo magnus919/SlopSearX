@@ -88,6 +88,14 @@ const REQUIRED_TESTS: &[&str] = &[
     "native_w0_response_replay_binds_archives_and_preserves_v1_fallback",
     "native_coverage_response_replay_validates_distributions_and_reserves_facets",
     "native_selector_stage_binds_registered_inventory_and_paired_orders",
+    "o07_migration_ledger_matches_exact_frozen_owner_set_and_native_help",
+    "o07_migration_ledger_rejects_duplicate_unknown_and_unregistered_rows",
+    "o07_migration_ledger_rejects_overclaims_fake_cli_and_unknown_fields",
+    "o07_migration_ledger_cli_distinguishes_known_and_unknown_commands",
+    "o07_migration_ledger_rejects_unsafe_component_paths",
+    "o07_migration_ledger_rejects_component_comment_symbols",
+    #[cfg(unix)]
+    "o07_migration_ledger_rejects_component_symlinks",
     #[cfg(unix)]
     "verify_operator_inputs_refuses_historical_noncanonical_candidate_identity",
     #[cfg(unix)]
