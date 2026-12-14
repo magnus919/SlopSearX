@@ -3,8 +3,9 @@ use crate::{
     adapters::{
         BroadApiConfig, CommunityConfig, CratesConfig, DockerHubConfig, F10Admission, GitHubConfig,
         HtmlConfig, NpmConfig, PackageConfig, PilotConfig, PyPIConfig, RubyGemsConfig,
-        VulnerabilitySettings, WikipediaConfig, nvd::NvdAdapter, register_broad_api,
-        register_community, register_packages, register_pilots,
+        VulnerabilitySettings, WikipediaConfig, arxiv_expat::AtomPool, nvd::NvdAdapter,
+        openalex_runtime, register_broad_api, register_community, register_packages,
+        register_pilots, scholarly_runtime::ScholarlySettings,
     },
     http::{AdapterHttp, Cancellation},
     search::{
@@ -33,7 +34,7 @@ use std::{
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 /// Adapters whose typed settings are projected by this runtime constructor.
-pub const CONFIGURED_SEARCH_ENGINES: [&str; 10] = [
+pub const CONFIGURED_SEARCH_ENGINES: [&str; 11] = [
     "wikipedia",
     "npm",
     "crates",
@@ -44,6 +45,7 @@ pub const CONFIGURED_SEARCH_ENGINES: [&str; 10] = [
     "github",
     "duckduckgo",
     "google",
+    "openalex",
 ];
 /// Native HTTP default set, held constant as newly bound adapters are admitted.
 pub const DEFAULT_SEARCH_ENGINES: [&str; 8] = [
@@ -61,6 +63,7 @@ pub const DEFAULT_SEARCH_ENGINES: [&str; 8] = [
 pub struct SearchRuntime {
     pub search: SearchService,
     html_parser: Option<Arc<crate::html::ParserPool>>,
+    openalex_lifecycle: Option<AtomPool>,
     pub registry: Arc<Registry>,
     pub config: Arc<Config>,
     pub policy: PolicyService,
@@ -69,18 +72,30 @@ pub struct SearchRuntime {
 }
 
 impl SearchRuntime {
-    /// Join search work and any selected HTML parser before the runtime exits.
+    /// Join search work and selected adapter/HTML helper lifecycles before exit.
     pub async fn shutdown(&self) -> std::result::Result<(), String> {
         self.search.shutdown().await;
-        self.shutdown_html_parser().await
+        self.shutdown_helpers().await
     }
 
-    /// Join the parser after an outer transport has already drained search.
-    pub async fn shutdown_html_parser(&self) -> std::result::Result<(), String> {
-        if let Some(parser) = &self.html_parser {
-            parser.shutdown().await?;
+    /// Join adapter and HTML helpers after an outer transport has drained search.
+    pub async fn shutdown_helpers(&self) -> std::result::Result<(), String> {
+        let mut failures = Vec::new();
+        if let Some(lifecycle) = &self.openalex_lifecycle
+            && let Err(error) = lifecycle.shutdown().await
+        {
+            failures.push(error.to_string());
         }
-        Ok(())
+        if let Some(parser) = &self.html_parser
+            && let Err(error) = parser.shutdown().await
+        {
+            failures.push(error);
+        }
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(failures.join("; "))
+        }
     }
 }
 
@@ -102,6 +117,23 @@ pub async fn assemble_search(
     {
         return Err("selected adapter has no native search configuration binding".into());
     }
+    if engine_names.iter().any(|name| {
+        config
+            .engines
+            .get(name)
+            .is_some_and(|settings| !settings.enabled)
+    }) {
+        return Err("selected adapter is disabled by configuration".into());
+    }
+    // OpenAlex uses AtomPool only for operation admission and draining. Its JSON
+    // response path is in process and never reads this absolute helper path.
+    let openalex_lifecycle = if engine_names.contains("openalex") {
+        let helper = std::env::current_exe()?
+            .with_file_name(format!("ssx-atom-parser{}", std::env::consts::EXE_SUFFIX));
+        Some(AtomPool::new(helper, std::num::NonZeroUsize::MIN)?)
+    } else {
+        None
+    };
     let duckduckgo_config = engine_names
         .contains("duckduckgo")
         .then(|| duckduckgo(&config))
@@ -223,15 +255,26 @@ pub async fn assemble_search(
     if engine_names.contains("nvd") {
         let nvd = VulnerabilitySettings::from_resolved(&config).nvd;
         let nvd_http = http.clone();
+        let nvd_admission = admission.clone();
         registry.register(
             "nvd",
             Arc::new(move || {
                 Box::new(NvdAdapter::new(
                     nvd_http.clone(),
-                    admission.clone(),
+                    nvd_admission.clone(),
                     nvd.clone(),
                 )) as Box<dyn ssx_registry::Engine>
             }),
+        )?;
+    }
+    if let Some(lifecycle) = &openalex_lifecycle {
+        let settings = ScholarlySettings::from_resolved(&config);
+        openalex_runtime::register(
+            &mut registry,
+            http.clone(),
+            admission.clone(),
+            settings.openalex,
+            lifecycle.clone(),
         )?;
     }
     let engine_bindings = engine_names
@@ -346,6 +389,7 @@ pub async fn assemble_search(
     Ok(SearchRuntime {
         search,
         html_parser,
+        openalex_lifecycle,
         registry: Arc::new(registry),
         config: Arc::new(config),
         policy,
