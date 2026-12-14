@@ -690,7 +690,6 @@
       "legacy_entrypoint_kind": "cli",
       "legacy_current_entrypoint": "python scripts/coverage_guarded_driver.py --status",
       "legacy_symbols": [
-        "prepare_no_call_selector_stage",
         "main"
       ],
       "completion_claim": "partial_native_subset",

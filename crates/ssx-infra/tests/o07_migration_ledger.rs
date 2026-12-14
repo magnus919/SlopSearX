@@ -901,7 +901,7 @@ fn o07_migration_ledger_rejects_duplicate_unknown_and_unregistered_rows() {
         json!("crates/ssx-infra/tests/coverage_operator_inputs/other.rs");
     assert_eq!(
         validate(&wrong_module, &inventory, &help, O07_GATE, false).unwrap_err(),
-        "required-test-link-not-reviewed"
+        "required-test-source-target-mismatch"
     );
 
     let mut wrong_target = ledger.clone();
