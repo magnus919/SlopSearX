@@ -9,7 +9,7 @@ use std::{
     ffi::OsString,
     fs,
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -326,6 +326,65 @@ fn invoke_with_checkout(config: &Path, pin: &str, checkout: Option<&Path>) -> Ou
         command.arg("--checkout").arg(checkout);
     }
     command.output().unwrap()
+}
+
+#[test]
+fn dispatch_registered_selector_route_refuses_malformed_wire_before_authority_or_network() {
+    let scratch = Scratch::new();
+    let lease = scratch.0.join("lease");
+    fs::create_dir(&lease).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"));
+    command
+        .arg("dispatch-registered-selector")
+        .arg(&lease)
+        .current_dir(&scratch.0)
+        .env_clear()
+        .env("LANG", "C.UTF-8");
+    #[cfg(target_os = "linux")]
+    command.stdin(Stdio::piped());
+    #[cfg(not(target_os = "linux"))]
+    command.stdin(Stdio::null());
+    let stdout_path = scratch.0.join("child.stdout");
+    let stderr_path = scratch.0.join("child.stderr");
+    command
+        .stdout(Stdio::from(fs::File::create(&stdout_path).unwrap()))
+        .stderr(Stdio::from(fs::File::create(&stderr_path).unwrap()));
+    let mut child = command.spawn().unwrap();
+    #[cfg(target_os = "linux")]
+    {
+        use std::io::Write;
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"{\"permit_json\":\"{}\"}")
+            .unwrap();
+    }
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if child.try_wait().unwrap().is_some() {
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("selector route refusal exceeded its bounded timeout");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let status = child.wait().unwrap();
+    assert!(!status.success());
+    assert!(fs::read(&stdout_path).unwrap().is_empty());
+    let stderr = fs::read_to_string(&stderr_path).unwrap();
+    #[cfg(target_os = "linux")]
+    assert!(stderr.contains("invalid selector wire input"), "{stderr}");
+    #[cfg(not(target_os = "linux"))]
+    {
+        assert!(stderr.contains("Usage: ssx-coverage-replay"), "{stderr}");
+        assert!(!stderr.contains("invalid selector wire input"));
+    }
+    assert_eq!(fs::read_dir(&lease).unwrap().count(), 0);
 }
 
 #[cfg(unix)]

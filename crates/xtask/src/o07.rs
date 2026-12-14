@@ -59,6 +59,8 @@ const REQUIRED_TESTS: &[&str] = &[
     #[cfg(unix)]
     "selector_wire::tests::selector_wire_requires_the_matching_permit_and_consumes_one_dispatch",
     #[cfg(unix)]
+    "selector_wire::tests::selector_wire_admission_streams_once_over_loopback_with_bound_frames",
+    #[cfg(unix)]
     "selector_wire::tests::selector_wire_streams_encoded_response_without_following_redirect",
     "capture_contexts::tests::native_capture_contexts_resolve_aliases_and_preserve_unavailable_sources",
     "capture_contexts::tests::native_capture_contexts_reject_stale_stage_pins_and_duplicate_rows",
@@ -138,6 +140,7 @@ const REQUIRED_TESTS: &[&str] = &[
     "w0_response::tests::legacy_source_fixture_matches_the_registered_artifact_pin",
     "native_coverage_response_replay_validates_distributions_and_reserves_facets",
     "native_selector_stage_binds_registered_inventory_and_paired_orders",
+    "dispatch_registered_selector_route_refuses_malformed_wire_before_authority_or_network",
     "o07_migration_ledger_matches_exact_frozen_owner_set_and_native_help",
     "o07_migration_ledger_rejects_duplicate_unknown_and_unregistered_rows",
     "o07_migration_ledger_rejects_overclaims_fake_cli_and_unknown_fields",

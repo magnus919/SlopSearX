@@ -13,7 +13,12 @@ use nix::{
 use reqwest::{RequestBuilder, header};
 use serde::Deserialize;
 use serde_json::json;
-use std::{fs::File, io::Write, path::Path};
+use std::{
+    fs::File,
+    io::Write,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 #[cfg(target_os = "linux")]
 const ENDPOINT: &str = "https://api.typesafe.ai/v1/systemone";
@@ -22,7 +27,7 @@ const MAX_REQUEST: usize = 384_000;
 const MAX_INPUT: u64 = 3_000_000;
 const MAX_FRAME: usize = 65_536;
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Input {
     permit_json: String,
@@ -215,12 +220,29 @@ pub(super) async fn stream_response(
         .map_err(|_| "selector wire output failed")
 }
 
+async fn dispatch_admitted<F>(
+    input: Input,
+    root: &Path,
+    started: Instant,
+    build_request: F,
+    out: &mut impl Write,
+) -> Result<(), &'static str>
+where
+    F: FnOnce(Input) -> RequestBuilder,
+{
+    admit(&input, root)?;
+    let elapsed_milliseconds = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let remaining_milliseconds = input.milliseconds.saturating_sub(elapsed_milliseconds);
+    if remaining_milliseconds == 0 {
+        return Err("selector wire deadline before send");
+    }
+    let request = build_request(input).timeout(Duration::from_millis(remaining_milliseconds));
+    stream_response(request, None, out).await
+}
+
 #[cfg(target_os = "linux")]
 pub(super) async fn cli(root: &Path) -> Result<(), String> {
-    use std::{
-        io::Read,
-        time::{Duration, Instant},
-    };
+    use std::io::Read;
     let started = Instant::now();
     let mut raw = Vec::new();
     std::io::stdin()
@@ -231,40 +253,130 @@ pub(super) async fn cli(root: &Path) -> Result<(), String> {
     if raw.len() as u64 > MAX_INPUT {
         return Err("selector wire input bound".into());
     }
-    let mut input: Input =
-        serde_json::from_slice(&raw).map_err(|_| "invalid selector wire input")?;
+    let input: Input = serde_json::from_slice(&raw).map_err(|_| "invalid selector wire input")?;
     let (authorization, encoding) = request_headers(&input.key, &input.accept_encoding)?;
     let client = owned_wire::client_builder()
         .build()
         .map_err(|_| "selector wire client unavailable")?;
-    admit(&input, root)?;
-    input.milliseconds = input
-        .milliseconds
-        .saturating_sub(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
-    if input.milliseconds == 0 {
-        return Err("selector wire deadline before send".into());
-    }
-    let request = client
-        .post(ENDPOINT)
-        .header(header::AUTHORIZATION, authorization)
-        .header(header::CONTENT_TYPE, "application/json")
-        .header(header::ACCEPT_ENCODING, encoding)
-        .timeout(Duration::from_millis(input.milliseconds))
-        .body(input.request_json);
-    stream_response(request, None, &mut std::io::stdout().lock())
-        .await
-        .map_err(str::to_owned)
+    dispatch_admitted(
+        input,
+        root,
+        started,
+        |input| {
+            client
+                .post(ENDPOINT)
+                .header(header::AUTHORIZATION, authorization)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::ACCEPT_ENCODING, encoding)
+                .body(input.request_json)
+        },
+        &mut std::io::stdout().lock(),
+    )
+    .await
+    .map_err(str::to_owned)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    use std::{
+        fs,
+        os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
     };
+
+    struct ScratchRoot(PathBuf);
+
+    impl ScratchRoot {
+        fn new(label: &str) -> Self {
+            let base = std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+                .expect("configure SLOPSEARX_TEST_TEMP_ROOT for selector wire tests");
+            assert!(
+                base.is_absolute(),
+                "selector wire test root must be absolute"
+            );
+            let metadata = fs::symlink_metadata(&base).expect("inspect selector wire test root");
+            assert!(metadata.is_dir() && !metadata.file_type().is_symlink());
+            let nonce = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("system time after epoch")
+                .as_nanos();
+            let root = base.join(format!("{label}-{}-{nonce}", std::process::id()));
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&root)
+                .expect("create private selector wire test root");
+            Self(root)
+        }
+    }
+
+    impl std::ops::Deref for ScratchRoot {
+        type Target = Path;
+
+        fn deref(&self) -> &Self::Target {
+            &self.0
+        }
+    }
+
+    impl Drop for ScratchRoot {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn claim_for(input: &Input) -> (String, serde_json::Value) {
+        let permit: Permit = serde_json::from_str(&input.permit_json).unwrap();
+        let stem = format!("{}.{}", permit.stage_uuid, permit.operation_id);
+        let claim = json!({
+            "schema": "coverage-jev-one-shot-claim/1",
+            "stage_uuid": permit.stage_uuid,
+            "operation_id": permit.operation_id,
+            "permit_sha256": input.permit_sha256,
+            "operation_input_sha256": permit.operation_input_sha256,
+            "request_body_sha256": permit.request_body_sha256,
+        });
+        (stem, claim)
+    }
+
+    fn write_claim(input: &Input, root: &Path) -> (PathBuf, PathBuf) {
+        let (stem, claim) = claim_for(input);
+        let claim_path = root.join(format!("{stem}.claim.json"));
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&claim_path)
+            .unwrap();
+        file.write_all(claim.to_string().as_bytes()).unwrap();
+        (claim_path, root.join(format!("{stem}.native-dispatch")))
+    }
+
+    fn loopback_request(client: &reqwest::Client, endpoint: &str, input: &Input) -> RequestBuilder {
+        let (authorization, encoding) =
+            request_headers(&input.key, &input.accept_encoding).unwrap();
+        client
+            .post(endpoint)
+            .header(header::AUTHORIZATION, authorization)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT_ENCODING, encoding)
+            .body(input.request_json.clone())
+    }
+
+    async fn assert_no_loopback_request(listener: &TcpListener) {
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), listener.accept())
+                .await
+                .is_err(),
+            "unexpected loopback request"
+        );
+    }
 
     fn fixture() -> Input {
         let body = r#"{"model":"fixture"}"#;
@@ -294,15 +406,7 @@ mod tests {
     #[test]
     fn selector_wire_requires_the_matching_permit_and_consumes_one_dispatch() {
         let input = fixture();
-        let root = std::env::temp_dir().join(format!("ssx-selector-wire-{}", std::process::id()));
-        fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
-        struct Cleanup(std::path::PathBuf);
-        impl Drop for Cleanup {
-            fn drop(&mut self) {
-                let _ = fs::remove_dir_all(&self.0);
-            }
-        }
-        let _cleanup = Cleanup(root.clone());
+        let root = ScratchRoot::new("ssx-selector-wire-claim");
         assert_eq!(admit(&input, &root), Err("selector wire claim absent"));
         let stem = "11111111-2222-4333-8444-555555555555.research-01-base-w0";
         let claim = json!({
@@ -320,17 +424,26 @@ mod tests {
             .open(root.join(format!("{stem}.claim.json")))
             .unwrap();
         file.write_all(claim.to_string().as_bytes()).unwrap();
+        drop(file);
+        let claim_path = root.join(format!("{stem}.claim.json"));
+        let marker_path = root.join(format!("{stem}.native-dispatch"));
+        let mut mismatched_claim = claim.clone();
+        mismatched_claim["permit_sha256"] = json!("e".repeat(64));
+        fs::write(&claim_path, mismatched_claim.to_string()).unwrap();
+        assert_eq!(admit(&input, &root), Err("selector wire claim binding"));
+        assert!(!marker_path.exists());
+        fs::write(&claim_path, claim.to_string()).unwrap();
         let mut changed = fixture();
         changed.request_json.push(' ');
         assert_eq!(admit(&changed, &root), Err("selector wire permit binding"));
-        assert!(!root.join(format!("{stem}.native-dispatch")).exists());
+        assert!(!marker_path.exists());
         assert_eq!(admit(&input, &root), Ok(()));
         assert_eq!(
             admit(&input, &root),
             Err("selector wire dispatch already claimed or unavailable")
         );
         assert_eq!(
-            fs::read_to_string(root.join(format!("{stem}.native-dispatch"))).unwrap(),
+            fs::read_to_string(marker_path).unwrap(),
             input.permit_sha256
         );
     }
@@ -378,5 +491,168 @@ mod tests {
         );
         assert_eq!(&output[end + 1..], b"\0\0\0\x04wire\0\0\0\0");
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn selector_wire_admission_streams_once_over_loopback_with_bound_frames() {
+        let input = fixture();
+        let root = ScratchRoot::new("ssx-selector-wire-loopback");
+        let (_, marker_path) = write_claim(&input, &root);
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let endpoint = format!("http://{}/fixture", listener.local_addr().unwrap());
+        let response_body = (0..(MAX_FRAME * 2 + 17))
+            .map(|index| (index % 251) as u8)
+            .collect::<Vec<_>>();
+        let client = owned_wire::client_builder()
+            .https_only(false)
+            .build()
+            .unwrap();
+
+        let mut changed = fixture();
+        changed.request_json.push(' ');
+        let mut changed_request_built = false;
+        let mut changed_output = Vec::new();
+        assert_eq!(
+            dispatch_admitted(
+                changed,
+                &root,
+                Instant::now(),
+                |changed| {
+                    changed_request_built = true;
+                    loopback_request(&client, &endpoint, &changed)
+                },
+                &mut changed_output,
+            )
+            .await,
+            Err("selector wire permit binding")
+        );
+        assert!(!changed_request_built);
+        assert!(!marker_path.exists());
+        assert_no_loopback_request(&listener).await;
+
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+                .await
+                .expect("selector request reached the loopback server")
+                .unwrap();
+            let mut raw_headers = Vec::new();
+            while !raw_headers.ends_with(b"\r\n\r\n") {
+                assert!(raw_headers.len() < 4096);
+                raw_headers.push(socket.read_u8().await.unwrap());
+            }
+            let headers = String::from_utf8(raw_headers).unwrap().to_ascii_lowercase();
+            assert!(headers.starts_with("post /fixture http/1.1\r\n"));
+            assert!(headers.contains("authorization: bearer synthetic-bearer-key\r\n"));
+            assert!(headers.contains("accept-encoding: gzip, deflate\r\n"));
+            let content_length = headers
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length:"))
+                .unwrap()
+                .trim()
+                .parse::<usize>()
+                .unwrap();
+            let mut request_body = vec![0; content_length];
+            socket.read_exact(&mut request_body).await.unwrap();
+            let response_headers = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                response_body.len()
+            );
+            socket.write_all(response_headers.as_bytes()).await.unwrap();
+            socket.write_all(&response_body).await.unwrap();
+            drop(socket);
+            (listener, request_body, response_body)
+        });
+
+        let mut output = Vec::new();
+        dispatch_admitted(
+            input.clone(),
+            &root,
+            Instant::now(),
+            |input| loopback_request(&client, &endpoint, &input),
+            &mut output,
+        )
+        .await
+        .unwrap();
+        let metadata_end = output.iter().position(|byte| *byte == b'\n').unwrap();
+        let metadata: serde_json::Value = serde_json::from_slice(&output[..metadata_end]).unwrap();
+        assert_eq!(metadata, json!({"content_encoding": [], "status": 200}));
+        assert_eq!(
+            fs::read_to_string(&marker_path).unwrap(),
+            input.permit_sha256
+        );
+
+        let (listener, request_body, expected_response_body) = server.await.unwrap();
+        assert_eq!(request_body, input.request_json.as_bytes());
+
+        let mut frame_offset = metadata_end + 1;
+        let mut frame_count = 0;
+        let mut decoded_response = Vec::new();
+        let mut saw_terminator = false;
+        while frame_offset + 4 <= output.len() {
+            let length =
+                u32::from_be_bytes(output[frame_offset..frame_offset + 4].try_into().unwrap())
+                    as usize;
+            frame_offset += 4;
+            if length == 0 {
+                saw_terminator = true;
+                break;
+            }
+            assert!(length <= MAX_FRAME, "response frame exceeded MAX_FRAME");
+            let frame_end = frame_offset.checked_add(length).unwrap();
+            assert!(frame_end <= output.len(), "truncated response frame");
+            decoded_response.extend_from_slice(&output[frame_offset..frame_end]);
+            frame_offset = frame_end;
+            frame_count += 1;
+        }
+        assert!(saw_terminator, "response stream omitted its terminator");
+        assert!(
+            frame_count > 1,
+            "large response did not use multiple frames"
+        );
+        assert_eq!(frame_offset, output.len(), "bytes followed the terminator");
+        assert_eq!(decoded_response, expected_response_body);
+
+        let mut retry_request_built = false;
+        let mut retry_output = Vec::new();
+        assert_eq!(
+            dispatch_admitted(
+                input.clone(),
+                &root,
+                Instant::now(),
+                |input| {
+                    retry_request_built = true;
+                    loopback_request(&client, &endpoint, &input)
+                },
+                &mut retry_output,
+            )
+            .await,
+            Err("selector wire dispatch already claimed or unavailable")
+        );
+        assert!(!retry_request_built);
+        assert_no_loopback_request(&listener).await;
+
+        let expired_root = ScratchRoot::new("ssx-selector-wire-expired");
+        let mut expired = fixture();
+        expired.milliseconds = 1;
+        let (_, expired_marker) = write_claim(&expired, &expired_root);
+        let mut expired_request_built = false;
+        let mut expired_output = Vec::new();
+        assert_eq!(
+            dispatch_admitted(
+                expired,
+                &expired_root,
+                Instant::now() - Duration::from_secs(2),
+                |expired| {
+                    expired_request_built = true;
+                    loopback_request(&client, &endpoint, &expired)
+                },
+                &mut expired_output,
+            )
+            .await,
+            Err("selector wire deadline before send")
+        );
+        assert!(!expired_request_built);
+        assert!(expired_marker.exists());
+        assert_no_loopback_request(&listener).await;
     }
 }
