@@ -472,6 +472,8 @@ const DIRECT_FORMATTER_RECEIPT_SUCCESSORS: [(&str, &str, &str, &str); 5] = [
         "formatter-source-availability.json",
     ),
 ];
+const DIRECT_SIZE_SUCCESSOR_IDS: [&str; 3] = ["F:L801", "F:L802", "F:L803"];
+const CURRENT_MEDIA_SUCCESSOR_IDS: [&str; 4] = ["F:L828", "F:L829", "F:L830", "F:L831"];
 const HTTP_TESTS: [&str; 11] = [
     "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
     "inherited_scope_and_date_journeys_cover_all_16_literal_assertions",
@@ -960,7 +962,11 @@ fn validate_source_successor_crosswalk(
     }
     let mut mapped_ids = BTreeSet::new();
     let mut linked_literal_ids = BTreeSet::new();
+    let mut linked_browser_ids = BTreeSet::new();
     let mut linked_direct_renderer_ids = BTreeSet::new();
+    let mut linked_direct_formatter_ids = BTreeSet::new();
+    let mut linked_direct_size_ids = BTreeSet::new();
+    let mut linked_current_media_ids = BTreeSet::new();
     let mut linked_source_availability_ids = BTreeSet::new();
     let mut disposition_counts = BTreeMap::<String, u64>::new();
     for mapped in mapped_rows {
@@ -1124,6 +1130,7 @@ fn validate_source_successor_crosswalk(
                     linked_literal_ids.insert(id.to_owned());
                 }
                 Some("native_browser_journey") => {
+                    linked_browser_ids.insert(id.to_owned());
                     exact_keys(
                         link,
                         &[
@@ -1363,6 +1370,7 @@ fn validate_source_successor_crosswalk(
                         )?;
                     }
                     if link["kind"] == "direct_formatter_receipt" {
+                        linked_direct_formatter_ids.insert(id.to_owned());
                         let expected = DIRECT_FORMATTER_RECEIPT_SUCCESSORS
                             .iter()
                             .find(|expected| expected.0 == id)
@@ -1403,6 +1411,7 @@ fn validate_source_successor_crosswalk(
                     if link["kind"] == "direct_size_assertion"
                         || link["kind"] == "direct_size_receipt"
                     {
+                        linked_direct_size_ids.insert(id.to_owned());
                         let limit = link["limit_bytes"]
                             .as_u64()
                             .ok_or("T03 direct size limit missing")?;
@@ -1442,6 +1451,7 @@ fn validate_source_successor_crosswalk(
                         }
                     }
                     if link["kind"] == "current_media_candidate" {
+                        linked_current_media_ids.insert(id.to_owned());
                         need(
                             link["browser_path"] == CLIENT
                                 && link["scenario"] == "contract"
@@ -1473,6 +1483,19 @@ fn validate_source_successor_crosswalk(
                 .collect(),
         "T03 direct renderer successor IDs differ from the reviewed helper table",
     )?;
+    let expected_browser_ids: BTreeSet<String> = BROWSER_SOURCE_SUCCESSORS
+        .iter()
+        .map(|row| row.0.to_owned())
+        .chain(
+            SOURCE_AVAILABILITY_SUCCESSORS
+                .iter()
+                .map(|row| row.0.to_owned()),
+        )
+        .collect();
+    need(
+        linked_browser_ids == expected_browser_ids,
+        "T03 browser successor IDs differ from the reviewed scenario tables",
+    )?;
     need(
         linked_source_availability_ids
             == SOURCE_AVAILABILITY_SUCCESSORS
@@ -1480,6 +1503,30 @@ fn validate_source_successor_crosswalk(
                 .map(|row| row.0.to_owned())
                 .collect(),
         "T03 source-availability successor IDs differ from the reviewed scenario table",
+    )?;
+    need(
+        linked_direct_formatter_ids
+            == DIRECT_FORMATTER_RECEIPT_SUCCESSORS
+                .iter()
+                .map(|row| row.0.to_owned())
+                .collect(),
+        "T03 direct formatter receipt IDs differ from the reviewed producer-validator table",
+    )?;
+    need(
+        linked_direct_size_ids
+            == DIRECT_SIZE_SUCCESSOR_IDS
+                .iter()
+                .map(|id| (*id).to_owned())
+                .collect(),
+        "T03 direct size successor IDs differ from the reviewed size table",
+    )?;
+    need(
+        linked_current_media_ids
+            == CURRENT_MEDIA_SUCCESSOR_IDS
+                .iter()
+                .map(|id| (*id).to_owned())
+                .collect(),
+        "T03 current-media successor IDs differ from the reviewed candidate set",
     )?;
     let mut active_literal_ids = BTreeSet::new();
     for (_, _, predicates) in RETAINED_FORMATTER_CHECKS {
@@ -1510,6 +1557,19 @@ fn source_successor_crosswalk_controls(
     workflow_bytes: &[u8],
 ) -> Result<Value> {
     let mut mutants = Vec::<(&str, Value, Vec<u8>)>::new();
+
+    let downgrade = |mut mutant: Value, id: &str| -> Result<Value> {
+        let row = mutant["rows"]
+            .as_array_mut()
+            .ok_or("crosswalk rows missing")?
+            .iter_mut()
+            .find(|row| row["id"] == id)
+            .ok_or("crosswalk row missing")?;
+        row["disposition"] = json!("unmapped");
+        row["links"] = json!([]);
+        row["unmapped_reason"] = json!("negative-control downgrade");
+        Ok(mutant)
+    };
 
     let mut missing = baseline.clone();
     missing["rows"]
@@ -1752,6 +1812,40 @@ fn source_successor_crosswalk_controls(
     mutants.push((
         "wrong_direct_formatter_validator",
         wrong_formatter_validator,
+        workflow_bytes.to_vec(),
+    ));
+
+    let mut deleted_formatter_link = baseline.clone();
+    deleted_formatter_link["rows"]
+        .as_array_mut()
+        .ok_or("crosswalk rows missing")?
+        .iter_mut()
+        .find(|row| row["id"] == "F:L599")
+        .ok_or("F:L599 missing")?["links"] = json!([]);
+    mutants.push((
+        "deleted_direct_formatter_receipt_link",
+        deleted_formatter_link,
+        workflow_bytes.to_vec(),
+    ));
+
+    mutants.push((
+        "downgraded_direct_formatter_receipt",
+        downgrade(baseline.clone(), "F:L599")?,
+        workflow_bytes.to_vec(),
+    ));
+    mutants.push((
+        "downgraded_direct_size_successor",
+        downgrade(baseline.clone(), "F:L801")?,
+        workflow_bytes.to_vec(),
+    ));
+    mutants.push((
+        "downgraded_current_media_successor",
+        downgrade(baseline.clone(), "F:L828")?,
+        workflow_bytes.to_vec(),
+    ));
+    mutants.push((
+        "downgraded_browser_successor",
+        downgrade(baseline.clone(), "B:L92")?,
         workflow_bytes.to_vec(),
     ));
 
@@ -3158,7 +3252,7 @@ const HANDOFF_SAMPLE_IDS: [&str; 7] = [
     "page-two-history.next-page",
     "page-two-history.previous-page",
     "page-two-history.refine-search",
-    "dark-darker-storage.keyboard-search",
+    "keyboard-only.keyboard-search",
 ];
 
 fn validate_handoff_evidence(scenario: &str, evidence: &Value) -> Result<Option<f64>> {
@@ -5234,7 +5328,52 @@ mod tests {
         let controls =
             source_successor_crosswalk_controls(&manifest, &crosswalk, PROTECTED_WORKFLOW)
                 .expect("crosswalk negative controls must reject known drift");
-        assert_eq!(controls["negative_controls"].as_array().unwrap().len(), 21);
+        assert_eq!(controls["negative_controls"].as_array().unwrap().len(), 26);
+    }
+
+    #[test]
+    fn handoff_sample_ids_bind_to_their_actual_browser_journeys() {
+        let expected = [
+            "results-normal.search",
+            "empty-date-controls.apply-filters",
+            "page-two-history.initial-search",
+            "page-two-history.next-page",
+            "page-two-history.previous-page",
+            "page-two-history.refine-search",
+            "keyboard-only.keyboard-search",
+        ];
+        assert_eq!(HANDOFF_SAMPLE_IDS, expected);
+
+        let runner = std::str::from_utf8(source_bytes(CLIENT).unwrap()).unwrap();
+        let contract = contract_region(runner).unwrap();
+        let identities = [
+            ("results-normal", "results-normal.search"),
+            ("empty-date-controls", "empty-date-controls.apply-filters"),
+            ("page-two-history", "page-two-history.initial-search"),
+            ("page-two-history", "page-two-history.next-page"),
+            ("page-two-history", "page-two-history.previous-page"),
+            ("page-two-history", "page-two-history.refine-search"),
+            ("keyboard-only", "keyboard-only.keyboard-search"),
+        ];
+        for (journey, id) in identities {
+            let marker = format!("await check('{journey}', async () => {{");
+            let start = contract
+                .find(&marker)
+                .unwrap_or_else(|| panic!("registered browser journey missing: {journey}"));
+            let remainder = &contract[start + marker.len()..];
+            let end = remainder
+                .find("\n  await check(")
+                .unwrap_or(remainder.len());
+            assert!(
+                remainder[..end].contains(&format!("'{id}'")),
+                "handoff sample {id} is not recorded inside journey {journey}"
+            );
+            assert_eq!(
+                contract.matches(&format!("'{id}'")).count(),
+                1,
+                "handoff sample ID must be unique: {id}"
+            );
+        }
     }
 
     #[test]

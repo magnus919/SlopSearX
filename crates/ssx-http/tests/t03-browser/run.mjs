@@ -1072,7 +1072,7 @@ async function runContract() {
     await navigateBy(
       page,
       () => page.keyboard.press('Enter'),
-      'dark-darker-storage.keyboard-search',
+      'keyboard-only.keyboard-search',
     );
     assert.equal(new URL(page.url()).searchParams.get('q'), 'keyboard');
     await page.locator('a.brand').focus();
