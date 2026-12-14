@@ -2618,6 +2618,136 @@ fn offline_inconclusive_fixture(
 }
 
 #[cfg(unix)]
+fn reseal_answer_archive_for_capture_source_failure(
+    fixture_path: &Path,
+    fixture_root: &Path,
+    stage_uuid: &str,
+    source_revision: &str,
+    task_id: &str,
+    source_id: &str,
+) -> String {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture: Value = serde_json::from_slice(&fs::read(fixture_path).unwrap()).unwrap();
+    let pairs_path =
+        fixture_root.join(&fixture["answers"]["pairs_input"]["path"].as_str().unwrap());
+    let mut pairs: Value = serde_json::from_slice(&fs::read(&pairs_path).unwrap()).unwrap();
+    let task = pairs
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["task_id"] == task_id)
+        .unwrap();
+    task["captures"][source_id] = json!({
+        "state": "source_response_failure",
+        "context": null,
+        "context_sha256": null,
+    });
+    task["expected_capture_inventory_sha256"] =
+        json!(sha256(&serde_json::to_vec(&task["captures"]).unwrap()));
+    let pairs_sha256 = write_json_document(&pairs_path, &pairs);
+    let binary = env!("CARGO_BIN_EXE_ssx-coverage-replay");
+    let pairs_output = accepted_process(
+        Command::new(binary)
+            .arg("prepare-answer-pairs")
+            .arg(&pairs_path)
+            .arg(&pairs_sha256),
+        "prepare answer pairs for source-failure fixture",
+    );
+    let prompt_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/experiments/evidence/EXP-100/answerer-prompt.txt");
+    let prompt = fs::read_to_string(prompt_path).unwrap();
+    let request_tasks = pairs_output["pairs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|pair| {
+            let answers = pair["answers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|answer| {
+                    let body_json = serde_json::to_string(&answer["body"]).unwrap();
+                    json!({
+                        "arm": answer["arm"],
+                        "body_json": body_json,
+                        "body_sha256": answer["body_sha256"],
+                    })
+                })
+                .collect::<Vec<_>>();
+            json!({"task": pair["answers"][0]["body"]["task"], "answers": answers})
+        })
+        .collect::<Vec<_>>();
+    let request_input_path = fixture_root.join("answer-request-fixture-input.json");
+    let request_input_pin = write_json_document(
+        &request_input_path,
+        &json!({"prompt": prompt, "tasks": request_tasks}),
+    );
+    let requests = accepted_process(
+        Command::new(binary)
+            .arg("prepare-answer-requests")
+            .arg(&request_input_path)
+            .arg(&request_input_pin),
+        "prepare answer requests for source-failure fixture",
+    );
+    let archive = fixture_root.join(fixture["answers"]["archive"].as_str().unwrap());
+    let _ = fs::remove_dir_all(&archive);
+    fs::create_dir(&archive).unwrap();
+    fs::set_permissions(&archive, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut receipt_pins = serde_json::Map::new();
+    for operation in requests["operations"].as_array().unwrap() {
+        let operation_id = operation["operation_id"].as_str().unwrap();
+        let content = if operation_id.starts_with("readiness-") {
+            json!({"ready": true})
+        } else {
+            let task_id = operation_id
+                .strip_prefix("answer-")
+                .unwrap()
+                .rsplit_once('-')
+                .unwrap()
+                .0;
+            let checks = pairs
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["task_id"] == task_id)
+                .unwrap()["critical_checks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|check| {
+                    json!({
+                        "facet_id": check["id"],
+                        "conclusion": "The synthetic fixture does not establish external evidence.",
+                        "claims": [],
+                    })
+                })
+                .collect::<Vec<_>>();
+            json!({"facets": checks})
+        };
+        let response_body = serde_json::to_vec(&json!({
+            "choices": [{"message": {"content": content.to_string()}}],
+            "usage": {"prompt_tokens": 12, "completion_tokens": 3, "total_tokens": 15},
+        }))
+        .unwrap();
+        let receipt_pin = write_pinned_archive_response(
+            &archive,
+            stage_uuid,
+            source_revision,
+            operation_id,
+            operation["request_sha256"].as_str().unwrap(),
+            &response_body,
+        );
+        receipt_pins.insert(operation_id.to_owned(), json!(receipt_pin));
+    }
+    let mut updated_fixture = fixture;
+    updated_fixture["answers"]["pairs_input"]["sha256"] = json!(pairs_sha256);
+    updated_fixture["answers"]["pairs_input_sha256"] = json!(pairs_sha256);
+    updated_fixture["answers"]["response_receipt_sha256"] = Value::Object(receipt_pins);
+    write_json_document(fixture_path, &updated_fixture)
+}
+
+#[cfg(unix)]
 #[test]
 fn offline_stage_process_stops_at_inconclusive_acquisition() {
     let scratch = Scratch::new();
@@ -2687,11 +2817,18 @@ fn offline_stage_process_replays_complete_acquisition_to_inconclusive_selector()
     let (checkout, config_pin) = synthetic_frozen_checkout(&config, &artifacts, &scratch);
     let (fixture_path, _, fixture_root) = offline_success_fixture(&scratch, &config, &artifacts);
     let template_path = fixture_root.join("selector-archive-template.json");
+    let selector_archive = fixture_root.join("selector-archive");
+    let stage_uuid =
+        serde_json::from_slice::<Value>(&fs::read(&fixture_path).unwrap()).unwrap()["stage_uuid"]
+            .as_str()
+            .unwrap()
+            .to_owned();
     let mut template: Value = serde_json::from_slice(&fs::read(&template_path).unwrap()).unwrap();
     for operation in template["operations"].as_array_mut().unwrap() {
         operation["receipt_sha256"] = Value::Null;
     }
     let template_pin = write_json_document(&template_path, &template);
+    fs::remove_dir_all(selector_archive.join(stage_uuid)).unwrap();
     let mut fixture: Value = serde_json::from_slice(&fs::read(&fixture_path).unwrap()).unwrap();
     fixture["selector"]["archive_template"]["sha256"] = json!(template_pin);
     fixture["selector"]["archive_template_sha256"] = json!(template_pin);
@@ -2852,7 +2989,26 @@ fn offline_stage_process_continues_after_ordinary_capture_source_failure_without
     let mut fixture: Value = serde_json::from_slice(&fs::read(&fixture_path).unwrap()).unwrap();
     fixture["capture"]["fixture"]["sha256"] = json!(capture_fixture_pin);
     fixture["capture"]["fixture_sha256"] = json!(capture_fixture_pin);
-    let fixture_pin = write_json_document(&fixture_path, &fixture);
+    let _fixture_pin = write_json_document(&fixture_path, &fixture);
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(fixture_root.join("capture-manifest.json")).unwrap())
+            .unwrap();
+    let failed_operation = capture_fixture["scrapes"][0]["operation_id"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("source-")
+        .unwrap()
+        .parse::<usize>()
+        .unwrap();
+    let failed_source = &manifest["sources"][failed_operation - 1];
+    let fixture_pin = reseal_answer_archive_for_capture_source_failure(
+        &fixture_path,
+        &fixture_root,
+        fixture["stage_uuid"].as_str().unwrap(),
+        fixture["source_revision"].as_str().unwrap(),
+        failed_source["task_id"].as_str().unwrap(),
+        failed_source["source_id"].as_str().unwrap(),
+    );
     let output = scratch.0.join("offline-source-failure-output");
     let result = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
         .args(["replay-registered-frozen-stage", "--config"])
