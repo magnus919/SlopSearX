@@ -2645,7 +2645,9 @@ fn reseal_answer_archive_for_capture_source_failure(
     });
     task["expected_capture_inventory_sha256"] =
         json!(sha256(&serde_json::to_vec(&task["captures"]).unwrap()));
-    let pairs_sha256 = write_json_document(&pairs_path, &pairs);
+    let pairs_bytes = serde_json::to_vec(&pairs).unwrap();
+    fs::write(&pairs_path, &pairs_bytes).unwrap();
+    let pairs_sha256 = sha256(&pairs_bytes);
     let binary = env!("CARGO_BIN_EXE_ssx-coverage-replay");
     let pairs_output = accepted_process(
         Command::new(binary)
