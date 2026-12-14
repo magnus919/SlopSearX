@@ -416,7 +416,7 @@ fn registered_forty_plus_pool_scenarios() -> Vec<Value> {
         .collect();
     scenarios.push(successful_scenario(
         "openalex",
-        &format!("https://api.openalex.org/works?search=infrastructure%20automation&per_page=20"),
+        "https://api.openalex.org/works?search=infrastructure%20automation&per_page=20",
         &json!({"results": openalex_results}),
     ));
 
@@ -2082,7 +2082,9 @@ fn native_selector_stage_binds_registered_inventory_and_paired_orders() {
     assert_eq!(
         ranked_full
             .iter()
-            .collect::<std::collections::BTreeSet<_>>()
+            .map(Value::as_str)
+            .collect::<Option<std::collections::BTreeSet<_>>>()
+            .expect("every ranked identifier is a string")
             .len(),
         ranked_full.len()
     );

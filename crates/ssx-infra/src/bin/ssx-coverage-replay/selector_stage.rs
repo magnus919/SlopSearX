@@ -344,8 +344,8 @@ async fn replay_operation(
             .await?;
             let mut receipt = replay.receipt;
             receipt["ordered_ids"] = receipt["ordered_source_ids"].clone();
-            let result: SelectionResult =
-                serde_json::from_value(receipt).map_err(|_| "invalid W0 replay order".into())?;
+            let result: SelectionResult = serde_json::from_value(receipt)
+                .map_err(|_| String::from("invalid W0 replay order"))?;
             Ok((result, Some(replay.full_order)))
         }
         Arm::Coverage => {
@@ -355,8 +355,8 @@ async fn replay_operation(
                 return Err("coverage request operation does not match the registration".into());
             }
             let raw = coverage_response::replay(prepared, op.variant, archive, receipt_pin)?;
-            let result: SelectionResult =
-                serde_json::from_slice(&raw).map_err(|_| "invalid coverage replay order".into())?;
+            let result: SelectionResult = serde_json::from_slice(&raw)
+                .map_err(|_| String::from("invalid coverage replay order"))?;
             Ok((result, None))
         }
     }

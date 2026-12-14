@@ -42,15 +42,19 @@ pub(super) struct W0ReplayResult {
     pub(super) full_order: Vec<String>,
 }
 
+struct ArchivedExchange<'a> {
+    request_bytes: &'a [u8],
+    request_sha256: &'a str,
+    response_sha256: &'a str,
+    response_bytes: &'a [u8],
+}
+
 async fn replay_control(
     query: &str,
     source_pool_ids: &[String],
     candidate_source_ids: &[String],
     candidates: &[Candidate],
-    expected_request_bytes: &[u8],
-    expected_request_sha256: &str,
-    expected_response_sha256: &str,
-    response_bytes: &[u8],
+    archived: ArchivedExchange<'_>,
 ) -> Result<ControlReplay, String> {
     if source_pool_ids.len() < 2
         || source_pool_ids
@@ -81,19 +85,19 @@ async fn replay_control(
     let request_body = JevReranker::request_body(query, candidates)
         .ok_or("W0 request exceeds native compiler limits")?;
     let request_sha256 = digest(&request_body);
-    if request_body.as_slice() != expected_request_bytes
-        || request_sha256 != expected_request_sha256
+    if request_body.as_slice() != archived.request_bytes
+        || request_sha256 != archived.request_sha256
     {
         return Err("W0 request bytes or digest differ from archive receipt".into());
     }
-    if response_bytes.len() > MAX_RESPONSE_BYTES {
+    if archived.response_bytes.len() > MAX_RESPONSE_BYTES {
         return Err("W0 response exceeds native size limit".into());
     }
-    let response_sha256 = digest(response_bytes);
-    if response_sha256 != expected_response_sha256 {
+    let response_sha256 = digest(archived.response_bytes);
+    if response_sha256 != archived.response_sha256 {
         return Err("W0 response digest differs from archive receipt".into());
     }
-    let replay = replay_frozen_w0_response(response_bytes, candidate_count).await;
+    let replay = replay_frozen_w0_response(archived.response_bytes, candidate_count).await;
     let ranked_indices = replay.ordered_indices.clone();
     let candidate_order: Vec<_> = ranked_indices
         .clone()
@@ -127,7 +131,7 @@ async fn replay_control(
         usage: replay.usage,
         request_sha256,
         response_sha256,
-        response_bytes: response_bytes.len(),
+        response_bytes: archived.response_bytes.len(),
     })
 }
 
@@ -215,10 +219,12 @@ pub(super) async fn replay_for_stage(
         source_pool_ids,
         &candidate_source_ids,
         &candidates,
-        encoded_request.as_bytes(),
-        &receipt.request_body_sha256,
-        &receipt.response_body_sha256,
-        &body,
+        ArchivedExchange {
+            request_bytes: encoded_request.as_bytes(),
+            request_sha256: &receipt.request_body_sha256,
+            response_sha256: &receipt.response_body_sha256,
+            response_bytes: &body,
+        },
     )
     .await?;
     let ordered_ids = replay.ranked_indices.as_ref().map(|indices| {
@@ -326,15 +332,21 @@ mod tests {
             &pool,
             &candidate_sources,
             &candidates,
-            &request,
-            &digest(&request),
-            &digest(&response),
-            &response,
+            ArchivedExchange {
+                request_bytes: &request,
+                request_sha256: &digest(&request),
+                response_sha256: &digest(&response),
+                response_bytes: &response,
+            },
         )
         .await
         .unwrap();
 
-        let expected_full: Vec<_> = [1, 2, 0].into_iter().chain(3..42).collect();
+        let expected_indices: Vec<_> = [1, 2, 0].into_iter().chain(3..42).collect();
+        let expected_full: Vec<_> = expected_indices
+            .iter()
+            .map(|&index| pool[index].clone())
+            .collect();
         let (prefix, full) = replay.source_orders(&pool);
         assert_eq!(full, expected_full);
         assert_eq!(prefix, full[..40]);
@@ -347,7 +359,7 @@ mod tests {
             full.iter().collect::<std::collections::BTreeSet<_>>().len(),
             pool.len()
         );
-        assert_eq!(replay.ranked_indices, Some(expected_full[..40].to_vec()));
+        assert_eq!(replay.ranked_indices, Some(expected_indices[..40].to_vec()));
         assert_eq!(replay.strict_reason, "strict_current_parser_accepts");
         assert_eq!(replay.usage, Some(("13".into(), "7".into())));
         assert_eq!(replay.request_sha256, digest(&request));
@@ -364,10 +376,12 @@ mod tests {
                 &pool,
                 &candidate_sources,
                 &candidates,
-                &request,
-                "not-a-request-digest",
-                &digest(&response),
-                &response,
+                ArchivedExchange {
+                    request_bytes: &request,
+                    request_sha256: "not-a-request-digest",
+                    response_sha256: &digest(&response),
+                    response_bytes: &response,
+                },
             )
             .await
             .unwrap_err()
@@ -379,10 +393,12 @@ mod tests {
                 &pool,
                 &candidate_sources,
                 &candidates,
-                &request,
-                &digest(&request),
-                "not-a-response-digest",
-                &response,
+                ArchivedExchange {
+                    request_bytes: &request,
+                    request_sha256: &digest(&request),
+                    response_sha256: "not-a-response-digest",
+                    response_bytes: &response,
+                },
             )
             .await
             .unwrap_err()
@@ -397,10 +413,12 @@ mod tests {
                 &pool,
                 &candidate_sources,
                 &candidates,
-                &request,
-                &digest(&request),
-                &digest(&response),
-                &response,
+                ArchivedExchange {
+                    request_bytes: &request,
+                    request_sha256: &digest(&request),
+                    response_sha256: &digest(&response),
+                    response_bytes: &response,
+                },
             )
             .await
             .unwrap_err()
@@ -417,10 +435,12 @@ mod tests {
             &pool,
             &candidate_sources,
             &candidates,
-            &request,
-            &digest(&request),
-            &digest(response),
-            response,
+            ArchivedExchange {
+                request_bytes: &request,
+                request_sha256: &digest(&request),
+                response_sha256: &digest(response),
+                response_bytes: response,
+            },
         )
         .await
         .unwrap();
@@ -443,10 +463,12 @@ mod tests {
             &pool,
             &candidate_sources,
             &candidates,
-            &request,
-            &digest(&request),
-            &digest(response),
-            response,
+            ArchivedExchange {
+                request_bytes: &request,
+                request_sha256: &digest(&request),
+                response_sha256: &digest(response),
+                response_bytes: response,
+            },
         )
         .await
         .unwrap();

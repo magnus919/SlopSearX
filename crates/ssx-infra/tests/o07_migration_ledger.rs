@@ -160,7 +160,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_stage.rs",
         "cli",
-        "9df2b1024ea7f5a4271e38a31f4003713fd2d6cb382631d943aa25b1888a9de5",
+        "9a7d358742ff9b37755d0f62c3507cbdd57934e99512aeab9da7cf35efb3a17c",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/w0_request.rs",
@@ -170,7 +170,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/w0_response.rs",
         "cli",
-        "5bc3b4e11bfecc91e148c4ab36149e18765d1e57a603b749699affa151810c0f",
+        "061dbfe5e1d54985c22482238c01202c9f87e72d4d2886f632a905fa3367519f",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/transport.rs",
