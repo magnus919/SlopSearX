@@ -111,6 +111,10 @@ pub(crate) struct Upstream {
     expected_requests: Option<usize>,
 }
 impl Upstream {
+    pub(crate) fn base_url(&self) -> &str {
+        &self.base
+    }
+
     async fn start(status: u16, body: Vec<u8>, expected_requests: Option<usize>) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -219,7 +223,7 @@ impl FixtureCore {
             http.clone(),
             counts.clone(),
             OpenAlexConfig {
-                base_url: Arc::from(upstream.base.as_str()),
+                base_url: Arc::from(upstream.base_url()),
                 transport: Options {
                     trust_env: false,
                     ..Default::default()
@@ -246,7 +250,7 @@ impl FixtureCore {
                 counts.clone(),
                 BroadApiConfig {
                     brave: BraveConfig {
-                        base_url: upstream.base.clone(),
+                        base_url: upstream.base_url().to_owned(),
                         api_key: "synthetic-science-brave-key".into(),
                         ..Default::default()
                     },
