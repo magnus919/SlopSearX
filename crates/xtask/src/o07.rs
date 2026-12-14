@@ -124,7 +124,13 @@ const REQUIRED_TESTS: &[&str] = &[
     #[cfg(unix)]
     "offline_stage_process_rejects_pinned_invalid_fixture_before_output_creation",
     #[cfg(unix)]
-    "offline_stage_process_replays_registered_acquisition_to_inconclusive_selector",
+    "offline_stage_process_stops_at_inconclusive_acquisition",
+    #[cfg(unix)]
+    "offline_stage_process_replays_complete_acquisition_to_inconclusive_selector",
+    #[cfg(unix)]
+    "offline_stage_process_stops_after_terminal_incomplete_capture",
+    #[cfg(unix)]
+    "offline_stage_process_continues_after_ordinary_capture_source_failure_without_gate_credit",
     #[cfg(unix)]
     "offline_stage_process_completes_synthetic_registered_replay_and_rejects_resealed_task_tamper",
     #[cfg(unix)]

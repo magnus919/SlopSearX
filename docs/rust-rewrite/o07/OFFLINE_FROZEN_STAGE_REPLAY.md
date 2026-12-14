@@ -102,8 +102,19 @@ the summary binds the inventory digest and input fixture pins.
 
 On complete component replay the status is
 `offline-replay-complete-awaiting-native-gate-calculation`. If a component
-reports an inconclusive outcome, the coordinator preserves its outputs and
-returns `offline-replay-inconclusive`; later stages are marked not run. A
+returns a well-formed bound receipt with a non-success outcome, the coordinator
+preserves that receipt and outputs, returns `offline-replay-inconclusive`, and
+makes the completed work and remaining stages explicit. Acquisition and
+selector inconclusive outcomes, capture-schedule failure, and
+terminal-incomplete capture stop before any later child is invoked. The same
+stop rule applies to inconclusive context/answer preparation and individual
+answer replay outcomes; unstarted answer operations are listed. Ordinary
+capture source failures remain visible in the capture inventory and preserve
+the legacy continuation behavior: contexts and answer archives are still
+replayed so observations remain available, while the aggregate result stays
+inconclusive and earns no gate or quality credit. Malformed output, identity/schema
+mismatches, digest mismatches, and invalid archive bindings remain hard
+refusals without a success or inconclusive receipt. A
 process or validation error can leave partial output files. Treat the command
 exit status as authoritative for whether the requested replay completed, and
 retain any partial output for diagnosis rather than treating it as a pass.
@@ -123,7 +134,9 @@ stage.
 
 The deterministic integration fixture uses a synthetic frozen registration
 and controlled local archives. It exercises full acquisition-to-answer
-composition, an inconclusive selector outcome, an invalid pinned fixture, and
+composition, acquisition-inconclusive and selector-inconclusive boundaries,
+terminal-incomplete capture, ordinary capture source-failure continuation,
+an invalid pinned fixture, and
 resealed query/check and capture-title/engine substitutions. A second process
 case supplies each registered C27 confirmation material set with a synthetic
 development receipt. It checks that a matching receipt passes the

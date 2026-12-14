@@ -2619,13 +2619,13 @@ fn offline_inconclusive_fixture(
 
 #[cfg(unix)]
 #[test]
-fn offline_stage_process_replays_registered_acquisition_to_inconclusive_selector() {
+fn offline_stage_process_stops_at_inconclusive_acquisition() {
     let scratch = Scratch::new();
     let (config, _, artifacts) = registered_frozen_v4_config(&scratch, "development");
     let (checkout, config_pin) = synthetic_frozen_checkout(&config, &artifacts, &scratch);
-    let (fixture_path, fixture_pin, fixture_root) =
+    let (fixture_path, fixture_pin, _) =
         offline_inconclusive_fixture(&scratch, &config, &artifacts);
-    let output = scratch.0.join("offline-output");
+    let output = scratch.0.join("offline-acquisition-output");
     let result = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
         .args(["replay-registered-frozen-stage", "--config"])
         .arg(&config)
@@ -2638,57 +2638,113 @@ fn offline_stage_process_replays_registered_acquisition_to_inconclusive_selector
         .output()
         .unwrap();
     assert!(!result.status.success());
-    let receipt: Value = serde_json::from_slice(&result.stdout).unwrap_or_else(|error| {
-        panic!(
-            "inconclusive replay emitted no JSON receipt: {error}; stderr: {}",
-            String::from_utf8_lossy(&result.stderr)
-        )
-    });
+    let receipt: Value = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(receipt["status"], "offline-replay-inconclusive");
     assert_eq!(receipt["fixture_provenance"], "synthetic-offline-test");
     assert_eq!(
         receipt["fixture_provenance_basis"],
         "declared-only-not-independently-verified"
     );
+    assert_eq!(receipt["acquisition"]["receipt"]["status"], "inconclusive");
+    for key in [
+        "selector_inputs",
+        "selector_replay",
+        "capture_schedule",
+        "capture_replay",
+        "capture_contexts",
+        "answer_pairs",
+        "answer_requests",
+    ] {
+        assert_eq!(
+            receipt[key]["status"],
+            "not-run-after-inconclusive-acquisition"
+        );
+    }
+    assert_eq!(
+        receipt["downstream"]["status"],
+        "not-run-after-inconclusive-acquisition"
+    );
     assert_eq!(receipt["provider_requests"], 0);
-    assert_eq!(receipt["fresh_execution_authorized"], false);
     assert_eq!(receipt["quality_credit"], false);
     assert_eq!(receipt["product_authorized"], false);
-    assert_eq!(receipt["acquisition"]["receipt"]["status"], "inconclusive");
+    assert!(output.join("artifact-inventory.json").is_file());
+    assert!(output.join("offline-stage-replay.json").is_file());
+    assert!(!output.join("selector-archive-index.json").exists());
+    assert!(!output.join("capture-schedule.json").exists());
+    assert!(!output.join("answer-pairs.json").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn offline_stage_process_replays_complete_acquisition_to_inconclusive_selector() {
+    let scratch = Scratch::new();
+    let (config, _, artifacts) = registered_frozen_v4_config(&scratch, "development");
+    let (checkout, config_pin) = synthetic_frozen_checkout(&config, &artifacts, &scratch);
+    let (fixture_path, _, fixture_root) = offline_success_fixture(&scratch, &config, &artifacts);
+    let template_path = fixture_root.join("selector-archive-template.json");
+    let mut template: Value = serde_json::from_slice(&fs::read(&template_path).unwrap()).unwrap();
+    for operation in template["operations"].as_array_mut().unwrap() {
+        operation["receipt_sha256"] = Value::Null;
+    }
+    let template_pin = write_json_document(&template_path, &template);
+    let mut fixture: Value = serde_json::from_slice(&fs::read(&fixture_path).unwrap()).unwrap();
+    fixture["selector"]["archive_template"]["sha256"] = json!(template_pin);
+    fixture["selector"]["archive_template_sha256"] = json!(template_pin);
+    let fixture_pin = write_json_document(&fixture_path, &fixture);
+    let output = scratch.0.join("offline-selector-output");
+    let result = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        .args(["replay-registered-frozen-stage", "--config"])
+        .arg(&config)
+        .args(["--config-sha256", &config_pin, "--checkout"])
+        .arg(&checkout)
+        .args(["--fixture"])
+        .arg(&fixture_path)
+        .args(["--fixture-sha256", &fixture_pin, "--output-directory"])
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let receipt: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(receipt["status"], "offline-replay-inconclusive");
+    assert_eq!(receipt["acquisition"]["receipt"]["status"], "complete");
     assert_eq!(
         receipt["selector_replay"]["receipt"]["status"],
         "inconclusive"
     );
     assert_eq!(
+        receipt["capture_replay"]["status"],
+        "not-run-after-inconclusive-selector"
+    );
+    assert_eq!(
+        receipt["answer_pairs"]["status"],
+        "not-run-after-inconclusive-selector"
+    );
+    assert_eq!(
         receipt["downstream"]["status"],
         "not-run-after-inconclusive-selector"
     );
+    assert_eq!(receipt["provider_requests"], 0);
+    assert_eq!(receipt["quality_credit"], false);
+    assert_eq!(receipt["product_authorized"], false);
+    assert!(output.join("artifact-inventory.json").is_file());
     assert!(output.join("offline-stage-replay.json").is_file());
-    assert!(fixture_root.join("preview-snapshots").is_dir());
+    assert!(!output.join("capture-schedule.json").exists());
+    assert!(!output.join("answer-pairs.json").exists());
 
     let manifest_path = fixture_root.join("capture-manifest.json");
     let mut manifest: Value = serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
     manifest["sources"] = json!([{"url": "https://example.invalid/extra"}]);
-    let mut manifest_bytes = serde_json::to_vec(&manifest).unwrap();
-    manifest_bytes.push(b'\n');
-    let manifest_pin = sha256(&manifest_bytes);
-    fs::write(&manifest_path, &manifest_bytes).unwrap();
-
+    let manifest_pin = write_json_document(&manifest_path, &manifest);
     let capture_fixture_path = fixture_root.join("capture-fixture.json");
     let mut capture_fixture: Value =
         serde_json::from_slice(&fs::read(&capture_fixture_path).unwrap()).unwrap();
     capture_fixture["manifest_sha256"] = json!(manifest_pin);
-    let capture_fixture_bytes = serde_json::to_vec(&capture_fixture).unwrap();
-    let capture_fixture_pin = sha256(&capture_fixture_bytes);
-    fs::write(&capture_fixture_path, &capture_fixture_bytes).unwrap();
-
+    let capture_fixture_pin = write_json_document(&capture_fixture_path, &capture_fixture);
     let mut outer: Value = serde_json::from_slice(&fs::read(&fixture_path).unwrap()).unwrap();
     outer["capture"]["manifest"]["sha256"] = json!(manifest_pin);
     outer["capture"]["fixture"]["sha256"] = json!(capture_fixture_pin);
     outer["capture"]["fixture_sha256"] = json!(capture_fixture_pin);
-    let outer_bytes = serde_json::to_vec(&outer).unwrap();
-    let outer_pin = sha256(&outer_bytes);
-    fs::write(&fixture_path, &outer_bytes).unwrap();
+    let outer_pin = write_json_document(&fixture_path, &outer);
     let tampered_output = scratch.0.join("tampered-offline-output");
     let tampered = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
         .args(["replay-registered-frozen-stage", "--config"])
@@ -2707,6 +2763,123 @@ fn offline_stage_process_replays_registered_acquisition_to_inconclusive_selector
             .contains("offline capture inventory differs from frozen result count")
     );
     assert!(!tampered_output.join("offline-stage-replay.json").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn offline_stage_process_stops_after_terminal_incomplete_capture() {
+    let scratch = Scratch::new();
+    let (config, _, artifacts) = registered_frozen_v4_config(&scratch, "development");
+    let (checkout, config_pin) = synthetic_frozen_checkout(&config, &artifacts, &scratch);
+    let (fixture_path, _, fixture_root) = offline_success_fixture(&scratch, &config, &artifacts);
+    let capture_fixture_path = fixture_root.join("capture-fixture.json");
+    let mut capture_fixture: Value =
+        serde_json::from_slice(&fs::read(&capture_fixture_path).unwrap()).unwrap();
+    assert!(!capture_fixture["scrapes"].as_array().unwrap().is_empty());
+    capture_fixture["scrapes"][0]["result"]["body"] = json!("not-json");
+    let capture_fixture_pin = write_json_document(&capture_fixture_path, &capture_fixture);
+    let mut fixture: Value = serde_json::from_slice(&fs::read(&fixture_path).unwrap()).unwrap();
+    fixture["capture"]["fixture"]["sha256"] = json!(capture_fixture_pin);
+    fixture["capture"]["fixture_sha256"] = json!(capture_fixture_pin);
+    let fixture_pin = write_json_document(&fixture_path, &fixture);
+    let output = scratch.0.join("offline-terminal-capture-output");
+    let result = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        .args(["replay-registered-frozen-stage", "--config"])
+        .arg(&config)
+        .args(["--config-sha256", &config_pin, "--checkout"])
+        .arg(&checkout)
+        .args(["--fixture"])
+        .arg(&fixture_path)
+        .args(["--fixture-sha256", &fixture_pin, "--output-directory"])
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let receipt: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(receipt["status"], "offline-replay-inconclusive");
+    assert_eq!(receipt["acquisition"]["receipt"]["status"], "complete");
+    assert_eq!(receipt["selector_replay"]["receipt"]["status"], "complete");
+    assert_eq!(
+        receipt["capture_replay"]["receipt"]["status"],
+        "terminal-incomplete"
+    );
+    assert_eq!(
+        receipt["capture_contexts"]["status"],
+        "not-run-after-incomplete-capture"
+    );
+    assert_eq!(
+        receipt["answer_pairs"]["status"],
+        "not-run-after-incomplete-capture"
+    );
+    assert_eq!(
+        receipt["downstream"]["status"],
+        "not-run-after-incomplete-capture"
+    );
+    assert_eq!(receipt["provider_requests"], 0);
+    assert_eq!(receipt["quality_credit"], false);
+    assert_eq!(receipt["product_authorized"], false);
+    assert!(output.join("capture-inventory.json").is_file());
+    assert!(output.join("offline-stage-replay.json").is_file());
+    assert!(output.join("artifact-inventory.json").is_file());
+    assert!(!output.join("capture-contexts-input.json").exists());
+    assert!(!output.join("answer-pairs.json").exists());
+    assert!(!output.join("answer-request-input.json").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn offline_stage_process_continues_after_ordinary_capture_source_failure_without_gate_credit() {
+    let scratch = Scratch::new();
+    let (config, _, artifacts) = registered_frozen_v4_config(&scratch, "development");
+    let (checkout, config_pin) = synthetic_frozen_checkout(&config, &artifacts, &scratch);
+    let (fixture_path, _, fixture_root) = offline_success_fixture(&scratch, &config, &artifacts);
+    let capture_fixture_path = fixture_root.join("capture-fixture.json");
+    let mut capture_fixture: Value =
+        serde_json::from_slice(&fs::read(&capture_fixture_path).unwrap()).unwrap();
+    assert!(!capture_fixture["scrapes"].as_array().unwrap().is_empty());
+    capture_fixture["scrapes"][0]["result"]["status"] = json!(500);
+    let capture_fixture_pin = write_json_document(&capture_fixture_path, &capture_fixture);
+    let mut fixture: Value = serde_json::from_slice(&fs::read(&fixture_path).unwrap()).unwrap();
+    fixture["capture"]["fixture"]["sha256"] = json!(capture_fixture_pin);
+    fixture["capture"]["fixture_sha256"] = json!(capture_fixture_pin);
+    let fixture_pin = write_json_document(&fixture_path, &fixture);
+    let output = scratch.0.join("offline-source-failure-output");
+    let result = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        .args(["replay-registered-frozen-stage", "--config"])
+        .arg(&config)
+        .args(["--config-sha256", &config_pin, "--checkout"])
+        .arg(&checkout)
+        .args(["--fixture"])
+        .arg(&fixture_path)
+        .args(["--fixture-sha256", &fixture_pin, "--output-directory"])
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let receipt: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(receipt["status"], "offline-replay-inconclusive");
+    assert_eq!(
+        receipt["capture_replay"]["receipt"]["status"],
+        "complete-with-source-failures"
+    );
+    assert_eq!(
+        receipt["capture_contexts"]["receipt"]["stage_uuid"],
+        config["stage_uuid"]
+    );
+    assert_eq!(receipt["answer_replays"].as_array().unwrap().len(), 18);
+    assert!(
+        receipt["answer_replays"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["process_exit_success"] == true)
+    );
+    assert_eq!(receipt["provider_requests"], 0);
+    assert_eq!(receipt["quality_credit"], false);
+    assert_eq!(receipt["product_authorized"], false);
+    assert_eq!(receipt["terminal_handoff"]["authority_created"], false);
+    assert!(output.join("capture-contexts-input.json").is_file());
+    assert!(output.join("answer-pairs.json").is_file());
 }
 
 #[cfg(unix)]

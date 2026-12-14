@@ -409,6 +409,17 @@ fn with_fixture_provenance(mut value: Value, provenance: &str) -> Value {
     value
 }
 
+fn step_summary(step: &Step, provenance: &str) -> Value {
+    with_fixture_provenance(
+        json!({
+            "receipt": step.value,
+            "process_exit_success": step.exit_success,
+            "stderr_sha256": step.stderr_sha256,
+        }),
+        provenance,
+    )
+}
+
 fn collect_output_files(
     root: &Path,
     current: &Path,
@@ -464,6 +475,56 @@ fn output_inventory(root: &Path) -> Result<Value, String> {
         "file_count": file_count,
         "total_bytes": total_bytes,
     }))
+}
+
+fn emit_inconclusive(
+    output_root: &Path,
+    mut result: Value,
+    fixture_provenance: &str,
+) -> Result<(), String> {
+    let inventory = output_inventory(output_root)?;
+    let inventory_sha256 = write_value(&output_root.join("artifact-inventory.json"), &inventory)?;
+    result["artifact_inventory"] = json!({
+        "path": "artifact-inventory.json",
+        "sha256": inventory_sha256,
+        "file_count": inventory["file_count"],
+        "total_bytes": inventory["total_bytes"],
+    });
+    let result = with_fixture_provenance(result, fixture_provenance);
+    write_value(&output_root.join("offline-stage-replay.json"), &result)?;
+    let stdout = std::io::stdout();
+    serde_json::to_writer(stdout.lock(), &result)
+        .map_err(|_| "offline stage result serialization failed")?;
+    Err("offline frozen stage replay inconclusive".into())
+}
+
+fn inconclusive_summary(base: &Value, boundary: &str) -> Value {
+    let mut result = base.clone();
+    let fields = result.as_object_mut().expect("summary base is an object");
+    for stage in [
+        "acquisition",
+        "selector_inputs",
+        "selector_replay",
+        "capture_schedule",
+        "capture_replay",
+        "capture_contexts",
+        "answer_pairs",
+        "answer_requests",
+        "answer_replays",
+    ] {
+        fields.entry(stage.to_owned()).or_insert_with(|| {
+            if stage == "answer_replays" {
+                json!([])
+            } else {
+                json!({"status": format!("not-run-after-{boundary}")})
+            }
+        });
+    }
+    fields.insert(
+        "downstream".to_owned(),
+        json!({"status": format!("not-run-after-{boundary}")}),
+    );
+    result
 }
 
 fn check_stage_binding(
@@ -1022,6 +1083,36 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
     write_once(&identity_path, identity)?;
     let snapshot_root = output_root.join("snapshots");
     let acquisition_manifest_sha256 = digest(&verified.acquisition_manifest);
+    let summary_base = json!({
+        "schema": "slopsearx-coverage-offline-frozen-stage-replay/1",
+        "stage_uuid": stage_uuid,
+        "stage_kind": config["stage_kind"],
+        "source_revision": source_revision,
+        "config_sha256": verified.config_sha256,
+        "checkout_source_sha256": checkout.source_sha256,
+        "configured_private_roots": private_roots,
+        "fixture_sha256": fixture_pin,
+        "status": "offline-replay-inconclusive",
+        "provider_requests": 0,
+        "fresh_execution_authorized": false,
+        "quality_credit": false,
+        "product_authorized": false,
+        "admission_created": false,
+        "development_receipt": development_receipt,
+        "fixture_bindings": {
+            "acquisition_replay_index_sha256": fixture.acquisition.replay_index_sha256,
+            "selector_archive_template_sha256": fixture.selector.archive_template_sha256,
+            "capture_manifest_sha256": fixture.capture.manifest.sha256,
+            "capture_fixture_sha256": fixture.capture.fixture_sha256,
+            "answer_pairs_input_sha256": fixture.answers.pairs_input_sha256,
+            "answer_archive_receipt_sha256": fixture.answers.response_receipt_sha256,
+        },
+        "terminal_handoff": {
+            "status": "native-gate-calculation-not-present",
+            "required_follow_on": ["typed native gate input and canonical input manifest", "native gate calculation receipt", "verified stage finalization and closeout receipts", "independent development pass receipt issuer"],
+            "authority_created": false,
+        },
+    });
     let acquisition_step = run_step(&child_args(&[
         OsStr::new("replay-acquisition-stage"),
         manifest_path.as_os_str(),
@@ -1041,6 +1132,15 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
     {
         return Err("offline acquisition stage kind mismatch".into());
     }
+    check_no_authority_claims(&acquisition_step.value)?;
+    if !acquisition_step.exit_success || acquisition_step.value["status"] != "complete" {
+        let mut result = inconclusive_summary(&summary_base, "inconclusive-acquisition");
+        result["acquisition"] = with_fixture_provenance(
+            json!({"receipt": acquisition_step.value, "process_exit_success": acquisition_step.exit_success, "stderr_sha256": acquisition_step.stderr_sha256}),
+            &fixture.provenance,
+        );
+        return emit_inconclusive(output_root, result, &fixture.provenance);
+    }
     let snapshot_pin = acquisition_step.value["snapshot_index"]["sha256"]
         .as_str()
         .filter(|pin| is_digest(pin))
@@ -1055,6 +1155,19 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
         || selector_inputs_step.value["snapshot_index_sha256"] != snapshot_pin
     {
         return Err("offline selector inputs do not bind acquisition snapshot".into());
+    }
+    check_no_authority_claims(&selector_inputs_step.value)?;
+    if !selector_inputs_step.exit_success || selector_inputs_step.value["status"] != "complete" {
+        let mut result = inconclusive_summary(&summary_base, "inconclusive-selector-inputs");
+        result["acquisition"] = with_fixture_provenance(
+            json!({"receipt": acquisition_step.value, "process_exit_success": acquisition_step.exit_success, "stderr_sha256": acquisition_step.stderr_sha256}),
+            &fixture.provenance,
+        );
+        result["selector_inputs"] = with_fixture_provenance(
+            json!({"receipt": selector_inputs_step.value, "process_exit_success": selector_inputs_step.exit_success, "stderr_sha256": selector_inputs_step.stderr_sha256}),
+            &fixture.provenance,
+        );
+        return emit_inconclusive(output_root, result, &fixture.provenance);
     }
     validate_capture_source_bindings(
         &snapshot_root,
@@ -1132,61 +1245,23 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
     {
         return Err("offline selector replay binding mismatch".into());
     }
-    check_no_authority_claims(&acquisition_step.value)?;
     check_no_authority_claims(&selector_inputs_step.value)?;
     check_no_authority_claims(&selector_step.value)?;
     if !selector_step.exit_success || selector_step.value["status"] != "complete" {
-        let artifact_inventory = output_inventory(output_root)?;
-        let artifact_inventory_path = output_root.join("artifact-inventory.json");
-        let artifact_inventory_sha256 = write_value(&artifact_inventory_path, &artifact_inventory)?;
-        let result = with_fixture_provenance(
-            json!({
-                "schema": "slopsearx-coverage-offline-frozen-stage-replay/1",
-                "stage_uuid": stage_uuid,
-                "stage_kind": config["stage_kind"],
-                "source_revision": source_revision,
-                "config_sha256": verified.config_sha256,
-                "checkout_source_sha256": checkout.source_sha256,
-                "configured_private_roots": private_roots,
-                "fixture_sha256": fixture_pin,
-                "status": "offline-replay-inconclusive",
-                "provider_requests": 0,
-                "fresh_execution_authorized": false,
-                "quality_credit": false,
-                "product_authorized": false,
-                "development_receipt": development_receipt,
-                "artifact_inventory": {
-                    "path": "artifact-inventory.json",
-                    "sha256": artifact_inventory_sha256,
-                    "file_count": artifact_inventory["file_count"],
-                    "total_bytes": artifact_inventory["total_bytes"],
-                },
-                "fixture_bindings": {
-                    "acquisition_replay_index_sha256": fixture.acquisition.replay_index_sha256,
-                    "selector_archive_template_sha256": fixture.selector.archive_template_sha256,
-                    "capture_manifest_sha256": fixture.capture.manifest.sha256,
-                    "capture_fixture_sha256": fixture.capture.fixture_sha256,
-                    "answer_pairs_input_sha256": fixture.answers.pairs_input_sha256,
-                    "answer_archive_receipt_sha256": fixture.answers.response_receipt_sha256,
-                },
-                "acquisition": with_fixture_provenance(json!({"receipt": acquisition_step.value, "process_exit_success": acquisition_step.exit_success, "stderr_sha256": acquisition_step.stderr_sha256}), &fixture.provenance),
-                "selector_inputs": with_fixture_provenance(json!({"receipt": selector_inputs_step.value, "process_exit_success": selector_inputs_step.exit_success, "stderr_sha256": selector_inputs_step.stderr_sha256}), &fixture.provenance),
-                "selector_replay": with_fixture_provenance(json!({"receipt": selector_step.value, "process_exit_success": selector_step.exit_success, "stderr_sha256": selector_step.stderr_sha256}), &fixture.provenance),
-                "downstream": {"status": "not-run-after-inconclusive-selector"},
-                "terminal_handoff": {
-                    "status": "native-gate-calculation-not-present",
-                    "required_follow_on": ["typed native gate input and canonical input manifest", "native gate calculation receipt", "verified stage finalization and closeout receipts", "independent development pass receipt issuer"],
-                    "authority_created": false,
-                },
-            }),
+        let mut result = inconclusive_summary(&summary_base, "inconclusive-selector");
+        result["acquisition"] = with_fixture_provenance(
+            json!({"receipt": acquisition_step.value, "process_exit_success": acquisition_step.exit_success, "stderr_sha256": acquisition_step.stderr_sha256}),
             &fixture.provenance,
         );
-        let result_path = output_root.join("offline-stage-replay.json");
-        write_value(&result_path, &result)?;
-        let stdout = std::io::stdout();
-        serde_json::to_writer(stdout.lock(), &result)
-            .map_err(|_| "offline stage result serialization failed")?;
-        return Err("offline frozen stage replay inconclusive".into());
+        result["selector_inputs"] = with_fixture_provenance(
+            json!({"receipt": selector_inputs_step.value, "process_exit_success": selector_inputs_step.exit_success, "stderr_sha256": selector_inputs_step.stderr_sha256}),
+            &fixture.provenance,
+        );
+        result["selector_replay"] = with_fixture_provenance(
+            json!({"receipt": selector_step.value, "process_exit_success": selector_step.exit_success, "stderr_sha256": selector_step.stderr_sha256}),
+            &fixture.provenance,
+        );
+        return emit_inconclusive(output_root, result, &fixture.provenance);
     }
 
     let capture_manifest_path = fixture_root.join(&fixture.capture.manifest.path);
@@ -1207,6 +1282,15 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
         || capture_schedule_step.value["protocol_sha256"] != protocol_sha256
     {
         return Err("offline capture schedule stage binding mismatch".into());
+    }
+    check_no_authority_claims(&capture_schedule_step.value)?;
+    if !capture_schedule_step.exit_success {
+        let mut result = inconclusive_summary(&summary_base, "inconclusive-capture-schedule");
+        result["acquisition"] = step_summary(&acquisition_step, &fixture.provenance);
+        result["selector_inputs"] = step_summary(&selector_inputs_step, &fixture.provenance);
+        result["selector_replay"] = step_summary(&selector_step, &fixture.provenance);
+        result["capture_schedule"] = step_summary(&capture_schedule_step, &fixture.provenance);
+        return emit_inconclusive(output_root, result, &fixture.provenance);
     }
     write_value(&capture_schedule_path, &capture_schedule_step.value)?;
     let capture_archive = output_root.join("capture-archive");
@@ -1245,7 +1329,8 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
     let inventory_status = match capture_step.value["status"].as_str() {
         Some("complete") => "complete",
         Some("complete-with-source-failures") => "complete-with-source-failures",
-        _ => "terminal-incomplete",
+        Some("terminal-incomplete") => "terminal-incomplete",
+        _ => return Err("offline capture replay outcome invalid".into()),
     };
     let mut inventory_rows = Vec::with_capacity(replay_sources.len());
     let mut artifacts = BTreeMap::new();
@@ -1293,6 +1378,28 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
     });
     let inventory_path = output_root.join("capture-inventory.json");
     let inventory_pin = write_value(&inventory_path, &inventory)?;
+    if inventory_status == "terminal-incomplete" || !capture_step.exit_success {
+        let mut result = inconclusive_summary(&summary_base, "incomplete-capture");
+        result["acquisition"] = with_fixture_provenance(
+            json!({"receipt": acquisition_step.value, "process_exit_success": acquisition_step.exit_success, "stderr_sha256": acquisition_step.stderr_sha256}),
+            &fixture.provenance,
+        );
+        result["selector_inputs"] = with_fixture_provenance(
+            json!({"receipt": selector_inputs_step.value, "process_exit_success": selector_inputs_step.exit_success, "stderr_sha256": selector_inputs_step.stderr_sha256}),
+            &fixture.provenance,
+        );
+        result["selector_replay"] = with_fixture_provenance(
+            json!({"receipt": selector_step.value, "process_exit_success": selector_step.exit_success, "stderr_sha256": selector_step.stderr_sha256}),
+            &fixture.provenance,
+        );
+        result["capture_schedule"] = with_fixture_provenance(
+            json!({"receipt": capture_schedule_step.value, "process_exit_success": capture_schedule_step.exit_success, "stderr_sha256": capture_schedule_step.stderr_sha256}),
+            &fixture.provenance,
+        );
+        result["capture_replay"] = step_summary(&capture_step, &fixture.provenance);
+        result["capture_inventory_sha256"] = json!(inventory_pin);
+        return emit_inconclusive(output_root, result, &fixture.provenance);
+    }
     let contexts_input = json!({
         "stage_uuid": stage_uuid,
         "inventory_json": String::from_utf8(super::frozen_pools::document(&inventory)?).map_err(|_| "offline capture inventory is not UTF-8")?,
@@ -1319,6 +1426,32 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
     {
         return Err("offline capture contexts inventory binding mismatch".into());
     }
+    check_no_authority_claims(&contexts_step.value)?;
+    if !contexts_step.exit_success {
+        let mut result = inconclusive_summary(&summary_base, "inconclusive-capture-contexts");
+        result["acquisition"] = with_fixture_provenance(
+            json!({"receipt": acquisition_step.value, "process_exit_success": acquisition_step.exit_success, "stderr_sha256": acquisition_step.stderr_sha256}),
+            &fixture.provenance,
+        );
+        result["selector_inputs"] = with_fixture_provenance(
+            json!({"receipt": selector_inputs_step.value, "process_exit_success": selector_inputs_step.exit_success, "stderr_sha256": selector_inputs_step.stderr_sha256}),
+            &fixture.provenance,
+        );
+        result["selector_replay"] = with_fixture_provenance(
+            json!({"receipt": selector_step.value, "process_exit_success": selector_step.exit_success, "stderr_sha256": selector_step.stderr_sha256}),
+            &fixture.provenance,
+        );
+        result["capture_schedule"] = with_fixture_provenance(
+            json!({"receipt": capture_schedule_step.value, "process_exit_success": capture_schedule_step.exit_success, "stderr_sha256": capture_schedule_step.stderr_sha256}),
+            &fixture.provenance,
+        );
+        result["capture_replay"] = step_summary(&capture_step, &fixture.provenance);
+        result["capture_contexts"] = with_fixture_provenance(
+            json!({"receipt": contexts_step.value, "process_exit_success": contexts_step.exit_success, "stderr_sha256": contexts_step.stderr_sha256}),
+            &fixture.provenance,
+        );
+        return emit_inconclusive(output_root, result, &fixture.provenance);
+    }
 
     let pairs_input_path = fixture_root.join(&fixture.answers.pairs_input.path);
     let pairs_step = run_step(&child_args(&[
@@ -1331,6 +1464,36 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
         || pairs_step.value["provider_requests"] != 0
     {
         return Err("offline answer pair output binding mismatch".into());
+    }
+    check_no_authority_claims(&pairs_step.value)?;
+    if !pairs_step.exit_success {
+        let mut result = inconclusive_summary(&summary_base, "inconclusive-answer-pairs");
+        result["acquisition"] = with_fixture_provenance(
+            json!({"receipt": acquisition_step.value, "process_exit_success": acquisition_step.exit_success, "stderr_sha256": acquisition_step.stderr_sha256}),
+            &fixture.provenance,
+        );
+        result["selector_inputs"] = with_fixture_provenance(
+            json!({"receipt": selector_inputs_step.value, "process_exit_success": selector_inputs_step.exit_success, "stderr_sha256": selector_inputs_step.stderr_sha256}),
+            &fixture.provenance,
+        );
+        result["selector_replay"] = with_fixture_provenance(
+            json!({"receipt": selector_step.value, "process_exit_success": selector_step.exit_success, "stderr_sha256": selector_step.stderr_sha256}),
+            &fixture.provenance,
+        );
+        result["capture_schedule"] = with_fixture_provenance(
+            json!({"receipt": capture_schedule_step.value, "process_exit_success": capture_schedule_step.exit_success, "stderr_sha256": capture_schedule_step.stderr_sha256}),
+            &fixture.provenance,
+        );
+        result["capture_replay"] = step_summary(&capture_step, &fixture.provenance);
+        result["capture_contexts"] = with_fixture_provenance(
+            json!({"receipt": contexts_step.value, "process_exit_success": contexts_step.exit_success, "stderr_sha256": contexts_step.stderr_sha256}),
+            &fixture.provenance,
+        );
+        result["answer_pairs"] = with_fixture_provenance(
+            json!({"receipt": pairs_step.value, "process_exit_success": pairs_step.exit_success, "stderr_sha256": pairs_step.stderr_sha256}),
+            &fixture.provenance,
+        );
+        return emit_inconclusive(output_root, result, &fixture.provenance);
     }
     validate_pair_bindings(
         &pairs_input,
@@ -1358,6 +1521,41 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
     {
         return Err("offline answer request schedule binding mismatch".into());
     }
+    check_no_authority_claims(&request_step.value)?;
+    if !request_step.exit_success {
+        let mut result =
+            inconclusive_summary(&summary_base, "inconclusive-answer-request-schedule");
+        result["acquisition"] = with_fixture_provenance(
+            json!({"receipt": acquisition_step.value, "process_exit_success": acquisition_step.exit_success, "stderr_sha256": acquisition_step.stderr_sha256}),
+            &fixture.provenance,
+        );
+        result["selector_inputs"] = with_fixture_provenance(
+            json!({"receipt": selector_inputs_step.value, "process_exit_success": selector_inputs_step.exit_success, "stderr_sha256": selector_inputs_step.stderr_sha256}),
+            &fixture.provenance,
+        );
+        result["selector_replay"] = with_fixture_provenance(
+            json!({"receipt": selector_step.value, "process_exit_success": selector_step.exit_success, "stderr_sha256": selector_step.stderr_sha256}),
+            &fixture.provenance,
+        );
+        result["capture_schedule"] = with_fixture_provenance(
+            json!({"receipt": capture_schedule_step.value, "process_exit_success": capture_schedule_step.exit_success, "stderr_sha256": capture_schedule_step.stderr_sha256}),
+            &fixture.provenance,
+        );
+        result["capture_replay"] = step_summary(&capture_step, &fixture.provenance);
+        result["capture_contexts"] = with_fixture_provenance(
+            json!({"receipt": contexts_step.value, "process_exit_success": contexts_step.exit_success, "stderr_sha256": contexts_step.stderr_sha256}),
+            &fixture.provenance,
+        );
+        result["answer_pairs"] = with_fixture_provenance(
+            json!({"receipt": pairs_step.value, "process_exit_success": pairs_step.exit_success, "stderr_sha256": pairs_step.stderr_sha256}),
+            &fixture.provenance,
+        );
+        result["answer_requests"] = with_fixture_provenance(
+            json!({"receipt": request_step.value, "process_exit_success": request_step.exit_success, "stderr_sha256": request_step.stderr_sha256}),
+            &fixture.provenance,
+        );
+        return emit_inconclusive(output_root, result, &fixture.provenance);
+    }
     let expected_ids = operations
         .iter()
         .map(|row| {
@@ -1380,7 +1578,7 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
     super::response_archive::verify_stage_inventory(&answer_archive, stage_uuid, &expected_ids)?;
     let mut answer_replays = Vec::with_capacity(operations.len());
     let mut answer_steps_success = true;
-    for operation in operations {
+    for (operation_index, operation) in operations.iter().enumerate() {
         let input = make_answer_replay_input(
             &fixture.answers,
             &request_step.value,
@@ -1414,7 +1612,8 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
         let status = replay_step.value["observations"]["status"]
             .as_str()
             .unwrap_or_default();
-        answer_steps_success &= replay_step.exit_success
+        check_no_authority_claims(&replay_step.value)?;
+        let accepted = replay_step.exit_success
             && matches!(status, "readiness-complete" | "answer-structurally-valid");
         answer_replays.push(with_fixture_provenance(
             json!({
@@ -1426,6 +1625,26 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
             }),
             &fixture.provenance,
         ));
+        answer_steps_success &= accepted;
+        if !accepted {
+            let remaining = operations[operation_index + 1..]
+                .iter()
+                .map(|row| row["operation_id"].clone())
+                .collect::<Vec<_>>();
+            let mut result = inconclusive_summary(&summary_base, "inconclusive-answer");
+            result["acquisition"] = step_summary(&acquisition_step, &fixture.provenance);
+            result["selector_inputs"] = step_summary(&selector_inputs_step, &fixture.provenance);
+            result["selector_replay"] = step_summary(&selector_step, &fixture.provenance);
+            result["capture_schedule"] = step_summary(&capture_schedule_step, &fixture.provenance);
+            result["capture_replay"] = step_summary(&capture_step, &fixture.provenance);
+            result["capture_contexts"] = step_summary(&contexts_step, &fixture.provenance);
+            result["answer_pairs"] = step_summary(&pairs_step, &fixture.provenance);
+            result["answer_requests"] = step_summary(&request_step, &fixture.provenance);
+            result["answer_replays"] = json!(answer_replays);
+            result["remaining_answer_operations"] =
+                json!({"status": "not-run-after-inconclusive-answer", "operation_ids": remaining});
+            return emit_inconclusive(output_root, result, &fixture.provenance);
+        }
     }
     for value in [
         &acquisition_step.value,
@@ -1533,7 +1752,7 @@ mod tests {
         fn new() -> Self {
             let root = std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT")
                 .map(PathBuf::from)
-                .unwrap_or_else(std::env::temp_dir);
+                .expect("configure SLOPSEARX_TEST_TEMP_ROOT for offline coordinator tests");
             assert!(root.is_absolute());
             let metadata = fs::symlink_metadata(&root).unwrap();
             assert!(metadata.is_dir() && !metadata.file_type().is_symlink());
