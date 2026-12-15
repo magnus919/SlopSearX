@@ -9,7 +9,8 @@ use std::{
 };
 
 const MAX_INPUT_BYTES: usize = 32 * 1024 * 1024;
-const MAX_ANSWER_BYTES: usize = 384_000;
+pub(super) const MAX_ANSWER_BYTES: usize = 384_000;
+pub(super) const MAX_OUTPUT_TOKENS: usize = 8192;
 const MAX_TASKS: usize = 8;
 const MAX_CARDS: usize = 80;
 const MAX_CONTEXT_CHARS: usize = 8_000;
@@ -423,7 +424,7 @@ fn wire_body(system: &str, user: &str) -> Result<String, String> {
     serde_json::to_string(&json!({
         "model": "free",
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-        "max_tokens": 8192,
+        "max_tokens": MAX_OUTPUT_TOKENS,
         "temperature": 0,
         "response_format": {"type": "json_object"},
     }))

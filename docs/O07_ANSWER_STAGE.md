@@ -73,7 +73,48 @@ verification and selector replay. An operator who supplies an attacker-chosen
 input and pin grants that input trust. The issuer receipt does not itself bind
 the new independent input pin.
 
-To revert this slice, remove `answer_stage` and `answer_authority` module
-registration, the Linux dispatch arm and help entry in `main.rs`, their O07
-test registrations, and this document. Existing answer dispatch and replay
-commands remain independent of this inspector.
+To roll back native answer inspection and coordination, remove the
+`answer_stage`, `answer_authority`, and `answer_coordinator` module registrations
+in `main.rs`. Remove the Linux dispatch arms for `inspect-answer-stage-handoff`
+and `execute-registered-answer-stage`, their `ANSWER_STAGE_USAGE` and
+`ANSWER_EXECUTION_USAGE` constants, and their `--help` entries. Remove both
+commands' O07 command and test registrations and this document. Keep the
+existing `dispatch-registered-answer` and `replay-registered-answer` commands.
+
+The terminal inventory uses the shared answer-stage result schema and the
+`coverage-native-answer-execution-controls/1` control schema. The producer
+field hashes a canonical map of the replay binary's full source directory,
+including `main.rs` and its local data, plus the explicitly listed external
+source files and embedded production materials in
+`answer_coordinator::source_sha256`. This conservative scope includes modules
+unrelated to answer execution. The independent Python probe inventories the
+flat source directory and checks its contents against the Rust declaration.
+The controls field hashes the bytes of `answer_wire.rs`. The separately pinned
+native transport digest identifies the running executable, including its
+compiled dependencies. The source map does not enumerate all workspace or
+third-party dependency sources. Operation timeout values and dispatch counts come from the native
+wire invocation. The coordinator writes a correction if the stage deadline
+passes while the final inventory is being made durable.
+
+Resource evidence consumers must supply `NativeAnswerPins` with independently
+verified producer, controls and executable digests through
+`native_answer_pins`. The existing Python producer path retains its Python
+control schema, including when it uses native wire transport. Supplying both
+pin forms is rejected. The consumer also requires independently bound request
+evidence and verified native response replays, as for the Python producer
+path. A receipt alone cannot establish any of these pins.
+The offline coordinator test can exercise the Python resource verifier by
+setting `SLOPSEARX_TEST_PYTHON_ANSWER_CONSUMER` to the absolute path of a
+Python interpreter with the repository dependencies installed. The test runs
+the production coordinator against a loopback fixture, replays the archived
+responses, and verifies the resulting inventory with independently calculated
+source and executable hashes. It also checks missing controls, an invalid
+result schema, and source or executable pin substitution. The test uses the
+test executable as its producer identity. Production pins must identify the
+separately qualified production executable.
+
+Native usage counts are converted from the replay protocol's decimal strings
+to JSON integers in the shared result inventory. Counts outside the native
+inventory's unsigned 64-bit range terminate the stage with incomplete evidence.
+
+The execution command requires the independently pinned `--answer-pair-input` and `--answer-pair-input-sha256` arguments used by inspection. It consumes the same verified compiled schedule and rebuilds task material from that independent input before execution.
