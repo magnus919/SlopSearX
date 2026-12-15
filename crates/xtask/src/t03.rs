@@ -16,6 +16,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const CONTRAST_VIEWPORT: (u64, u64) = (1440, 900);
 const CONTRAST_PNG_LIMIT: u64 = 8 * 1024 * 1024;
+// Measure only high-coverage glyph interiors. Interpolate the remaining blend
+// from both calibration captures, with a bounded RGB error for raster rounding.
+const TEXT_CALIBRATION_COVERAGE: f64 = 0.85;
+const TEXT_CALIBRATION_RGB_TOLERANCE: f64 = 6.;
 
 const CLIENT: &str = "crates/ssx-http/tests/t03-browser/run.mjs";
 const SOURCE_ASSERTIONS: &[u8] =
@@ -5165,6 +5169,12 @@ fn validate_contrast_sample(
         )?;
         read_contrast_capture(base, artifacts, &filename, width, height)
     };
+    let states: &[&str] = if is_focus {
+        &["painted", "background"]
+    } else {
+        &["painted", "background", "ink-black", "ink-white"]
+    };
+    exact_keys(&sample["images"], states, "contrast capture names")?;
     let painted_capture = capture("painted")?;
     let background_capture = capture("background")?;
     let (left, top, right, bottom) = contrast_rect(&sample["bounds"])?;
@@ -5211,11 +5221,14 @@ fn validate_contrast_sample(
     } else {
         contrast_text_mask(&text_bounds, cx, cy, width, height)
     };
-    let measured_ratio = |painted, background: [f64; 3]| {
+    let effective_foreground = |background: [f64; 3]| {
+        std::array::from_fn(|i| foreground[i] * alpha + background[i] * (1. - alpha))
+    };
+    let measured_ratio = |painted, background| {
         let measured = if is_focus {
             painted
         } else {
-            std::array::from_fn(|i| foreground[i] * alpha + background[i] * (1. - alpha))
+            effective_foreground(background)
         };
         contrast_ratio(measured, background)
     };
@@ -5281,6 +5294,9 @@ fn validate_contrast_sample(
         )?;
     }
     if !is_focus {
+        let black = capture("ink-black")?;
+        let white = capture("ink-white")?;
+        let mut interiors: Vec<(f64, usize)> = Vec::with_capacity(3);
         let mut count = 0;
         let mut lowest = [f64::INFINITY; 3];
         for (index, _) in glyph_mask
@@ -5291,6 +5307,22 @@ fn validate_contrast_sample(
             let (column, row) = (index % width as usize, index / width as usize);
             let painted = painted_capture.rgb(column, row);
             let background = background_capture.rgb(column, row);
+            let dark_ink = black.rgb(column, row);
+            let light_ink = white.rgb(column, row);
+            let coverage = light_ink
+                .into_iter()
+                .zip(dark_ink)
+                .map(|(light, dark)| (light - dark) / 255.)
+                .fold(f64::INFINITY, f64::min);
+            if coverage >= TEXT_CALIBRATION_COVERAGE
+                && (interiors.len() < 3 || coverage > interiors[2].0)
+            {
+                if interiors.len() == 3 {
+                    interiors.pop();
+                }
+                interiors.push((coverage, index));
+                interiors.sort_by(|first, second| second.0.total_cmp(&first.0));
+            }
             if painted != background {
                 count += 1;
                 let ratio = measured_ratio(painted, background);
@@ -5299,6 +5331,40 @@ fn validate_contrast_sample(
                     lowest.sort_by(f64::total_cmp);
                 }
             }
+        }
+        need(
+            interiors.len() == 3,
+            "T03 text calibration needs three high-coverage pixels",
+        )?;
+        for (_, index) in interiors {
+            let (column, row) = (index % width as usize, index / width as usize);
+            let painted = painted_capture.rgb(column, row);
+            let background = background_capture.rgb(column, row);
+            let dark_ink = black.rgb(column, row);
+            let light_ink = white.rgb(column, row);
+            let claimed = effective_foreground(background);
+            let expected: [f64; 3] = std::array::from_fn(|i| {
+                dark_ink[i] + (light_ink[i] - dark_ink[i]) * claimed[i] / 255.
+            });
+            need(
+                (0..3).all(|i| {
+                    dark_ink[i] <= background[i]
+                        && background[i] <= light_ink[i]
+                        && (painted[i] - expected[i]).abs() <= TEXT_CALIBRATION_RGB_TOLERANCE
+                }),
+                &format!(
+                    "T03 {theme} {id} effective foreground differs from calibrated glyph at ({}, {})",
+                    cx + column as u64,
+                    cy + row as u64
+                ),
+            )?;
+            let observed = std::array::from_fn(|i| {
+                (255. * (painted[i] - dark_ink[i]) / (light_ink[i] - dark_ink[i])).clamp(0., 255.)
+            });
+            need(
+                contrast_ratio(observed, background) >= minimum,
+                &format!("T03 {theme} {id} calibrated text contrast below {minimum}"),
+            )?;
         }
         ratios.sort_by(f64::total_cmp);
         need(
@@ -5333,7 +5399,12 @@ fn validate_contrast(base: &Path, observation: &Value, artifacts: &[Value]) -> R
             .iter()
             .filter(|artifact| artifact["kind"] == "contrast-capture")
             .count()
-            == themes.len() * (expected.len() + 1) * 2,
+            == themes.len()
+                * (expected
+                    .iter()
+                    .map(|id| if id.ends_with("-focus") { 2 } else { 4 })
+                    .sum::<usize>()
+                    + 2),
         "T03 contrast capture inventory differs",
     )?;
     for (theme, name) in themes.iter().zip(["dark", "darker"]) {
@@ -6503,7 +6574,14 @@ mod tests {
         let background_path = base.join("contrast-dark-search-hint-background.png");
         let receipt_path = base.join("contract.contrast.json");
         let rgb = |values: [u8; 8]| values.into_iter().flat_map(|v| [v; 3]).collect::<Vec<_>>();
-        let painted = contrast_test_png(4, 2, &rgb([230, 220, 210, 200, 131, 131, 131, 131]));
+        // The first three pixels have about 90% coverage. The fourth is an
+        // anti-aliased edge whose painted contrast alone is below 4.5.
+        let painted = contrast_test_png(4, 2, &rgb([227, 226, 225, 39, 131, 131, 131, 131]));
+        assert!(contrast_ratio([39.; 3], [16.; 3]) < 4.5);
+        let black_name = "contrast-dark-search-hint-ink-black.png";
+        let white_name = "contrast-dark-search-hint-ink-white.png";
+        let black = contrast_test_png(4, 2, &rgb([6, 5, 4, 14, 130, 130, 130, 130]));
+        let white = contrast_test_png(4, 2, &rgb([236, 235, 234, 40, 130, 130, 130, 130]));
         let background = contrast_test_png(4, 2, &rgb([60, 50, 40, 16, 130, 130, 130, 130]));
         let mut artifacts = vec![
             write_contrast_test_artifact(
@@ -6520,19 +6598,33 @@ mod tests {
                 Some(4),
                 Some(2),
             ),
+            write_contrast_test_artifact(
+                &base.join(black_name),
+                "contrast-capture",
+                &black,
+                Some(4),
+                Some(2),
+            ),
+            write_contrast_test_artifact(
+                &base.join(white_name),
+                "contrast-capture",
+                &white,
+                Some(4),
+                Some(2),
+            ),
         ];
-        let witnesses: Vec<_> = [(230, 60), (220, 50), (210, 40)].into_iter().enumerate()
+        let witnesses: Vec<_> = [(227, 60), (226, 50), (225, 40)].into_iter().enumerate()
             .map(|(column, (painted, background))| json!({
                 "x":10+column, "y":20, "side":null, "painted":[painted,painted,painted], "background":[background,background,background],
-                "delta":painted-background, "ratio":contrast_ratio([255.;3], [f64::from(background);3]),
+                "delta":painted-background, "ratio":contrast_ratio([245.;3], [f64::from(background);3]),
             }))
             .collect();
         let authentic = json!({
             "id":"search-hint", "minimum":4.5, "passes":true, "focus_visible":null, "outline":null,
-            "opacity":1., "foreground":[255,255,255], "clip":{"x":10,"y":20,"width":4,"height":2},
+            "opacity":1., "foreground":[245,245,245], "clip":{"x":10,"y":20,"width":4,"height":2},
             "bounds":{"left":10,"top":20,"right":14,"bottom":22},
             "text_bounds":[{"left":10.25,"top":20,"right":13.75,"bottom":21.25}],
-            "images":{"painted":painted_path.file_name().unwrap().to_str().unwrap(),"background":background_path.file_name().unwrap().to_str().unwrap()},
+            "images":{"painted":painted_path.file_name().unwrap().to_str().unwrap(),"background":background_path.file_name().unwrap().to_str().unwrap(),"ink-black":black_name,"ink-white":white_name},
             "glyph_pixels":4, "samples":witnesses,
         });
         let check = |sample: &Value, captures: &[Value]| {
@@ -6551,8 +6643,8 @@ mod tests {
 
         let mut forged = authentic.clone();
         forged["samples"][0]["background"] = json!([61, 61, 61]);
-        forged["samples"][0]["delta"] = json!(169);
-        forged["samples"][0]["ratio"] = json!(contrast_ratio([255.; 3], [61.; 3]));
+        forged["samples"][0]["delta"] = json!(166);
+        forged["samples"][0]["ratio"] = json!(contrast_ratio([245.; 3], [61.; 3]));
         assert!(
             check(&forged, &artifacts)
                 .unwrap_err()
@@ -6590,7 +6682,7 @@ mod tests {
                 .contains("lowest PNG contrast")
         );
 
-        let alternate = contrast_test_png(4, 2, &rgb([232, 220, 210, 200, 131, 131, 131, 131]));
+        let alternate = contrast_test_png(4, 2, &rgb([229, 226, 225, 39, 131, 131, 131, 131]));
         assert_eq!(alternate.len(), painted.len());
         artifacts[1] = write_contrast_test_artifact(
             &background_path,
@@ -6611,6 +6703,34 @@ mod tests {
             check(&authentic, &artifacts)
                 .unwrap_err()
                 .contains("witness RGB differs")
+        );
+
+        // The actual paint is only one byte brighter than its background.
+        // Refresh the image and receipt digests and give the report internally
+        // consistent ratios for a forged opaque white foreground.
+        let faint = contrast_test_png(4, 2, &rgb([61, 51, 41, 17, 131, 131, 131, 131]));
+        artifacts[0] = write_contrast_test_artifact(
+            &painted_path,
+            "contrast-capture",
+            &faint,
+            Some(4),
+            Some(2),
+        );
+        let mut white_claim = authentic.clone();
+        white_claim["foreground"] = json!([255, 255, 255]);
+        white_claim["opacity"] = json!(1);
+        for (index, value) in [60, 50, 40].into_iter().enumerate() {
+            let witness = &mut white_claim["samples"][index];
+            let alleged = contrast_ratio([255.; 3], [f64::from(value); 3]);
+            assert!(alleged >= 4.5);
+            witness["painted"] = json!([value + 1, value + 1, value + 1]);
+            witness["delta"] = json!(1);
+            witness["ratio"] = json!(alleged);
+        }
+        assert!(
+            check(&white_claim, &artifacts)
+                .unwrap_err()
+                .contains("effective foreground differs from calibrated glyph")
         );
 
         let wrong_parent = base.join("duplicate");

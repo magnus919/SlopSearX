@@ -748,6 +748,15 @@ async function measureContrast(page, theme, id, selector, { pseudo = null, focus
     painted: await page.screenshot({ ...shot, style: control }),
     background: await page.screenshot({ ...shot, style: control + hidden }),
   };
+  if (!focus) {
+    // Keep the crop and glyph geometry fixed while measuring the text's coverage.
+    for (const [state, color] of [['ink-black', '#000'], ['ink-white', '#fff']]) {
+      captures[state] = await page.screenshot({
+        ...shot,
+        style: `${textSelector} { color: ${color} !important; opacity: 1 !important; text-shadow: none !important; }`,
+      });
+    }
+  }
   const minimum = focus ? 3 : 4.5;
   const result = await page.evaluate(async ({ pngs, clip, computed, focus, sides, minimum }) => {
     const decode = async png => {
@@ -821,7 +830,7 @@ async function measureContrast(page, theme, id, selector, { pseudo = null, focus
     return { foreground, opacity, samples: worst, glyph_pixels: glyphPixels,
       passes: worst.length === 3 && worst[0].ratio >= minimum };
   }, {
-    pngs: Object.values(captures).map(capture => capture.toString('base64')),
+    pngs: [captures.painted, captures.background].map(capture => capture.toString('base64')),
     clip, computed, focus, sides: outlineSides, minimum,
   });
   const images = {};
