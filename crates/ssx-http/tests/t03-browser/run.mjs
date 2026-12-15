@@ -680,57 +680,168 @@ async function recordViewParity(page) {
   };
 }
 
-async function measureContrast(page, id, selector, { pseudo = null, focus = false } = {}) {
+const outlineSides = ['top', 'right', 'bottom', 'left'];
+
+async function measureContrast(page, theme, id, selector, { pseudo = null, focus = false, obscured = false } = {}) {
   const target = page.locator(selector).first();
   await target.scrollIntoViewIfNeeded();
   assert(await target.isVisible(), id);
   const computed = await target.evaluate((element, { pseudo, focus }) => {
     const style = getComputedStyle(element, pseudo);
-    const color = focus ? style.outlineColor : style.color;
+    const bounds = element.getBoundingClientRect().toJSON();
+    const textBounds = [];
+    if (!focus && !pseudo) {
+      // Use the element's own copy, even when it includes a differently colored label.
+      for (const node of element.childNodes) {
+        if (node.nodeType !== Node.TEXT_NODE || !node.textContent.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        textBounds.push(...Array.from(range.getClientRects(), rect => rect.toJSON()));
+      }
+    }
+    if (pseudo) {
+      if (element.value || !element.placeholder) throw Error('empty placeholder required');
+      textBounds.push(bounds);
+    }
     return {
-      color,
+      color: focus ? style.outlineColor : style.color,
       opacity: Number(style.opacity),
       focusVisible: element.matches(':focus-visible'),
       outlineStyle: style.outlineStyle,
       outlineWidth: parseFloat(style.outlineWidth),
+      outlineOffset: parseFloat(style.outlineOffset),
+      bounds, textBounds,
+      viewport: { width: innerWidth, height: innerHeight },
     };
   }, { pseudo, focus });
+
   if (focus) {
-    assert(computed.focusVisible && computed.outlineStyle !== 'none' && computed.outlineWidth > 0, id);
+    assert(computed.focusVisible && computed.outlineStyle === 'solid' && computed.outlineWidth > 0 &&
+      computed.outlineOffset >= 0, id);
   }
-  const paintedText = pseudo ? `${selector}${pseudo}` : `${selector}, ${selector} *`;
-  const capture = await target.screenshot({
-    animations: 'disabled', scale: 'css',
-    style: `${paintedText} { color: transparent !important; text-shadow: none !important; }`,
-  });
-  const result = await page.evaluate(async ({ png, color, opacity }) => {
-    const image = new Image();
-    image.src = 'data:image/png;base64,' + png;
-    await image.decode();
-    const canvas = document.createElement('canvas');
-    canvas.width = image.naturalWidth;
-    canvas.height = image.naturalHeight;
-    const context = canvas.getContext('2d');
-    context.drawImage(image, 0, 0);
-    const components = color.match(/[0-9.]+/g).map(Number);
+  const { bounds, textBounds, viewport } = computed;
+  const pad = focus ? Math.ceil(computed.outlineWidth + computed.outlineOffset) + 2 : 0;
+  const x = Math.max(0, Math.floor(bounds.left) - pad);
+  const y = Math.max(0, Math.floor(bounds.top) - pad);
+  const clip = {
+    x, y,
+    width: Math.min(viewport.width, Math.ceil(bounds.right) + pad) - x,
+    height: Math.min(viewport.height, Math.ceil(bounds.bottom) + pad) - y,
+  };
+  const shot = { clip, animations: 'disabled', scale: 'css', caret: 'hide' };
+  const control = obscured ? `html::after {
+    content: '';
+    position: fixed;
+    top: ${clip.y}px;
+    left: ${clip.x}px;
+    width: ${clip.width}px;
+    height: ${clip.height}px;
+    box-sizing: border-box;
+    border: ${pad}px solid #333;
+    z-index: 2147483647;
+    pointer-events: none;
+  }` : '';
+  const textSelector = pseudo ? `${selector}${pseudo}` : selector;
+  const hidden = focus ? `${selector} { outline-color: transparent !important; }`
+    : `${textSelector} { color: transparent !important; text-shadow: none !important; }`;
+  const captures = {
+    painted: await page.screenshot({ ...shot, style: control }),
+    background: await page.screenshot({ ...shot, style: control + hidden }),
+  };
+  const minimum = focus ? 3 : 4.5;
+  const result = await page.evaluate(async ({ pngs, clip, computed, focus, sides, minimum }) => {
+    const decode = async png => {
+      const image = new Image();
+      image.src = 'data:image/png;base64,' + png;
+      await image.decode();
+      if (image.naturalWidth !== clip.width || image.naturalHeight !== clip.height) {
+        throw Error('contrast capture size differs from viewport coordinates');
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = clip.width;
+      canvas.height = clip.height;
+      const context = canvas.getContext('2d');
+      context.drawImage(image, 0, 0);
+      return context.getImageData(0, 0, clip.width, clip.height).data;
+    };
+    const [paintedPixels, backgroundPixels] = await Promise.all(pngs.map(decode));
+    const components = computed.color.match(/[0-9.]+/g).map(Number);
+    const opacity = (components[3] ?? 1) * computed.opacity;
+    const foreground = components.slice(0, 3);
     const luminance = rgb => rgb.reduce((sum, byte, i) => {
       const c = byte / 255;
       return sum + [0.2126, 0.7152, 0.0722][i] * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
     }, 0);
-    const opacityAgainstBackground = (components[3] ?? 1) * opacity;
-    const samples = [0.25, 0.5, 0.75].map(position => {
-      const pixel = context.getImageData(Math.floor(canvas.width * position), Math.floor(canvas.height / 2), 1, 1).data;
-      const background = [...pixel.slice(0, 3)];
-      const foreground = background.map((byte, i) => components[i] * opacityAgainstBackground + byte * (1 - opacityAgainstBackground));
-      const light = luminance(foreground) + 0.05;
-      const dark = luminance(background) + 0.05;
-      return { background, ratio: Math.max(light, dark) / Math.min(light, dark) };
+    const compare = (x, y, side) => {
+      if (x < clip.x || x >= clip.x + clip.width || y < clip.y || y >= clip.y + clip.height) {
+        throw Error(`contrast coordinate outside viewport capture: ${side} ${x},${y}`);
+      }
+      const offset = ((y - clip.y) * clip.width + x - clip.x) * 4;
+      const painted = [...paintedPixels.slice(offset, offset + 3)];
+      const background = [...backgroundPixels.slice(offset, offset + 3)];
+      const delta = Math.max(...painted.map((channel, i) => Math.abs(channel - background[i])));
+      const measured = focus ? painted
+        : foreground.map((channel, i) => channel * opacity + background[i] * (1 - opacity));
+      const a = luminance(measured) + 0.05;
+      const b = luminance(background) + 0.05;
+      return { x, y, side, painted, background, delta, ratio: Math.max(a, b) / Math.min(a, b) };
+    };
+
+    const { bounds, textBounds, outlineWidth, outlineOffset } = computed;
+    if (focus) {
+      const center = outlineOffset + outlineWidth / 2;
+      const samples = sides.flatMap(side => [0.25, 0.5, 0.75].map(position => {
+        const points = {
+          top: [bounds.left + bounds.width * position, bounds.top - center],
+          right: [bounds.right + center, bounds.top + bounds.height * position],
+          bottom: [bounds.left + bounds.width * position, bounds.bottom + center],
+          left: [bounds.left - center, bounds.top + bounds.height * position],
+        };
+        return compare(...points[side].map(Math.floor), side);
+      }));
+      return { foreground, opacity, samples, glyph_pixels: null,
+        passes: samples.every(sample => sample.delta > 0 && sample.ratio >= minimum) };
+    }
+
+    // The paired text-hidden image preserves layout. Score only pixels to which
+    // visible glyphs contributed, using the CSS foreground for WCAG contrast.
+    const samples = [];
+    let glyphPixels = 0;
+    for (let y = clip.y; y < clip.y + clip.height; y++) {
+      for (let x = clip.x; x < clip.x + clip.width; x++) {
+        if (!textBounds.some(rect => x + 0.5 >= rect.left && x + 0.5 < rect.right &&
+          y + 0.5 >= rect.top && y + 0.5 < rect.bottom)) continue;
+        const sample = compare(x, y, null);
+        if (sample.delta === 0) continue;
+        glyphPixels++;
+        samples.push(sample);
+      }
+    }
+    const worst = samples.sort((a, b) => a.ratio - b.ratio).slice(0, 3);
+    return { foreground, opacity, samples: worst, glyph_pixels: glyphPixels,
+      passes: worst.length === 3 && worst[0].ratio >= minimum };
+  }, {
+    pngs: Object.values(captures).map(capture => capture.toString('base64')),
+    clip, computed, focus, sides: outlineSides, minimum,
+  });
+  const images = {};
+  for (const [state, bytes] of Object.entries(captures)) {
+    const filename = `contrast-${theme}-${id}-${state}.png`;
+    const path = pathFor(filename);
+    writeFileSync(path, bytes, { flag: 'wx' });
+    artifacts.push({
+      path, sha256: sha256(bytes), bytes: bytes.byteLength, kind: 'contrast-capture',
+      width: clip.width, height: clip.height,
     });
-    return { foreground: components.slice(0, 3), opacity: opacityAgainstBackground, samples };
-  }, { png: capture.toString('base64'), ...computed });
-  const minimum = focus ? 3 : 4.5;
-  assert(result.samples.every(sample => sample.ratio >= minimum), `${id}: ${JSON.stringify(result)}`);
-  return { id, minimum, focus_visible: focus ? computed.focusVisible : null, ...result };
+    images[state] = filename;
+  }
+  assert.equal(result.passes, !obscured, `${theme}/${id}: ${JSON.stringify(result)}`);
+  if (obscured) assert(result.samples.every(sample => sample.delta === 0), id);
+  return {
+    id, minimum, focus_visible: focus ? computed.focusVisible : null,
+    outline: focus ? { width: computed.outlineWidth, offset: computed.outlineOffset } : null,
+    clip, bounds, text_bounds: textBounds, images, ...result,
+  };
 }
 
 async function recordContrast() {
@@ -744,21 +855,23 @@ async function recordContrast() {
       if (theme === 'darker') await page.getByRole('button', { name: 'Use darker mode', exact: true }).click();
       assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
       const samples = [];
-      samples.push(await measureContrast(page, 'search-placeholder', '#portal-query', { pseudo: '::placeholder' }));
-      samples.push(await measureContrast(page, 'search-hint', '.search-hint > span'));
-      samples.push(await measureContrast(page, 'footer-hint', '.portal-footer > span'));
+      samples.push(await measureContrast(page, theme, 'search-placeholder', '#portal-query', { pseudo: '::placeholder' }));
+      samples.push(await measureContrast(page, theme, 'search-hint', '.search-hint > span'));
+      samples.push(await measureContrast(page, theme, 'footer-hint', '.portal-footer > span'));
       await page.locator('[data-theme-toggle]').focus();
       await page.keyboard.press('Tab');
-      samples.push(await measureContrast(page, 'search-focus', '#portal-query', { focus: true }));
+      samples.push(await measureContrast(page, theme, 'search-focus', '#portal-query', { focus: true }));
       await searchByQuery(page, 'valkey', { categories: 'general', language: 'fr' });
       assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
-      samples.push(await measureContrast(page, 'source-path', '.result-path'));
-      samples.push(await measureContrast(page, 'scope-help', '#strict-safesearch-note'));
-      samples.push(await measureContrast(page, 'enforcement', 'p.enforcement[data-filter="language"]'));
+      samples.push(await measureContrast(page, theme, 'source-path', '.result-path'));
+      samples.push(await measureContrast(page, theme, 'scope-help', '#strict-safesearch-note'));
+      samples.push(await measureContrast(page, theme, 'enforcement', 'p.enforcement[data-filter="language"]'));
       await page.locator('a.brand').focus();
       await page.keyboard.press('j');
-      samples.push(await measureContrast(page, 'result-focus', '.result-link', { focus: true }));
-      themes.push({ theme, samples });
+      samples.push(await measureContrast(page, theme, 'result-focus', '.result-link', { focus: true }));
+      const obscured = await measureContrast(page, theme, 'obscured-result-focus', '.result-link',
+        { focus: true, obscured: true });
+      themes.push({ theme, samples, obscured });
     }
     return themes;
   } finally {

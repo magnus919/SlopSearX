@@ -278,10 +278,14 @@ each contract browser receipt and a null value for other scenarios.
 
 The browser gate records contrast for the empty search placeholder, search and
 footer hints, result path, filter help, and enforcement text in Dark and
-Darker. It reads the computed text or visible focus-outline color and samples
-three painted background points across the element with text hidden in the
-capture. It checks 4.5:1 for normal text and 3:1 for the search and result focus
-indicators. The Rust gate recomputes each ratio from the recorded colors.
+Darker. Paired captures with text hidden locate rendered glyph pixels. The gate
+checks 4.5:1 using the computed text color against the matching background at
+the three lowest-contrast glyph pixels. For search and result focus, it checks
+3:1 at three points on each exterior outline edge against the same pixels with
+the outline hidden. An obscured result outline must fail in both themes while the
+link remains keyboard-focused. The gate retains both PNGs and the sampled
+coordinates and colors for each measurement. The Rust gate checks witness
+placement and recomputes the recorded ratios.
 
 The public view parity journey renders a bounded OpenAlex result and reads the
 JSON and YAML URLs from the browser. One fixture acquisition supplies all three

@@ -4016,6 +4016,20 @@ fn validate_browser(
             .as_str()
             .ok_or("T03 browser artifact kind missing")?;
         need(!kind.is_empty(), "browser artifact kind is empty")?;
+        if kind == "contrast-capture" {
+            need(
+                raw.starts_with(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR")
+                    && raw.get(16..24).is_some_and(|dimensions| {
+                        let width = u32::from_be_bytes(dimensions[..4].try_into().unwrap());
+                        let height = u32::from_be_bytes(dimensions[4..].try_into().unwrap());
+                        width > 0
+                            && height > 0
+                            && artifact["width"] == width
+                            && artifact["height"] == height
+                    }),
+                "T03 contrast capture PNG dimensions differ",
+            )?;
+        }
         if kind == "screenshot" {
             screenshot = true;
             need(
@@ -4929,10 +4943,23 @@ fn validate_public_view_parity(observation: &Value, calls: &str, base_url: &str)
     Ok(())
 }
 
-fn validate_contrast(observation: &Value) -> Result<()> {
-    let luminance = |color: &[f64]| {
+fn contrast_channels(color: &Value) -> Result<[f64; 3]> {
+    let rgb = color.as_array().ok_or("T03 contrast color missing")?;
+    need(rgb.len() == 3, "T03 contrast RGB channels missing")?;
+    let mut channels = [0.; 3];
+    for (channel, value) in channels.iter_mut().zip(rgb) {
+        *channel = value
+            .as_u64()
+            .filter(|value| *value <= 255)
+            .ok_or("T03 contrast color channel out of range")? as f64;
+    }
+    Ok(channels)
+}
+
+fn contrast_ratio(foreground: [f64; 3], background: [f64; 3]) -> f64 {
+    let luminance = |color: [f64; 3]| {
         color
-            .iter()
+            .into_iter()
             .zip([0.2126, 0.7152, 0.0722])
             .map(|(byte, weight)| {
                 let channel = byte / 255.;
@@ -4945,85 +4972,223 @@ fn validate_contrast(observation: &Value) -> Result<()> {
             })
             .sum::<f64>()
     };
-    let channels = |color: &Value| -> Result<Vec<f64>> {
-        let rgb = color.as_array().ok_or("T03 contrast color missing")?;
-        need(rgb.len() == 3, "T03 contrast RGB channels missing")?;
-        rgb.iter()
-            .map(|channel| {
-                channel
-                    .as_f64()
-                    .filter(|value| (0.0..=255.).contains(value))
-                    .ok_or_else(|| "T03 contrast color channel out of range".into())
-            })
-            .collect()
+    let a = luminance(foreground) + 0.05;
+    let b = luminance(background) + 0.05;
+    a.max(b) / a.min(b)
+}
+
+fn contrast_rect(rect: &Value) -> Result<(f64, f64, f64, f64)> {
+    let edge = |name: &str| {
+        rect[name]
+            .as_f64()
+            .ok_or("T03 contrast rectangle edge missing")
     };
+    let (left, top, right, bottom) = (edge("left")?, edge("top")?, edge("right")?, edge("bottom")?);
+    need(
+        right > left && bottom > top,
+        "T03 contrast rectangle is empty",
+    )?;
+    Ok((left, top, right, bottom))
+}
+
+fn validate_contrast_sample(
+    sample: &Value,
+    theme: &str,
+    id: &str,
+    artifacts: &[Value],
+) -> Result<()> {
+    let is_focus = id.ends_with("-focus");
+    let obscured = id == "obscured-result-focus";
+    let minimum = if is_focus { 3. } else { 4.5 };
+    need(
+        sample["id"] == id
+            && sample["minimum"] == minimum
+            && sample["passes"] == !obscured
+            && if is_focus {
+                sample["focus_visible"] == true
+            } else {
+                sample["focus_visible"].is_null()
+            },
+        "T03 contrast sample identity, minimum or negative control differs",
+    )?;
+    let foreground = contrast_channels(&sample["foreground"])?;
+    let alpha = sample["opacity"]
+        .as_f64()
+        .filter(|alpha| (0.0..=1.).contains(alpha))
+        .ok_or("T03 contrast opacity invalid")?;
+    let clip = &sample["clip"];
+    let integer = |object: &Value, name: &str| {
+        object[name]
+            .as_u64()
+            .ok_or("T03 contrast coordinate missing")
+    };
+    let (cx, cy, width, height) = (
+        integer(clip, "x")?,
+        integer(clip, "y")?,
+        integer(clip, "width")?,
+        integer(clip, "height")?,
+    );
+    need(
+        width > 0
+            && height > 0
+            && width <= 1440
+            && height <= 900
+            && cx <= 1440 - width
+            && cy <= 900 - height,
+        "T03 contrast capture is outside the viewport",
+    )?;
+    for state in ["painted", "background"] {
+        let filename = format!("contrast-{theme}-{id}-{state}.png");
+        need(
+            sample["images"][state] == filename
+                && artifacts.iter().any(|artifact| {
+                    artifact["kind"] == "contrast-capture"
+                        && artifact["width"] == width
+                        && artifact["height"] == height
+                        && artifact["path"]
+                            .as_str()
+                            .and_then(|path| Path::new(path).file_name())
+                            .is_some_and(|name| name == filename.as_str())
+                }),
+            "T03 contrast capture pair missing",
+        )?;
+    }
+    let (left, top, right, bottom) = contrast_rect(&sample["bounds"])?;
+    let text_bounds = sample["text_bounds"]
+        .as_array()
+        .ok_or("T03 contrast text bounds missing")?
+        .iter()
+        .map(contrast_rect)
+        .collect::<Result<Vec<_>>>()?;
+    let outline_center = if is_focus {
+        let width = sample["outline"]["width"]
+            .as_f64()
+            .filter(|value| *value > 0.)
+            .ok_or("T03 outline width missing")?;
+        let offset = sample["outline"]["offset"]
+            .as_f64()
+            .filter(|value| *value >= 0.)
+            .ok_or("T03 exterior outline offset missing")?;
+        need(
+            text_bounds.is_empty() && sample["glyph_pixels"].is_null(),
+            "T03 focus sample contains text measurements",
+        )?;
+        width / 2. + offset
+    } else {
+        need(
+            sample["outline"].is_null()
+                && !text_bounds.is_empty()
+                && sample["glyph_pixels"]
+                    .as_u64()
+                    .is_some_and(|count| (3..=width * height).contains(&count)),
+            "T03 contrast glyph coverage missing",
+        )?;
+        0.
+    };
+    let pixels = sample["samples"]
+        .as_array()
+        .ok_or("T03 rendered background samples missing")?;
+    need(
+        pixels.len() == if is_focus { 12 } else { 3 },
+        "T03 rendered contrast sample count differs",
+    )?;
+    let mut seen = BTreeSet::new();
+    for (index, pixel) in pixels.iter().enumerate() {
+        let (x, y) = (integer(pixel, "x")?, integer(pixel, "y")?);
+        need(
+            (cx..cx + width).contains(&x) && (cy..cy + height).contains(&y) && seen.insert((x, y)),
+            "T03 contrast witness is outside its capture or duplicated",
+        )?;
+        let (x, y) = (x as f64, y as f64);
+        if is_focus {
+            let position = [0.25, 0.5, 0.75][index % 3];
+            let row = top + (bottom - top) * position;
+            let column = left + (right - left) * position;
+            let (side, stroke_x, stroke_y) = [
+                ("top", column, top - outline_center),
+                ("right", right + outline_center, row),
+                ("bottom", column, bottom + outline_center),
+                ("left", left - outline_center, row),
+            ][index / 3];
+            need(
+                pixel["side"] == side
+                    && x == stroke_x.floor()
+                    && y == stroke_y.floor()
+                    && (x < left || x >= right || y < top || y >= bottom),
+                "T03 focus witness misses the exterior stroke",
+            )?;
+        } else {
+            need(
+                pixel["side"].is_null()
+                    && text_bounds.iter().any(|&(left, top, right, bottom)| {
+                        x + 0.5 >= left && x + 0.5 < right && y + 0.5 >= top && y + 0.5 < bottom
+                    }),
+                "T03 contrast witness falls outside the text bounds",
+            )?;
+        }
+        let painted = contrast_channels(&pixel["painted"])?;
+        let background = contrast_channels(&pixel["background"])?;
+        let delta = painted
+            .iter()
+            .zip(background)
+            .map(|(fg, bg)| (fg - bg).abs() as u64)
+            .max()
+            .unwrap_or(0);
+        let measured = if is_focus {
+            painted
+        } else {
+            std::array::from_fn(|i| foreground[i] * alpha + background[i] * (1. - alpha))
+        };
+        let ratio = contrast_ratio(measured, background);
+        need(
+            pixel["delta"] == delta
+                && pixel["ratio"]
+                    .as_f64()
+                    .is_some_and(|value| (value - ratio).abs() < 1e-9)
+                && if obscured {
+                    delta == 0 && ratio == 1.
+                } else {
+                    delta > 0 && ratio >= minimum
+                },
+            &format!("T03 {theme} {id} contrast {ratio:.2} or paired pixel evidence differs"),
+        )?;
+    }
+    Ok(())
+}
+
+fn validate_contrast(observation: &Value, artifacts: &[Value]) -> Result<()> {
     let themes = observation
         .as_array()
         .ok_or("T03 theme contrast measurements missing")?;
     need(themes.len() == 2, "T03 theme contrast inventory differs")?;
+    let expected = [
+        "search-placeholder",
+        "search-hint",
+        "footer-hint",
+        "search-focus",
+        "source-path",
+        "scope-help",
+        "enforcement",
+        "result-focus",
+    ];
     for (theme, name) in themes.iter().zip(["dark", "darker"]) {
         let samples = theme["samples"]
             .as_array()
             .ok_or("T03 contrast measurements missing")?;
-        let expected = [
-            "search-placeholder",
-            "search-hint",
-            "footer-hint",
-            "search-focus",
-            "source-path",
-            "scope-help",
-            "enforcement",
-            "result-focus",
-        ];
         need(
             theme["theme"] == name && samples.len() == expected.len(),
             "T03 contrast sample inventory differs",
         )?;
         for (sample, id) in samples.iter().zip(expected) {
-            let is_focus = id.ends_with("-focus");
-            let minimum = if is_focus { 3. } else { 4.5 };
+            validate_contrast_sample(sample, name, id, artifacts)?;
+        }
+        validate_contrast_sample(&theme["obscured"], name, "obscured-result-focus", artifacts)?;
+        let result_outline = samples.last().ok_or("T03 result outline sample missing")?;
+        for field in ["bounds", "clip", "outline", "foreground", "opacity"] {
             need(
-                sample["id"] == id
-                    && sample["minimum"] == minimum
-                    && if is_focus {
-                        sample["focus_visible"] == true
-                    } else {
-                        sample["focus_visible"].is_null()
-                    },
-                "T03 contrast sample identity or minimum differs",
+                theme["obscured"][field] == result_outline[field],
+                "T03 obscured control changed the outline geometry or color",
             )?;
-            let foreground = channels(&sample["foreground"])?;
-            let alpha = sample["opacity"]
-                .as_f64()
-                .filter(|alpha| (0.0..=1.).contains(alpha))
-                .ok_or("T03 contrast opacity invalid")?;
-            let pixels = sample["samples"]
-                .as_array()
-                .ok_or("T03 rendered background samples missing")?;
-            need(
-                pixels.len() == 3,
-                "T03 rendered contrast sample count differs",
-            )?;
-            for pixel in pixels {
-                let background = channels(&pixel["background"])?;
-                let painted: Vec<_> = foreground
-                    .iter()
-                    .zip(&background)
-                    .map(|(fg, bg)| fg * alpha + bg * (1. - alpha))
-                    .collect();
-                let a = luminance(&painted) + 0.05;
-                let b = luminance(&background) + 0.05;
-                let ratio = a.max(b) / a.min(b);
-                need(
-                    ratio >= minimum
-                        && pixel["ratio"]
-                            .as_f64()
-                            .is_some_and(|observed| (observed - ratio).abs() < 1e-9),
-                    &format!(
-                        "T03 {name} {id} contrast {ratio:.2} below {minimum} or receipt differs"
-                    ),
-                )?;
-            }
         }
     }
     Ok(())
@@ -5596,7 +5761,7 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
                     observed_contract_artifact(&browser_dir, artifacts, "public-view-parity")?;
                 validate_public_view_parity(&view_parity, calls, &fixture.base_url)?;
                 let contrast = observed_contract_artifact(&browser_dir, artifacts, "contrast")?;
-                validate_contrast(&contrast)?;
+                validate_contrast(&contrast, artifacts)?;
                 let date_artifacts: Vec<_> = artifacts
                     .iter()
                     .filter(|artifact| artifact["kind"] == "date-roundtrip")
