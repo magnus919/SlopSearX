@@ -9,6 +9,93 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 
+// These functions execute inside the browser. Keep the viewport geometry
+// with the PNG so a successful navigation alone cannot qualify a screenshot.
+function screenshotFrame({ targets, focus }) {
+  const viewport = { width: document.documentElement.clientWidth, height: innerHeight };
+  const scroll = { x: scrollX, y: scrollY };
+  const active = document.activeElement;
+  const observations = targets.map(selector => {
+    const element = document.querySelector(selector);
+    if (!element) return { selector, visible: false };
+    const { left, top, right, bottom, width, height } = element.getBoundingClientRect();
+    const inViewport = width > 0 && height > 0 && left >= 0 && top >= 0
+      && right <= viewport.width && bottom <= viewport.height;
+    const points = inViewport
+      ? [.25, .5, .75].map(part => {
+        const x = left + width * part;
+        const y = top + height / 2;
+        return { x, y, clear: element.contains(document.elementFromPoint(x, y)) };
+      })
+      : [];
+    return {
+      selector,
+      bounds: { left, top, right, bottom, width, height },
+      visible: inViewport && getComputedStyle(element).visibility === 'visible'
+        && getComputedStyle(element).opacity !== '0' && points.every(point => point.clear),
+      points,
+      text: element.innerText.trim(),
+      semantics: ['role', 'aria-label', 'aria-current', 'aria-invalid', 'aria-describedby']
+        .map(name => [name, element.getAttribute(name)]),
+    };
+  });
+  return {
+    viewport, scroll, targets: observations,
+    active: { tag: active?.localName, id: active?.id, name: active?.getAttribute('name') },
+    focus_preserved: !focus || active?.matches(focus) === true,
+  };
+}
+
+function stableScreenshotFrame(before, after) {
+  if (!before || !after.focus_preserved || !after.targets.every(target => target.visible)) return false;
+  const close = (a, b) => Math.abs(a - b) <= .5;
+  return before.viewport.width === after.viewport.width && before.viewport.height === after.viewport.height
+    && close(before.scroll.x, after.scroll.x) && close(before.scroll.y, after.scroll.y)
+    && before.targets.every((target, i) => target.selector === after.targets[i].selector
+      && target.text === after.targets[i].text
+      && JSON.stringify(target.semantics) === JSON.stringify(after.targets[i].semantics)
+      && Object.keys(target.bounds).every(edge => close(target.bounds[edge], after.targets[i].bounds[edge])));
+}
+
+function waitForScreenshotFrame(spec, done) {
+  const deadlineMs = 2500;
+  const anchor = document.querySelector(spec.anchor);
+  if (!anchor) {
+    done({ stable: false, error: 'missing screenshot target ' + spec.anchor, frames: [] });
+    return;
+  }
+  let frameId;
+  let samples = [];
+  let framesObserved = 0;
+  let last;
+  const center = () => {
+    const box = anchor.getBoundingClientRect();
+    window.scrollTo({ left: 0, top: scrollY + box.top + (box.height - innerHeight) / 2, behavior: 'instant' });
+  };
+  const finish = stable => {
+    clearTimeout(timer);
+    cancelAnimationFrame(frameId);
+    done({ stable, deadline_ms: deadlineMs, frames_observed: framesObserved, frames: samples, last });
+  };
+  const timer = setTimeout(() => finish(false), deadlineMs);
+  const observe = () => {
+    last = screenshotFrame(spec);
+    framesObserved += 1;
+    if (last.focus_preserved && last.targets.every(target => target.visible)) {
+      // Compare to the first sample too, so slow drift cannot qualify.
+      if (!stableScreenshotFrame(samples[0], last)) samples = [];
+      samples.push(last);
+      if (samples.length === 3) return finish(true);
+    } else {
+      samples = [];
+      center();
+    }
+    frameId = requestAnimationFrame(observe);
+  };
+  center();
+  frameId = requestAnimationFrame(observe);
+}
+
 const [fixturePath, evidence] = process.argv.slice(2);
 assert(fixturePath && evidence, 'usage: node safari.mjs FIXTURE EVIDENCE_DIR');
 await mkdir(evidence, { recursive: true });
@@ -135,7 +222,18 @@ try {
       { type: 'keyDown', value }, { type: 'keyUp', value },
     ] }],
   });
-  const screenshot = async name => {
+  const frameDeclaration = 'const screenshotFrame = (' + screenshotFrame.toString() + ');';
+  const screenshot = async (name, framing) => {
+    let frame;
+    if (framing) {
+      frame = await call('/execute/async', 'POST', {
+        script: frameDeclaration + 'const stableScreenshotFrame = (' + stableScreenshotFrame.toString()
+          + '); (' + waitForScreenshotFrame.toString() + ')(...arguments);',
+        args: [framing],
+      });
+      (receipt.screenshot_framing ??= {})[name] = { ...framing, ...frame };
+      assert(frame.stable && frame.frames.length === 3, 'Safari screenshot did not settle: ' + name);
+    }
     const png = Buffer.from(await call('/screenshot'), 'base64');
     assert(png.length > 24 && png.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')));
     assert.equal(png.subarray(12, 16).toString('ascii'), 'IHDR');
@@ -146,6 +244,22 @@ try {
     receipt.screenshots[name] = {
       filename, bytes: png.length, dimensions, sha256: createHash('sha256').update(png).digest('hex'),
     };
+    if (frame) {
+      const after = await call('/execute/sync', 'POST', {
+        script: frameDeclaration + 'return screenshotFrame(arguments[0]);',
+        args: [framing],
+      });
+      receipt.screenshot_framing[name].after_capture = after;
+      assert(stableScreenshotFrame(frame.frames.at(-1), after), 'Safari screenshot frame moved: ' + name);
+    }
+  };
+  const paginationFraming = {
+    anchor: 'nav.pagination',
+    targets: [
+      'nav.pagination a[aria-label="Previous result page"]',
+      'nav.pagination [aria-current="page"]',
+      'nav.pagination a[aria-label="Try next result page"]',
+    ],
   };
 
   async function resultsPage(query, page) {
@@ -220,9 +334,7 @@ try {
   const pageTwo = await resultsPage('valkey', 2);
   assert.equal(pageTwo.searchParams.get('categories'), 'general');
   assert.equal(pageTwo.searchParams.get('pageno'), '2');
-  await element('a[aria-label="Previous result page"]');
-  await element('a[aria-label="Try next result page"]');
-  await screenshot('pagination-page-two');
+  await screenshot('pagination-page-two', paginationFraming);
   await call('/back', 'POST', {});
   assert.equal((await resultsPage('valkey', 1)).searchParams.get('pageno'), null);
   await call('/forward', 'POST', {});
@@ -425,9 +537,7 @@ try {
     const nextUrl = await resultsPage(edited, 2);
     assert.equal(nextUrl.searchParams.get('categories'), 'general');
     layout.next_page = { page: nextUrl.searchParams.get('pageno'), query: nextUrl.searchParams.get('q') };
-    // Keep the actual pagination in frame as part of the automatic evidence.
-    await execute("document.querySelector('.pagination').scrollIntoView({block:'center'})");
-    await screenshot('reflow-' + width + '-pagination');
+    await screenshot('reflow-' + width + '-pagination', paginationFraming);
     receipt.cases.push('compact-reflow-' + width);
   }
 
@@ -459,9 +569,21 @@ try {
   assert(announced.repair_focused && announced.repair_disclosed);
   const loggedCalls = (await readFile(adapterCallsPath, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
   assert(!loggedCalls.some(request => request.query === 'safari-repair'));
-  await screenshot('invalid-safesearch-recovery');
-  await execute("document.querySelector('#portal-error').scrollIntoView({block:'center'})");
-  await screenshot('invalid-safesearch-alert');
+  const repair = 'select[name="safesearch"]';
+  const repairLabel = 'label.scope-field:has(> ' + repair + ')';
+  await screenshot('invalid-safesearch-recovery', {
+    anchor: repairLabel, targets: [repairLabel, repair], focus: repair,
+  });
+  await screenshot('invalid-safesearch-alert', {
+    anchor: '#portal-error', targets: ['#portal-error', '#portal-error p'], focus: repair,
+  });
+  const [recovery, alert] = ['invalid-safesearch-recovery', 'invalid-safesearch-alert'];
+  const recoveryY = receipt.screenshot_framing[recovery].after_capture.scroll.y;
+  const alertY = receipt.screenshot_framing[alert].after_capture.scroll.y;
+  if (Math.abs(recoveryY - alertY) > .5) {
+    assert.notEqual(receipt.screenshots[recovery].sha256, receipt.screenshots[alert].sha256,
+      'distinct Safari scroll positions produced the same error screenshot');
+  }
   receipt.cases.push('invalid-filter-announcement');
 
   // Frame the full snippet in the desktop viewport before taking its screenshot.
