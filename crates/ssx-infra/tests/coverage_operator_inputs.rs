@@ -4457,7 +4457,8 @@ fn inspect_answer_stage_handoff_accepts_complete_private_issuer_handoff_and_refu
         "clock_origin_sha256":sha256(boot.trim().as_bytes())
     })).unwrap();
     phase.insert("stage-clock".into(), clock);
-    let resolved = sha256(&serde_json::to_vec(&json!({"address":"127.0.0.1","port":address.port()})).unwrap());
+    let resolved =
+        sha256(&serde_json::to_vec(&json!({"address":"127.0.0.1","port":address.port()})).unwrap());
     let endpoint_sha = sha256(&serde_json::to_vec(&json!({"endpoint":config["answer_endpoint"],"security_mode":"trusted-private-http","resolved_destination_sha256":resolved})).unwrap());
     let protocol_bytes = phase["protocol"].clone();
     let cohorts_bytes = phase["cohorts"].clone();
@@ -4552,13 +4553,19 @@ fn inspect_answer_stage_handoff_accepts_complete_private_issuer_handoff_and_refu
     assert_eq!(report["dispatch"], "not-performed-by-inspection-command");
     assert_eq!(report["fresh_execution_authorized"], false);
     assert_eq!(report["permit_sha256"], receipt_pin);
-    let expected: Vec<String> = manifest_value["operations"].as_array().unwrap().iter()
-        .map(|row| row["request_body_sha256"].as_str().unwrap().to_owned()).collect();
+    let expected: Vec<String> = manifest_value["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["request_body_sha256"].as_str().unwrap().to_owned())
+        .collect();
     let server = std::thread::spawn(move || {
         use std::io::{Read, Write};
         for (index, pin) in expected.iter().enumerate() {
             let (mut stream, _) = listener.accept().unwrap();
-            stream.set_read_timeout(Some(std::time::Duration::from_secs(15))).unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(15)))
+                .unwrap();
             let mut header = Vec::new();
             while !header.ends_with(b"\r\n\r\n") {
                 let mut byte = [0];
@@ -4567,35 +4574,67 @@ fn inspect_answer_stage_handoff_accepts_complete_private_issuer_handoff_and_refu
                 assert!(header.len() < 8192);
             }
             let header = String::from_utf8(header).unwrap().to_lowercase();
-            let length: usize = header.lines().find_map(|line| line.strip_prefix("content-length: "))
-                .unwrap().parse().unwrap();
+            let length: usize = header
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length: "))
+                .unwrap()
+                .parse()
+                .unwrap();
             let mut body = vec![0; length];
             stream.read_exact(&mut body).unwrap();
             assert_eq!(&sha256(&body), pin);
-            let content = if index < 2 { json!({"ready":true}) }
-                else { json!({"facets":[{"facet_id":"F01","conclusion":"Supported","claims":[]}]}) };
+            let content = if index < 2 {
+                json!({"ready":true})
+            } else {
+                json!({"facets":[{"facet_id":"F01","conclusion":"Supported","claims":[]}]})
+            };
             let response = serde_json::to_vec(&json!({
                 "choices":[{"message":{"content":content.to_string()}}],"usage":{"prompt_tokens":12}
-            })).unwrap();
-            write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", response.len()).unwrap();
+            }))
+            .unwrap();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                response.len()
+            )
+            .unwrap();
             stream.write_all(&response).unwrap();
         }
     });
     let execution = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
-        .args(["execute-registered-answer-stage", "--config"]).arg(&config_path)
-        .args(["--config-sha256", &pin, "--checkout"]).arg(&checkout)
-        .arg("--answer-pair-input").arg(&pair_input)
-        .arg("--answer-pair-input-sha256").arg(&pair_pin).output().unwrap();
-    assert!(execution.status.success(), "{}", String::from_utf8_lossy(&execution.stderr));
+        .args(["execute-registered-answer-stage", "--config"])
+        .arg(&config_path)
+        .args(["--config-sha256", &pin, "--checkout"])
+        .arg(&checkout)
+        .arg("--answer-pair-input")
+        .arg(&pair_input)
+        .arg("--answer-pair-input-sha256")
+        .arg(&pair_pin)
+        .output()
+        .unwrap();
+    assert!(
+        execution.status.success(),
+        "{}",
+        String::from_utf8_lossy(&execution.stderr)
+    );
     let executed: Value = serde_json::from_slice(&execution.stdout).unwrap();
-    assert_eq!(executed["status"], "complete-structurally-valid-not-semantically-graded");
+    assert_eq!(
+        executed["status"],
+        "complete-structurally-valid-not-semantically-graded"
+    );
     assert_eq!(executed["owned_http_calls"], 18);
     server.join().unwrap();
     let repeated = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
-        .args(["execute-registered-answer-stage", "--config"]).arg(&config_path)
-        .args(["--config-sha256", &pin, "--checkout"]).arg(&checkout)
-        .arg("--answer-pair-input").arg(&pair_input)
-        .arg("--answer-pair-input-sha256").arg(&pair_pin).output().unwrap();
+        .args(["execute-registered-answer-stage", "--config"])
+        .arg(&config_path)
+        .args(["--config-sha256", &pin, "--checkout"])
+        .arg(&checkout)
+        .arg("--answer-pair-input")
+        .arg(&pair_input)
+        .arg("--answer-pair-input-sha256")
+        .arg(&pair_pin)
+        .output()
+        .unwrap();
     assert!(!repeated.status.success());
     fs::write(&pin_file, format!("{}\n", "0".repeat(64))).unwrap();
     set_private_file_mode(&pin_file);
