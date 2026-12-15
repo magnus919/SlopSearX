@@ -305,8 +305,9 @@ the three lowest-contrast glyph pixels. For search and result focus, it checks
 3:1 at three points on each exterior outline edge against the same pixels with
 the outline hidden. An obscured result outline must fail in both themes while the
 link remains keyboard-focused. The gate retains both PNGs and the sampled
-coordinates and colors for each measurement. The Rust gate checks witness
-placement and recomputes the recorded ratios.
+coordinates and colors for each measurement. The Rust gate decodes each
+retained PNG pair, checks the recorded RGB values at those coordinates, and
+recomputes the glyph count, lowest text contrast samples, and contrast ratios.
 
 The public view parity journey renders a bounded OpenAlex result and reads the
 JSON and YAML URLs from the browser. One fixture acquisition supplies all three

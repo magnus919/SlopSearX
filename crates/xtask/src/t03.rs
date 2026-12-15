@@ -6,12 +6,16 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    io::Cursor,
     net::SocketAddr,
     path::{Component, Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+const CONTRAST_VIEWPORT: (u64, u64) = (1440, 900);
+const CONTRAST_PNG_LIMIT: u64 = 8 * 1024 * 1024;
 
 const CLIENT: &str = "crates/ssx-http/tests/t03-browser/run.mjs";
 const SOURCE_ASSERTIONS: &[u8] =
@@ -4001,7 +4005,11 @@ fn validate_browser(
             artifact["path"]
                 .as_str()
                 .ok_or("T03 browser artifact path missing")?,
-            32 * 1024 * 1024,
+            if artifact_kind == "contrast-capture" {
+                CONTRAST_PNG_LIMIT
+            } else {
+                32 * 1024 * 1024
+            },
         )?;
         need(
             path != receipt_path && paths.insert(path),
@@ -4018,16 +4026,8 @@ fn validate_browser(
         need(!kind.is_empty(), "browser artifact kind is empty")?;
         if kind == "contrast-capture" {
             need(
-                raw.starts_with(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR")
-                    && raw.get(16..24).is_some_and(|dimensions| {
-                        let width = u32::from_be_bytes(dimensions[..4].try_into().unwrap());
-                        let height = u32::from_be_bytes(dimensions[4..].try_into().unwrap());
-                        width > 0
-                            && height > 0
-                            && artifact["width"] == width
-                            && artifact["height"] == height
-                    }),
-                "T03 contrast capture PNG dimensions differ",
+                scenario == "contract",
+                "T03 contrast capture outside its contract",
             )?;
         }
         if kind == "screenshot" {
@@ -4991,7 +4991,126 @@ fn contrast_rect(rect: &Value) -> Result<(f64, f64, f64, f64)> {
     Ok((left, top, right, bottom))
 }
 
+struct ContrastCapture {
+    pixels: Vec<u8>,
+    width: usize,
+    channels: usize,
+}
+
+impl ContrastCapture {
+    fn rgb(&self, column: usize, row: usize) -> [f64; 3] {
+        let offset = (row * self.width + column) * self.channels;
+        std::array::from_fn(|i| f64::from(self.pixels[offset + i]))
+    }
+}
+
+fn read_contrast_capture(
+    base: &Path,
+    artifacts: &[Value],
+    filename: &str,
+    width: u64,
+    height: u64,
+) -> Result<ContrastCapture> {
+    let expected = base.join(filename);
+    let path = expected
+        .to_str()
+        .ok_or("T03 contrast capture path is not UTF-8")?;
+    let matches: Vec<_> = artifacts
+        .iter()
+        .filter(|item| item["path"] == path)
+        .collect();
+    let [artifact] = matches.as_slice() else {
+        return Err(format!(
+            "T03 expected one owned contrast capture {filename}"
+        ));
+    };
+    need(
+        artifact["kind"] == "contrast-capture"
+            && artifact["width"] == width
+            && artifact["height"] == height,
+        "T03 contrast capture artifact identity differs",
+    )?;
+    let (_, raw) = owned_file(base, path, CONTRAST_PNG_LIMIT)?;
+    need(
+        artifact["sha256"] == hash(&raw) && artifact["bytes"].as_u64() == Some(raw.len() as u64),
+        "T03 contrast capture digest or size differs",
+    )?;
+    let invalid_png = |error: png::DecodingError| format!("T03 contrast PNG {filename}: {error}");
+    let mut decoder = png::Decoder::new_with_limits(
+        Cursor::new(raw),
+        png::Limits {
+            bytes: CONTRAST_PNG_LIMIT as usize,
+        },
+    );
+    decoder.set_ignore_text_chunk(true);
+    decoder.set_ignore_iccp_chunk(true);
+    let header = decoder.read_header_info().map_err(invalid_png)?;
+    need(
+        u64::from(header.width) == width
+            && u64::from(header.height) == height
+            && width > 0
+            && width <= CONTRAST_VIEWPORT.0
+            && height > 0
+            && height <= CONTRAST_VIEWPORT.1,
+        "T03 contrast PNG dimensions differ",
+    )?;
+    let mut reader = decoder.read_info().map_err(invalid_png)?;
+    need(
+        reader.info().animation_control.is_none() && reader.info().trns.is_none(),
+        "T03 contrast capture must be a static opaque PNG",
+    )?;
+    let channels = match reader.output_color_type() {
+        (png::ColorType::Rgb, png::BitDepth::Eight) => 3,
+        (png::ColorType::Rgba, png::BitDepth::Eight) => 4,
+        _ => return Err("T03 contrast capture must use 8-bit RGB or RGBA".into()),
+    };
+    let width = width as usize;
+    let size = width * height as usize * channels;
+    need(
+        reader.output_buffer_size() == Some(size),
+        "T03 contrast PNG has unexpected output size",
+    )?;
+    let mut pixels = vec![0; size];
+    let frame = reader.next_frame(&mut pixels).map_err(invalid_png)?;
+    reader.finish().map_err(invalid_png)?;
+    need(
+        frame.buffer_size() == size
+            && (channels == 3 || pixels.as_chunks::<4>().0.iter().all(|rgba| rgba[3] == 255)),
+        "T03 contrast capture must be a full opaque PNG frame",
+    )?;
+    Ok(ContrastCapture {
+        pixels,
+        width,
+        channels,
+    })
+}
+
+fn contrast_text_mask(
+    bounds: &[(f64, f64, f64, f64)],
+    x: u64,
+    y: u64,
+    width: u64,
+    height: u64,
+) -> Vec<bool> {
+    let mut mask = vec![false; (width * height) as usize];
+    // A pixel belongs to a text rectangle when its center lies inside it.
+    let edge = |value: f64, start: u64, size: u64| {
+        ((value - 0.5).ceil() as u64).clamp(start, start + size) - start
+    };
+    for &(left, top, right, bottom) in bounds {
+        let first_column = edge(left, x, width);
+        let end_column = edge(right, x, width);
+        for row in edge(top, y, height)..edge(bottom, y, height) {
+            let start = (row * width + first_column) as usize;
+            let end = (row * width + end_column) as usize;
+            mask[start..end].fill(true);
+        }
+    }
+    mask
+}
+
 fn validate_contrast_sample(
+    base: &Path,
     sample: &Value,
     theme: &str,
     id: &str,
@@ -5028,31 +5147,26 @@ fn validate_contrast_sample(
         integer(clip, "width")?,
         integer(clip, "height")?,
     );
+    let (viewport_width, viewport_height) = CONTRAST_VIEWPORT;
     need(
         width > 0
             && height > 0
-            && width <= 1440
-            && height <= 900
-            && cx <= 1440 - width
-            && cy <= 900 - height,
+            && width <= viewport_width
+            && height <= viewport_height
+            && cx <= viewport_width - width
+            && cy <= viewport_height - height,
         "T03 contrast capture is outside the viewport",
     )?;
-    for state in ["painted", "background"] {
+    let capture = |state| {
         let filename = format!("contrast-{theme}-{id}-{state}.png");
         need(
-            sample["images"][state] == filename
-                && artifacts.iter().any(|artifact| {
-                    artifact["kind"] == "contrast-capture"
-                        && artifact["width"] == width
-                        && artifact["height"] == height
-                        && artifact["path"]
-                            .as_str()
-                            .and_then(|path| Path::new(path).file_name())
-                            .is_some_and(|name| name == filename.as_str())
-                }),
-            "T03 contrast capture pair missing",
+            sample["images"][state] == filename,
+            "T03 contrast capture name differs",
         )?;
-    }
+        read_contrast_capture(base, artifacts, &filename, width, height)
+    };
+    let painted_capture = capture("painted")?;
+    let background_capture = capture("background")?;
     let (left, top, right, bottom) = contrast_rect(&sample["bounds"])?;
     let text_bounds = sample["text_bounds"]
         .as_array()
@@ -5092,12 +5206,34 @@ fn validate_contrast_sample(
         pixels.len() == if is_focus { 12 } else { 3 },
         "T03 rendered contrast sample count differs",
     )?;
+    let glyph_mask = if is_focus {
+        Vec::new()
+    } else {
+        contrast_text_mask(&text_bounds, cx, cy, width, height)
+    };
+    let measured_ratio = |painted, background: [f64; 3]| {
+        let measured = if is_focus {
+            painted
+        } else {
+            std::array::from_fn(|i| foreground[i] * alpha + background[i] * (1. - alpha))
+        };
+        contrast_ratio(measured, background)
+    };
+    let mut ratios = Vec::with_capacity(pixels.len());
     let mut seen = BTreeSet::new();
     for (index, pixel) in pixels.iter().enumerate() {
         let (x, y) = (integer(pixel, "x")?, integer(pixel, "y")?);
         need(
             (cx..cx + width).contains(&x) && (cy..cy + height).contains(&y) && seen.insert((x, y)),
             "T03 contrast witness is outside its capture or duplicated",
+        )?;
+        let (column, row) = ((x - cx) as usize, (y - cy) as usize);
+        let painted = painted_capture.rgb(column, row);
+        let background = background_capture.rgb(column, row);
+        need(
+            painted == contrast_channels(&pixel["painted"])?
+                && background == contrast_channels(&pixel["background"])?,
+            &format!("T03 {theme} {id} witness RGB differs from PNG at ({x}, {y})"),
         )?;
         let (x, y) = (x as f64, y as f64);
         if is_focus {
@@ -5119,27 +5255,18 @@ fn validate_contrast_sample(
             )?;
         } else {
             need(
-                pixel["side"].is_null()
-                    && text_bounds.iter().any(|&(left, top, right, bottom)| {
-                        x + 0.5 >= left && x + 0.5 < right && y + 0.5 >= top && y + 0.5 < bottom
-                    }),
+                pixel["side"].is_null() && glyph_mask[row * width as usize + column],
                 "T03 contrast witness falls outside the text bounds",
             )?;
         }
-        let painted = contrast_channels(&pixel["painted"])?;
-        let background = contrast_channels(&pixel["background"])?;
         let delta = painted
             .iter()
             .zip(background)
             .map(|(fg, bg)| (fg - bg).abs() as u64)
             .max()
             .unwrap_or(0);
-        let measured = if is_focus {
-            painted
-        } else {
-            std::array::from_fn(|i| foreground[i] * alpha + background[i] * (1. - alpha))
-        };
-        let ratio = contrast_ratio(measured, background);
+        let ratio = measured_ratio(painted, background);
+        ratios.push(ratio);
         need(
             pixel["delta"] == delta
                 && pixel["ratio"]
@@ -5153,10 +5280,40 @@ fn validate_contrast_sample(
             &format!("T03 {theme} {id} contrast {ratio:.2} or paired pixel evidence differs"),
         )?;
     }
+    if !is_focus {
+        let mut count = 0;
+        let mut lowest = [f64::INFINITY; 3];
+        for (index, _) in glyph_mask
+            .into_iter()
+            .enumerate()
+            .filter(|(_, within)| *within)
+        {
+            let (column, row) = (index % width as usize, index / width as usize);
+            let painted = painted_capture.rgb(column, row);
+            let background = background_capture.rgb(column, row);
+            if painted != background {
+                count += 1;
+                let ratio = measured_ratio(painted, background);
+                if ratio < lowest[2] {
+                    lowest[2] = ratio;
+                    lowest.sort_by(f64::total_cmp);
+                }
+            }
+        }
+        ratios.sort_by(f64::total_cmp);
+        need(
+            sample["glyph_pixels"] == count
+                && ratios
+                    .iter()
+                    .zip(lowest)
+                    .all(|(observed, expected)| (observed - expected).abs() < 1e-9),
+            "T03 glyph count or lowest PNG contrast witnesses differ",
+        )?;
+    }
     Ok(())
 }
 
-fn validate_contrast(observation: &Value, artifacts: &[Value]) -> Result<()> {
+fn validate_contrast(base: &Path, observation: &Value, artifacts: &[Value]) -> Result<()> {
     let themes = observation
         .as_array()
         .ok_or("T03 theme contrast measurements missing")?;
@@ -5171,6 +5328,14 @@ fn validate_contrast(observation: &Value, artifacts: &[Value]) -> Result<()> {
         "enforcement",
         "result-focus",
     ];
+    need(
+        artifacts
+            .iter()
+            .filter(|artifact| artifact["kind"] == "contrast-capture")
+            .count()
+            == themes.len() * (expected.len() + 1) * 2,
+        "T03 contrast capture inventory differs",
+    )?;
     for (theme, name) in themes.iter().zip(["dark", "darker"]) {
         let samples = theme["samples"]
             .as_array()
@@ -5180,9 +5345,15 @@ fn validate_contrast(observation: &Value, artifacts: &[Value]) -> Result<()> {
             "T03 contrast sample inventory differs",
         )?;
         for (sample, id) in samples.iter().zip(expected) {
-            validate_contrast_sample(sample, name, id, artifacts)?;
+            validate_contrast_sample(base, sample, name, id, artifacts)?;
         }
-        validate_contrast_sample(&theme["obscured"], name, "obscured-result-focus", artifacts)?;
+        validate_contrast_sample(
+            base,
+            &theme["obscured"],
+            name,
+            "obscured-result-focus",
+            artifacts,
+        )?;
         let result_outline = samples.last().ok_or("T03 result outline sample missing")?;
         for field in ["bounds", "clip", "outline", "foreground", "opacity"] {
             need(
@@ -5761,7 +5932,7 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
                     observed_contract_artifact(&browser_dir, artifacts, "public-view-parity")?;
                 validate_public_view_parity(&view_parity, calls, &fixture.base_url)?;
                 let contrast = observed_contract_artifact(&browser_dir, artifacts, "contrast")?;
-                validate_contrast(&contrast, artifacts)?;
+                validate_contrast(&browser_dir, &contrast, artifacts)?;
                 let date_artifacts: Vec<_> = artifacts
                     .iter()
                     .filter(|artifact| artifact["kind"] == "date-roundtrip")
@@ -5812,14 +5983,15 @@ mod tests {
     use super::{
         CLIENT, HANDOFF_SAMPLE_IDS, PROTECTED_WORKFLOW, RETAINED_FORMATTER_CHECKS,
         SOURCE_ASSERTIONS, SOURCE_SUCCESSOR_CROSSWALK, browser_failure_timing_record,
-        contract_page_uses_desktop_viewport, contract_region, formatter_completion, hash,
-        retained_formatter_comparisons, roundtrip_controls, roundtrip_html_proof,
-        roundtrip_machine_document, roundtrip_request_key, source_availability_evidence,
-        source_bytes, source_successor_crosswalk_controls, validate_browser_engine_calls,
-        validate_budgets, validate_date_roundtrip_call_log, validate_date_roundtrip_machine_proof,
-        validate_engine_call, validate_handoff_evidence, validate_http_error_evidence,
-        validate_source_assertion_inventory, validate_source_successor_crosswalk,
-        validate_synthetic_media_response,
+        contract_page_uses_desktop_viewport, contract_region, contrast_ratio, formatter_completion,
+        hash, observed_contract_artifact, read_contrast_capture, retained_formatter_comparisons,
+        roundtrip_controls, roundtrip_html_proof, roundtrip_machine_document,
+        roundtrip_request_key, source_availability_evidence, source_bytes,
+        source_successor_crosswalk_controls, validate_browser_engine_calls, validate_budgets,
+        validate_contrast_sample, validate_date_roundtrip_call_log,
+        validate_date_roundtrip_machine_proof, validate_engine_call, validate_handoff_evidence,
+        validate_http_error_evidence, validate_source_assertion_inventory,
+        validate_source_successor_crosswalk, validate_synthetic_media_response,
     };
     use serde_json::{Value, json};
     use std::{
@@ -6295,6 +6467,188 @@ mod tests {
     impl Drop for TestEvidenceDir {
         fn drop(&mut self) {
             fs::remove_dir_all(&self.0).expect("remove owned T03 unit-test directory");
+        }
+    }
+
+    fn contrast_test_png(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
+        let mut image = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut image, width, height);
+            encoder.set_color(png::ColorType::Rgb);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder.set_compression(png::Compression::NoCompression);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(pixels).unwrap();
+            writer.finish().unwrap();
+        }
+        image
+    }
+
+    fn write_contrast_test_artifact(
+        path: &Path,
+        kind: &str,
+        raw: &[u8],
+        width: Option<u32>,
+        height: Option<u32>,
+    ) -> Value {
+        fs::write(path, raw).unwrap();
+        json!({"path":path,"kind":kind,"sha256":hash(raw),"bytes":raw.len(),"width":width,"height":height})
+    }
+
+    #[test]
+    fn contrast_rejects_forged_witness_coordinates_and_image_with_fresh_digests() {
+        let directory = TestEvidenceDir::new();
+        let base = &directory.0;
+        let painted_path = base.join("contrast-dark-search-hint-painted.png");
+        let background_path = base.join("contrast-dark-search-hint-background.png");
+        let receipt_path = base.join("contract.contrast.json");
+        let rgb = |values: [u8; 8]| values.into_iter().flat_map(|v| [v; 3]).collect::<Vec<_>>();
+        let painted = contrast_test_png(4, 2, &rgb([230, 220, 210, 200, 131, 131, 131, 131]));
+        let background = contrast_test_png(4, 2, &rgb([60, 50, 40, 16, 130, 130, 130, 130]));
+        let mut artifacts = vec![
+            write_contrast_test_artifact(
+                &painted_path,
+                "contrast-capture",
+                &painted,
+                Some(4),
+                Some(2),
+            ),
+            write_contrast_test_artifact(
+                &background_path,
+                "contrast-capture",
+                &background,
+                Some(4),
+                Some(2),
+            ),
+        ];
+        let witnesses: Vec<_> = [(230, 60), (220, 50), (210, 40)].into_iter().enumerate()
+            .map(|(column, (painted, background))| json!({
+                "x":10+column, "y":20, "side":null, "painted":[painted,painted,painted], "background":[background,background,background],
+                "delta":painted-background, "ratio":contrast_ratio([255.;3], [f64::from(background);3]),
+            }))
+            .collect();
+        let authentic = json!({
+            "id":"search-hint", "minimum":4.5, "passes":true, "focus_visible":null, "outline":null,
+            "opacity":1., "foreground":[255,255,255], "clip":{"x":10,"y":20,"width":4,"height":2},
+            "bounds":{"left":10,"top":20,"right":14,"bottom":22},
+            "text_bounds":[{"left":10.25,"top":20,"right":13.75,"bottom":21.25}],
+            "images":{"painted":painted_path.file_name().unwrap().to_str().unwrap(),"background":background_path.file_name().unwrap().to_str().unwrap()},
+            "glyph_pixels":4, "samples":witnesses,
+        });
+        let check = |sample: &Value, captures: &[Value]| {
+            let mut artifacts = captures.to_vec();
+            artifacts.push(write_contrast_test_artifact(
+                &receipt_path,
+                "contrast",
+                &serde_json::to_vec(sample).unwrap(),
+                None,
+                None,
+            ));
+            let sample = observed_contract_artifact(base, &artifacts, "contrast").unwrap();
+            validate_contrast_sample(base, &sample, "dark", "search-hint", &artifacts)
+        };
+        check(&authentic, &artifacts).unwrap();
+
+        let mut forged = authentic.clone();
+        forged["samples"][0]["background"] = json!([61, 61, 61]);
+        forged["samples"][0]["delta"] = json!(169);
+        forged["samples"][0]["ratio"] = json!(contrast_ratio([255.; 3], [61.; 3]));
+        assert!(
+            check(&forged, &artifacts)
+                .unwrap_err()
+                .contains("witness RGB differs")
+        );
+
+        let mut forged_coordinate = authentic.clone();
+        forged_coordinate["samples"][0]["x"] = json!(13);
+        assert!(
+            check(&forged_coordinate, &artifacts)
+                .unwrap_err()
+                .contains("witness RGB differs")
+        );
+
+        let mut false_count = authentic.clone();
+        false_count["glyph_pixels"] = json!(3);
+        assert!(
+            check(&false_count, &artifacts)
+                .unwrap_err()
+                .contains("glyph count")
+        );
+
+        let omitted_low_contrast_glyph =
+            contrast_test_png(4, 2, &rgb([60, 50, 40, 128, 130, 130, 130, 130]));
+        artifacts[1] = write_contrast_test_artifact(
+            &background_path,
+            "contrast-capture",
+            &omitted_low_contrast_glyph,
+            Some(4),
+            Some(2),
+        );
+        assert!(
+            check(&authentic, &artifacts)
+                .unwrap_err()
+                .contains("lowest PNG contrast")
+        );
+
+        let alternate = contrast_test_png(4, 2, &rgb([232, 220, 210, 200, 131, 131, 131, 131]));
+        assert_eq!(alternate.len(), painted.len());
+        artifacts[1] = write_contrast_test_artifact(
+            &background_path,
+            "contrast-capture",
+            &background,
+            Some(4),
+            Some(2),
+        );
+        artifacts[0] = write_contrast_test_artifact(
+            &painted_path,
+            "contrast-capture",
+            &alternate,
+            Some(4),
+            Some(2),
+        );
+        assert_ne!(artifacts[0]["sha256"], hash(&painted));
+        assert!(
+            check(&authentic, &artifacts)
+                .unwrap_err()
+                .contains("witness RGB differs")
+        );
+
+        let wrong_parent = base.join("duplicate");
+        fs::create_dir(&wrong_parent).unwrap();
+        artifacts[0] = write_contrast_test_artifact(
+            &wrong_parent.join(painted_path.file_name().unwrap()),
+            "contrast-capture",
+            &painted,
+            Some(4),
+            Some(2),
+        );
+        assert!(
+            check(&authentic, &artifacts)
+                .unwrap_err()
+                .contains("expected one owned contrast capture")
+        );
+    }
+
+    #[test]
+    fn contrast_rejects_png_with_a_different_decoded_size_or_excessive_viewport() {
+        let directory = TestEvidenceDir::new();
+        let base = &directory.0;
+        let path = base.join("contrast-test.png");
+        let oversized = contrast_test_png(1441, 1, &vec![0; 1441 * 3]);
+        for width in [1440, 1441] {
+            let artifact = write_contrast_test_artifact(
+                &path,
+                "contrast-capture",
+                &oversized,
+                Some(width),
+                Some(1),
+            );
+            assert!(
+                read_contrast_capture(base, &[artifact], "contrast-test.png", u64::from(width), 1)
+                    .err()
+                    .unwrap()
+                    .contains("PNG dimensions differ")
+            );
         }
     }
 
