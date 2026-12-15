@@ -1,7 +1,6 @@
 //! Offline verification of externally sealed study inputs. This module grants no authority.
 use super::{
     acquisition::valid_uuid,
-    capture_schedule::validate_unique_json_keys,
     coverage_request,
     coverage_response::UniqueMap,
     intent_replay,
@@ -64,11 +63,200 @@ fn decode(raw: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+// Scan structure once before serde constructs any owned containers. Strings
+// and number tokens are individually checked by serde_json. No ancestor
+// retains a copy of a descendant's raw bytes.
+const MAX_JSON_DEPTH: usize = 100;
+const MAX_JSON_NODES: usize = 1_000_000;
+const MAX_JSON_KEY_BYTES: usize = 1_024;
+const MAX_JSON_KEY_TOTAL: usize = 4_000_000;
+const MAX_JSON_STRING_BYTES: usize = MAX_BYTES.div_ceil(3) * 4 + 2;
+const MAX_JSON_NUMBER_BYTES: usize = 4_301;
+
+struct JsonScanner<'a> {
+    raw: &'a [u8],
+    at: usize,
+    nodes_left: usize,
+    key_bytes_left: usize,
+    protocol: bool,
+}
+
+impl<'a> JsonScanner<'a> {
+    fn whitespace(&mut self) {
+        while self
+            .raw
+            .get(self.at)
+            .is_some_and(|b| matches!(b, b' ' | b'\n' | b'\r' | b'\t'))
+        {
+            self.at += 1;
+        }
+    }
+
+    fn consume(&mut self, byte: u8) -> bool {
+        if self.raw.get(self.at) == Some(&byte) {
+            self.at += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn string(&mut self, key: bool) -> Result<String, String> {
+        let start = self.at;
+        if !self.consume(b'"') {
+            return Err("json-string-invalid".into());
+        }
+        loop {
+            if self.at - start > MAX_JSON_STRING_BYTES
+                || (key && self.at - start > MAX_JSON_KEY_BYTES * 6 + 2)
+            {
+                return Err("json-string-limit".into());
+            }
+            match self.raw.get(self.at) {
+                Some(b'"') => {
+                    self.at += 1;
+                    return serde_json::from_slice(&self.raw[start..self.at])
+                        .map_err(|_| "json-string-invalid".into());
+                }
+                Some(b'\\') => {
+                    self.at = self
+                        .at
+                        .checked_add(2)
+                        .filter(|at| *at <= self.raw.len())
+                        .ok_or("json-string-invalid")?;
+                }
+                Some(_) => self.at += 1,
+                None => return Err("json-string-invalid".into()),
+            }
+        }
+    }
+
+    fn value(&mut self, depth: usize) -> Result<(), String> {
+        if depth > MAX_JSON_DEPTH {
+            return Err("json-depth-limit".into());
+        }
+        self.nodes_left = self.nodes_left.checked_sub(1).ok_or("json-node-limit")?;
+        self.whitespace();
+        match self.raw.get(self.at).copied() {
+            Some(b'{') => {
+                self.at += 1;
+                self.whitespace();
+                if self.consume(b'}') {
+                    return Ok(());
+                }
+                let mut keys = BTreeSet::new();
+                loop {
+                    self.whitespace();
+                    let key = self.string(true)?;
+                    if key.len() > MAX_JSON_KEY_BYTES {
+                        return Err("json-key-limit".into());
+                    }
+                    self.key_bytes_left = self
+                        .key_bytes_left
+                        .checked_sub(key.len())
+                        .ok_or("json-key-limit")?;
+                    if !keys.insert(key) {
+                        return Err("json-duplicate-key".into());
+                    }
+                    self.whitespace();
+                    if !self.consume(b':') {
+                        return Err("json-invalid".into());
+                    }
+                    self.value(depth + 1)?;
+                    self.whitespace();
+                    if self.consume(b'}') {
+                        break;
+                    }
+                    if !self.consume(b',') {
+                        return Err("json-invalid".into());
+                    }
+                }
+            }
+            Some(b'[') => {
+                self.at += 1;
+                self.whitespace();
+                if self.consume(b']') {
+                    return Ok(());
+                }
+                loop {
+                    self.value(depth + 1)?;
+                    self.whitespace();
+                    if self.consume(b']') {
+                        break;
+                    }
+                    if !self.consume(b',') {
+                        return Err("json-invalid".into());
+                    }
+                }
+            }
+            Some(b'"') => {
+                self.string(false)?;
+            }
+            Some(b'-' | b'0'..=b'9') => {
+                let start = self.at;
+                while self.raw.get(self.at).is_some_and(|b| {
+                    !matches!(b, b',' | b']' | b'}' | b' ' | b'\n' | b'\r' | b'\t')
+                }) {
+                    self.at += 1;
+                }
+                let token = &self.raw[start..self.at];
+                if token.len() > MAX_JSON_NUMBER_BYTES {
+                    return Err("json-number-limit".into());
+                }
+                let number: &RawValue =
+                    serde_json::from_slice(token).map_err(|_| "json-number-invalid")?;
+                if !matches!(number.get().as_bytes().first(), Some(b'-' | b'0'..=b'9')) {
+                    return Err("json-number-invalid".into());
+                }
+                if self.protocol {
+                    let text = number.get();
+                    if text.bytes().any(|b| matches!(b, b'.' | b'e' | b'E')) {
+                        if !text.parse::<f64>().is_ok_and(f64::is_finite) {
+                            return Err("protocol-number-invalid".into());
+                        }
+                    } else if text.trim_start_matches('-').len() > 4300 {
+                        return Err("protocol-integer-limit".into());
+                    }
+                }
+            }
+            Some(b'n' | b't' | b'f') => {
+                let literal: &[u8] = match self.raw[self.at] {
+                    b'n' => b"null",
+                    b't' => b"true",
+                    _ => b"false",
+                };
+                if !self.raw[self.at..].starts_with(literal) {
+                    return Err("json-invalid".into());
+                }
+                self.at += literal.len();
+            }
+            _ => return Err("json-invalid".into()),
+        }
+        Ok(())
+    }
+}
+
+fn validate_json(raw: &[u8], protocol: bool) -> Result<(), String> {
+    let mut scanner = JsonScanner {
+        raw,
+        at: 0,
+        nodes_left: MAX_JSON_NODES,
+        key_bytes_left: MAX_JSON_KEY_TOTAL,
+        protocol,
+    };
+    scanner.value(0)?;
+    scanner.whitespace();
+    if scanner.at != raw.len() {
+        return Err("json-invalid".into());
+    }
+    Ok(())
+}
+
 fn parse(raw: &[u8]) -> Result<Value, String> {
     if raw.len() > MAX_BYTES {
         return Err("json-size".into());
     }
-    validate_unique_json_keys(raw).map_err(|_| "json-invalid")?;
+    validate_json(raw, false)?;
     serde_json::from_slice(raw).map_err(|_| "json-invalid".into())
 }
 
@@ -331,56 +519,14 @@ fn selector_inventory(skips: &[Option<String>]) -> Result<Vec<PlannedCall>, Stri
         .collect())
 }
 
-// Inspect protocol objects without converting unrelated integers to floating
-// point. A Python integer may exceed serde_json's numeric range. Resource or
-// decoding failures on object-shaped protocols must never downgrade a versioned
-// selector contract to an opaque v1 protocol.
-fn inspect_protocol(raw: &RawValue, depth: usize) -> Result<(), String> {
-    if depth > 100 {
-        return Err("protocol-depth-limit".into());
-    }
-    let text = raw.get();
-    match text.as_bytes().first() {
-        Some(b'{') => {
-            let object: UniqueMap<Box<RawValue>> =
-                serde_json::from_str(text).map_err(|_| "protocol-object-invalid")?;
-            for value in object.0.values() {
-                inspect_protocol(value, depth + 1)?;
-            }
-        }
-        Some(b'[') => {
-            let array: Vec<Box<RawValue>> =
-                serde_json::from_str(text).map_err(|_| "protocol-array-invalid")?;
-            for value in &array {
-                inspect_protocol(value, depth + 1)?;
-            }
-        }
-        Some(b'-' | b'0'..=b'9') => {
-            if text.bytes().any(|byte| matches!(byte, b'.' | b'e' | b'E')) {
-                if !text.parse::<f64>().is_ok_and(f64::is_finite) {
-                    return Err("protocol-number-invalid".into());
-                }
-            } else if text.trim_start_matches('-').len() > 4300 {
-                return Err("protocol-integer-limit".into());
-            }
-        }
-        Some(b'"') => {
-            let _: String = serde_json::from_str(text).map_err(|_| "protocol-string-invalid")?;
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
 fn protocol_map_schema(raw: &[u8]) -> Result<Option<String>, String> {
     let first = raw.iter().copied().find(|byte| !byte.is_ascii_whitespace());
     if first != Some(b'{') {
         return Ok(None);
     }
-    let root: Box<RawValue> = serde_json::from_slice(raw).map_err(|_| "protocol-object-invalid")?;
-    inspect_protocol(&root, 0)?;
-    let object: UniqueMap<Box<RawValue>> =
-        serde_json::from_str(root.get()).map_err(|_| "protocol-object-invalid")?;
+    validate_json(raw, true)?;
+    let object: UniqueMap<&RawValue> =
+        serde_json::from_slice(raw).map_err(|_| "protocol-object-invalid")?;
     let Some(schema) = object.0.get("selector_input_map_schema") else {
         return Ok(None);
     };
@@ -413,6 +559,9 @@ fn verify(input: Input) -> Result<Value, String> {
         return Err("registration-digest-mismatch".into());
     }
     let stage = &input.expected_stage_uuid;
+    if input.forbidden_stage_uuids.len() > 4096 {
+        return Err("stage-uuid-not-fresh".into());
+    }
     let forbidden: BTreeSet<_> = input.forbidden_stage_uuids.iter().collect();
     if !valid_uuid(stage)
         || forbidden.is_empty()
@@ -432,6 +581,13 @@ fn verify(input: Input) -> Result<Value, String> {
         || input.task_ids.iter().collect::<BTreeSet<_>>().len() != 13
     {
         return Err("expected-task-inventory-invalid".into());
+    }
+    if input
+        .expected_source_pins
+        .as_ref()
+        .is_some_and(|pins| pins.len() > 64 || pins.values().any(|pin| !is_digest(pin)))
+    {
+        return Err("source-code-pin-limit-or-format".into());
     }
     let inventory = selector_inventory(&input.navigation_skip_reasons)?;
     let operations: Vec<_> = inventory
@@ -615,7 +771,7 @@ pub(super) fn cli(args: &[std::ffi::OsString]) -> Result<(), String> {
     if digest(&raw) != pin {
         return Err("preflight-envelope-digest-mismatch".into());
     }
-    validate_unique_json_keys(&raw).map_err(|_| "preflight-envelope-json-invalid")?;
+    validate_json(&raw, false)?;
     let input = serde_json::from_slice(&raw).map_err(|_| "preflight-envelope-schema")?;
     let result = verify(input)?;
     println!(
@@ -623,4 +779,26 @@ pub(super) fn cli(args: &[std::ffi::OsString]) -> Result<(), String> {
         serde_json::to_string(&result).map_err(|_| "preflight-output")?
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_json;
+
+    #[test]
+    fn bounded_json_scanner_rejects_ambiguous_and_deep_values() {
+        for raw in [
+            br#"{"a":1,"\u0061":2}"#.as_slice(),
+            br#"{"a":[1,]}"#,
+            br#"{"a":01}"#,
+            br#"{"a":"\ud800"}"#,
+            br#"{"a":true} trailing"#,
+        ] {
+            assert!(validate_json(raw, false).is_err());
+        }
+        assert!(validate_json(br#"{"a":[true,null,{"b":"\ud83d\ude00"}]}"#, false).is_ok());
+        assert!(validate_json(br#"{"n":1e9999}"#, true).is_err());
+        let nested = format!("{}0{}", "[".repeat(101), "]".repeat(101));
+        assert!(validate_json(nested.as_bytes(), false).is_err());
+    }
 }

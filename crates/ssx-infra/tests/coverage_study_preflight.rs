@@ -38,6 +38,19 @@ impl Drop for Scratch {
     }
 }
 
+fn reseal_registration(input: &mut Value, registration: Value) {
+    let registration = serde_json::to_vec(&registration).unwrap();
+    input["registration_base64"] = json!(STANDARD.encode(&registration));
+    input["expected_registration_sha256"] = json!(sha256(&registration));
+}
+
+fn registration(input: &Value) -> Value {
+    let raw = STANDARD
+        .decode(input["registration_base64"].as_str().unwrap())
+        .unwrap();
+    serde_json::from_slice(&raw).unwrap()
+}
+
 fn reseal_material(input: &mut Value, material: &str, changed: &[u8]) {
     let pin = sha256(changed);
     input["materials_base64"][material] = json!(STANDARD.encode(changed));
@@ -45,14 +58,9 @@ fn reseal_material(input: &mut Value, material: &str, changed: &[u8]) {
     if material == "capture_plan" || material == "acquisition_plan" {
         input[format!("{material}_base64")] = json!(STANDARD.encode(changed));
     }
-    let registration = STANDARD
-        .decode(input["registration_base64"].as_str().unwrap())
-        .unwrap();
-    let mut registration: Value = serde_json::from_slice(&registration).unwrap();
+    let mut registration = registration(input);
     registration["pins"][material] = json!(pin);
-    let registration = serde_json::to_vec(&registration).unwrap();
-    input["registration_base64"] = json!(STANDARD.encode(&registration));
-    input["expected_registration_sha256"] = json!(sha256(&registration));
+    reseal_registration(input, registration);
 }
 
 #[test]
@@ -152,4 +160,94 @@ fn native_study_preflight_checks_pinned_python_fixture_and_resealed_mutations() 
             String::from_utf8_lossy(&result.stderr)
         );
     }
+    // A small, deeply nested value would otherwise cause repeated full copies
+    // or quadratic rescanning. The envelope must fail before schema decoding.
+    let nested = format!(
+        r#"{{"nested":{}"{}"{}}}"#,
+        "[".repeat(110),
+        "x".repeat(4096),
+        "]".repeat(110)
+    );
+    let result = run(nested.as_bytes(), &sha256(nested.as_bytes()));
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("json-depth-limit"));
+
+    let mut confirmation: Value = serde_json::from_slice(FIXTURE).unwrap();
+    let companion = b"independent companion";
+    let companion_pin = sha256(companion);
+    let closure = STANDARD
+        .decode(
+            confirmation["materials_base64"]["qualified_source_closure"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+    let mut closure: Value = serde_json::from_slice(&closure).unwrap();
+    closure["schema"] = json!("coverage-study-qualified-source-closure/2");
+    closure["material_pins"]["band_companion"] = json!(companion_pin);
+    closure["source_pins"] = json!({"example":"b".repeat(64)});
+    reseal_material(
+        &mut confirmation,
+        "qualified_source_closure",
+        &serde_json::to_vec(&closure).unwrap(),
+    );
+    confirmation["band_companion_base64"] = json!(STANDARD.encode(companion));
+    confirmation["expected_band_companion_sha256"] = json!(companion_pin);
+    confirmation["expected_source_pins"] = closure["source_pins"].clone();
+    let mut reg = registration(&confirmation);
+    reg["stage_kind"] = json!("confirmation");
+    reg["band_companion_sha256"] = json!(companion_pin);
+    reseal_registration(&mut confirmation, reg);
+    let receipt = json!({
+        "schema":"coverage-study-development-gate-receipt/1",
+        "stage_uuid":"00000000-0000-0000-0000-000000000063",
+        "stage_kind":"development", "status":"passed",
+        "protocol_sha256":confirmation["expected_pins"]["protocol"],
+        "source_revision":confirmation["expected_source_revision"],
+        "source_closure_sha256":confirmation["expected_pins"]["qualified_source_closure"],
+        "result_sha256":"e".repeat(64)
+    });
+    let receipt_raw = serde_json::to_vec(&receipt).unwrap();
+    confirmation["development_receipt_base64"] = json!(STANDARD.encode(&receipt_raw));
+    confirmation["expected_development_receipt_sha256"] = json!(sha256(&receipt_raw));
+    confirmation["expected_development_stage_uuid"] = json!("00000000-0000-0000-0000-000000000063");
+    let raw = serde_json::to_vec(&confirmation).unwrap();
+    let result = run(&raw, &sha256(&raw));
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    for field in [
+        "expected_source_pins",
+        "band_companion_base64",
+        "development_receipt_base64",
+        "expected_stage_uuid",
+    ] {
+        let mut invalid = confirmation.clone();
+        invalid.as_object_mut().unwrap().remove(field);
+        let raw = serde_json::to_vec(&invalid).unwrap();
+        assert!(
+            !run(&raw, &sha256(&raw)).status.success(),
+            "missing {field}"
+        );
+    }
+    let mut invalid = confirmation.clone();
+    invalid["expected_source_pins"]["example"] = json!("c".repeat(64));
+    let raw = serde_json::to_vec(&invalid).unwrap();
+    let result = run(&raw, &sha256(&raw));
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("qualified-source-code-pin-mismatch"));
+    let mut invalid = confirmation;
+    let mut failed = receipt;
+    failed["status"] = json!("failed");
+    let failed = serde_json::to_vec(&failed).unwrap();
+    invalid["development_receipt_base64"] = json!(STANDARD.encode(&failed));
+    invalid["expected_development_receipt_sha256"] = json!(sha256(&failed));
+    let raw = serde_json::to_vec(&invalid).unwrap();
+    let result = run(&raw, &sha256(&raw));
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("development-receipt-binding-mismatch")
+    );
 }

@@ -55,6 +55,7 @@ const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full
 const SAVED_ORIGIN_SCOPE: &str = "historical saved-origin package-tree integrity only: the digest-verified public protocol supplies origin identity and package digest; acquisition-plan and historical-runner sidecars are not verified because the public protocol does not pin them. Traversal uses bounded total entries across both roots, directories, depth, per-file bytes, and aggregate bytes. The per-file origin cap is stricter than the offline-stage cap, and aggregate limits match; traversal bounds are safeguards rather than protocol-declared evidence dimensions. The command grants no target-stage eligibility, authority, import, or quality credit and performs zero current search or capture calls. Synthetic success exists only through cfg(test) registration injection; real CLI refusal is checked for missing and substituted archives";
 
 const REQUIRED_TESTS: &[&str] = &[
+    "study_preflight::tests::bounded_json_scanner_rejects_ambiguous_and_deep_values",
     "native_study_preflight_checks_pinned_python_fixture_and_resealed_mutations",
     #[cfg(unix)]
     "answer_stage::coordinator_tests::registered_coordinator_runs_only_bound_requests_and_refuses_reuse",

@@ -43,8 +43,14 @@ verify that a revision label identifies the code actually running.
 Each decoded byte field is limited to 64,000,000 bytes and the envelope to
 1,200,000,000 bytes. Protocol objects have a maximum nesting depth of 100 and
 integer literals are limited to 4,300 digits. JSON parsing also applies the
-underlying parser's recursion and number limits. Object-shaped protocols
-that cannot be decoded or validated within these limits fail closed. Python
+underlying parser's recursion and number limits. A structural scan checks each
+input before owned containers are built. Structured JSON is limited to depth
+100, 1,000,000 values, 1,024 decoded bytes per object key and 4,000,000 decoded
+key bytes in total. Raw string tokens are capped at 85,333,338 bytes and number
+tokens at 4,301 bytes. The scan retains only bounded object keys and validates
+scalar tokens individually. The freshness exclusion list is capped at 4,096
+UUIDs and the v2 source pin map at 64 SHA-256 values. These are additional
+fail-closed limits. Object-shaped protocols that cannot be decoded or validated within these limits fail closed. Python
 can treat an invalid protocol as opaque, so this is a deliberately stricter
 boundary for such objects. Non-object opaque protocol bytes remain supported.
 Duplicate keys in structured inputs are rejected. Acquisition is capped at 53
@@ -70,7 +76,7 @@ build volume
 ```sh
 SSX_STUDY_PREFLIGHT_BINARY=/absolute/path/to/ssx-coverage-replay \
   SLOPSEARX_TEST_TEMP_ROOT=/absolute/path/to/test-temp \
-  python3 -m unittest discover -s tests -p test_coverage_study_core.py
+  python3 -m unittest discover -v -s tests -p test_coverage_study_core.py
 ```
 
 The test also verifies the checked-in fixture against independently generated

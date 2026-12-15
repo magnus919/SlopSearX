@@ -2594,6 +2594,12 @@
           "target": "integration:coverage_study_preflight",
           "source": "crates/ssx-infra/tests/coverage_study_preflight.rs",
           "platform": "any"
+        },
+        {
+          "name": "study_preflight::tests::bounded_json_scanner_rejects_ambiguous_and_deep_values",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/study_preflight.rs",
+          "platform": "any"
         }
       ],
       "parity_boundary": "tested-subset-only",
