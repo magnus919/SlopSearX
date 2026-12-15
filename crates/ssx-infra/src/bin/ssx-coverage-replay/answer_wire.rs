@@ -21,9 +21,9 @@ use std::{
 use url::{Host, Url};
 
 const SCOPE: &str = "answer-execution";
-const MAX_CALLS: usize = 18;
-const MAX_REQUEST: usize = 384_000;
-const MAX_RESPONSE: usize = 2_000_000;
+pub(super) const MAX_CALLS: usize = 18;
+pub(super) const MAX_REQUEST: usize = 384_000;
+pub(super) const MAX_RESPONSE: usize = 2_000_000;
 const MAX_MILLISECONDS: u64 = 30_000;
 #[cfg(target_os = "linux")]
 const MAX_INPUT: u64 = 3_000_000;

@@ -4137,6 +4137,13 @@ fn coverage_replay_help_lists_operator_commands_once() {
         1
     );
     assert_eq!(
+        help.matches(
+            "ssx-coverage-replay inspect-answer-stage-handoff --config PATH --config-sha256 SHA256 --checkout PATH (Linux; read-only)"
+        )
+        .count(),
+        1
+    );
+    assert_eq!(
         help.matches("ssx-coverage-replay guarded-driver --status")
             .count(),
         1
@@ -4150,6 +4157,288 @@ fn coverage_replay_help_lists_operator_commands_once() {
         help.matches("ssx-coverage-replay guarded-driver inspect --config PATH --config-sha256 SHA256 --checkout PATH")
             .count(),
         1
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn inspect_answer_stage_handoff_cli_refuses_missing_or_duplicate_arguments() {
+    for args in [
+        vec!["inspect-answer-stage-handoff"],
+        vec![
+            "inspect-answer-stage-handoff",
+            "--config",
+            "/unread-config",
+            "--config",
+            "/second-config",
+            "--config-sha256",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "--checkout",
+            "/unread-checkout",
+        ],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn inspect_answer_stage_handoff_accepts_complete_private_issuer_handoff_and_refuses_tampered_pin() {
+    use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+
+    let scratch = Scratch::new();
+    let (config_path, _, artifacts) = synthetic_registered_config(&scratch);
+    let (checkout, _) = synthetic_checkout(&config_path, &artifacts, &scratch);
+    let config: Value = serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+    let stage = config["stage_uuid"].as_str().unwrap().to_owned();
+    let registration_bytes = fs::read(&artifacts["initial_registration"]).unwrap();
+
+    let private_dirs = config["directories"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|path| PathBuf::from(path.as_str().unwrap()))
+        .collect::<Vec<_>>();
+    for dir in &private_dirs {
+        fs::create_dir_all(dir).unwrap();
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    let cohorts: Value = serde_json::from_slice(&fs::read(&artifacts["cohorts"]).unwrap()).unwrap();
+    let stage_cohort = cohorts["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["stage"] == config["stage_kind"])
+        .unwrap();
+    let mut plan_tasks = Vec::new();
+    for (row, navigation) in stage_cohort["research_cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r, false))
+        .chain(
+            stage_cohort["navigation_targets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| (r, true)),
+        )
+    {
+        let id_key = if navigation { "target_id" } else { "task_id" };
+        let id = row[id_key].clone();
+        let selected = if navigation {
+            vec!["github".to_owned()]
+        } else {
+            row["pool_plan"]["engines"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_owned())
+                .collect()
+        };
+        let mut calls = serde_json::Map::new();
+        for engine in ["arxiv", "github", "openalex", "wikipedia"] {
+            let count = if selected.iter().any(|value| value == engine) {
+                if engine == "wikipedia" { 2 } else { 1 }
+            } else {
+                0
+            };
+            calls.insert(engine.to_owned(), json!(count));
+        }
+        plan_tasks.push(json!({"task_id":id,"engine_calls":calls}));
+    }
+    let acquisition_plan = serde_json::to_vec(&json!({
+        "schema":"coverage-study-acquisition-plan/1","stage_uuid":stage,"tasks":plan_tasks
+    }))
+    .unwrap();
+
+    let body = b"synthetic request body";
+    let operation_ids = (1..=8)
+        .flat_map(|i| [format!("answer-R{i}-w0"), format!("answer-R{i}-candidate")])
+        .fold(
+            vec!["readiness-1".to_owned(), "readiness-2".to_owned()],
+            |mut ids, id| {
+                ids.push(id);
+                ids
+            },
+        );
+    let task_rows = (1..=8).map(|i| {
+        let answers = ["w0", "candidate"].map(|arm| json!({
+            "arm":arm,
+            "body_base64":STANDARD.encode(body),
+            "body_sha256":sha256(body),
+            "delivered_source_ids":[],
+            "delivered_evidence_ids":[]
+        }));
+        json!({
+            "task_id":format!("R{i}"),"kind":"research","query":"synthetic query","purpose":"fixture",
+            "critical_checks":[{"id":"F01","description":"check"}],
+            "answers":answers,
+            "catalog_base64":STANDARD.encode(b"{}"),"catalog_sha256":sha256(b"{}")
+        })
+    }).collect::<Vec<_>>();
+    let task_material = serde_json::to_vec(
+        &json!({"schema":"coverage-answer-task-material/1","stage_uuid":stage,"tasks":task_rows}),
+    )
+    .unwrap();
+    let operations = operation_ids.iter().enumerate().map(|(i, id)| {
+        let readiness = i < 2;
+        let (task_id, arm) = if readiness { (format!("neutral-{}", i + 1), Value::Null) }
+            else { let rest = id.strip_prefix("answer-").unwrap(); let (task, arm) = rest.rsplit_once('-').unwrap(); (task.to_owned(), json!(arm)) };
+        json!({"slot":i+1,"operation_id":id,"kind":if readiness {"readiness"} else {"answer"},"task_id":task_id,"arm":arm,"request_body_sha256":sha256(body),"request_bytes":body.len()})
+    }).collect::<Vec<_>>();
+    let operation_manifest = serde_json::to_vec(
+        &json!({"endpoint_security_mode":"https-required","operations":operations}),
+    )
+    .unwrap();
+
+    let mut phase = BTreeMap::<String, Vec<u8>>::new();
+    for name in [
+        "protocol",
+        "cohorts",
+        "qualified_source_closure",
+        "initial_registration",
+        "candidate_identity",
+    ] {
+        phase.insert(
+            match name {
+                "qualified_source_closure" => "source-closure",
+                "initial_registration" => "initial-registration",
+                _ => name,
+            }
+            .to_owned(),
+            fs::read(&artifacts[name]).unwrap(),
+        );
+    }
+    phase.insert("active-registration".into(), registration_bytes.clone());
+    phase.insert("acquisition-plan".into(), acquisition_plan);
+    phase.insert("answer-request-manifest".into(), operation_manifest.clone());
+    phase.insert("answer-task-material".into(), task_material);
+    for (name, path) in &artifacts {
+        let phase_name = format!("static-{}", name.replace('_', "-"));
+        if name != "initial_registration" {
+            phase.insert(phase_name, fs::read(path).unwrap());
+        }
+    }
+    let now = OffsetDateTime::now_utc();
+    let mono = nix::time::clock_gettime(nix::time::ClockId::CLOCK_MONOTONIC).unwrap();
+    let monotonic = mono.tv_sec() as f64 + mono.tv_nsec() as f64 / 1_000_000_000.0;
+    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+    let start = now - time::Duration::seconds(2);
+    let end = start + time::Duration::seconds(28_800);
+    let clock = serde_json::to_vec(&json!({
+        "schema":"coverage-frozen-collection-stage-clock/1","stage_started_monotonic":monotonic-2.0,
+        "stage_deadline_monotonic":monotonic-2.0+28_800.0,
+        "stage_started_utc":start.format(&Rfc3339).unwrap(),"stage_deadline_utc":end.format(&Rfc3339).unwrap(),
+        "clock_origin_sha256":sha256(boot.trim().as_bytes())
+    })).unwrap();
+    phase.insert("stage-clock".into(), clock);
+    let request_bytes = serde_json::to_vec(body).unwrap();
+    let _ = request_bytes;
+    let resolved = sha256(br#"{"mode":"https-required"}"#);
+    let endpoint_sha = sha256(&serde_json::to_vec(&json!({"endpoint":config["answer_endpoint"],"security_mode":"https-required","resolved_destination_sha256":resolved})).unwrap());
+    let protocol_bytes = phase["protocol"].clone();
+    let cohorts_bytes = phase["cohorts"].clone();
+    let bindings = json!({"source_closure_sha256":sha256(&phase["source-closure"]),"active_python_environment":{"schema":"coverage-active-python-environment/1"},
+        "active_python_environment_sha256":sha256(br#"{"schema":"coverage-active-python-environment/1"}"#),"stage_uuid":stage,"source_revision":config["source_revision"],
+        "protocol_sha256":sha256(&protocol_bytes),"cohorts_sha256":sha256(&cohorts_bytes),"operation_manifest_sha256":sha256(&operation_manifest),
+        "endpoint_sha256":endpoint_sha,"resolved_destination_sha256":resolved,"endpoint_security_mode":"https-required","operation_ids":operation_ids});
+    let mut files = Vec::new();
+    let artifact_root = PathBuf::from(config["directories"]["operator_handoff"].as_str().unwrap())
+        .join(&stage)
+        .join("answer-execution/artifacts/permit");
+    fs::create_dir_all(&artifact_root).unwrap();
+    fs::set_permissions(&artifact_root, fs::Permissions::from_mode(0o700)).unwrap();
+    for dir in [
+        artifact_root.parent().unwrap(),
+        artifact_root.parent().unwrap().parent().unwrap(),
+        artifact_root
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap(),
+    ] {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    for (name, bytes) in &phase {
+        let file = artifact_root.join(format!("{name}.bin"));
+        fs::write(&file, bytes).unwrap();
+        set_private_file_mode(&file);
+        files.push(json!({"name":name,"bytes":bytes.len(),"sha256":sha256(bytes)}));
+    }
+    let manifest = json!({"schema":"coverage-operator-phase-artifacts/1","stage_uuid":stage,"scope":"answer-execution","request_id":"permit","files":files});
+    let handoff = json!({"schema":"coverage-operator-phase-handoff/1","stage_uuid":stage,"scope":"answer-execution","request_id":"permit",
+        "request_sha256":sha256(&serde_json::to_vec(&bindings).unwrap()),"bindings":bindings,"phase_artifacts":manifest,
+        "phase_artifacts_sha256":sha256(&serde_json::to_vec(&manifest).unwrap())});
+    let scope = PathBuf::from(config["directories"]["operator_handoff"].as_str().unwrap())
+        .join(&stage)
+        .join("answer-execution");
+    for dir in [
+        scope.join("requests"),
+        scope.join("responses"),
+        scope.join("pins"),
+    ] {
+        fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    for dir in [scope.clone(), scope.parent().unwrap().to_path_buf()] {
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let request_file = scope.join("requests/permit.json");
+    fs::write(&request_file, serde_json::to_vec(&handoff).unwrap()).unwrap();
+    set_private_file_mode(&request_file);
+    let receipt = json!({"schema":"coverage-operator-authority-receipt/1","scope":"answer-execution","decision":"allow","bindings":{
+        "stage_uuid":stage,"source_revision":config["source_revision"],"protocol_sha256":sha256(&protocol_bytes),"cohorts_sha256":sha256(&cohorts_bytes),
+        "operation_manifest_sha256":sha256(&operation_manifest),"endpoint_sha256":endpoint_sha,"resolved_destination_sha256":resolved,"endpoint_security_mode":"https-required","operation_ids":handoff["bindings"]["operation_ids"]},
+        "evidence":{"max_calls":18,"request_bytes_maximum":384000,"response_bytes_maximum":2000000}});
+    let receipt_bytes = serde_json::to_vec(&receipt).unwrap();
+    let receipt_pin = sha256(&receipt_bytes);
+    let receipt_file = scope.join("responses/permit.receipt");
+    fs::write(&receipt_file, &receipt_bytes).unwrap();
+    set_private_file_mode(&receipt_file);
+    let pin_file = scope.join("pins/permit.sha256");
+    fs::write(&pin_file, format!("{receipt_pin}\n")).unwrap();
+    set_private_file_mode(&pin_file);
+    let config_bytes = serde_json::to_vec(&config).unwrap();
+    fs::write(&config_path, &config_bytes).unwrap();
+    set_private_file_mode(&config_path);
+    let pin = sha256(&config_bytes);
+    let invoke = || {
+        Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+            .args(["inspect-answer-stage-handoff", "--config"])
+            .arg(&config_path)
+            .args(["--config-sha256", &pin, "--checkout"])
+            .arg(&checkout)
+            .output()
+            .unwrap()
+    };
+    let output = invoke();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["status"], "handoff-and-issuer-permit-verified");
+    assert_eq!(report["operation_count"], 18);
+    assert_eq!(report["dispatch"], "not-performed-by-inspection-command");
+    assert_eq!(report["fresh_execution_authorized"], false);
+    assert_eq!(report["permit_sha256"], receipt_pin);
+    fs::write(&pin_file, format!("{}\n", "0".repeat(64))).unwrap();
+    set_private_file_mode(&pin_file);
+    let refused = invoke();
+    assert!(!refused.status.success());
+    assert!(refused.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("answer issuer receipt pin mismatch")
     );
 }
 

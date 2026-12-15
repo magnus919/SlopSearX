@@ -17,8 +17,14 @@ mod acquisition_live_terminal;
 mod acquisition_stage;
 #[cfg(all(unix, any(target_os = "linux", test)))]
 mod acquisition_wire;
+#[cfg(all(unix, any(target_os = "linux", test)))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod answer_authority;
 mod answer_pairs;
 mod answer_replay;
+#[cfg(all(unix, any(target_os = "linux", test)))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod answer_stage;
 #[cfg(all(unix, any(target_os = "linux", test)))]
 mod answer_wire;
 mod capture_artifacts;
@@ -103,6 +109,7 @@ const OFFLINE_STAGE_USAGE: &str = concat!(
     "ssx-coverage-replay replay-registered-frozen-stage --config PATH --config-sha256 SHA256 ",
     "--checkout PATH --fixture PATH --fixture-sha256 SHA256 --output-directory PATH"
 );
+const ANSWER_STAGE_USAGE: &str = "ssx-coverage-replay inspect-answer-stage-handoff --config PATH --config-sha256 SHA256 --checkout PATH (Linux; read-only)";
 const MAX_DISPATCHES: usize = 32;
 const PLAN_DEADLINE: Duration = Duration::from_secs(30);
 
@@ -439,7 +446,7 @@ async fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() == 1 && args[0] == OsStr::new("--help") {
         println!(
-            "{USAGE}\n       {OFFLINE_STAGE_USAGE}\n       {GUARDED_DRIVER_USAGE}\n       {SAVED_ORIGIN_USAGE}"
+            "{USAGE}\n       {OFFLINE_STAGE_USAGE}\n       {ANSWER_STAGE_USAGE}\n       {GUARDED_DRIVER_USAGE}\n       {SAVED_ORIGIN_USAGE}"
         );
         return Ok(());
     }
@@ -488,6 +495,12 @@ async fn main() -> Result<(), String> {
         && command == OsStr::new("dispatch-registered-answer")
     {
         return answer_wire::cli(Path::new(root)).await;
+    }
+    #[cfg(target_os = "linux")]
+    if let [command, options @ ..] = args.as_slice()
+        && command == OsStr::new("inspect-answer-stage-handoff")
+    {
+        return answer_stage::cli(options).await;
     }
     if let [command, input, pin, archive] = args.as_slice()
         && command == OsStr::new("replay-registered-answer")
