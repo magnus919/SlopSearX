@@ -1,7 +1,8 @@
 //! Verify issuer output against the independent digest in the #1407 handoff.
 //! This module never issues, admits, or consumes a permit.
 
-use serde::{Deserialize, Serialize};
+use super::{acquisition::valid_uuid, answer_pairs::identifier, answer_wire::Permit};
+use serde::Serialize;
 
 const SCOPE: &str = "answer-execution";
 pub(super) const MAX_RECEIPT_BYTES: usize = 16_384;
@@ -19,44 +20,14 @@ pub(super) struct AnswerBindings<'a> {
     pub(super) operation_ids: &'a [String],
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct Permit {
-    schema: String,
-    scope: String,
-    decision: String,
-    bindings: PermitBindings,
-    evidence: Limits,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct PermitBindings {
-    stage_uuid: String,
-    source_revision: String,
-    protocol_sha256: String,
-    cohorts_sha256: String,
-    operation_manifest_sha256: String,
-    endpoint_sha256: String,
-    resolved_destination_sha256: String,
-    endpoint_security_mode: String,
-    operation_ids: Vec<String>,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct Limits {
-    max_calls: usize,
-    request_bytes_maximum: usize,
-    response_bytes_maximum: usize,
-}
-
 pub(super) struct VerifiedAnswerPermit;
 
 fn canonical<T: Serialize>(value: &T) -> Result<Vec<u8>, &'static str> {
     let text = serde_json::to_string(value).map_err(|_| "answer permit encoding invalid")?;
-    ssx_json::canonical_json_text(&text, ssx_json::JsonProfile::Utf8Compact)
-        .map_err(|_| "answer permit canonical encoding invalid")
+    super::intent_replay::canonical(
+        &serde_json::from_str(&text).map_err(|_| "answer permit encoding invalid")?,
+    )
+    .map_err(|_| "answer permit canonical encoding invalid")
 }
 
 fn digest(bytes: &[u8]) -> String {
@@ -68,17 +39,6 @@ fn valid_hex(value: &str, length: usize) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-fn valid_uuid(value: &str) -> bool {
-    value.len() == 36
-        && value.bytes().enumerate().all(|(index, byte)| {
-            if matches!(index, 8 | 13 | 18 | 23) {
-                byte == b'-'
-            } else {
-                byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
-            }
-        })
 }
 
 impl VerifiedAnswerPermit {
@@ -103,13 +63,10 @@ impl VerifiedAnswerPermit {
                 "https-required" | "trusted-private-http"
             )
             || bindings.operation_ids.len() != 18
-            || bindings.operation_ids.iter().any(|id| {
-                id.is_empty()
-                    || id.len() > 64
-                    || !id
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
-            })
+            || bindings
+                .operation_ids
+                .iter()
+                .any(|id| id.len() > 64 || !identifier(id))
             || !valid_hex(expected_receipt_sha256, 64)
             || receipt.is_empty()
             || receipt.len() > MAX_RECEIPT_BYTES

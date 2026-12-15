@@ -66,8 +66,8 @@
           "kind": "cli",
           "executable": "ssx-coverage-replay",
           "command": "inspect-answer-stage-handoff",
-          "argument_contract": "--config PATH --config-sha256 SHA256 --checkout PATH (Linux; read-only)",
-          "help_line": "ssx-coverage-replay inspect-answer-stage-handoff --config PATH --config-sha256 SHA256 --checkout PATH (Linux; read-only)",
+          "argument_contract": "--config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 (Linux; read-only)",
+          "help_line": "ssx-coverage-replay inspect-answer-stage-handoff --config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 (Linux; read-only)",
           "platform": "linux",
           "components": [
             {
@@ -149,6 +149,12 @@
         },
         {
           "name": "answer_stage::tests::native_answer_task_material_refuses_duplicate_tasks_arm_and_body_pin_drift",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_stage.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "answer_stage::tests::native_answer_material_refuses_resealed_catalog_and_delivery_metadata",
           "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_stage.rs",
           "platform": "unix"
@@ -270,6 +276,21 @@
       ],
       "completion_claim": "partial_native_subset",
       "native_surfaces": [
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "prepare-answer-material",
+          "argument_contract": "INPUT SHA256 STAGE_UUID",
+          "help_line": "ssx-coverage-replay prepare-answer-material INPUT SHA256 STAGE_UUID",
+          "platform": "any",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_pairs.rs",
+              "symbol": "material_cli"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
+        },
         {
           "kind": "cli",
           "executable": "ssx-coverage-replay",

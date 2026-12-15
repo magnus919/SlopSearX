@@ -50,14 +50,25 @@ const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full
 const SAVED_ORIGIN_SCOPE: &str = "historical saved-origin package-tree integrity only: the digest-verified public protocol supplies origin identity and package digest; acquisition-plan and historical-runner sidecars are not verified because the public protocol does not pin them. Traversal uses bounded total entries across both roots, directories, depth, per-file bytes, and aggregate bytes. The per-file origin cap is stricter than the offline-stage cap, and aggregate limits match; traversal bounds are safeguards rather than protocol-declared evidence dimensions. The command grants no target-stage eligibility, authority, import, or quality credit and performs zero current search or capture calls. Synthetic success exists only through cfg(test) registration injection; real CLI refusal is checked for missing and substituted archives";
 
 const REQUIRED_TESTS: &[&str] = &[
+    #[cfg(unix)]
     "answer_authority::tests::native_answer_authority_accepts_pinned_issuer_receipt",
+    #[cfg(unix)]
     "answer_authority::tests::native_answer_authority_refuses_mismatched_pin_binding_and_unknown_fields",
+    #[cfg(unix)]
     "answer_stage::tests::native_answer_task_material_accepts_python_issuer_shape_and_binds_operation_order",
+    #[cfg(unix)]
     "answer_stage::tests::native_answer_task_material_refuses_duplicate_tasks_arm_and_body_pin_drift",
+    #[cfg(unix)]
+    "answer_stage::tests::native_answer_material_refuses_resealed_catalog_and_delivery_metadata",
+    #[cfg(unix)]
     "answer_stage::tests::native_answer_request_manifest_binds_recompiled_wire_bytes",
+    #[cfg(unix)]
     "answer_stage::tests::native_answer_request_manifest_accepts_exact_task_order_and_mode",
+    #[cfg(unix)]
     "answer_stage::tests::native_answer_request_manifest_refuses_wrong_mode_order_task_and_duplicate_ids",
+    #[cfg(unix)]
     "answer_stage::tests::native_answer_handoff_accepts_issuer_shaped_request_and_manifest",
+    #[cfg(unix)]
     "answer_stage::tests::native_answer_handoff_refuses_digest_scope_duplicate_and_shape_drift",
     "answer_pairs::tests::native_answer_request_schedule_preserves_python_wire_bytes",
     "answer_replay::tests::answer_replay_restores_only_delivered_citations_and_counts_words",

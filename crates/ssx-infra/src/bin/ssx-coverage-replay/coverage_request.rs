@@ -7,7 +7,7 @@ use super::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use ssx_application::rerank;
-use ssx_json::{JsonProfile, canonical_json_text, python_whitespace};
+use ssx_json::python_whitespace;
 use std::{collections::BTreeSet, io::Write, path::Path};
 
 const MAX_CARDS: usize = 80;
@@ -84,8 +84,7 @@ fn valid_id(value: &str) -> bool {
 }
 
 fn canonical(value: &Value) -> Result<Vec<u8>, String> {
-    canonical_json_text(&value.to_string(), JsonProfile::Utf8Compact)
-        .map_err(|error| error.to_string())
+    super::intent_replay::canonical(value)
 }
 
 fn profile_criteria(facets: &[Facet]) -> Map<String, Value> {

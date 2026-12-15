@@ -31,6 +31,8 @@ struct StageLocator {
     config_path: PathBuf,
     config_sha256: String,
     checkout_path: PathBuf,
+    answer_pair_input: PathBuf,
+    answer_pair_input_sha256: String,
 }
 
 #[derive(Debug)]
@@ -66,8 +68,7 @@ impl VerifiedAnswerHandoff {
 }
 
 fn canonical_value(value: &Value) -> Result<Vec<u8>, String> {
-    ssx_json::canonical_json_text(&value.to_string(), ssx_json::JsonProfile::Utf8Compact)
-        .map_err(|_| "answer handoff canonical JSON invalid".into())
+    super::intent_replay::canonical(value)
 }
 
 fn parse_handoff_request(raw: &[u8], stage: &str) -> Result<Value, String> {
@@ -124,11 +125,7 @@ fn parse_handoff_request(raw: &[u8], stage: &str) -> Result<Value, String> {
 }
 
 fn valid_operation_id(value: &str) -> bool {
-    (1..=64).contains(&value.len())
-        && value.as_bytes()[0].is_ascii_alphanumeric()
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+    value.len() <= 64 && super::answer_pairs::identifier(value)
 }
 
 fn validate_answer_task_material(raw: &[u8], stage: &str) -> Result<Vec<String>, String> {
@@ -354,6 +351,14 @@ fn validate_bound_answer_request_manifest(
         }
     }
     Ok((manifest, operation_ids))
+}
+
+fn verify_rebuilt_material(material: &[u8], pair_input: &[u8], stage: &str) -> Result<(), String> {
+    let rebuilt = super::answer_pairs::prepare_material(pair_input, stage)?;
+    if rebuilt != material {
+        return Err("answer task material differs from independently rebuilt source".into());
+    }
+    Ok(())
 }
 
 fn private_directory(path: &Path) -> Result<(), String> {
@@ -754,6 +759,29 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
     {
         return Err("answer handoff registered artifacts mismatch".into());
     }
+    if !locator.answer_pair_input.is_absolute()
+        || !is_digest(&locator.answer_pair_input_sha256)
+        || locator.answer_pair_input.starts_with(handoff_root)
+    {
+        return Err("independent answer pair input locator invalid".into());
+    }
+    let parent = locator
+        .answer_pair_input
+        .parent()
+        .ok_or("answer pair input parent missing")?;
+    private_directory(parent)?;
+    let resolved = fs::canonicalize(&locator.answer_pair_input)
+        .map_err(|_| "answer pair input unavailable")?;
+    if resolved != locator.answer_pair_input || resolved.starts_with(handoff_root) {
+        return Err("independent answer pair input path invalid".into());
+    }
+    let pair_input = read_pinned_file(
+        &locator.answer_pair_input,
+        &locator.answer_pair_input_sha256,
+        32 * 1024 * 1024,
+        true,
+    )?;
+    verify_rebuilt_material(&artifacts["answer-task-material"], &pair_input, stage)?;
     let operation_manifest = &artifacts["answer-request-manifest"];
     super::capture_schedule::validate_unique_json_keys(operation_manifest)
         .map_err(|_| "answer request manifest duplicate key")?;
@@ -927,6 +955,8 @@ pub(super) async fn cli(args: &[std::ffi::OsString]) -> Result<(), String> {
     let mut config_path = None;
     let mut config_sha256 = None;
     let mut checkout_path = None;
+    let mut answer_pair_input = None;
+    let mut answer_pair_input_sha256 = None;
     let mut iter = args.iter();
     while let Some(flag) = iter.next() {
         let value = iter.next().ok_or(USAGE)?;
@@ -936,6 +966,13 @@ pub(super) async fn cli(args: &[std::ffi::OsString]) -> Result<(), String> {
             config_sha256 = Some(value.to_str().ok_or(USAGE)?.to_owned());
         } else if flag == std::ffi::OsStr::new("--checkout") && checkout_path.is_none() {
             checkout_path = Some(PathBuf::from(value));
+        } else if flag == std::ffi::OsStr::new("--answer-pair-input") && answer_pair_input.is_none()
+        {
+            answer_pair_input = Some(PathBuf::from(value));
+        } else if flag == std::ffi::OsStr::new("--answer-pair-input-sha256")
+            && answer_pair_input_sha256.is_none()
+        {
+            answer_pair_input_sha256 = Some(value.to_str().ok_or(USAGE)?.to_owned());
         } else {
             return Err(USAGE.into());
         }
@@ -945,6 +982,8 @@ pub(super) async fn cli(args: &[std::ffi::OsString]) -> Result<(), String> {
         config_path: config_path.ok_or(USAGE)?,
         config_sha256: config_sha256.ok_or(USAGE)?,
         checkout_path: checkout_path.ok_or(USAGE)?,
+        answer_pair_input: answer_pair_input.ok_or(USAGE)?,
+        answer_pair_input_sha256: answer_pair_input_sha256.ok_or(USAGE)?,
     };
     let result = inspect_handoff(&locator)?;
     serde_json::to_writer(std::io::stdout().lock(), &result.report())
@@ -1117,6 +1156,45 @@ mod tests {
             "operations":operations
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn native_answer_material_refuses_resealed_catalog_and_delivery_metadata() {
+        let stage = "11111111-2222-4333-8444-555555555555";
+        let context = "Public evidence é 🦀";
+        let captures = json!({"s1":{"state":"success","context":context,"context_sha256":sha256(context.as_bytes())}});
+        let input = (1..=8).map(|i| json!({
+            "task_index":i,"task_id":format!("R{i}"),"task_question":"Synthetic query é",
+            "purpose":"fixture","critical_checks":[{"id":"F01","description":"check"}],
+            "card_ids":["c1"],"source_id_by_card_id":{"c1":"s1"},"captures":captures,
+            "expected_capture_inventory_sha256":sha256(&canonical_value(&captures).unwrap()),
+            "orders":{"w0":["c1"],"candidate":["c1"]}
+        })).collect::<Vec<_>>();
+        let input = canonical_value(&json!(input)).unwrap();
+        let material = super::super::answer_pairs::prepare_material(&input, stage).unwrap();
+        assert!(verify_rebuilt_material(&material, &input, stage).is_ok());
+        for field in ["catalog", "delivered_source_ids", "delivered_evidence_ids"] {
+            let mut changed: Value = serde_json::from_slice(&material).unwrap();
+            if field == "catalog" {
+                let task = &mut changed["tasks"][0];
+                let bytes = STANDARD
+                    .decode(task["catalog_base64"].as_str().unwrap())
+                    .unwrap();
+                let mut catalog: Value = serde_json::from_slice(&bytes).unwrap();
+                catalog["D1E0001"]["text"] = json!("changed");
+                let bytes = canonical_value(&catalog).unwrap();
+                task["catalog_base64"] = json!(STANDARD.encode(&bytes));
+                task["catalog_sha256"] = json!(sha256(&bytes));
+            } else {
+                changed["tasks"][0]["answers"][0][field] = json!(["changed"]);
+            }
+            let changed = canonical_value(&changed).unwrap();
+            assert!(validate_answer_task_material(&changed, stage).is_ok());
+            assert_eq!(
+                verify_rebuilt_material(&changed, &input, stage).unwrap_err(),
+                "answer task material differs from independently rebuilt source"
+            );
+        }
     }
 
     #[test]

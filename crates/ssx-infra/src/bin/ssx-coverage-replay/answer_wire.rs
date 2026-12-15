@@ -9,7 +9,7 @@ use super::{
 };
 use nix::{dir::Dir, sys::stat::Mode, unistd::geteuid};
 use reqwest::{RequestBuilder, header};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
@@ -45,42 +45,41 @@ struct Input {
     milliseconds: u64,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Permit {
-    schema: String,
-    scope: String,
-    decision: String,
-    bindings: Bindings,
-    evidence: Limits,
+pub(super) struct Permit {
+    pub(super) schema: String,
+    pub(super) scope: String,
+    pub(super) decision: String,
+    pub(super) bindings: Bindings,
+    pub(super) evidence: Limits,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Bindings {
-    stage_uuid: String,
-    source_revision: String,
-    protocol_sha256: String,
-    cohorts_sha256: String,
-    operation_manifest_sha256: String,
-    endpoint_sha256: String,
-    resolved_destination_sha256: String,
-    endpoint_security_mode: String,
-    operation_ids: Vec<String>,
+pub(super) struct Bindings {
+    pub(super) stage_uuid: String,
+    pub(super) source_revision: String,
+    pub(super) protocol_sha256: String,
+    pub(super) cohorts_sha256: String,
+    pub(super) operation_manifest_sha256: String,
+    pub(super) endpoint_sha256: String,
+    pub(super) resolved_destination_sha256: String,
+    pub(super) endpoint_security_mode: String,
+    pub(super) operation_ids: Vec<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Limits {
-    max_calls: usize,
-    request_bytes_maximum: usize,
-    response_bytes_maximum: usize,
+pub(super) struct Limits {
+    pub(super) max_calls: usize,
+    pub(super) request_bytes_maximum: usize,
+    pub(super) response_bytes_maximum: usize,
 }
 
 fn sha_json(value: &Value) -> Result<String, &'static str> {
-    let bytes =
-        ssx_json::canonical_json_text(&value.to_string(), ssx_json::JsonProfile::Utf8Compact)
-            .map_err(|_| "answer wire canonical binding invalid")?;
+    let bytes = super::intent_replay::canonical(value)
+        .map_err(|_| "answer wire canonical binding invalid")?;
     Ok(digest(&bytes))
 }
 

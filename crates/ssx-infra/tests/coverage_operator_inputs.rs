@@ -4138,7 +4138,7 @@ fn coverage_replay_help_lists_operator_commands_once() {
     );
     assert_eq!(
         help.matches(
-            "ssx-coverage-replay inspect-answer-stage-handoff --config PATH --config-sha256 SHA256 --checkout PATH (Linux; read-only)"
+            "ssx-coverage-replay inspect-answer-stage-handoff --config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 (Linux; read-only)"
         )
         .count(),
         1
@@ -4160,8 +4160,48 @@ fn coverage_replay_help_lists_operator_commands_once() {
     );
 }
 
-// Keep this fixture portable so its request generation is compiled and exercised on macOS too.
-fn answer_stage_fixture_material(stage: &str) -> (Vec<u8>, Vec<u8>, Vec<String>) {
+// Produce the handoff through the same native producer used for independently pinned inputs.
+fn answer_stage_fixture_material(
+    stage: &str,
+    scratch: &Scratch,
+) -> (Vec<u8>, Vec<u8>, Vec<String>, PathBuf, String) {
+    let input_dir = scratch.0.join("independent-pair-input");
+    fs::create_dir(&input_dir).unwrap();
+    #[cfg(unix)]
+    fs::set_permissions(&input_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let context = "Public evidence é 🦀";
+    let captures = json!({"s1":{"state":"success","context":context,"context_sha256":sha256(context.as_bytes())}});
+    let tasks = (1..=8)
+        .map(|i| {
+            json!({
+                "task_index":i,"task_id":format!("R{i}"),"task_question":"Synthetic query é",
+                "purpose":"fixture","critical_checks":[{"id":"F01","description":"check"}],
+                "card_ids":["c1"],"source_id_by_card_id":{"c1":"s1"},"captures":captures,
+                "expected_capture_inventory_sha256":sha256(&serde_json::to_vec(&captures).unwrap()),
+                "orders":{"w0":["c1"],"candidate":["c1"]}
+            })
+        })
+        .collect::<Vec<_>>();
+    let input = serde_json::to_vec(&json!(tasks)).unwrap();
+    let input_path = input_dir.join("pairs.json");
+    fs::write(&input_path, &input).unwrap();
+    #[cfg(unix)]
+    set_private_file_mode(&input_path);
+    let input_pin = sha256(&input);
+    let output = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        .arg("prepare-answer-material")
+        .arg(&input_path)
+        .arg(&input_pin)
+        .arg(stage)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let material = output.stdout.strip_suffix(b"\n").unwrap().to_vec();
+    let doc: Value = serde_json::from_slice(&material).unwrap();
     let operation_ids = (1..=8)
         .flat_map(|i| [format!("answer-R{i}-w0"), format!("answer-R{i}-candidate")])
         .fold(
@@ -4171,28 +4211,6 @@ fn answer_stage_fixture_material(stage: &str) -> (Vec<u8>, Vec<u8>, Vec<String>)
                 ids
             },
         );
-    let task_rows = (1..=8).map(|i| {
-        let task = json!({
-            "task_id":format!("R{i}"),"kind":"research","query":"synthetic query","purpose":"fixture",
-            "critical_checks":[{"id":"F01","description":"check"}]
-        });
-        let body = serde_json::to_vec(&json!({
-            "task":task,"cards":[],"opening_outcomes":[],"delivered_sources":[],"output_schema":{}
-        })).unwrap();
-        let answers = ["w0", "candidate"].map(|arm| json!({
-            "arm":arm,"body_base64":STANDARD.encode(&body),"body_sha256":sha256(&body),
-            "delivered_source_ids":[],"delivered_evidence_ids":[]
-        }));
-        let mut row = task.as_object().unwrap().clone();
-        row.insert("answers".into(), json!(answers));
-        row.insert("catalog_base64".into(), json!(STANDARD.encode(b"{}")));
-        row.insert("catalog_sha256".into(), json!(sha256(b"{}")));
-        Value::Object(row)
-    }).collect::<Vec<_>>();
-    let task_material = serde_json::to_vec(
-        &json!({"schema":"coverage-answer-task-material/1","stage_uuid":stage,"tasks":task_rows}),
-    )
-    .unwrap();
     let prompt = include_str!("../../../docs/experiments/evidence/EXP-100/answerer-prompt.txt");
     let operations = operation_ids.iter().enumerate().map(|(i, id)| {
         let readiness = i < 2;
@@ -4201,11 +4219,14 @@ fn answer_stage_fixture_material(stage: &str) -> (Vec<u8>, Vec<u8>, Vec<String>)
         let (system, user) = if readiness {
             (r#"Return exactly the JSON object {"ready":true}."#, "This is a synthetic endpoint readiness check, not study evidence.".to_owned())
         } else {
-            let task = &task_rows[(i - 2) / 2];
+            let task = &doc["tasks"][(i - 2) / 2];
+            let answer = &task["answers"][(i - 2) % 2];
+            let body: Value = serde_json::from_slice(&STANDARD.decode(answer["body_base64"].as_str().unwrap()).unwrap()).unwrap();
             let user = json!({
                 "task_id":task["task_id"],"kind":task["kind"],"query":task["query"],
                 "purpose":task["purpose"],"critical_checks":task["critical_checks"],
-                "cards":[],"outcomes":[],"sources":[],"schema":{}
+                "cards":body["cards"],"outcomes":body["opening_outcomes"],
+                "sources":body["delivered_sources"],"schema":body["output_schema"]
             }).to_string();
             (prompt, user)
         };
@@ -4215,17 +4236,18 @@ fn answer_stage_fixture_material(stage: &str) -> (Vec<u8>, Vec<u8>, Vec<String>)
         })).unwrap();
         json!({"slot":i+1,"operation_id":id,"kind":if readiness {"readiness"} else {"answer"},"task_id":task_id,"arm":arm,"request_body_sha256":sha256(&body),"request_bytes":body.len()})
     }).collect::<Vec<_>>();
-    let operation_manifest = serde_json::to_vec(
+    let manifest = serde_json::to_vec(
         &json!({"endpoint_security_mode":"https-required","operations":operations}),
     )
     .unwrap();
-
-    (task_material, operation_manifest, operation_ids)
+    (material, manifest, operation_ids, input_path, input_pin)
 }
 
 #[test]
 fn answer_stage_fixture_material_has_complete_wire_inventory() {
-    let (material, manifest, ids) = answer_stage_fixture_material("fixture-stage");
+    let scratch = Scratch::new();
+    let (material, manifest, ids, _, _) =
+        answer_stage_fixture_material("11111111-2222-4333-8444-555555555555", &scratch);
     let material: Value = serde_json::from_slice(&material).unwrap();
     let manifest: Value = serde_json::from_slice(&manifest).unwrap();
     assert_eq!(material["tasks"].as_array().unwrap().len(), 8);
@@ -4236,6 +4258,41 @@ fn answer_stage_fixture_material_has_complete_wire_inventory() {
         rows[0]["request_body_sha256"],
         "5559b7fb68cae191abb0865e379441d939ee5b3436c184a88ada7c7620e506d3"
     );
+    let tasks = material["tasks"].as_array().unwrap().iter().map(|task| {
+        let answers = task["answers"].as_array().unwrap().iter().map(|answer| {
+            let bytes = STANDARD.decode(answer["body_base64"].as_str().unwrap()).unwrap();
+            json!({"arm":answer["arm"],"body_json":String::from_utf8(bytes).unwrap(),"body_sha256":answer["body_sha256"]})
+        }).collect::<Vec<_>>();
+        json!({"task":{"task_id":task["task_id"],"kind":task["kind"],"query":task["query"],
+            "purpose":task["purpose"],"critical_checks":task["critical_checks"]},"answers":answers})
+    }).collect::<Vec<_>>();
+    let schedule = serde_json::to_vec(&json!({
+        "prompt":include_str!("../../../docs/experiments/evidence/EXP-100/answerer-prompt.txt"),
+        "tasks":tasks
+    }))
+    .unwrap();
+    let path = scratch.0.join("request-schedule.json");
+    fs::write(&path, &schedule).unwrap();
+    let compiled = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        .arg("prepare-answer-requests")
+        .arg(&path)
+        .arg(sha256(&schedule))
+        .output()
+        .unwrap();
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let compiled: Value = serde_json::from_slice(&compiled.stdout).unwrap();
+    for (row, operation) in rows.iter().zip(compiled["operations"].as_array().unwrap()) {
+        assert_eq!(row["operation_id"], operation["operation_id"]);
+        assert_eq!(row["request_body_sha256"], operation["request_sha256"]);
+        assert_eq!(
+            row["request_bytes"],
+            operation["request_json"].as_str().unwrap().len()
+        );
+    }
     for (row, id) in rows.iter().zip(ids) {
         assert_eq!(row["operation_id"], id);
         assert_eq!(row["request_body_sha256"].as_str().unwrap().len(), 64);
@@ -4341,7 +4398,8 @@ fn inspect_answer_stage_handoff_accepts_complete_private_issuer_handoff_and_refu
     }))
     .unwrap();
 
-    let (task_material, operation_manifest, operation_ids) = answer_stage_fixture_material(&stage);
+    let (task_material, operation_manifest, operation_ids, pair_input, pair_pin) =
+        answer_stage_fixture_material(&stage, &scratch);
 
     let mut phase = BTreeMap::<String, Vec<u8>>::new();
     for name in [
@@ -4460,6 +4518,10 @@ fn inspect_answer_stage_handoff_accepts_complete_private_issuer_handoff_and_refu
             .arg(&config_path)
             .args(["--config-sha256", &pin, "--checkout"])
             .arg(&checkout)
+            .arg("--answer-pair-input")
+            .arg(&pair_input)
+            .arg("--answer-pair-input-sha256")
+            .arg(&pair_pin)
             .output()
             .unwrap()
     };
