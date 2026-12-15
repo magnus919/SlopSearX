@@ -72,6 +72,17 @@ fn canonical_value(value: &Value) -> Result<Vec<u8>, String> {
     super::intent_replay::canonical(value)
 }
 
+// Validate the original number tokens before parsing into serde_json::Value.
+fn validate_clock_encoding(raw: &[u8]) -> Result<(), String> {
+    let text = std::str::from_utf8(raw).map_err(|_| "answer stage clock invalid")?;
+    let canonical = ssx_json::canonical_json_text(text, ssx_json::JsonProfile::Utf8Compact)
+        .map_err(|_| "answer stage clock invalid")?;
+    if canonical != raw {
+        return Err("answer stage clock schema invalid".into());
+    }
+    Ok(())
+}
+
 fn parse_handoff_request(raw: &[u8], stage: &str) -> Result<Value, String> {
     super::capture_schedule::validate_unique_json_keys(raw)
         .map_err(|_| "answer handoff request duplicate key")?;
@@ -870,6 +881,7 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
     )?;
     super::capture_schedule::validate_unique_json_keys(&artifacts["stage-clock"])
         .map_err(|_| "answer stage clock duplicate key")?;
+    validate_clock_encoding(&artifacts["stage-clock"])?;
     let clock: Value = serde_json::from_slice(&artifacts["stage-clock"])
         .map_err(|_| "answer stage clock invalid")?;
     if clock.as_object().is_none_or(|object| {
@@ -886,7 +898,6 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
             .any(|key| !object.contains_key(*key))
     }) || clock["schema"] != "coverage-frozen-collection-stage-clock/1"
         || !clock["clock_origin_sha256"].as_str().is_some_and(is_digest)
-        || canonical_value(&clock)? != artifacts["stage-clock"]
     {
         return Err("answer stage clock schema invalid".into());
     }
@@ -1051,6 +1062,17 @@ pub(super) async fn cli(args: &[std::ffi::OsString], execute: bool) -> Result<()
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn clock_encoding_preserves_original_decimal_tokens() {
+        let canonical = br#"{"stage_deadline_monotonic":152256.78912345678,"stage_started_monotonic":123456.78912345678}"#;
+        assert!(super::validate_clock_encoding(canonical).is_ok());
+        assert!(
+            super::validate_clock_encoding(br#"{ "stage_started_monotonic":123456.78912345678}"#)
+                .is_err()
+        );
+        assert!(super::validate_clock_encoding(&[0xff]).is_err());
+    }
+
     use super::*;
 
     fn issuer_shaped_request() -> Vec<u8> {

@@ -4450,12 +4450,12 @@ fn inspect_answer_stage_handoff_accepts_complete_private_issuer_handoff_and_refu
     let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
     let start = now - time::Duration::seconds(2);
     let end = start + time::Duration::seconds(28_800);
-    let clock = serde_json::to_vec(&json!({
+    let clock = ssx_json::canonical_json(&json!({
         "schema":"coverage-frozen-collection-stage-clock/1","stage_started_monotonic":monotonic-2.0,
         "stage_deadline_monotonic":monotonic-2.0+28_800.0,
         "stage_started_utc":start.format(&Rfc3339).unwrap(),"stage_deadline_utc":end.format(&Rfc3339).unwrap(),
         "clock_origin_sha256":sha256(boot.trim().as_bytes())
-    })).unwrap();
+    }), ssx_json::JsonProfile::Utf8Compact).unwrap();
     phase.insert("stage-clock".into(), clock);
     let resolved =
         sha256(&serde_json::to_vec(&json!({"address":"127.0.0.1","port":address.port()})).unwrap());
