@@ -22,6 +22,7 @@ use url::{Host, Url};
 
 const SCOPE: &str = "answer-execution";
 pub(super) const MAX_CALLS: usize = 18;
+pub(super) const MAX_RECEIPT_BYTES: usize = 16_384;
 pub(super) const MAX_REQUEST: usize = 384_000;
 pub(super) const MAX_RESPONSE: usize = 2_000_000;
 const MAX_MILLISECONDS: u64 = 30_000;
@@ -55,7 +56,7 @@ pub(super) struct Permit {
     pub(super) evidence: Limits,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Bindings {
     pub(super) stage_uuid: String,
@@ -157,7 +158,7 @@ fn destination(input: &Input, bindings: &Bindings) -> Result<Url, &'static str> 
 }
 
 fn authorize(input: &Input) -> Result<(Bindings, Url, String), &'static str> {
-    if input.permit_json.len() > 16_384
+    if input.permit_json.len() > MAX_RECEIPT_BYTES
         || digest(input.permit_json.as_bytes()) != input.permit_sha256
         || input.manifest_json.len() > 16_384
         || !(1..=MAX_REQUEST).contains(&input.request_json.len())

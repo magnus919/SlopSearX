@@ -1,37 +1,21 @@
 //! Verify issuer output against the independent digest in the #1407 handoff.
 //! This module never issues, admits, or consumes a permit.
 
-use super::{acquisition::valid_uuid, answer_pairs::identifier, answer_wire::Permit};
+use super::{
+    acquisition::valid_uuid,
+    answer_pairs::identifier,
+    answer_wire::{Bindings, MAX_CALLS, MAX_RECEIPT_BYTES, Permit},
+    transport::{digest, is_digest},
+};
 use serde::Serialize;
 
 const SCOPE: &str = "answer-execution";
-pub(super) const MAX_RECEIPT_BYTES: usize = 16_384;
-
-#[derive(Debug, Serialize)]
-pub(super) struct AnswerBindings<'a> {
-    pub(super) stage_uuid: &'a str,
-    pub(super) source_revision: &'a str,
-    pub(super) protocol_sha256: &'a str,
-    pub(super) cohorts_sha256: &'a str,
-    pub(super) operation_manifest_sha256: &'a str,
-    pub(super) endpoint_sha256: &'a str,
-    pub(super) resolved_destination_sha256: &'a str,
-    pub(super) endpoint_security_mode: &'a str,
-    pub(super) operation_ids: &'a [String],
-}
 
 pub(super) struct VerifiedAnswerPermit;
 
 fn canonical<T: Serialize>(value: &T) -> Result<Vec<u8>, &'static str> {
-    let text = serde_json::to_string(value).map_err(|_| "answer permit encoding invalid")?;
-    super::intent_replay::canonical(
-        &serde_json::from_str(&text).map_err(|_| "answer permit encoding invalid")?,
-    )
-    .map_err(|_| "answer permit canonical encoding invalid")
-}
-
-fn digest(bytes: &[u8]) -> String {
-    super::transport::digest(bytes)
+    let value = serde_json::to_value(value).map_err(|_| "answer permit encoding invalid")?;
+    super::intent_replay::canonical(&value).map_err(|_| "answer permit canonical encoding invalid")
 }
 
 fn valid_hex(value: &str, length: usize) -> bool {
@@ -43,31 +27,31 @@ fn valid_hex(value: &str, length: usize) -> bool {
 
 impl VerifiedAnswerPermit {
     pub(super) fn verify(
-        bindings: &AnswerBindings<'_>,
+        bindings: &Bindings,
         receipt: &[u8],
         expected_receipt_sha256: &str,
     ) -> Result<Self, &'static str> {
-        if !valid_uuid(bindings.stage_uuid)
-            || !valid_hex(bindings.source_revision, 40)
+        if !valid_uuid(&bindings.stage_uuid)
+            || !valid_hex(&bindings.source_revision, 40)
             || [
-                bindings.protocol_sha256,
-                bindings.cohorts_sha256,
-                bindings.operation_manifest_sha256,
-                bindings.endpoint_sha256,
-                bindings.resolved_destination_sha256,
+                &bindings.protocol_sha256,
+                &bindings.cohorts_sha256,
+                &bindings.operation_manifest_sha256,
+                &bindings.endpoint_sha256,
+                &bindings.resolved_destination_sha256,
             ]
             .iter()
-            .any(|pin| !valid_hex(pin, 64))
+            .any(|pin| !is_digest(pin))
             || !matches!(
-                bindings.endpoint_security_mode,
+                bindings.endpoint_security_mode.as_str(),
                 "https-required" | "trusted-private-http"
             )
-            || bindings.operation_ids.len() != 18
+            || bindings.operation_ids.len() != MAX_CALLS
             || bindings
                 .operation_ids
                 .iter()
                 .any(|id| id.len() > 64 || !identifier(id))
-            || !valid_hex(expected_receipt_sha256, 64)
+            || !is_digest(expected_receipt_sha256)
             || receipt.is_empty()
             || receipt.len() > MAX_RECEIPT_BYTES
             || digest(receipt) != expected_receipt_sha256
@@ -80,16 +64,8 @@ impl VerifiedAnswerPermit {
             || permit.schema != "coverage-operator-authority-receipt/1"
             || permit.scope != SCOPE
             || permit.decision != "allow"
-            || permit.bindings.stage_uuid != bindings.stage_uuid
-            || permit.bindings.source_revision != bindings.source_revision
-            || permit.bindings.protocol_sha256 != bindings.protocol_sha256
-            || permit.bindings.cohorts_sha256 != bindings.cohorts_sha256
-            || permit.bindings.operation_manifest_sha256 != bindings.operation_manifest_sha256
-            || permit.bindings.endpoint_sha256 != bindings.endpoint_sha256
-            || permit.bindings.resolved_destination_sha256 != bindings.resolved_destination_sha256
-            || permit.bindings.endpoint_security_mode != bindings.endpoint_security_mode
-            || permit.bindings.operation_ids != bindings.operation_ids
-            || permit.evidence.max_calls != 18
+            || permit.bindings != *bindings
+            || permit.evidence.max_calls != MAX_CALLS
             || permit.evidence.request_bytes_maximum != super::answer_wire::MAX_REQUEST
             || permit.evidence.response_bytes_maximum != super::answer_wire::MAX_RESPONSE
         {
@@ -104,29 +80,29 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
 
-    fn fixture_bindings<'a>(
-        revision: &'a str,
-        protocol: &'a str,
-        cohorts: &'a str,
-        manifest: &'a str,
-        endpoint: &'a str,
-        destination: &'a str,
-        operations: &'a [String],
-    ) -> AnswerBindings<'a> {
-        AnswerBindings {
-            stage_uuid: "11111111-2222-4333-8444-555555555555",
-            source_revision: revision,
-            protocol_sha256: protocol,
-            cohorts_sha256: cohorts,
-            operation_manifest_sha256: manifest,
-            endpoint_sha256: endpoint,
-            resolved_destination_sha256: destination,
-            endpoint_security_mode: "https-required",
-            operation_ids: operations,
+    fn fixture_bindings(
+        revision: &str,
+        protocol: &str,
+        cohorts: &str,
+        manifest: &str,
+        endpoint: &str,
+        destination: &str,
+        operations: &[String],
+    ) -> Bindings {
+        Bindings {
+            stage_uuid: "11111111-2222-4333-8444-555555555555".to_owned(),
+            source_revision: revision.to_owned(),
+            protocol_sha256: protocol.to_owned(),
+            cohorts_sha256: cohorts.to_owned(),
+            operation_manifest_sha256: manifest.to_owned(),
+            endpoint_sha256: endpoint.to_owned(),
+            resolved_destination_sha256: destination.to_owned(),
+            endpoint_security_mode: "https-required".to_owned(),
+            operation_ids: operations.to_owned(),
         }
     }
 
-    fn issuer_receipt(bindings: &AnswerBindings<'_>) -> Vec<u8> {
+    fn issuer_receipt(bindings: &Bindings) -> Vec<u8> {
         canonical(&json!({
             "schema":"coverage-operator-authority-receipt/1",
             "scope":"answer-execution",
@@ -154,7 +130,7 @@ mod tests {
         let manifest = "d".repeat(64);
         let endpoint = "e".repeat(64);
         let destination = "f".repeat(64);
-        let operations = (0..18)
+        let operations = (0..MAX_CALLS)
             .map(|index| format!("op-{index}"))
             .collect::<Vec<_>>();
         let bindings = fixture_bindings(
@@ -167,6 +143,13 @@ mod tests {
             &operations,
         );
         let receipt = issuer_receipt(&bindings);
+        let parsed: Permit = serde_json::from_slice(&receipt).unwrap();
+        let previous_json: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&parsed).unwrap()).unwrap();
+        assert_eq!(
+            canonical(&parsed).unwrap(),
+            super::super::intent_replay::canonical(&previous_json).unwrap()
+        );
         let pin = digest(&receipt);
         assert!(VerifiedAnswerPermit::verify(&bindings, &receipt, &pin).is_ok());
     }
@@ -179,7 +162,7 @@ mod tests {
         let manifest = "d".repeat(64);
         let endpoint = "e".repeat(64);
         let destination = "f".repeat(64);
-        let operations = (0..18)
+        let operations = (0..MAX_CALLS)
             .map(|index| format!("op-{index}"))
             .collect::<Vec<_>>();
         let bindings = fixture_bindings(
@@ -193,6 +176,24 @@ mod tests {
         );
         let receipt = issuer_receipt(&bindings);
         assert!(VerifiedAnswerPermit::verify(&bindings, &receipt, &"0".repeat(64)).is_err());
+        let uppercase_revision = fixture_bindings(
+            &revision.to_uppercase(),
+            &protocol,
+            &cohorts,
+            &manifest,
+            &endpoint,
+            &destination,
+            &operations,
+        );
+        let uppercase_receipt = issuer_receipt(&uppercase_revision);
+        assert!(
+            VerifiedAnswerPermit::verify(
+                &uppercase_revision,
+                &uppercase_receipt,
+                &digest(&uppercase_receipt)
+            )
+            .is_err()
+        );
 
         let changed_protocol = "9".repeat(64);
         let changed = fixture_bindings(

@@ -2,8 +2,8 @@
 
 use super::{
     ANSWER_STAGE_USAGE as USAGE,
-    answer_authority::{AnswerBindings, MAX_RECEIPT_BYTES, VerifiedAnswerPermit},
-    answer_wire,
+    answer_authority::VerifiedAnswerPermit,
+    answer_wire::{self, Bindings, MAX_RECEIPT_BYTES},
     transport::{digest as sha256, is_digest},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -920,18 +920,19 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
     {
         return Err("answer handoff operation binding mismatch".into());
     }
-    let permit_bindings = AnswerBindings {
-        stage_uuid: stage,
+    let permit_bindings = Bindings {
+        stage_uuid: stage.to_owned(),
         source_revision: config["source_revision"]
             .as_str()
-            .ok_or("answer source revision missing")?,
-        protocol_sha256: &protocol_sha,
-        cohorts_sha256: &cohorts_sha,
-        operation_manifest_sha256: &sha256(operation_manifest),
-        endpoint_sha256: &endpoint_sha,
-        resolved_destination_sha256: resolved_sha,
-        endpoint_security_mode: mode,
-        operation_ids: &operation_ids,
+            .ok_or("answer source revision missing")?
+            .to_owned(),
+        protocol_sha256: protocol_sha,
+        cohorts_sha256: cohorts_sha,
+        operation_manifest_sha256: sha256(operation_manifest),
+        endpoint_sha256: endpoint_sha,
+        resolved_destination_sha256: resolved_sha.to_owned(),
+        endpoint_security_mode: mode.to_owned(),
+        operation_ids,
     };
     VerifiedAnswerPermit::verify(&permit_bindings, &receipt_raw_unpinned, receipt_pin)
         .map_err(str::to_string)?;
@@ -948,7 +949,7 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
             .ok_or("answer artifact manifest digest missing")?
             .to_owned(),
         permit_sha256: receipt_pin.to_owned(),
-        operation_count: operation_ids.len(),
+        operation_count: permit_bindings.operation_ids.len(),
         stage_deadline_utc: clock["stage_deadline_utc"]
             .as_str()
             .ok_or("answer stage deadline missing")?
