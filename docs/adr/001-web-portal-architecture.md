@@ -118,6 +118,9 @@ release, but a proxy route switch may be used for a canary.
   parity, deterministic failure fixtures, keyboard/screen-reader checks, and
   browser journeys must pass before release.
 
+[ADR 011](011-automate-portal-release-evidence.md) superseded the screen-reader
+session requirement on 2026-12-15 and defines the current evidence contract.
+
 ## External observations
 
 The design study is intentionally small and dated. SearXNG exposes configured

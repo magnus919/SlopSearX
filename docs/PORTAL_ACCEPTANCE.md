@@ -2,7 +2,8 @@
 
 This matrix is the release contract for milestone #9. It separates browser
 overhead from upstream engine latency so a slow source is not misdiagnosed as a
-slow interface.
+slow interface. [ADR 011](adr/011-automate-portal-release-evidence.md) records
+the current browser and accessibility evidence decision.
 
 ## Browser matrix
 
@@ -36,8 +37,8 @@ supplementary evidence.
   are at least 3:1. Meaning never depends on color alone.
 - At 320 CSS px and at the measured half-desktop CSS viewport, preserve query
   editing, source attribution, result activation and pagination. Measure the
-  document width and check that the renderer keeps controls within the
-  viewport and clear of overlays.
+  document width and check that controls and result targets are visible within
+  the viewport, including through their ancestors, and clear of overlays.
 - `prefers-reduced-motion: reduce` removes decorative transitions and loading
   movement.
 

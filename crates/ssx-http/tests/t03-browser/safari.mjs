@@ -11,6 +11,20 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 // These functions execute inside the browser. Keep the viewport geometry
 // with the PNG so a successful navigation alone cannot qualify a screenshot.
+function elementVisibility(element) {
+  const style = getComputedStyle(element);
+  const targetOpacity = Number(style.opacity);
+  let effectiveOpacity = targetOpacity;
+  for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
+    effectiveOpacity *= Number(getComputedStyle(ancestor).opacity);
+  }
+  return {
+    visible: style.visibility === 'visible' && effectiveOpacity > 0,
+    target_opacity: targetOpacity,
+    effective_opacity: effectiveOpacity,
+  };
+}
+
 function screenshotFrame({ targets, focus }) {
   const viewport = { width: document.documentElement.clientWidth, height: innerHeight };
   const scroll = { x: scrollX, y: scrollY };
@@ -28,19 +42,12 @@ function screenshotFrame({ targets, focus }) {
         return { x, y, clear: element.contains(document.elementFromPoint(x, y)) };
       })
       : [];
-    const style = getComputedStyle(element);
-    const targetOpacity = Number(style.opacity);
-    let effectiveOpacity = targetOpacity;
-    for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
-      effectiveOpacity *= Number(getComputedStyle(ancestor).opacity);
-    }
+    const visibility = elementVisibility(element);
     return {
       selector,
       bounds: { left, top, right, bottom, width, height },
-      visible: inViewport && style.visibility === 'visible'
-        && effectiveOpacity > 0 && points.every(point => point.clear),
-      target_opacity: targetOpacity,
-      effective_opacity: effectiveOpacity,
+      ...visibility,
+      visible: inViewport && visibility.visible && points.every(point => point.clear),
       points,
       text: element.innerText.trim(),
       semantics: ['role', 'aria-label', 'aria-current', 'aria-invalid', 'aria-describedby']
@@ -54,17 +61,28 @@ function screenshotFrame({ targets, focus }) {
   };
 }
 
-function sampleWithTransparentAncestor(spec) {
-  const target = document.querySelector(spec.focus);
-  const ancestor = target.closest('details');
+function withTransparentAncestor(ancestor, sample) {
   const previousStyle = ancestor.getAttribute('style');
   try {
     ancestor.style.setProperty('opacity', '0', 'important');
-    return screenshotFrame(spec);
+    return sample();
   } finally {
     if (previousStyle === null) ancestor.removeAttribute('style');
     else ancestor.setAttribute('style', previousStyle);
   }
+}
+
+function waitForResultEntry(done) {
+  const card = document.querySelector('#result-1');
+  const animation = card?.getAnimations().find(animation => animation.animationName === 'rise');
+  if (!animation) return done(Boolean(card));
+
+  let timer;
+  const timeout = new Promise(resolve => { timer = setTimeout(() => resolve(false), 2500); });
+  Promise.race([animation.finished.then(() => true, () => false), timeout]).then(settled => {
+    clearTimeout(timer);
+    done(settled);
+  });
 }
 
 function stableScreenshotFrame(before, after) {
@@ -243,7 +261,22 @@ try {
       { type: 'keyDown', value }, { type: 'keyUp', value },
     ] }],
   });
-  const frameDeclaration = 'const screenshotFrame = (' + screenshotFrame.toString() + ');';
+  const visibilityDeclarations = [elementVisibility, withTransparentAncestor].map(fn => fn.toString()).join('\n');
+  const observeRendered = (fn, args = [], ancestor = null) => call('/execute/sync', 'POST', {
+    script: visibilityDeclarations + `
+      const [args, ancestor] = arguments;
+      const sample = () => (${fn.toString()})(...args);
+      return ancestor ? withTransparentAncestor(document.querySelector(ancestor), sample) : sample();
+    `,
+    args: [args, ancestor],
+  });
+  const frameDeclaration = visibilityDeclarations + '\n' + screenshotFrame.toString() + '\n';
+  const settleResult = async () => {
+    const settled = await call('/execute/async', 'POST', {
+      script: '(' + waitForResultEntry.toString() + ')(arguments[arguments.length - 1]);', args: [],
+    });
+    assert(settled, 'Safari result did not finish its entry animation');
+  };
   const screenshot = async (name, framing) => {
     let frame;
     if (framing) {
@@ -428,10 +461,11 @@ try {
   assert.equal(receipt.reflow.desktop.search_panel_position, 'sticky');
   await screenshot('reflow-reference-1280x900');
 
-  const focusedControl = () => observe(() => {
+  const focusedControl = () => observeRendered(() => {
     const control = document.activeElement;
     return {
       tag: control.localName, id: control.id, name: control.getAttribute('name'),
+      ...elementVisibility(control),
       focusVisible: control.matches(':focus-visible'),
       outline: getComputedStyle(control).outlineStyle,
     };
@@ -444,6 +478,7 @@ try {
   const firstFocus = await focusedControl();
   receipt.focus_order.push(firstFocus);
   assert.equal(firstFocus.id, 'portal-query');
+  assert(firstFocus.visible, 'Safari focused query is rendered');
   const visitedFields = [];
   for (let step = 0; step < 8 && visitedFields.length < focusSequence.length; step += 1) {
     await press('\uE004');
@@ -451,13 +486,35 @@ try {
     receipt.focus_order.push(active);
     if (active.tag === 'select') {
       assert.equal(active.name, focusSequence[visitedFields.length], 'Safari filter focus order');
-      assert(active.focusVisible && active.outline !== 'none', 'Safari keyboard focus style');
+      assert(active.visible && active.focusVisible && active.outline !== 'none', 'Safari keyboard focus style');
       visitedFields.push(active.name);
     }
   }
   assert.deepEqual(visitedFields, focusSequence);
   await screenshot('keyboard-filter-order');
   receipt.cases.push('keyboard-filter-order');
+
+  function compactTarget(target) {
+    const node = document.querySelector(target);
+    if (!node) return null;
+    node.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'auto' });
+    const box = node.getBoundingClientRect();
+    const bounds = {
+      top: box.top, bottom: box.bottom, left: box.left, right: box.right,
+      width: box.width, height: box.height,
+    };
+    const points = [...node.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0)
+      .flatMap(rect => [.25, .5, .75].map(portion => {
+        const x = rect.left + rect.width * portion;
+        const y = rect.top + rect.height / 2;
+        return { x, y, clear: node.contains(document.elementFromPoint(x, y)) };
+      }));
+    return {
+      bounds, ...elementVisibility(node), points,
+      text: node.textContent.trim(), width: document.documentElement.clientWidth,
+      height: innerHeight,
+    };
+  }
 
   for (const [width, height] of [[640, 450], [320, 640]]) {
     const layout = { viewport: await sizeViewport(width, height) };
@@ -484,6 +541,7 @@ try {
     await resultsPage(edited, 1);
     layout.edited_viewport = await sizeViewport(width, height);
     checkViewport(layout.edited_viewport);
+    await settleResult();
 
     // Sample rendered boxes, including actual hit-testing, so a sticky form
     // obscuring a card or pager cannot pass based only on scrollWidth.
@@ -495,32 +553,19 @@ try {
       ['result', '#result-1 .result-link'],
       ['next', 'a[aria-label="Try next result page"]'],
     ]) {
-      const box = await observe(target => {
-        const node = document.querySelector(target);
-        if (!node) return null;
-        node.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'auto' });
-        const box = node.getBoundingClientRect();
-        const bounds = {
-          top: box.top, bottom: box.bottom, left: box.left, right: box.right,
-          width: box.width, height: box.height,
-        };
-        const points = [...node.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0)
-          .flatMap(rect => [.25, .5, .75].map(portion => {
-            const x = rect.left + rect.width * portion;
-            const y = rect.top + rect.height / 2;
-            return { x, y, clear: node.contains(document.elementFromPoint(x, y)) };
-          }));
-        return {
-          bounds, visible: getComputedStyle(node).visibility === 'visible', points,
-          text: node.textContent.trim(), width: document.documentElement.clientWidth,
-          height: innerHeight,
-        };
-      }, selector);
+      const box = await observeRendered(compactTarget, [selector]);
       layout.targets[name] = box;
       assert(box?.visible && box.bounds.width > 0 && box.bounds.height > 0, name + ' is visible at ' + width);
       assert(box.bounds.left >= 0 && box.bounds.right <= box.width, name + ' fits the compact width');
       assert(box.bounds.top >= 0 && box.bounds.bottom <= box.height, name + ' fits the visible height');
       assert(box.points.length > 0 && box.points.every(point => point.clear), name + ' is unobscured at ' + width);
+      if (width === 320 && name === 'result') {
+        const hidden = await observeRendered(compactTarget, [selector], '.results-list');
+        layout.transparent_result_control = hidden;
+        assert(hidden.target_opacity > 0 && hidden.points.length > 0 && hidden.points.every(point => point.clear));
+        assert.equal(hidden.effective_opacity, 0);
+        assert.equal(hidden.visible, false, 'a transparent ancestor must fail compact target visibility');
+      }
     }
     assert.equal(layout.targets.source.text, 'example.org', 'result site attribution');
     assert.equal(layout.targets.engine.text, 'alpha', 'result engine attribution');
@@ -563,7 +608,7 @@ try {
   }
 
   await navigate('/search?q=safari-repair&safesearch=2&categories=general');
-  receipt.error_semantics = await observe(() => {
+  const errorSemantics = () => {
     const alert = document.querySelector('#portal-error');
     const field = document.querySelector('select[name="safesearch"]');
     return {
@@ -571,14 +616,15 @@ try {
       live: alert?.getAttribute('aria-live'),
       atomic: alert?.getAttribute('aria-atomic'),
       text: alert?.innerText,
-      visible: alert?.getClientRects().length > 0 && getComputedStyle(alert).visibility === 'visible',
+      visible: alert?.getClientRects().length > 0 && elementVisibility(alert).visible,
       hidden_ancestor: !!alert?.closest('[aria-hidden="true"], [inert], [aria-live="off"]'),
       field_invalid: field?.getAttribute('aria-invalid'),
       field_descriptions: field?.getAttribute('aria-describedby')?.split(/\s+/),
       repair_focused: document.activeElement === field,
       repair_disclosed: field?.closest('details').open,
     };
-  });
+  };
+  receipt.error_semantics = await observeRendered(errorSemantics);
   const announced = receipt.error_semantics;
   assert.equal(announced.role, 'alert');
   assert([null, 'assertive'].includes(announced.live));
@@ -588,6 +634,9 @@ try {
   assert.equal(announced.field_invalid, 'true');
   assert.deepEqual(announced.field_descriptions, ['portal-error', 'strict-safesearch-note']);
   assert(announced.repair_focused && announced.repair_disclosed);
+  receipt.transparent_alert_control = await observeRendered(errorSemantics, [], '.results-shell:has(> #portal-error)');
+  assert.equal(receipt.transparent_alert_control.text, announced.text);
+  assert.equal(receipt.transparent_alert_control.visible, false, 'a transparent ancestor must hide the alert');
   const loggedCalls = (await readFile(adapterCallsPath, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
   assert(!loggedCalls.some(request => request.query === 'safari-repair'));
   const repair = 'select[name="safesearch"]';
@@ -595,10 +644,9 @@ try {
   await screenshot('invalid-safesearch-recovery', {
     anchor: repairLabel, targets: [repairLabel, repair], focus: repair,
   });
-  receipt.transparent_ancestor_control = await call('/execute/sync', 'POST', {
-    script: frameDeclaration + 'return (' + sampleWithTransparentAncestor.toString() + ')(arguments[0]);',
-    args: [{ targets: [repair], focus: repair }],
-  });
+  receipt.transparent_ancestor_control = await observeRendered(
+    screenshotFrame, [{ targets: [repair], focus: repair }], 'details:has(' + repair + ')',
+  );
   const transparent = receipt.transparent_ancestor_control;
   const [transparentTarget] = transparent.targets;
   assert(transparent.focus_preserved && transparentTarget.target_opacity > 0);
@@ -624,21 +672,23 @@ try {
   assert.equal(snippetContent.width + 'x' + snippetContent.height, '1440x900');
   await navigate('/search?q=malicious&categories=general');
   await resultsPage('malicious', 1);
-  receipt.escaped_result = await execute(`
+  await settleResult();
+  const escapedResult = () => {
     const card = document.querySelector('article[data-result-card]');
     const content = card?.querySelector('.result-content');
     const highlight = content?.querySelector('strong');
     const bounds = content?.getBoundingClientRect();
     return {
       visible: bounds?.height > 0 && bounds.top >= 0 && bounds.bottom <= innerHeight
-        && getComputedStyle(content).visibility === 'visible',
+        && elementVisibility(content).visible,
       text: content?.innerText,
       highlight: highlight?.innerText,
       unexpectedElements: content?.querySelectorAll('img,svg,em').length,
       title: card?.querySelector('h2')?.innerText,
       unsafeLinks: card?.querySelectorAll('.result-link, .result-action').length,
     };
-  `);
+  };
+  receipt.escaped_result = await observeRendered(escapedResult);
   assert.deepEqual(receipt.escaped_result, {
     visible: true,
     text: 'safe match <svg onload=alert(1)> <em onclick=alert(1)>unsafe</em>',
@@ -647,6 +697,8 @@ try {
     title: '<img src=x onerror=alert(1)> & source',
     unsafeLinks: 0,
   });
+  receipt.transparent_snippet_control = await observeRendered(escapedResult, [], '.results-list');
+  assert.deepEqual(receipt.transparent_snippet_control, { ...receipt.escaped_result, visible: false });
   await screenshot('escaped-result-snippet');
   receipt.cases.push('escaped-result-snippet');
   assert.deepEqual(receipt.cases, [
