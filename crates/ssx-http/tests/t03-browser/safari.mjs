@@ -28,11 +28,19 @@ function screenshotFrame({ targets, focus }) {
         return { x, y, clear: element.contains(document.elementFromPoint(x, y)) };
       })
       : [];
+    const style = getComputedStyle(element);
+    const targetOpacity = Number(style.opacity);
+    let effectiveOpacity = targetOpacity;
+    for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      effectiveOpacity *= Number(getComputedStyle(ancestor).opacity);
+    }
     return {
       selector,
       bounds: { left, top, right, bottom, width, height },
-      visible: inViewport && getComputedStyle(element).visibility === 'visible'
-        && getComputedStyle(element).opacity !== '0' && points.every(point => point.clear),
+      visible: inViewport && style.visibility === 'visible'
+        && effectiveOpacity > 0 && points.every(point => point.clear),
+      target_opacity: targetOpacity,
+      effective_opacity: effectiveOpacity,
       points,
       text: element.innerText.trim(),
       semantics: ['role', 'aria-label', 'aria-current', 'aria-invalid', 'aria-describedby']
@@ -44,6 +52,19 @@ function screenshotFrame({ targets, focus }) {
     active: { tag: active?.localName, id: active?.id, name: active?.getAttribute('name') },
     focus_preserved: !focus || active?.matches(focus) === true,
   };
+}
+
+function sampleWithTransparentAncestor(spec) {
+  const target = document.querySelector(spec.focus);
+  const ancestor = target.closest('details');
+  const previousStyle = ancestor.getAttribute('style');
+  try {
+    ancestor.style.setProperty('opacity', '0', 'important');
+    return screenshotFrame(spec);
+  } finally {
+    if (previousStyle === null) ancestor.removeAttribute('style');
+    else ancestor.setAttribute('style', previousStyle);
+  }
 }
 
 function stableScreenshotFrame(before, after) {
@@ -574,6 +595,17 @@ try {
   await screenshot('invalid-safesearch-recovery', {
     anchor: repairLabel, targets: [repairLabel, repair], focus: repair,
   });
+  receipt.transparent_ancestor_control = await call('/execute/sync', 'POST', {
+    script: frameDeclaration + 'return (' + sampleWithTransparentAncestor.toString() + ')(arguments[0]);',
+    args: [{ targets: [repair], focus: repair }],
+  });
+  const transparent = receipt.transparent_ancestor_control;
+  const [transparentTarget] = transparent.targets;
+  assert(transparent.focus_preserved && transparentTarget.target_opacity > 0);
+  assert.equal(transparentTarget.points.length, 3);
+  assert(transparentTarget.points.every(point => point.clear));
+  assert.equal(transparentTarget.effective_opacity, 0);
+  assert.equal(transparentTarget.visible, false, 'Safari accepted a target with a transparent ancestor');
   await screenshot('invalid-safesearch-alert', {
     anchor: '#portal-error', targets: ['#portal-error', '#portal-error p'], focus: repair,
   });
