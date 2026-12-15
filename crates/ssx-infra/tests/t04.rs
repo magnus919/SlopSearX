@@ -165,16 +165,15 @@ async fn legacy_rows(
     store: &OAuthStore,
     kind: LegacyOAuthKind,
 ) -> Vec<ssx_infra::valkey::oauth::LegacyOAuthCensusRecord> {
-    let mut cursor = 0;
+    let mut continuation = store.legacy_census_continuation(kind);
     let mut records = Vec::new();
-    for _ in 0..128 {
-        let page = store.legacy_census_page(kind, cursor).await.unwrap();
+    for _ in 0..4096 {
+        let page = store.legacy_census_page(&mut continuation).await.unwrap();
         assert_eq!(page.kind, kind);
         assert_eq!(page.returned_records, page.records.len());
         assert_eq!(page.consistency, "sequential_read_only_not_transactional");
         records.extend(page.records);
-        cursor = page.next_cursor;
-        if cursor == 0 {
+        if !page.has_more {
             return records;
         }
     }
@@ -460,19 +459,16 @@ async fn legacy_oauth_census_is_bounded_redacted_and_read_only() {
         r#"{"code":"oversized-key"}"#,
     );
     let key_store = oauth(&key_server, OAuthTtls::default());
-    let mut cursor = 0;
+    let mut continuation = key_store.legacy_census_continuation(LegacyOAuthKind::Code);
     let mut rejected_oversized_key = false;
-    for _ in 0..128 {
-        match key_store
-            .legacy_census_page(LegacyOAuthKind::Code, cursor)
-            .await
-        {
+    for _ in 0..4096 {
+        match key_store.legacy_census_page(&mut continuation).await {
             Err(_) => {
                 rejected_oversized_key = true;
                 break;
             }
-            Ok(page) if page.next_cursor == 0 => break,
-            Ok(page) => cursor = page.next_cursor,
+            Ok(page) if !page.has_more => break,
+            Ok(_) => {}
         }
     }
     assert!(rejected_oversized_key);

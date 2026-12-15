@@ -49,6 +49,10 @@ const TESTS: &[&str] = &[
     "source_registration_model_dump_roundtrips_complete_nullable_metadata",
     "wrong_type_and_invalid_binding_are_nonmutating_and_authorities_isolate",
 ];
+const CENSUS_UNIT_TESTS: &[&str] = &[
+    "valkey::oauth::census_tests::census_continuation_is_bound_to_store_and_authority",
+    "valkey::oauth::census_tests::legacy_scan_reply_spills_without_loss_or_rescan",
+];
 pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     let read = |p: &str| fs::read(root.join(p)).map_err(|e| e.to_string());
     let corpus = validate(
@@ -120,8 +124,48 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
         &["test", "--locked", "-p", "ssx-infra", "--test", "t04"],
         records,
     )?;
-    if !output.contains("15 passed; 0 failed; 0 ignored") {
+    let expected_integration_result = format!("{} passed; 0 failed; 0 ignored", TESTS.len());
+    if !output.contains(&expected_integration_result) {
         return Err("T04 native integration tests missing or ignored".into());
+    }
+    let census_list = command(
+        root,
+        "cargo",
+        &[
+            "test",
+            "--locked",
+            "-p",
+            "ssx-infra",
+            "--lib",
+            "valkey::oauth::census_tests",
+            "--",
+            "--list",
+        ],
+        records,
+    )?;
+    let census_tests = census_list
+        .lines()
+        .filter_map(|line| line.strip_suffix(": test"))
+        .collect::<BTreeSet<_>>();
+    if census_tests != CENSUS_UNIT_TESTS.iter().copied().collect() {
+        return Err("T04 legacy census unit test inventory differs".into());
+    }
+    let census_output = command(
+        root,
+        "cargo",
+        &[
+            "test",
+            "--locked",
+            "-p",
+            "ssx-infra",
+            "--lib",
+            "valkey::oauth::census_tests",
+        ],
+        records,
+    )?;
+    let expected_census_result = format!("{} passed; 0 failed; 0 ignored", CENSUS_UNIT_TESTS.len());
+    if !census_output.contains(&expected_census_result) {
+        return Err("T04 legacy census unit tests missing or ignored".into());
     }
     let domain_list = command(
         root,
@@ -172,7 +216,7 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     if !docs.contains("1 passed; 0 failed; 0 ignored") {
         return Err("T04 credential serialization negative missing".into());
     }
-    records.push(json!({"kind":"t04_authority","source_baseline":BASELINE,"corpus_sha256":CORPUS,"private_valkey_tests":14,"scope":"state transitions and read-only legacy OAuth census only; no endpoint, migration, reverse-compatibility, provider or deployment claim"}));
+    records.push(json!({"kind":"t04_authority","source_baseline":BASELINE,"corpus_sha256":CORPUS,"private_valkey_tests":TESTS.len(),"legacy_census_unit_tests":CENSUS_UNIT_TESTS.len(),"scope":"state transitions and bounded read-only legacy OAuth census only; no endpoint, migration, reverse-compatibility, provider or deployment claim"}));
     Ok(())
 }
 #[cfg(test)]

@@ -2,12 +2,18 @@
 
 This slice adds `OAuthStore::legacy_census_page` as a read-only primitive over
 the exact legacy Python key families `mcp:oauth:{client,code,access,refresh}:*`.
-The scan is one bounded Valkey `SCAN` page per call (count hint 32, hard cap
-128 returned keys); callers keep an independent cursor for each family. Reads
-are sequential and not a transactional snapshot. Repeat a full pass before
-using the observations for reconciliation. The cap is checked after each
-server reply because SCAN's count is only a hint; an oversized page is an
-error with no returned cursor, never a truncated successful page.
+The scan uses Valkey `SCAN` with count hint 32. Each returned page contains at
+most 128 records. Because SCAN's count is only a hint, a single reply may
+contain more keys. The API retains the exact remaining keys in an opaque,
+process-local continuation and drains them before issuing another SCAN. The
+continuation is bound to the originating Valkey connection and OAuth authority.
+It is not serializable or printable and must stay in memory. A reply is rejected
+if it exceeds 4,096 entries or 1 MiB of key bytes, or contains a key longer than
+8 KiB or outside the selected family. Such a reply poisons the continuation and
+returns a static error without a successful partial page. Restart the whole
+family pass from cursor zero after the cause is resolved. Reads are sequential
+and not a transactional snapshot. Repeat a full pass before using observations
+for reconciliation.
 
 A full cursor walk may return the same key more than once. Aggregate by
 `(LegacyOAuthKind, record_id)` across all pages and collapse a duplicate only
@@ -42,12 +48,17 @@ logical versus physical expiry, malformed/oversized/wrong-type outcomes and
 that the observation leaves fixture bytes and types unchanged. The test also
 confirms the existing native T04 client/code/access/refresh readers still deny
 these legacy keys as missing. The exact test is required by
-`cargo xtask check T04` and runs in the existing private-Valkey T04 job. This
-slice adds a library primitive only; it is not wired to a command, HTTP or MCP
-surface.
+`cargo xtask check T04` and runs in the existing private-Valkey T04 job. A
+deterministic state test injects one synthetic 129-key SCAN reply. It proves the
+reply drains as 128 records and then one record, with no next SCAN cursor
+available until the spill is consumed. A second state test verifies that a
+continuation is refused by a different Valkey connection or OAuth authority.
+The T04 gate runs both tests separately from its private-Valkey integration
+inventory. This slice adds a library primitive only. It is not wired to a
+command, HTTP or MCP surface.
 
 This is only legacy OAuth inventory preparation. The legacy namespace has no
-authority partition; the API makes no tenant attribution. Native T04 records
+authority partition. The API makes no tenant attribution. Native T04 records
 remain in their separate authority-fingerprinted namespace. This slice does
 not export records, mutate either namespace, migrate or reconcile live data,
 prove either reader can consume the other's writes, establish reverse
