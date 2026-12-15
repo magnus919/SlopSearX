@@ -474,6 +474,55 @@ async def test_operator_answer_authority_consumes_bound_file_leases(tmp_path, mo
                 **{**bindings, "answer_result": result}, native_transport_sha256=evidence.native_transport_sha256
             )
 
+        # Exercise the native coordinator receipt schema through the resource consumer.
+        # Pins here are independent fixture inputs, as they must be in an operator run.
+        pins = resource.NativeAnswerPins("a" * 64, "b" * 64, evidence.native_transport_sha256)
+        native_terminal = json.loads(evidence.terminal_inventory_bytes)
+        native_controls = native_terminal["execution_control_attestation"]
+        native_controls.update(
+            schema="coverage-native-answer-execution-controls/1",
+            producer_module_sha256=pins.producer_sha256,
+            execution_controls_module_sha256=pins.controls_sha256,
+        )
+        native_bytes = answer_execution._canonical(native_terminal)
+        terminal_path = evidence.result_root / f"{plan.stage_uuid}.answer-terminal-inventory.json"
+        native_result = replace(evidence.result, terminal_receipt_sha256=sha(native_bytes))
+        try:
+            terminal_path.write_bytes(native_bytes)
+            native_bindings = {
+                **bindings,
+                "answer_result": native_result,
+                "expected_terminal_sha256": sha(native_bytes),
+            }
+            observed_native = resource._answer_observations(**native_bindings, native_answer_pins=pins)
+            assert observed_native["answerer_retries"] == 0
+            for wrong in (
+                replace(
+                    pins, producer_sha256=resource.execution_controls.module_source_sha256(answer_execution.__file__)
+                ),
+                replace(
+                    pins,
+                    controls_sha256=resource.execution_controls.module_source_sha256(
+                        resource.execution_controls.__file__
+                    ),
+                ),
+                replace(pins, executable_sha256="f" * 64),
+            ):
+                with pytest.raises(resource.ResourceEvidenceError, match="answer-control-attestation-binding"):
+                    resource._answer_observations(**native_bindings, native_answer_pins=wrong)
+            with pytest.raises(resource.ResourceEvidenceError, match="answer-control-attestation-binding"):
+                resource._answer_observations(
+                    **native_bindings, native_transport_sha256=evidence.native_transport_sha256
+                )
+            with pytest.raises(resource.ResourceEvidenceError, match="native-answer-pins-invalid"):
+                resource._answer_observations(
+                    **native_bindings,
+                    native_answer_pins=pins,
+                    native_transport_sha256=evidence.native_transport_sha256,
+                )
+        finally:
+            terminal_path.write_bytes(evidence.terminal_inventory_bytes)
+
         with mock.patch.object(answer_execution, "_make_requests", side_effect=unexpected_parser):
             observed = observe_resources(evidence.result)
             assert observed["answerer_retries"] == 0
@@ -1245,6 +1294,260 @@ class StageRuntimeWiringTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(runtime.RuntimeWiringError, "answer-operation-manifest-authority-mismatch"):
                     await executors.answerer(plan, tasks)
                 dispatch.assert_not_called()
+
+
+_NATIVE_ANSWER_EXTERNAL_SOURCES = (
+    "crates/ssx-infra/src/coverage_collection.rs",
+    "crates/ssx-infra/src/coverage_collection/frozen_clock.rs",
+    "crates/ssx-infra/src/coverage_guarded_driver.rs",
+    "docs/experiments/evidence/EXP-100/answerer-prompt.txt",
+    "docs/experiments/evidence/coverage-first-study/draft-v2/selector-readiness-inputs.json",
+    "docs/experiments/evidence/coverage-first-study/saved-development-method-materials/protocol.json",
+)
+
+
+def _native_answer_source_map(root):
+    """Independently inventory the flat replay source directory and its local inputs."""
+    repository = root.parents[4]
+    files = sorted(root.iterdir())
+    if not files or any(p.is_symlink() or not p.is_file() or p.suffix not in {".rs", ".json"} for p in files):
+        raise ValueError("native-answer-source-scope-invalid")
+    paths = {p.name: p for p in files}
+    for name in _NATIVE_ANSWER_EXTERNAL_SOURCES:
+        path = repository / name
+        if name in paths or path.is_symlink() or not path.is_file():
+            raise ValueError("native-answer-external-source-invalid")
+        paths[name] = path
+    return {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in paths.items()}
+
+
+def test_native_answer_source_inventory_covers_replay_directory():
+    import re
+
+    root = Path(__file__).resolve().parents[1] / "crates/ssx-infra/src/bin/ssx-coverage-replay"
+    source_map = _native_answer_source_map(root)
+    declaration = re.search(
+        r"let mut source = replay_sources!\((.*?)\);", (root / "answer_coordinator.rs").read_text(), re.S
+    )
+    assert declaration is not None
+    names = re.findall(r'"([^"]+)"', declaration.group(1))
+    assert len(names) == len(set(names))
+    assert set(names) == {path.name for path in root.iterdir()}
+    assert set(source_map) == set(names) | set(_NATIVE_ANSWER_EXTERNAL_SOURCES)
+    assert "coverage_response.rs" in source_map
+    changed = dict(source_map)
+    changed["coverage_response.rs"] = hashlib.sha256((root / "coverage_response.rs").read_bytes() + b"\n").hexdigest()
+
+    def encode(value):
+        return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+
+    assert hashlib.sha256(encode(changed)).digest() != hashlib.sha256(encode(source_map)).digest()
+
+
+def native_answer_consumer_probe(path):
+    """Consume real native terminal evidence using independent Python pins."""
+    import base64
+
+    from scripts import coverage_answer_execution as answer
+    from scripts import coverage_consumer_inputs as consumer
+    from scripts import coverage_resource_evidence as resources
+
+    def sha(raw):
+        return hashlib.sha256(raw).hexdigest()
+
+    fixture = json.loads(Path(path).read_bytes())
+    material = fixture["material"]
+    tasks = []
+    for task in material["tasks"]:
+        arms = tuple(
+            consumer.AnswerInput(
+                arm["arm"],
+                base64.b64decode(arm["body_base64"]),
+                arm["body_sha256"],
+                tuple(arm["delivered_source_ids"]),
+                tuple(arm["delivered_evidence_ids"]),
+            )
+            for arm in task["answers"]
+        )
+        tasks.append(
+            answer.AnswerTask(
+                task["task_id"],
+                task["kind"],
+                task["query"],
+                task["purpose"],
+                tuple(task["critical_checks"]),
+                arms,
+                base64.b64decode(task["catalog_base64"]),
+                task["catalog_sha256"],
+            )
+        )
+    requests = []
+    for index, operation in enumerate(fixture["operations"]):
+        if index < 2:
+            requests.append(
+                answer._Request(
+                    operation["operation_id"],
+                    "readiness",
+                    f"neutral-{index + 1}",
+                    None,
+                    operation["request_json"].encode(),
+                    None,
+                    None,
+                )
+            )
+        else:
+            task = tasks[(index - 2) // 2]
+            arm = task.answers[(index - 2) % 2]
+            requests.append(
+                answer._Request(
+                    operation["operation_id"],
+                    "answer",
+                    task.task_id,
+                    arm.arm,
+                    operation["request_json"].encode(),
+                    arm,
+                    task,
+                )
+            )
+    requests = tuple(requests)
+    _, manifest_pin = answer._request_manifest(requests, endpoint_security_mode="trusted-private-http")
+    replays = []
+    for replay in fixture["replays"]:
+        observation = replay["observations"]
+        content = observation["answer_json"]
+        replays.append(
+            answer.NativeAnswerReplay(
+                replay["operation_id"],
+                replay["request_sha256"],
+                replay["archive_sha256"],
+                replay["response_sha256"],
+                replay["response_bytes"],
+                observation["status"],
+                observation["usage_status"],
+                tuple((key, int(value)) for key, value in observation["provider_usage"].items()),
+                content.encode() if content is not None else None,
+                observation["structural_receipt_sha256"],
+                observation["words"],
+            )
+        )
+    terminal_path = Path(fixture["terminal_path"])
+    terminal_bytes = terminal_path.read_bytes()
+    terminal = json.loads(terminal_bytes)
+    result = answer.AnswerStageResult(
+        terminal["status"],
+        terminal["stage_uuid"],
+        terminal["owned_http_calls"],
+        tuple(terminal["operations"]),
+        sha(terminal_bytes),
+        terminal["usage_status"],
+        False,
+        tuple(replays),
+        answer.NativeAnswerRequestEvidence(manifest_pin, requests),
+    )
+    root = Path(__file__).resolve().parents[1] / "crates/ssx-infra/src/bin/ssx-coverage-replay"
+    source_map = _native_answer_source_map(root)
+    producer = sha(json.dumps(source_map, sort_keys=True, separators=(",", ":")).encode())
+    controls = source_map["answer_wire.rs"]
+    executable = hashlib.sha256()
+    with Path(fixture["executable"]).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(65536), b""):
+            executable.update(chunk)
+    pins = resources.NativeAnswerPins(producer, controls, executable.hexdigest())
+    bindings = dict(
+        stage_uuid=terminal["stage_uuid"],
+        source_revision=terminal["source_revision"],
+        protocol_sha256=terminal["protocol_sha256"],
+        cohorts_sha256=terminal["cohorts_sha256"],
+        answer_result=result,
+        answer_tasks=tuple(tasks),
+        answer_archive_root=Path(fixture["archive_root"]),
+        answer_result_root=terminal_path.parent,
+        expected_terminal_sha256=sha(terminal_bytes),
+        expected_manifest_sha256=manifest_pin,
+    )
+    from scripts import coverage_stage_orchestration as orchestration
+
+    restored = {task.task_id: {} for task in tasks}
+    for request, replay in zip(requests, replays, strict=True):
+        if request.kind == "answer":
+            restored[request.task_id][request.arm] = json.loads(replay.answer_bytes)
+    evidence = orchestration.AnswerEvidence(
+        result,
+        {task.task_id: {arm.arm: arm.body for arm in task.answers} for task in tasks},
+        restored,
+        terminal_bytes,
+        Path(fixture["archive_root"]),
+        terminal_path.parent,
+        pins.executable_sha256,
+        pins,
+    )
+
+    def validate(value):
+        return orchestration._validate_answer_evidence(
+            value,
+            tasks,
+            expected_inputs=evidence.answer_inputs,
+            stage_uuid=terminal["stage_uuid"],
+            source_revision=terminal["source_revision"],
+        )
+
+    assert validate(evidence)
+    forwarded = orchestration._answer_resource_pins(evidence)
+    assert forwarded == {"native_answer_pins": pins, "expected_native_answer_transport_sha256": None}
+    for bad in (
+        replace(pins, producer_sha256="0" * 64),
+        replace(pins, controls_sha256="0" * 64),
+        replace(pins, executable_sha256="0" * 64),
+    ):
+        try:
+            validate(replace(evidence, native_answer_pins=bad))
+        except orchestration.OrchestrationError:
+            pass
+        else:
+            raise AssertionError("orchestration accepted substituted native pin")
+    observed = resources._answer_observations(**bindings, native_answer_pins=forwarded["native_answer_pins"])
+    assert observed["answerer_calls"] == 18
+    assert observed["answerer_retries"] == 0
+    assert all(replay.usage_status == "reported" for replay in replays)
+    for invalid in (
+        replace(pins, producer_sha256=sha(Path(answer.__file__).read_bytes())),
+        replace(pins, controls_sha256=sha(Path(resources.execution_controls.__file__).read_bytes())),
+        replace(pins, executable_sha256="0" * 64),
+    ):
+        try:
+            resources._answer_observations(**bindings, native_answer_pins=invalid)
+        except resources.ResourceEvidenceError as exc:
+            assert str(exc) == "answer-control-attestation-binding"
+        else:
+            raise AssertionError("substituted native pin accepted")
+    for field, value, error in (
+        ("schema", "coverage-answer-stage-result/unknown", "answer-terminal-stage-binding"),
+        ("execution_control_attestation", None, "answer-native-transport-attestation-missing"),
+    ):
+        changed = dict(terminal)
+        changed[field] = value
+        raw = answer._canonical(changed)
+        try:
+            terminal_path.write_bytes(raw)
+            altered = {
+                **bindings,
+                "answer_result": replace(result, terminal_receipt_sha256=sha(raw)),
+                "expected_terminal_sha256": sha(raw),
+            }
+            try:
+                resources._answer_observations(**altered, native_answer_pins=pins)
+            except resources.ResourceEvidenceError as exc:
+                assert str(exc) == error
+            else:
+                raise AssertionError("invalid native terminal accepted")
+        finally:
+            terminal_path.write_bytes(terminal_bytes)
+    try:
+        resources._answer_observations(**bindings, native_transport_sha256=pins.executable_sha256)
+    except resources.ResourceEvidenceError as exc:
+        assert str(exc) == "answer-control-attestation-binding"
+    else:
+        raise AssertionError("native producer accepted as Python producer")
 
 
 if __name__ == "__main__":
