@@ -9,6 +9,20 @@ using the observations for reconciliation. The cap is checked after each
 server reply because SCAN's count is only a hint; an oversized page is an
 error with no returned cursor, never a truncated successful page.
 
+A full cursor walk may return the same key more than once. Aggregate by
+`(LegacyOAuthKind, record_id)` across all pages and collapse a duplicate only
+when its complete observation row is identical. A duplicate with any differing
+field, including content, status, identity/link digests, logical expiry, or
+physical TTL, is a conflict. Mark the family pass inconclusive and repeat it
+under stable keyspace conditions. Never choose the first or latest row. TTL is
+sampled and naturally ages. This slice does not normalize time-dependent TTL
+differences. Records added, deleted, expired, or updated during a cursor walk
+may be missed even when no duplicate exposes the change. Any known keyspace
+change during a pass invalidates completeness. Mark it inconclusive and repeat
+from cursor zero after the keyspace is stable. A terminal SCAN cursor ends
+iteration. It does not prove a point-in-time complete inventory. This page API
+does not deduplicate across pages or claim inventory completeness.
+
 Each row contains SHA-256 digests of the full key and exact bounded string
 value, value/type/JSON status, physical TTL, key-to-payload identity binding,
 hashed client and counterpart links, and logical expiry observations when
