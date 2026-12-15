@@ -1,6 +1,6 @@
 //! Serial execution of an independently verified answer handoff.
 use super::{
-    answer_replay,
+    answer_pairs, answer_replay,
     answer_stage::{self, VerifiedAnswerHandoff},
     answer_wire,
     frozen_request_ledger::{canonical_document, write_capture_file},
@@ -549,8 +549,9 @@ pub(super) async fn execute(h: VerifiedAnswerHandoff) -> Result<Value, String> {
         "protocol_sha256":h.bindings.protocol_sha256,"cohorts_sha256":h.bindings.cohorts_sha256,
         "operation_plan_sha256":digest(&h.manifest),
         "producer_module_sha256":producer_sha,"execution_controls_module_sha256":controls_sha,
-        "timeout_seconds_limit_configured":30.0,"response_bytes_limit_applied":2000000,
-        "request_bytes_limit_applied":384000,"output_tokens_limit_applied":8192,
+        "timeout_seconds_limit_configured":Duration::from_millis(answer_wire::MAX_MILLISECONDS).as_secs_f64(),
+        "response_bytes_limit_applied":answer_wire::MAX_RESPONSE,
+        "request_bytes_limit_applied":answer_wire::MAX_REQUEST,"output_tokens_limit_applied":answer_pairs::MAX_OUTPUT_TOKENS,
         "transport_retry_policy":"configured-zero-owned-reqwest-transport","transport_retries_configured":0,
         "native_transport_sha256":executable_sha,
         "application_retries_observed":if all_dispatched { Some(0) } else { None },

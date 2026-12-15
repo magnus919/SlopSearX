@@ -23,9 +23,9 @@ use url::{Host, Url};
 const SCOPE: &str = "answer-execution";
 pub(super) const MAX_CALLS: usize = 18;
 pub(super) const MAX_RECEIPT_BYTES: usize = 16_384;
-pub(super) const MAX_REQUEST: usize = 384_000;
+pub(super) const MAX_REQUEST: usize = super::answer_pairs::MAX_ANSWER_BYTES;
 pub(super) const MAX_RESPONSE: usize = 2_000_000;
-const MAX_MILLISECONDS: u64 = 30_000;
+pub(super) const MAX_MILLISECONDS: u64 = 30_000;
 #[cfg(target_os = "linux")]
 const MAX_INPUT: u64 = 3_000_000;
 
@@ -373,7 +373,7 @@ pub(super) async fn coordinated(
     let started = Instant::now();
     let remaining = deadline
         .saturating_duration_since(started)
-        .min(Duration::from_secs(30));
+        .min(Duration::from_millis(MAX_MILLISECONDS));
     let milliseconds = u64::try_from(remaining.as_millis())
         .unwrap_or(u64::MAX)
         .min(MAX_MILLISECONDS);

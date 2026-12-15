@@ -1655,6 +1655,29 @@ mod coordinator_tests {
             "complete-structurally-valid-not-semantically-graded"
         );
         assert_eq!(result["owned_http_calls"], 18);
+        let controls = &result["execution_control_attestation"];
+        let body: Value = serde_json::from_str(ops[2]["request_json"].as_str().unwrap()).unwrap();
+        assert_eq!(controls["output_tokens_limit_applied"], body["max_tokens"]);
+        assert_eq!(
+            controls["request_bytes_limit_applied"],
+            json!(super::super::answer_wire::MAX_REQUEST)
+        );
+        assert_eq!(
+            controls["response_bytes_limit_applied"],
+            json!(super::super::answer_wire::MAX_RESPONSE)
+        );
+        assert_eq!(
+            controls["timeout_seconds_limit_configured"],
+            json!(
+                std::time::Duration::from_millis(super::super::answer_wire::MAX_MILLISECONDS)
+                    .as_secs_f64()
+            )
+        );
+        assert!(
+            ops.iter()
+                .all(|op| op["request_json"].as_str().unwrap().len()
+                    <= super::super::answer_wire::MAX_REQUEST)
+        );
         server.await.unwrap();
         // Optional cross-language qualification uses this actual coordinator output.
         // The probe independently hashes source files and the running test executable.

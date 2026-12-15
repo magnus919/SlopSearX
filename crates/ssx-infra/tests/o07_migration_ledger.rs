@@ -41,7 +41,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_stage.rs",
         "inspect_handoff",
-        "4c672a6aca783b1e0a1f74f484551b19d8989df844461f7140cec58268163374",
+        "b30aa4db5401cdcc8800e669b14cc1bae84206bd2e4850b4533609919924ea93",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition.rs",
@@ -66,17 +66,17 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_pairs.rs",
         "material_cli",
-        "07f05995a9d90a85f582f33ce3a9ba78d93f0a7e2749b64667be6c20b686600e",
+        "fc46870ddb29caf4e61455ebbb5310767361167a8b7af76681789d4a45f8acbf",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_pairs.rs",
         "cli",
-        "07f05995a9d90a85f582f33ce3a9ba78d93f0a7e2749b64667be6c20b686600e",
+        "fc46870ddb29caf4e61455ebbb5310767361167a8b7af76681789d4a45f8acbf",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_pairs.rs",
         "request_cli",
-        "07f05995a9d90a85f582f33ce3a9ba78d93f0a7e2749b64667be6c20b686600e",
+        "fc46870ddb29caf4e61455ebbb5310767361167a8b7af76681789d4a45f8acbf",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_replay.rs",
@@ -86,7 +86,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_wire.rs",
         "cli",
-        "af3c71460ab893cf02ed29487fe3691896921dfd81068009946f9e7330c1f8ee",
+        "8adb18b62ab16caa5247f05ad1cf43cad3acfe652a995c9e5a3252658633fc57",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_contexts.rs",
@@ -211,7 +211,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_coordinator.rs",
         "execute",
-        "c41879a8a0424c2be286889cb7568558ca27a19d8c4abcf4a30da0fefaf7c0cf",
+        "0e68f15d70eec0209b308ebd68654cf2a3798f0ca2f6f5a9168e57ea34d1079c",
     ),
 ];
 
