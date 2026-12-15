@@ -51,6 +51,8 @@ const SAVED_ORIGIN_SCOPE: &str = "historical saved-origin package-tree integrity
 
 const REQUIRED_TESTS: &[&str] = &[
     #[cfg(unix)]
+    "answer_stage::coordinator_tests::registered_coordinator_runs_only_bound_requests_and_refuses_reuse",
+    #[cfg(unix)]
     "answer_authority::tests::native_answer_authority_accepts_pinned_issuer_receipt",
     #[cfg(unix)]
     "answer_authority::tests::native_answer_authority_refuses_mismatched_pin_binding_and_unknown_fields",

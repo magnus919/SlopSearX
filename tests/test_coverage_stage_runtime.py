@@ -474,6 +474,55 @@ async def test_operator_answer_authority_consumes_bound_file_leases(tmp_path, mo
                 **{**bindings, "answer_result": result}, native_transport_sha256=evidence.native_transport_sha256
             )
 
+        # Exercise the native coordinator receipt schema through the resource consumer.
+        # Pins here are independent fixture inputs, as they must be in an operator run.
+        pins = resource.NativeAnswerPins("a" * 64, "b" * 64, evidence.native_transport_sha256)
+        native_terminal = json.loads(evidence.terminal_inventory_bytes)
+        native_controls = native_terminal["execution_control_attestation"]
+        native_controls.update(
+            schema="coverage-native-answer-execution-controls/1",
+            producer_module_sha256=pins.producer_sha256,
+            execution_controls_module_sha256=pins.controls_sha256,
+        )
+        native_bytes = answer_execution._canonical(native_terminal)
+        terminal_path = evidence.result_root / f"{plan.stage_uuid}.answer-terminal-inventory.json"
+        native_result = replace(evidence.result, terminal_receipt_sha256=sha(native_bytes))
+        try:
+            terminal_path.write_bytes(native_bytes)
+            native_bindings = {
+                **bindings,
+                "answer_result": native_result,
+                "expected_terminal_sha256": sha(native_bytes),
+            }
+            observed_native = resource._answer_observations(**native_bindings, native_answer_pins=pins)
+            assert observed_native["answerer_retries"] == 0
+            for wrong in (
+                replace(
+                    pins, producer_sha256=resource.execution_controls.module_source_sha256(answer_execution.__file__)
+                ),
+                replace(
+                    pins,
+                    controls_sha256=resource.execution_controls.module_source_sha256(
+                        resource.execution_controls.__file__
+                    ),
+                ),
+                replace(pins, executable_sha256="f" * 64),
+            ):
+                with pytest.raises(resource.ResourceEvidenceError, match="answer-control-attestation-binding"):
+                    resource._answer_observations(**native_bindings, native_answer_pins=wrong)
+            with pytest.raises(resource.ResourceEvidenceError, match="answer-control-attestation-binding"):
+                resource._answer_observations(
+                    **native_bindings, native_transport_sha256=evidence.native_transport_sha256
+                )
+            with pytest.raises(resource.ResourceEvidenceError, match="native-answer-pins-invalid"):
+                resource._answer_observations(
+                    **native_bindings,
+                    native_answer_pins=pins,
+                    native_transport_sha256=evidence.native_transport_sha256,
+                )
+        finally:
+            terminal_path.write_bytes(evidence.terminal_inventory_bytes)
+
         with mock.patch.object(answer_execution, "_make_requests", side_effect=unexpected_parser):
             observed = observe_resources(evidence.result)
             assert observed["answerer_retries"] == 0

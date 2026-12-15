@@ -31,14 +31,20 @@ struct StageLocator {
 }
 
 #[derive(Debug)]
-struct VerifiedAnswerHandoff {
-    stage_uuid: String,
-    source_revision: String,
+pub(super) struct VerifiedAnswerHandoff {
+    pub(super) operations: Vec<Value>,
+    pub(super) material: Vec<u8>,
+    pub(super) manifest: Vec<u8>,
+    pub(super) permit: Vec<u8>,
+    pub(super) clock: Value,
+    pub(super) endpoint: String,
+    pub(super) directories: BTreeMap<String, PathBuf>,
+    pub(super) key_path: PathBuf,
+    pub(super) bindings: Bindings,
     config_sha256: String,
     request_sha256: String,
     artifact_manifest_sha256: String,
-    permit_sha256: String,
-    operation_count: usize,
+    pub(super) permit_sha256: String,
     stage_deadline_utc: String,
 }
 
@@ -48,13 +54,13 @@ impl VerifiedAnswerHandoff {
             "schema":"coverage-native-answer-stage-handoff/1",
             "status":"handoff-and-issuer-permit-verified",
             "dispatch":"not-performed-by-inspection-command",
-            "stage_uuid":self.stage_uuid,
-            "source_revision":self.source_revision,
+            "stage_uuid":self.bindings.stage_uuid,
+            "source_revision":self.bindings.source_revision,
             "config_sha256":self.config_sha256,
             "request_sha256":self.request_sha256,
             "artifact_manifest_sha256":self.artifact_manifest_sha256,
             "permit_sha256":self.permit_sha256,
-            "operation_count":self.operation_count,
+            "operation_count":self.bindings.operation_ids.len(),
             "stage_deadline_utc":self.stage_deadline_utc,
             "semantic_grade":false,
             "fresh_execution_authorized":false,
@@ -322,7 +328,7 @@ fn validate_bound_answer_request_manifest(
     material: &[u8],
     stage: &str,
     mode: &str,
-) -> Result<(Value, Vec<String>), String> {
+) -> Result<(Value, Vec<String>, Vec<Value>), String> {
     let ids = validate_answer_task_material(material, stage)?;
     let (manifest, operation_ids) = validate_answer_request_manifest(raw, &ids, mode)?;
     let compiled = super::answer_pairs::compile_registered_material(material)?;
@@ -345,7 +351,7 @@ fn validate_bound_answer_request_manifest(
             return Err("compiled answer operation manifest mismatch".into());
         }
     }
-    Ok((manifest, operation_ids))
+    Ok((manifest, operation_ids, compiled))
 }
 
 fn verify_rebuilt_material(material: &[u8], pair_input: &[u8], stage: &str) -> Result<(), String> {
@@ -404,7 +410,11 @@ fn read_pinned_file(
     Ok(bytes)
 }
 
-fn read_private_file(path: &Path, limit: usize, private: bool) -> Result<Vec<u8>, String> {
+pub(super) fn read_private_file(
+    path: &Path,
+    limit: usize,
+    private: bool,
+) -> Result<Vec<u8>, String> {
     if path.as_os_str().is_empty() {
         return Err("answer stage input unavailable".into());
     }
@@ -477,6 +487,53 @@ fn pinned_artifact(root: &Path, name: &str, pin: &str, limit: usize) -> Result<V
         return Err("answer handoff artifact name invalid".into());
     }
     read_pinned_file(&root.join(format!("{name}.bin")), pin, limit, true)
+}
+
+/// Validate the same wall and monotonic deadlines at inspection and during execution.
+pub(super) fn stage_remaining(clock: &Value) -> Result<std::time::Duration, String> {
+    let start_text = clock["stage_started_utc"]
+        .as_str()
+        .filter(|value| value.ends_with('Z'))
+        .ok_or("answer stage clock invalid")?;
+    let end_text = clock["stage_deadline_utc"]
+        .as_str()
+        .filter(|value| value.ends_with('Z'))
+        .ok_or("answer stage clock invalid")?;
+    let start =
+        OffsetDateTime::parse(start_text, &Rfc3339).map_err(|_| "answer stage clock invalid")?;
+    let end =
+        OffsetDateTime::parse(end_text, &Rfc3339).map_err(|_| "answer stage clock invalid")?;
+    let now = OffsetDateTime::now_utc();
+    let monotonic_start = clock["stage_started_monotonic"]
+        .as_f64()
+        .ok_or("answer stage clock monotonic values invalid")?;
+    let monotonic_deadline = clock["stage_deadline_monotonic"]
+        .as_f64()
+        .ok_or("answer stage clock monotonic values invalid")?;
+    if end - start != time::Duration::seconds(STAGE_WALL_SECONDS as i64)
+        || !monotonic_start.is_finite()
+        || !monotonic_deadline.is_finite()
+        || monotonic_start < 0.0
+        || (monotonic_deadline - monotonic_start - STAGE_WALL_SECONDS as f64).abs() > 0.000_001
+        || ((end - start).as_seconds_f64() - (monotonic_deadline - monotonic_start)).abs() > 2.0
+    {
+        return Err("answer stage clock bound invalid".into());
+    }
+    let monotonic = nix::time::clock_gettime(nix::time::ClockId::CLOCK_MONOTONIC)
+        .map_err(|_| "answer stage monotonic clock unavailable")?;
+    let monotonic_now = monotonic.tv_sec() as f64 + monotonic.tv_nsec() as f64 / 1_000_000_000.0;
+    if monotonic_now < monotonic_start
+        || monotonic_now >= monotonic_deadline
+        || now < start
+        || now >= end
+        || ((now - start).as_seconds_f64() - (monotonic_now - monotonic_start)).abs() > 2.0
+    {
+        return Err("answer stage clock is not active".into());
+    }
+    std::time::Duration::try_from_secs_f64(
+        (monotonic_deadline - monotonic_now).min((end - now).as_seconds_f64()),
+    )
+    .map_err(|_| "answer stage deadline invalid".into())
 }
 
 fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, String> {
@@ -805,7 +862,7 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
     let expected_mode = operation_manifest_value["endpoint_security_mode"]
         .as_str()
         .ok_or("answer request manifest mode missing")?;
-    let (_, operation_ids) = validate_bound_answer_request_manifest(
+    let (_, operation_ids, operations) = validate_bound_answer_request_manifest(
         operation_manifest,
         &artifacts["answer-task-material"],
         stage,
@@ -833,34 +890,6 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
     {
         return Err("answer stage clock schema invalid".into());
     }
-    let start_text = clock["stage_started_utc"]
-        .as_str()
-        .filter(|value| value.ends_with('Z'))
-        .ok_or("answer stage clock invalid")?;
-    let end_text = clock["stage_deadline_utc"]
-        .as_str()
-        .filter(|value| value.ends_with('Z'))
-        .ok_or("answer stage clock invalid")?;
-    let start =
-        OffsetDateTime::parse(start_text, &Rfc3339).map_err(|_| "answer stage clock invalid")?;
-    let end =
-        OffsetDateTime::parse(end_text, &Rfc3339).map_err(|_| "answer stage clock invalid")?;
-    let now = OffsetDateTime::now_utc();
-    let monotonic_start = clock["stage_started_monotonic"]
-        .as_f64()
-        .ok_or("answer stage clock monotonic values invalid")?;
-    let monotonic_deadline = clock["stage_deadline_monotonic"]
-        .as_f64()
-        .ok_or("answer stage clock monotonic values invalid")?;
-    if end - start != time::Duration::seconds(STAGE_WALL_SECONDS as i64)
-        || !monotonic_start.is_finite()
-        || !monotonic_deadline.is_finite()
-        || monotonic_start < 0.0
-        || (monotonic_deadline - monotonic_start - STAGE_WALL_SECONDS as f64).abs() > 0.000_001
-        || ((end - start).as_seconds_f64() - (monotonic_deadline - monotonic_start)).abs() > 2.0
-    {
-        return Err("answer stage clock bound invalid".into());
-    }
     let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")
         .map_err(|_| "answer stage clock origin unavailable")?;
     let boot = boot.trim();
@@ -870,17 +899,7 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
     {
         return Err("answer stage clock origin mismatch".into());
     }
-    let monotonic = nix::time::clock_gettime(nix::time::ClockId::CLOCK_MONOTONIC)
-        .map_err(|_| "answer stage monotonic clock unavailable")?;
-    let monotonic_now = monotonic.tv_sec() as f64 + monotonic.tv_nsec() as f64 / 1_000_000_000.0;
-    if monotonic_now < monotonic_start
-        || monotonic_now >= monotonic_deadline
-        || now < start
-        || now >= end
-        || ((now - start).as_seconds_f64() - (monotonic_now - monotonic_start)).abs() > 2.0
-    {
-        return Err("answer stage clock is not active".into());
-    }
+    stage_remaining(&clock)?;
     let response_root = scope_root.join("responses");
     let pin_root = scope_root.join("pins");
     private_directory(&response_root)?;
@@ -899,6 +918,14 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
     let endpoint = config["answer_endpoint"]
         .as_str()
         .ok_or("answer endpoint missing")?;
+    if mode == "trusted-private-http"
+        && config
+            .get("allow_trusted_private_http")
+            .and_then(Value::as_bool)
+            != Some(true)
+    {
+        return Err("answer private HTTP is not enabled".into());
+    }
     let resolved_sha = bindings
         .get("resolved_destination_sha256")
         .and_then(Value::as_str)
@@ -934,11 +961,12 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
         endpoint_security_mode: mode.to_owned(),
         operation_ids,
     };
+    if checkout.source_revision != permit_bindings.source_revision {
+        return Err("answer checkout revision mismatch".into());
+    }
     VerifiedAnswerPermit::verify(&permit_bindings, &receipt_raw_unpinned, receipt_pin)
         .map_err(str::to_string)?;
     Ok(VerifiedAnswerHandoff {
-        stage_uuid: stage.to_owned(),
-        source_revision: checkout.source_revision,
         config_sha256: verified.config_sha256,
         request_sha256: request["request_sha256"]
             .as_str()
@@ -949,7 +977,19 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
             .ok_or("answer artifact manifest digest missing")?
             .to_owned(),
         permit_sha256: receipt_pin.to_owned(),
-        operation_count: permit_bindings.operation_ids.len(),
+        operations,
+        material: artifacts["answer-task-material"].clone(),
+        manifest: operation_manifest.clone(),
+        permit: receipt_raw_unpinned,
+        clock: clock.clone(),
+        endpoint: endpoint.to_owned(),
+        directories: verified.checkout.directories.clone(),
+        key_path: PathBuf::from(
+            config["private_paths"]["answer_api_key"]
+                .as_str()
+                .ok_or("answer key path missing")?,
+        ),
+        bindings: permit_bindings,
         stage_deadline_utc: clock["stage_deadline_utc"]
             .as_str()
             .ok_or("answer stage deadline missing")?
@@ -957,7 +997,7 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
     })
 }
 
-pub(super) async fn cli(args: &[std::ffi::OsString]) -> Result<(), String> {
+pub(super) async fn cli(args: &[std::ffi::OsString], execute: bool) -> Result<(), String> {
     let mut config_path = None;
     let mut config_sha256 = None;
     let mut checkout_path = None;
@@ -991,6 +1031,16 @@ pub(super) async fn cli(args: &[std::ffi::OsString]) -> Result<(), String> {
         answer_pair_input_sha256: answer_pair_input_sha256.ok_or(USAGE)?,
     };
     let result = inspect_handoff(&locator)?;
+    #[cfg(target_os = "linux")]
+    if execute {
+        let output = super::answer_coordinator::execute(result).await?;
+        serde_json::to_writer(std::io::stdout().lock(), &output).map_err(|e| e.to_string())?;
+        return std::io::stdout()
+            .write_all(b"\n")
+            .map_err(|e| e.to_string());
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = execute;
     serde_json::to_writer(std::io::stdout().lock(), &result.report())
         .map_err(|_| "answer stage output failed".to_string())?;
     std::io::stdout()
@@ -1349,5 +1399,350 @@ mod tests {
         extra["unreviewed"] = json!(true);
         assert!(parse_handoff_request(&canonical_value(&extra).unwrap(), stage).is_err());
         assert!(parse_handoff_request(&raw, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee").is_err());
+    }
+}
+
+#[cfg(all(test, unix))]
+mod coordinator_tests {
+    use super::*;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    fn private_file(path: &Path, bytes: &[u8]) {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+            .unwrap();
+        file.write_all(bytes).unwrap();
+    }
+
+    #[tokio::test]
+    async fn registered_coordinator_runs_only_bound_requests_and_refuses_reuse() {
+        let base = std::env::temp_dir().join(format!("ssx940-{}", std::process::id()));
+        fs::DirBuilder::new().mode(0o700).create(&base).unwrap();
+        let mut directories = BTreeMap::new();
+        for name in ["lease_root", "answer_archive", "answer_results"] {
+            let path = base.join(name);
+            fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+            directories.insert(name.to_owned(), path);
+        }
+        let key_path = base.join("key");
+        private_file(&key_path, b"synthetic-key");
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for index in 0..18 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut bytes = Vec::new();
+                let header_end = loop {
+                    bytes.push(stream.read_u8().await.unwrap());
+                    if bytes.ends_with(b"\r\n\r\n") {
+                        break bytes.len();
+                    }
+                    assert!(bytes.len() < 8192);
+                };
+                let header = std::str::from_utf8(&bytes).unwrap().to_lowercase();
+                let length: usize = header
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length: "))
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                bytes.resize(header_end + length, 0);
+                stream.read_exact(&mut bytes[header_end..]).await.unwrap();
+                let content = if index < 2 {
+                    json!({"ready":true})
+                } else {
+                    json!({"facets":[{"facet_id":"F01","conclusion":"Supported","claims":[]}]})
+                };
+                let response = serde_json::to_vec(
+                    &json!({"choices":[{"message":{"content":content.to_string()}}],"usage":{"prompt_tokens":12}}),
+                )
+                .unwrap();
+                stream
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            response.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+                stream.write_all(&response).await.unwrap();
+            }
+        });
+        let stage = "11111111-2222-4333-8444-555555555555";
+        let context = "Public evidence é 🦀";
+        let captures = json!({"s1":{"state":"success","context":context,"context_sha256":sha256(context.as_bytes())}});
+        let pair_input = canonical_value(&json!((1..=8).map(|i| json!({
+            "task_index":i,"task_id":format!("R{i}"),"task_question":"Synthetic query é",
+            "purpose":"fixture","critical_checks":[{"id":"F01","description":"check"}],
+            "card_ids":["c1"],"source_id_by_card_id":{"c1":"s1"},"captures":captures,
+            "expected_capture_inventory_sha256":sha256(&canonical_value(&captures).unwrap()),
+            "orders":{"w0":["c1"],"candidate":["c1"]}
+        })).collect::<Vec<_>>()))
+        .unwrap();
+        let material = super::super::answer_pairs::prepare_material(&pair_input, stage).unwrap();
+        assert!(verify_rebuilt_material(&material, &pair_input, stage).is_ok());
+        let ops = super::super::answer_pairs::compile_registered_material(&material).unwrap();
+        let rows: Vec<_> = ops.iter().enumerate().map(|(index, op)| {
+            let body = op["request_json"].as_str().unwrap();
+            let id = op["operation_id"].as_str().unwrap();
+            let (task, arm) = if index < 2 { (format!("neutral-{}",index+1), None) }
+                else { let (task, arm) = id.strip_prefix("answer-").unwrap().rsplit_once('-').unwrap();
+                    (task.to_owned(), Some(arm)) };
+            json!({"slot":index+1,"operation_id":id,"kind":if index<2 {"readiness"} else {"answer"},
+                "task_id":task,"arm":arm,"request_body_sha256":sha256(body.as_bytes()),"request_bytes":body.len()})
+        }).collect();
+        let manifest = serde_json::to_vec(
+            &json!({"endpoint_security_mode":"trusted-private-http","operations":rows}),
+        )
+        .unwrap();
+        let (_, _, operations) = validate_bound_answer_request_manifest(
+            &manifest,
+            &material,
+            stage,
+            "trusted-private-http",
+        )
+        .unwrap();
+        let ids: Vec<_> = ops.iter().map(|op| op["operation_id"].clone()).collect();
+        let endpoint = format!("http://{address}");
+        let destination_pin = sha256(
+            &serde_json::to_vec(&json!({"address":"127.0.0.1","port":address.port()})).unwrap(),
+        );
+        let endpoint_pin = sha256(
+            &serde_json::to_vec(
+                &json!({"endpoint":endpoint,"security_mode":"trusted-private-http",
+            "resolved_destination_sha256":destination_pin}),
+            )
+            .unwrap(),
+        );
+        let permit = serde_json::to_vec(&json!({"schema":"coverage-operator-authority-receipt/1","scope":"answer-execution",
+            "decision":"allow","bindings":{"stage_uuid":stage,"source_revision":"a".repeat(40),
+            "protocol_sha256":"b".repeat(64),"cohorts_sha256":"c".repeat(64),
+            "operation_manifest_sha256":sha256(&manifest),"endpoint_sha256":endpoint_pin,
+            "resolved_destination_sha256":destination_pin,"endpoint_security_mode":"trusted-private-http","operation_ids":ids},
+            "evidence":{"max_calls":18,"request_bytes_maximum":384000,"response_bytes_maximum":2000000}})).unwrap();
+        let now = OffsetDateTime::now_utc();
+        let mono = nix::time::clock_gettime(nix::time::ClockId::CLOCK_MONOTONIC).unwrap();
+        let sec = mono.tv_sec() as f64 + mono.tv_nsec() as f64 / 1e9;
+        let clock = json!({"stage_started_monotonic":sec,"stage_deadline_monotonic":sec+28800.0,
+            "stage_started_utc":now.format(&Rfc3339).unwrap(),
+            "stage_deadline_utc":(now+time::Duration::seconds(28800)).format(&Rfc3339).unwrap()});
+        let handoff = || VerifiedAnswerHandoff {
+            bindings: serde_json::from_value(
+                serde_json::from_slice::<Value>(&permit).unwrap()["bindings"].clone(),
+            )
+            .unwrap(),
+            config_sha256: "d".repeat(64),
+            request_sha256: "e".repeat(64),
+            artifact_manifest_sha256: "f".repeat(64),
+            permit_sha256: sha256(&permit),
+            stage_deadline_utc: String::new(),
+            operations: operations.clone(),
+            material: material.clone(),
+            manifest: manifest.clone(),
+            permit: permit.clone(),
+            clock: clock.clone(),
+            endpoint: endpoint.clone(),
+            directories: directories.clone(),
+            key_path: key_path.clone(),
+        };
+        let mut tampered = manifest.clone();
+        tampered[0] = b' ';
+        assert!(
+            validate_bound_answer_request_manifest(
+                &tampered,
+                &material,
+                stage,
+                "trusted-private-http"
+            )
+            .is_err()
+        );
+        let mut changed: Value = serde_json::from_slice(&material).unwrap();
+        let task = &mut changed["tasks"][0];
+        let catalog = STANDARD
+            .decode(task["catalog_base64"].as_str().unwrap())
+            .unwrap();
+        let mut catalog: Value = serde_json::from_slice(&catalog).unwrap();
+        catalog["D1E0001"]["text"] = json!("changed");
+        let catalog = canonical_value(&catalog).unwrap();
+        task["catalog_base64"] = json!(STANDARD.encode(&catalog));
+        task["catalog_sha256"] = json!(sha256(&catalog));
+        assert!(
+            verify_rebuilt_material(&canonical_value(&changed).unwrap(), &pair_input, stage)
+                .is_err()
+        );
+        let mut changed: Value = serde_json::from_slice(&material).unwrap();
+        changed["tasks"][0]["answers"][0]["delivered_source_ids"] = json!(["changed"]);
+        assert!(
+            verify_rebuilt_material(&canonical_value(&changed).unwrap(), &pair_input, stage)
+                .is_err()
+        );
+        let mut expired = handoff();
+        expired.clock["stage_deadline_monotonic"] = json!(sec - 1.0);
+        assert!(
+            super::super::answer_coordinator::execute(expired)
+                .await
+                .is_err()
+        );
+        assert!(
+            fs::read_dir(&directories["lease_root"])
+                .unwrap()
+                .next()
+                .is_none()
+        );
+
+        let mut incomplete = handoff();
+        incomplete.operations.pop();
+        assert!(
+            super::super::answer_coordinator::execute(incomplete)
+                .await
+                .is_err()
+        );
+        assert!(
+            fs::read_dir(&directories["lease_root"])
+                .unwrap()
+                .next()
+                .is_none()
+        );
+
+        // A pre-existing operation lease must produce terminal evidence without dispatch.
+        let mut blocked = handoff();
+        blocked.bindings.stage_uuid = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee".into();
+        let lease_name = sha256(
+            &serde_json::to_vec(&json!([
+                "answer-execution",
+                blocked.bindings.stage_uuid,
+                "readiness-1"
+            ]))
+            .unwrap(),
+        );
+        private_file(
+            &directories["lease_root"].join(format!("{lease_name}.lease.json")),
+            b"occupied",
+        );
+        let stopped = super::super::answer_coordinator::execute(blocked)
+            .await
+            .unwrap();
+        assert_eq!(stopped["status"], "terminal-incomplete");
+        assert_eq!(stopped["owned_http_calls"], 0);
+        let terminal: Value = serde_json::from_slice(
+            &fs::read(
+                directories["answer_results"]
+                    .join("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.answer-terminal-inventory.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(terminal["operations"][0]["status"], "lease-failed");
+        assert_eq!(
+            terminal["operations"][1]["status"],
+            "not-invoked-after-terminal-stop"
+        );
+
+        let result = super::super::answer_coordinator::execute(handoff())
+            .await
+            .unwrap();
+        assert_eq!(
+            result["status"],
+            "complete-structurally-valid-not-semantically-graded"
+        );
+        assert_eq!(result["owned_http_calls"], 18);
+        server.await.unwrap();
+        // Optional cross-language qualification uses this actual coordinator output.
+        // The probe independently hashes source files and the running test executable.
+        if let Some(python) = std::env::var_os("SLOPSEARX_TEST_PYTHON_ANSWER_CONSUMER") {
+            let terminal_path = directories["answer_results"]
+                .join(format!("{stage}.answer-terminal-inventory.json"));
+            let terminal: Value =
+                serde_json::from_slice(&fs::read(&terminal_path).unwrap()).unwrap();
+            let material_value: Value = serde_json::from_slice(&material).unwrap();
+            let replay_bindings = handoff().bindings;
+            let replays: Vec<_> = ops
+                .iter()
+                .zip(terminal["operations"].as_array().unwrap())
+                .enumerate()
+                .map(|(index, (op, row))| {
+                    let id = op["operation_id"].as_str().unwrap();
+                    let request_pin = sha256(op["request_json"].as_str().unwrap().as_bytes());
+                    let archive_pin = row["archive_receipt_sha256"].as_str().unwrap();
+                    let task = if index < 2 {
+                        None
+                    } else {
+                        material_value["tasks"].get((index - 2) / 2)
+                    };
+                    let arm = task.and_then(|t| t["answers"].get((index - 2) % 2));
+                    let observations = super::super::answer_replay::replay_registered(
+                        &directories["answer_archive"],
+                        archive_pin,
+                        &replay_bindings,
+                        id,
+                        &request_pin,
+                        task,
+                        arm,
+                    )
+                    .unwrap();
+                    json!({"operation_id":id,"request_sha256":request_pin,
+                        "archive_sha256":archive_pin,"response_sha256":row["response_sha256"],
+                        "response_bytes":row["response_bytes"],"observations":observations})
+                })
+                .collect();
+            let fixture = json!({"material":material_value,"operations":ops,"replays":replays,
+                "terminal_path":terminal_path,"archive_root":directories["answer_archive"],
+                "executable":std::env::current_exe().unwrap()});
+            let fixture_path = base.join("consumer-probe.json");
+            private_file(&fixture_path, &serde_json::to_vec(&fixture).unwrap());
+            let status = std::process::Command::new(python)
+                .arg("-m")
+                .arg("tests.native_answer_consumer_probe")
+                .arg(&fixture_path)
+                .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+                .status()
+                .unwrap();
+            assert!(status.success(), "native answer consumer probe failed");
+        }
+        // A conflicting archive slot terminates the current operation and the suffix.
+        let mut archive_conflict = handoff();
+        archive_conflict.bindings.stage_uuid = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff".into();
+        let mut permit_value: Value = serde_json::from_slice(&archive_conflict.permit).unwrap();
+        permit_value["bindings"]["stage_uuid"] = json!(archive_conflict.bindings.stage_uuid);
+        archive_conflict.permit = serde_json::to_vec(&permit_value).unwrap();
+        archive_conflict.permit_sha256 = sha256(&archive_conflict.permit);
+        let conflict = directories["answer_archive"].join(&archive_conflict.bindings.stage_uuid);
+        fs::DirBuilder::new().mode(0o700).create(&conflict).unwrap();
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(conflict.join("readiness-1"))
+            .unwrap();
+        let stopped = super::super::answer_coordinator::execute(archive_conflict)
+            .await
+            .unwrap();
+        assert_eq!(stopped["status"], "terminal-incomplete");
+        let terminal: Value = serde_json::from_slice(
+            &fs::read(
+                directories["answer_results"]
+                    .join("bbbbbbbb-cccc-4ddd-8eee-ffffffffffff.answer-terminal-inventory.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(terminal["operations"][0]["status"], "archive-failed");
+        assert_eq!(
+            terminal["operations"][1]["status"],
+            "not-invoked-after-terminal-stop"
+        );
+        assert!(
+            super::super::answer_coordinator::execute(handoff())
+                .await
+                .is_err()
+        );
+        fs::remove_dir_all(base).unwrap();
     }
 }
