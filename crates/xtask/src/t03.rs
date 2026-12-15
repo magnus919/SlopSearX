@@ -4823,6 +4823,22 @@ fn paired_machine_view(
     serde_saphyr::from_str_with_options(yaml, options).map_err(|error| error.to_string())
 }
 
+fn paired_machine_result<'a>(view: &'a Value, format: &str) -> Result<&'a Value> {
+    let results = view["results"]
+        .as_array()
+        .ok_or("T03 machine results missing")?;
+    if format == "json" {
+        need(
+            view["number_of_results"] == results.len(),
+            "JSON reported result count differs from its result array",
+        )?;
+    }
+    let [result] = results.as_slice() else {
+        return Err("T03 machine view changed the rendered result count".into());
+    };
+    Ok(result)
+}
+
 fn validate_public_view_parity(observation: &Value, calls: &str, base_url: &str) -> Result<()> {
     let base = url::Url::parse(base_url).map_err(|error| error.to_string())?;
     let success = &observation["success"];
@@ -4859,12 +4875,7 @@ fn validate_public_view_parity(observation: &Value, calls: &str, base_url: &str)
             }),
             "T03 cached machine view lacks its request identity",
         )?;
-        let results = view["results"]
-            .as_array()
-            .ok_or("T03 machine results missing")?;
-        let [result] = results.as_slice() else {
-            return Err("T03 machine view changed the rendered result count".into());
-        };
+        let result = paired_machine_result(&view, format)?;
         let date_field = if format == "json" {
             "publishedDate"
         } else {
@@ -6564,6 +6575,35 @@ mod tests {
     ) -> Value {
         fs::write(path, raw).unwrap();
         json!({"path":path,"kind":kind,"sha256":hash(raw),"bytes":raw.len(),"width":width,"height":height})
+    }
+
+    #[test]
+    fn json_parity_requires_the_reported_result_count() {
+        let result = json!({"title": "Rendered result"});
+        let mut view = json!({"results": [result.clone()], "number_of_results": 1});
+        assert_eq!(
+            super::paired_machine_result(&view, "json").unwrap(),
+            &result
+        );
+
+        let rejection = "T03 JSON reported result count differs from its result array";
+        for malformed in [json!(false), json!(0), json!(2), json!("1")] {
+            view["number_of_results"] = malformed;
+            assert_eq!(
+                super::paired_machine_result(&view, "json").unwrap_err(),
+                rejection
+            );
+        }
+
+        view.as_object_mut().unwrap().remove("number_of_results");
+        assert_eq!(
+            super::paired_machine_result(&view, "json").unwrap_err(),
+            rejection
+        );
+        assert_eq!(
+            super::paired_machine_result(&view, "yaml").unwrap(),
+            &result
+        );
     }
 
     #[test]
