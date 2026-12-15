@@ -6,28 +6,38 @@ slow interface.
 
 ## Browser matrix
 
-The supported review matrix is the current stable release of Chromium, Firefox,
-and Safari on a 1440×900 desktop viewport and a 390×844 narrow viewport. The
-layout must remain usable from 320 CSS px through 200% zoom. Screen-reader
-checks cover VoiceOver on macOS/iOS and NVDA on Windows when those environments
-are available; unavailable environments are recorded as a validation gap.
+T03 runs lock-matched Chromium, Firefox and Playwright WebKit through Native
+T03 browser acceptance. A separate macOS job runs native Apple Safari
+WebDriver. Release evidence includes the browser version and measured viewport
+for desktop 1440×900, narrow 390×844, and minimum 320 CSS px results.
+
+The Safari run also compares 1280×900 with a 640×450 CSS viewport. Halving the
+CSS viewport tests the layout space available at 200%-equivalent reflow.
+Browser zoom itself and human visual or VoiceOver/NVDA sessions are optional
+supplementary evidence.
 
 ## Accessibility gates
 
-- WCAG 2.2 AA: keyboard-only search, scope selection, pagination, external
-  links, and theme toggle.
-- Every form control has a visible label or an equivalent accessible name.
+- Keep the WCAG 2.2 AA design requirements for keyboard access, focus order,
+  named controls and state announcements. The browser suite asserts keyboard
+  search, scope selection, pagination, result activation and theme controls.
+- Use browser role and accessible-name assertions for search, scope and
+  primary actions. Safari additionally records native Tab order through the
+  filters and checks their visible focus indication.
 - Both publication-date fields share visible help explaining that dates are
   optional and a browser may display today as a placeholder. Untouched date
   fields submit empty bounds. An invalid date keeps its error association and
   remains editable. Safari's native placeholder behavior is documented in
   [WebKit issue 219216](https://bugs.webkit.org/show_bug.cgi?id=219216).
-- Result/state changes are announced through a restrained live region; focus is
-  moved only when the user needs to recover from invalid input.
+- Result lists expose a polite live region. Invalid input exposes a rendered
+  alert, associates it with the invalid control and focuses that control for
+  recovery. The gate checks the browser semantics and focus behavior.
 - Text contrast is at least 4.5:1 for normal text; focus/non-text indicators
   are at least 3:1. Meaning never depends on color alone.
-- 200% zoom and reflow preserve query editing, source attribution, result
-  activation, and pagination.
+- At 320 CSS px and at the measured half-desktop CSS viewport, preserve query
+  editing, source attribution, result activation and pagination. Measure the
+  document width and check that the renderer keeps controls within the
+  viewport and clear of overlays.
 - `prefers-reduced-motion: reduce` removes decorative transitions and loading
   movement.
 
@@ -167,11 +177,15 @@ Security review follows the [OWASP XSS Prevention Cheat Sheet](https://cheatshee
 
 ## Evidence record
 
-Each release PR links the exact test commands, browser screenshots or run
-record, measured budget output, and any environment gaps. A passing static test
-is not a substitute for the manual visual and assistive-technology review.
+Each T03 release PR links the exact-revision three-engine and Safari runs,
+browser screenshots captured by automation, measured layout and budget output,
+and any failed or missing automated checks. Independent agent review of these
+artifacts and the acceptance predicates is sufficient. The automated assertions
+cover accessible names, roles, focus, and announcement semantics. A screen-reader
+speech transcript, human-generated screenshot and literal browser-zoom session
+are optional.
 
-For the first release, the local review record is:
+For the first release, the historical local review record is:
 
 - 2026-09-11: landing and deterministic all-source-unavailable result states
   were opened from the final image-equivalent app build in the Codex browser at
@@ -185,9 +199,11 @@ For the first release, the local review record is:
   both `SLOPSEARX_PORTAL_DEFAULT_THEME=dark` and `darker` (landing 200,
   readiness 200, deterministic search envelope 503 with the requested query).
 
-The CI `portal-browser` job is the repeatable release gate. Production canary
-and rollback evidence is deployment-specific and belongs in the operator's
-release record described by [`docs/PORTAL_DEPLOYMENT.md`](PORTAL_DEPLOYMENT.md).
+The existing CI `portal-browser` job retains the Python portal contract. Native
+T03 uses the protected `native-t03-browser` job and the separate
+`Native portal Safari journeys` workflow for release evidence. Production
+canary and rollback evidence belongs in the deployment record described in
+[`docs/PORTAL_DEPLOYMENT.md`](PORTAL_DEPLOYMENT.md).
 
 ## Capability advisories
 

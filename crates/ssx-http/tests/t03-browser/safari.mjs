@@ -12,7 +12,13 @@ import { setTimeout as delay } from 'node:timers/promises';
 const [fixturePath, evidence] = process.argv.slice(2);
 assert(fixturePath && evidence, 'usage: node safari.mjs FIXTURE EVIDENCE_DIR');
 await mkdir(evidence, { recursive: true });
-const receipt = { revision: process.env.GITHUB_SHA, cases: [] };
+const receipt = {
+  revision: process.env.GITHUB_SHA,
+  driver: '/usr/bin/safaridriver',
+  client_sha256: createHash('sha256').update(await readFile(new URL(import.meta.url))).digest('hex'),
+  cases: [],
+  screenshots: {},
+};
 
 function start(command, args, name) {
   const child = spawn(command, args);
@@ -121,9 +127,26 @@ try {
   const element = selector => call('/element', 'POST', {
     using: 'css selector', value: selector,
   }).then(value => value['element-6066-11e4-a52e-4f735466cecf']);
-  const screenshot = async name => writeFile(
-    join(evidence, name + '.png'), Buffer.from(await call('/screenshot'), 'base64'),
-  );
+  const observe = (fn, ...args) => call('/execute/sync', 'POST', {
+    script: 'return (' + fn.toString() + ')(...arguments);', args,
+  });
+  const press = value => call('/actions', 'POST', {
+    actions: [{ type: 'key', id: 't03-keyboard', actions: [
+      { type: 'keyDown', value }, { type: 'keyUp', value },
+    ] }],
+  });
+  const screenshot = async name => {
+    const png = Buffer.from(await call('/screenshot'), 'base64');
+    assert(png.length > 24 && png.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')));
+    assert.equal(png.subarray(12, 16).toString('ascii'), 'IHDR');
+    const filename = name + '.png';
+    const dimensions = { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
+    assert(dimensions.width > 0 && dimensions.height > 0, 'empty Safari screenshot');
+    await writeFile(join(evidence, filename), png, { flag: 'wx' });
+    receipt.screenshots[name] = {
+      filename, bytes: png.length, dimensions, sha256: createHash('sha256').update(png).digest('hex'),
+    };
+  };
 
   async function resultsPage(query, page) {
     let observation;
@@ -215,8 +238,10 @@ try {
         return {
           width: innerWidth, height: innerHeight,
           clientWidth: document.documentElement.clientWidth,
-          scrollWidth: document.documentElement.scrollWidth,
+          scrollWidth: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth),
           availableWidth: screen.availWidth, availableHeight: screen.availHeight,
+          devicePixelRatio,
+          visualViewportScale: visualViewport?.scale ?? null,
         };
       `);
       sample.attempts.push({ window, content });
@@ -240,13 +265,197 @@ try {
     receipt.viewports.push(await sizeViewport(width, height));
     await screenshot('viewport-' + width + 'x' + height);
   }
-  for (const { requested, attempts } of receipt.viewports) {
+  for (const viewport of receipt.viewports) {
+    checkViewport(viewport);
+    receipt.cases.push('viewport-' + viewport.requested.width + 'x' + viewport.requested.height);
+  }
+
+  function checkViewport({ requested, attempts }) {
     const { content } = attempts.at(-1);
     const size = requested.width + 'x' + requested.height;
     assert.equal(content.width + 'x' + content.height, size, 'Safari content viewport ' + size);
     assert(content.scrollWidth <= content.clientWidth, 'Safari horizontal overflow at ' + size);
-    receipt.cases.push('viewport-' + size);
+    return content;
   }
+
+  // Measure the compact layout at half of the desktop CSS viewport. Safari's
+  // page-zoom setting is outside this measurement.
+  await sizeViewport(1280, 900);
+  await navigate('/search?q=desktop-reflow&categories=general');
+  await resultsPage('desktop-reflow', 1);
+  receipt.reflow = {
+    method: 'desktop-and-half-css-viewport',
+    desktop: await sizeViewport(1280, 900),
+    compact: [],
+  };
+  const desktop = checkViewport(receipt.reflow.desktop);
+  receipt.reflow.desktop.search_panel_position = await observe(
+    () => getComputedStyle(document.querySelector('.search-panel')).position,
+  );
+  assert.equal(receipt.reflow.desktop.search_panel_position, 'sticky');
+  await screenshot('reflow-reference-1280x900');
+
+  const focusedControl = () => observe(() => {
+    const control = document.activeElement;
+    return {
+      tag: control.localName, id: control.id, name: control.getAttribute('name'),
+      focusVisible: control.matches(':focus-visible'),
+      outline: getComputedStyle(control).outlineStyle,
+    };
+  });
+  const focusSequence = ['categories', 'time_range', 'safesearch'];
+  receipt.focus_order = [];
+  // Start at the query. Every transition under test is a real Safari Tab;
+  // Safari settings may include buttons and disclosures among those fields.
+  await execute("document.querySelector('#portal-query').focus()");
+  const firstFocus = await focusedControl();
+  receipt.focus_order.push(firstFocus);
+  assert.equal(firstFocus.id, 'portal-query');
+  const visitedFields = [];
+  for (let step = 0; step < 8 && visitedFields.length < focusSequence.length; step += 1) {
+    await press('\uE004');
+    const active = await focusedControl();
+    receipt.focus_order.push(active);
+    if (active.tag === 'select') {
+      assert.equal(active.name, focusSequence[visitedFields.length], 'Safari filter focus order');
+      assert(active.focusVisible && active.outline !== 'none', 'Safari keyboard focus style');
+      visitedFields.push(active.name);
+    }
+  }
+  assert.deepEqual(visitedFields, focusSequence);
+  await screenshot('keyboard-filter-order');
+  receipt.cases.push('keyboard-filter-order');
+
+  for (const [width, height] of [[640, 450], [320, 640]]) {
+    const layout = { viewport: await sizeViewport(width, height) };
+    receipt.reflow.compact.push(layout);
+    const compact = checkViewport(layout.viewport);
+    if (width === 640) {
+      assert.equal(compact.width * 2, desktop.width);
+      assert.equal(compact.height * 2, desktop.height);
+    }
+
+    const search = 'compact-' + width;
+    const edited = 'edited-' + width;
+    await navigate('/search?q=' + search + '&categories=general');
+    await resultsPage(search, 1);
+    layout.search_panel_position = await observe(
+      () => getComputedStyle(document.querySelector('.search-panel')).position,
+    );
+    assert.equal(layout.search_panel_position, 'static');
+    await screenshot('reflow-' + width + '-initial');
+
+    const input = await element('#portal-query');
+    await call('/element/' + input + '/clear', 'POST', {});
+    await call('/element/' + input + '/value', 'POST', { text: edited + '\uE007' });
+    await resultsPage(edited, 1);
+    layout.edited_viewport = await sizeViewport(width, height);
+    checkViewport(layout.edited_viewport);
+
+    // Sample rendered boxes, including actual hit-testing, so a sticky form
+    // obscuring a card or pager cannot pass based only on scrollWidth.
+    layout.targets = {};
+    for (const [name, selector] of [
+      ['query', '#portal-query'],
+      ['source', '#result-1 .result-source-line'],
+      ['result', '#result-1 .result-link'],
+      ['next', 'a[aria-label="Try next result page"]'],
+    ]) {
+      const box = await observe(target => {
+        const node = document.querySelector(target);
+        if (!node) return null;
+        node.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'auto' });
+        const box = node.getBoundingClientRect();
+        const bounds = {
+          top: box.top, bottom: box.bottom, left: box.left, right: box.right,
+          width: box.width, height: box.height,
+        };
+        const points = [...node.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0)
+          .flatMap(rect => [.25, .5, .75].map(portion => {
+            const x = rect.left + rect.width * portion;
+            const y = rect.top + rect.height / 2;
+            return { x, y, clear: node.contains(document.elementFromPoint(x, y)) };
+          }));
+        return {
+          bounds, visible: getComputedStyle(node).visibility === 'visible', points,
+          text: node.textContent.trim(), width: document.documentElement.clientWidth,
+          height: innerHeight,
+        };
+      }, selector);
+      layout.targets[name] = box;
+      assert(box?.visible && box.bounds.width > 0 && box.bounds.height > 0, name + ' is visible at ' + width);
+      assert(box.bounds.left >= 0 && box.bounds.right <= box.width, name + ' fits the compact width');
+      assert(box.bounds.top >= 0 && box.bounds.bottom <= box.height, name + ' fits the visible height');
+      assert(box.points.length > 0 && box.points.every(point => point.clear), name + ' is unobscured at ' + width);
+    }
+    assert(layout.targets.source.text.length > 0, 'source attribution is missing');
+    layout.live_results = await observe(() => document.querySelector('.results-list').getAttribute('aria-live'));
+    assert.equal(layout.live_results, 'polite');
+
+    // Start the shortcut at a non-editable control. Capture the trusted link
+    // activation while suppressing the external navigation in the fixture.
+    layout.link = await observe(() => {
+      document.querySelector('a.brand').focus();
+      const link = document.querySelector('#result-1 .result-link');
+      link.addEventListener('click', event => {
+        event.preventDefault();
+        window.t03SafariActivation = { href: link.href, trusted: event.isTrusted };
+      }, { once: true });
+      return { href: link.href, target: link.target, rel: link.rel };
+    });
+    assert.equal(new URL(layout.link.href).protocol, 'https:');
+    assert.equal(layout.link.target, '_blank');
+    assert(layout.link.rel.split(/\s+/).includes('noopener'));
+    await press('j');
+    layout.result_focused = await observe(() => document.activeElement === document.querySelector('#result-1 .result-link'));
+    assert(layout.result_focused, 'j must focus the result link');
+    await execute("document.activeElement.scrollIntoView({block:'center', behavior:'auto'})");
+    await press('\uE007');
+    layout.activation = await observe(() => window.t03SafariActivation ?? null);
+    assert.deepEqual(layout.activation, { href: layout.link.href, trusted: true });
+    await screenshot('reflow-' + width + '-focused-result');
+
+    const compactNext = await element('a[aria-label="Try next result page"]');
+    await call('/element/' + compactNext + '/click', 'POST', {});
+    const nextUrl = await resultsPage(edited, 2);
+    assert.equal(nextUrl.searchParams.get('categories'), 'general');
+    layout.next_page = { page: nextUrl.searchParams.get('pageno'), query: nextUrl.searchParams.get('q') };
+    // Keep the actual pagination in frame as part of the automatic evidence.
+    await execute("document.querySelector('.pagination').scrollIntoView({block:'center'})");
+    await screenshot('reflow-' + width + '-pagination');
+    receipt.cases.push('compact-reflow-' + width);
+  }
+
+  await navigate('/search?q=safari-repair&safesearch=2&categories=general');
+  receipt.error_semantics = await observe(() => {
+    const alert = document.querySelector('#portal-error');
+    const field = document.querySelector('select[name="safesearch"]');
+    return {
+      role: alert?.getAttribute('role'),
+      live: alert?.getAttribute('aria-live'),
+      atomic: alert?.getAttribute('aria-atomic'),
+      text: alert?.innerText,
+      visible: alert?.getClientRects().length > 0 && getComputedStyle(alert).visibility === 'visible',
+      hidden_ancestor: !!alert?.closest('[aria-hidden="true"], [inert], [aria-live="off"]'),
+      field_invalid: field?.getAttribute('aria-invalid'),
+      field_descriptions: field?.getAttribute('aria-describedby')?.split(/\s+/),
+      repair_focused: document.activeElement === field,
+      repair_disclosed: field?.closest('details').open,
+    };
+  });
+  const announced = receipt.error_semantics;
+  assert.equal(announced.role, 'alert');
+  assert([null, 'assertive'].includes(announced.live));
+  assert([null, 'true'].includes(announced.atomic));
+  assert.match(announced.text, /Field: safesearch/);
+  assert(announced.visible && !announced.hidden_ancestor);
+  assert.equal(announced.field_invalid, 'true');
+  assert.deepEqual(announced.field_descriptions, ['portal-error', 'strict-safesearch-note']);
+  assert(announced.repair_focused && announced.repair_disclosed);
+  const loggedCalls = (await readFile(adapterCallsPath, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+  assert(!loggedCalls.some(request => request.query === 'safari-repair'));
+  await screenshot('invalid-safesearch-recovery');
+  receipt.cases.push('invalid-filter-announcement');
 
   // Frame the full snippet in the desktop viewport before taking its screenshot.
   const snippetViewport = await sizeViewport(1440, 900);
@@ -254,8 +463,9 @@ try {
   assert.equal(snippetContent.width + 'x' + snippetContent.height, '1440x900');
   await navigate('/search?q=malicious&categories=general');
   await resultsPage('malicious', 1);
-  const snippet = await execute(`
-    const content = document.querySelector('article[data-result-card] .result-content');
+  receipt.escaped_result = await execute(`
+    const card = document.querySelector('article[data-result-card]');
+    const content = card?.querySelector('.result-content');
     const highlight = content?.querySelector('strong');
     const bounds = content?.getBoundingClientRect();
     return {
@@ -264,16 +474,26 @@ try {
       text: content?.innerText,
       highlight: highlight?.innerText,
       unexpectedElements: content?.querySelectorAll('img,svg,em').length,
+      title: card?.querySelector('h2')?.innerText,
+      unsafeLinks: card?.querySelectorAll('.result-link, .result-action').length,
     };
   `);
-  assert.deepEqual(snippet, {
+  assert.deepEqual(receipt.escaped_result, {
     visible: true,
     text: 'safe match <svg onload=alert(1)> <em onclick=alert(1)>unsafe</em>',
     highlight: 'safe match',
     unexpectedElements: 0,
+    title: '<img src=x onerror=alert(1)> & source',
+    unsafeLinks: 0,
   });
   await screenshot('escaped-result-snippet');
   receipt.cases.push('escaped-result-snippet');
+  assert.deepEqual(receipt.cases, [
+    'keyboard-search', 'untouched-date-controls', 'pagination-history',
+    'viewport-1440x900', 'viewport-390x844', 'viewport-320x640',
+    'keyboard-filter-order', 'compact-reflow-640', 'compact-reflow-320',
+    'invalid-filter-announcement', 'escaped-result-snippet',
+  ]);
 } catch (error) {
   receipt.error = error.message;
   throw error;

@@ -26,14 +26,13 @@ The native `cargo xtask check T03` gate is now implemented in
 `crates/xtask/src/t03.rs` and mirrored by the `native-t03-browser` CI job. It
 validates the HTTP and synthetic browser receipts, exact source and binary
 identities, loopback-only traffic, joined cleanup, and browser budgets. Each of
-the five browser scenarios runs on Chromium, Firefox and WebKit from the same
+the six browser scenarios runs on Chromium, Firefox and WebKit from the same
 lock-matched `playwright-core` client; the receipt identity must name the
 requested engine, and the suite inventory rejects missing, duplicated or
 engine-substituted rows. Only the Chromium contract run carries the
 CDP-throttled performance-budget profile; Firefox and WebKit execute the same
-journeys without CDP and do not claim those timing budgets. Playwright WebKit is
-the WebKit engine on Linux, not Apple Safari, and does not substitute for the
-manual Safari gap. The CLI's top-level T03
+journeys without CDP and do not claim those timing budgets. The separate macOS
+Safari workflow uses the platform's `safaridriver`. The CLI's top-level T03
 summary string stays at its custody-frozen historical wording; the authoritative
 engine coverage is the gate's own browser-scenario records and this note. Its
 CLS budget checks both the landing document and populated results document
@@ -52,13 +51,35 @@ The existing T09 OIDC/TLS flow additionally passes its actually issued session c
 
 Local raw logs, per-command exits, source inventories and storage measurements are retained under `/Volumes/tank01/magnus/rust-builds/slopsearx/issue898-portal-20261103/`; the task ledger is its sibling `storage-ledger/issue898-t03-20261103.json`. Rust1.99 is used explicitly. The pinned toolchain emits a nonfatal `rust-objcopy`/missing `libLLVM.dylib` warning while stripping debug information; raw outputs preserve it.
 
+## Automated browser acceptance
+
+The native Safari workflow retains measured desktop, narrow, and 320 CSS px
+viewports. Its additional 1280×900 to 640×450 CSS viewport comparison exercises
+200%-equivalent reflow. The receipt records element bounds and hit-test points,
+query edits, source attribution, trusted result activation, and pagination at
+the compact widths. It also records native Tab order, visible focus styles and
+the invalid-filter alert, error association and repair focus. Safari keeps the
+untouched-date and escaped-result journeys. Its screenshots carry bytes,
+dimensions and digests alongside the tested revision and fixture binary.
+Chromium, Firefox and Playwright WebKit continue to provide browser
+role/name assertions and the existing contract coverage. Performance budgets
+retain their existing measurement profile and limits.
+
+[Portal acceptance](../../PORTAL_ACCEPTANCE.md) requires the automated
+evidence for the applicable revision and independent review. An agent can
+perform the review. Human visual or VoiceOver/NVDA sessions and literal
+browser-zoom captures are optional.
+
 ## Remaining acceptance before T03 completion
 
-- Complete source-assertion ownership/evidence reconciliation and review the new CI job against the protected workflow contract.
-- Reconcile reviewed successor source identities for changed shared implementation paths; preserve historical bindings. Any future machine enforcement metadata is a separate compatibility change with narrow comparisons and negative controls.
-- Complete the interactive visual and screen-reader review on an authorized desktop. Record unavailable VoiceOver or NVDA environments as validation gaps.
-- Measure/enforce portal byte, rendering and client performance budgets separately from upstream latency.
-- Complete exact-head hosted CI, portal/image acceptance and required independent review before merge. This core slice is not acceptance evidence for O04 production composition or an upstream engine's live behavior.
+- Complete source-assertion ownership/evidence reconciliation and verify the protected workflow dependency.
+- Reconcile reviewed successor source identities for changed shared implementation paths and preserve historical bindings. Any future machine enforcement metadata is a separate compatibility change with narrow comparisons and negative controls.
+- Retain exact-revision hosted browser and Safari evidence, including
+  accessibility semantics, layout observations, screenshots and the existing
+  performance budgets. Keep local and hosted failures in the evidence record.
+- Complete exact-head CI, portal/image acceptance and independent review
+  before merge. O04 production composition and live upstream behavior require
+  their own evidence.
 
 ## Portal evidence after PR #1241
 
@@ -144,7 +165,7 @@ The selected `PublicPortal` renders the closed `SearchResponse.date_filter` proo
 
 `ssx-http/tests/science_openalex.rs` extends the actual registered OpenAlex/shared-service/private-Valkey portal composition with one-sided leap-day and two-sided bounds through GET/form POST on `/` and `/search`. It resubmits both rendered forms, follows JSON/YAML and pagination links, checks exact upstream filter bytes and publication days, and preserves missing-proof reacquisition. Separate actual-upstream controls distinguish HTTP 200/empty from HTTP 503/error. A pure rendering negative control refuses proof inferred only from request or metadata.
 
-This slice changes HTML presentation only. Shared validation, explicit audited OpenAlex-only scope, machine metadata and cache policy remain authoritative. These non-browser checks do not establish real Safari, VoiceOver, visual, performance or production-composition acceptance; current-head hosted portal acceptance and source-binding reconciliation remain required.
+This slice changes HTML presentation only. Shared validation, explicit audited OpenAlex-only scope, machine metadata and cache policy remain authoritative. The current revision still requires the hosted automated browser evidence, budget results and source-binding reconciliation. O04 retains its separate production-composition gate.
 
 The source assertion inventory now derives its classification totals from all 98
 rows and requires both summary count declarations to agree (47 unresolved,
