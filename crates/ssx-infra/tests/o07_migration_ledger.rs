@@ -226,7 +226,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_coordinator.rs",
         "execute",
-        "0e68f15d70eec0209b308ebd68654cf2a3798f0ca2f6f5a9168e57ea34d1079c",
+        "8bde4d563245551a25ac146cc7a191b905076f178684e6628b0dd6b7acfdfddb",
     ),
 ];
 
