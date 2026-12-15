@@ -1409,6 +1409,17 @@ def native_answer_consumer_probe(path):
         "owned_wire.rs",
         "saved_package.rs",
         "frozen_request_ledger.rs",
+        "intent_replay.rs",
+        "capture_schedule.rs",
+        "operator_inputs.rs",
+        "operator_checkout.rs",
+        "acquisition.rs",
+        "acquisition_wire.rs",
+        "frozen_pools.rs",
+        "transport.rs",
+        "operator_frozen_data.rs",
+        "operator_frozen_data.json",
+        "selector_stage.rs",
     )
     source_map = {name: sha((root / name).read_bytes()) for name in sources}
     producer = sha(json.dumps(source_map, sort_keys=True, separators=(",", ":")).encode())
@@ -1430,7 +1441,47 @@ def native_answer_consumer_probe(path):
         expected_terminal_sha256=sha(terminal_bytes),
         expected_manifest_sha256=manifest_pin,
     )
-    observed = resources._answer_observations(**bindings, native_answer_pins=pins)
+    from scripts import coverage_stage_orchestration as orchestration
+
+    restored = {task.task_id: {} for task in tasks}
+    for request, replay in zip(requests, replays, strict=True):
+        if request.kind == "answer":
+            restored[request.task_id][request.arm] = json.loads(replay.answer_bytes)
+    evidence = orchestration.AnswerEvidence(
+        result,
+        {task.task_id: {arm.arm: arm.body for arm in task.answers} for task in tasks},
+        restored,
+        terminal_bytes,
+        Path(fixture["archive_root"]),
+        terminal_path.parent,
+        pins.executable_sha256,
+        pins,
+    )
+
+    def validate(value):
+        return orchestration._validate_answer_evidence(
+            value,
+            tasks,
+            expected_inputs=evidence.answer_inputs,
+            stage_uuid=terminal["stage_uuid"],
+            source_revision=terminal["source_revision"],
+        )
+
+    assert validate(evidence)
+    forwarded = orchestration._answer_resource_pins(evidence)
+    assert forwarded == {"native_answer_pins": pins, "expected_native_answer_transport_sha256": None}
+    for bad in (
+        replace(pins, producer_sha256="0" * 64),
+        replace(pins, controls_sha256="0" * 64),
+        replace(pins, executable_sha256="0" * 64),
+    ):
+        try:
+            validate(replace(evidence, native_answer_pins=bad))
+        except orchestration.OrchestrationError:
+            pass
+        else:
+            raise AssertionError("orchestration accepted substituted native pin")
+    observed = resources._answer_observations(**bindings, native_answer_pins=forwarded["native_answer_pins"])
     assert observed["answerer_calls"] == 18
     assert observed["answerer_retries"] == 0
     assert all(replay.usage_status == "reported" for replay in replays)

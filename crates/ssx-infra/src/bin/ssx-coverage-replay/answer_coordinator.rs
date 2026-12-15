@@ -4,6 +4,7 @@ use super::{
     answer_stage::{self, VerifiedAnswerHandoff},
     answer_wire,
     frozen_request_ledger::{canonical_document, write_capture_file},
+    intent_replay::canonical,
     saved_package::{DIRECTORY_FLAGS, directory_stat},
     transport::digest,
 };
@@ -21,11 +22,6 @@ use std::{
 };
 use url::Url;
 
-fn canonical(value: &Value) -> Result<Vec<u8>, String> {
-    ssx_json::canonical_json_text(&value.to_string(), ssx_json::JsonProfile::Utf8Compact)
-        .map_err(|e| e.to_string())
-}
-
 /// Fingerprint the compiled native producer closure independently of the executable.
 pub(super) fn source_sha256() -> Result<String, String> {
     let source = json!({
@@ -39,7 +35,18 @@ pub(super) fn source_sha256() -> Result<String, String> {
         "selector_wire.rs": digest(include_bytes!("selector_wire.rs")),
         "owned_wire.rs": digest(include_bytes!("owned_wire.rs")),
         "saved_package.rs": digest(include_bytes!("saved_package.rs")),
-        "frozen_request_ledger.rs": digest(include_bytes!("frozen_request_ledger.rs"))
+        "frozen_request_ledger.rs": digest(include_bytes!("frozen_request_ledger.rs")),
+        "intent_replay.rs": digest(include_bytes!("intent_replay.rs")),
+        "capture_schedule.rs": digest(include_bytes!("capture_schedule.rs")),
+        "operator_inputs.rs": digest(include_bytes!("operator_inputs.rs")),
+        "operator_checkout.rs": digest(include_bytes!("operator_checkout.rs")),
+        "acquisition.rs": digest(include_bytes!("acquisition.rs")),
+        "acquisition_wire.rs": digest(include_bytes!("acquisition_wire.rs")),
+        "frozen_pools.rs": digest(include_bytes!("frozen_pools.rs")),
+        "transport.rs": digest(include_bytes!("transport.rs")),
+        "operator_frozen_data.rs": digest(include_bytes!("operator_frozen_data.rs")),
+        "operator_frozen_data.json": digest(include_bytes!("operator_frozen_data.json")),
+        "selector_stage.rs": digest(include_bytes!("selector_stage.rs"))
     });
     Ok(digest(&canonical(&source)?))
 }
@@ -69,9 +76,32 @@ fn child(parent: &Dir, name: &str, exclusive: bool) -> Result<Dir, String> {
     Ok(dir)
 }
 
+fn select_private_address(
+    addresses: &[std::net::SocketAddr],
+    expected_pin: &str,
+) -> Result<std::net::IpAddr, String> {
+    if addresses.is_empty()
+        || addresses
+            .iter()
+            .any(|a| !answer_wire::private_address(a.ip()))
+    {
+        return Err("answer destination not private".into());
+    }
+    for address in addresses {
+        let pin = digest(&canonical(
+            &json!({"address":address.ip().to_string(),"port":address.port()}),
+        )?);
+        if pin == expected_pin {
+            return Ok(address.ip());
+        }
+    }
+    Err("answer destination pin mismatch".into())
+}
+
 async fn destination(
     endpoint: &str,
     mode: &str,
+    expected_pin: &str,
     budget: Duration,
 ) -> Result<(String, Option<String>, String), String> {
     let base = endpoint.trim_end_matches('/');
@@ -108,19 +138,12 @@ async fn destination(
     .map_err(|_| "answer destination resolution timed out")?
     .map_err(|_| "answer destination resolution failed")?
     .collect::<Vec<_>>();
-    if addresses.is_empty()
-        || addresses
-            .iter()
-            .any(|a| !answer_wire::private_address(a.ip()))
-    {
-        return Err("answer destination not private".into());
-    }
+    let ip = select_private_address(&addresses, expected_pin)?;
     let authority = base
         .split_once("://")
         .and_then(|(_, tail)| tail.split('/').next())
         .ok_or("answer endpoint authority missing")?
         .to_owned();
-    let ip = addresses[0].ip();
     url.set_ip_host(ip)
         .map_err(|_| "answer destination invalid")?;
     let pin = digest(&canonical(&json!({"address":ip.to_string(),"port":port}))?);
@@ -164,8 +187,13 @@ pub(super) async fn execute(h: VerifiedAnswerHandoff) -> Result<Value, String> {
         return Err("answer key invalid or reflected in material".into());
     }
     let budget = answer_stage::stage_remaining(&h.clock)?;
-    let (dial, host, resolved_pin) =
-        destination(&h.endpoint, &h.bindings.endpoint_security_mode, budget).await?;
+    let (dial, host, resolved_pin) = destination(
+        &h.endpoint,
+        &h.bindings.endpoint_security_mode,
+        &h.bindings.resolved_destination_sha256,
+        budget,
+    )
+    .await?;
     let producer_sha = source_sha256()?;
     let controls_sha = digest(include_bytes!("answer_wire.rs"));
     let mut executable = std::fs::File::open(std::env::current_exe().map_err(|e| e.to_string())?)
@@ -462,4 +490,24 @@ pub(super) async fn execute(h: VerifiedAnswerHandoff) -> Result<Value, String> {
     Ok(
         json!({"result_sha256":digest(&bytes),"status":final_status,"owned_http_calls":calls,"semantic_grade":false}),
     )
+}
+
+#[cfg(test)]
+mod destination_tests {
+    use super::*;
+
+    #[test]
+    fn selects_only_the_pinned_address_after_validating_all_answers() {
+        let a: std::net::SocketAddr = "127.0.0.1:8080".parse().unwrap();
+        let b: std::net::SocketAddr = "10.0.0.2:8080".parse().unwrap();
+        let public: std::net::SocketAddr = "8.8.8.8:8080".parse().unwrap();
+        let pin =
+            digest(&canonical(&json!({"address":b.ip().to_string(),"port":b.port()})).unwrap());
+        assert_eq!(select_private_address(&[a, b], &pin).unwrap(), b.ip());
+        assert_eq!(select_private_address(&[b, a], &pin).unwrap(), b.ip());
+        assert!(select_private_address(&[a], &pin).is_err());
+        assert!(select_private_address(&[], &pin).is_err());
+        assert!(select_private_address(&[b, public], &pin).is_err());
+        assert!(select_private_address(&[public, b], &pin).is_err());
+    }
 }
