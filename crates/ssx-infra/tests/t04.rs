@@ -1,15 +1,19 @@
 //! T04 private real-Valkey qualification; no live providers or shared state.
 use ssx_domain::oauth::*;
 use ssx_infra::valkey::{
-    Valkey,
+    Failure, Valkey,
     oauth::{LegacyOAuthKind, LegacyOAuthValueStatus, OAuthStore},
 };
 use std::{
     fs,
-    io::Read as _,
+    io::{BufRead, BufReader, Read as _, Write},
+    net::{TcpListener, TcpStream},
     path::PathBuf,
     process::{Child, Command, Stdio},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 struct Server {
@@ -161,6 +165,87 @@ fn set(s: &Server, key: &str, value: &str) {
         .unwrap();
 }
 
+fn read_resp_command(reader: &mut BufReader<TcpStream>) -> std::io::Result<Vec<Vec<u8>>> {
+    let mut line = String::new();
+    if reader.read_line(&mut line)? == 0 {
+        return Ok(Vec::new());
+    }
+    let count = line
+        .strip_prefix('*')
+        .and_then(|value| value.trim_end().parse::<usize>().ok())
+        .ok_or_else(|| std::io::Error::other("invalid RESP array"))?;
+    let mut args = Vec::with_capacity(count);
+    for _ in 0..count {
+        line.clear();
+        reader.read_line(&mut line)?;
+        let size = line
+            .strip_prefix('$')
+            .and_then(|value| value.trim_end().parse::<usize>().ok())
+            .ok_or_else(|| std::io::Error::other("invalid RESP bulk length"))?;
+        let mut bytes = vec![0; size + 2];
+        reader.read_exact(&mut bytes)?;
+        args.push(bytes[..size].to_vec());
+    }
+    Ok(args)
+}
+
+fn write_bulk(output: &mut impl Write, bytes: &[u8]) -> std::io::Result<()> {
+    write!(output, "${}\r\n", bytes.len())?;
+    output.write_all(bytes)?;
+    output.write_all(b"\r\n")
+}
+
+fn scan_mock(keys: Vec<String>) -> (String, Arc<AtomicUsize>, std::thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let scan_count = Arc::new(AtomicUsize::new(0));
+    let thread_count = Arc::clone(&scan_count);
+    let worker = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut reader = BufReader::new(stream);
+        loop {
+            let args = match read_resp_command(&mut reader) {
+                Ok(args) if !args.is_empty() => args,
+                _ => break,
+            };
+            let command = String::from_utf8_lossy(&args[0]).to_ascii_uppercase();
+            let output = reader.get_mut();
+            match command.as_str() {
+                "CLIENT" => output.write_all(b"+OK\r\n").unwrap(),
+                "PING" => output.write_all(b"+PONG\r\n").unwrap(),
+                "SCAN" => {
+                    let cursor = String::from_utf8_lossy(&args[1]);
+                    thread_count.fetch_add(1, Ordering::SeqCst);
+                    if cursor == "0" {
+                        write!(output, "*2\r\n$2\r\n41\r\n*{}\r\n", keys.len()).unwrap();
+                        for key in &keys {
+                            write_bulk(output, key.as_bytes()).unwrap();
+                        }
+                    } else {
+                        output.write_all(b"*2\r\n$1\r\n0\r\n*0\r\n").unwrap();
+                    }
+                }
+                "TIME" => output
+                    .write_all(b"*2\r\n$4\r\n1000\r\n$1\r\n0\r\n")
+                    .unwrap(),
+                "PTTL" => output.write_all(b":-1\r\n").unwrap(),
+                "TYPE" => output.write_all(b"+string\r\n").unwrap(),
+                "GETRANGE" => {
+                    let key = String::from_utf8_lossy(&args[1]);
+                    let id = key.rsplit(':').next().unwrap_or_default();
+                    write_bulk(output, format!(r#"{{"code":"{id}"}}"#).as_bytes()).unwrap();
+                }
+                other => panic!("unexpected private RESP command: {other}"),
+            }
+            output.flush().unwrap();
+        }
+    });
+    (format!("redis://{address}/0"), scan_count, worker)
+}
+
 async fn legacy_rows(
     store: &OAuthStore,
     kind: LegacyOAuthKind,
@@ -170,7 +255,7 @@ async fn legacy_rows(
     for _ in 0..4096 {
         let page = store.legacy_census_page(&mut continuation).await.unwrap();
         assert_eq!(page.kind, kind);
-        assert_eq!(page.returned_records, page.records.len());
+        assert!(page.records.len() <= 128);
         assert_eq!(page.consistency, "sequential_read_only_not_transactional");
         records.extend(page.records);
         if !page.has_more {
@@ -472,6 +557,180 @@ async fn legacy_oauth_census_is_bounded_redacted_and_read_only() {
         }
     }
     assert!(rejected_oversized_key);
+}
+
+#[tokio::test]
+async fn legacy_oauth_census_public_api_drains_and_rejects_scan_replies() {
+    let prefix = "mcp:oauth:code:";
+    let keys = (0..129)
+        .map(|index| format!("{prefix}synthetic-spill-{index:03}"))
+        .collect::<Vec<_>>();
+    let expected_ids = keys
+        .iter()
+        .map(|key| sha256(key.as_bytes()))
+        .collect::<Vec<_>>();
+    let (url, scan_count, worker) = scan_mock(keys);
+    let shared = Arc::new(Valkey::new(&url, Duration::from_millis(500)).unwrap());
+    let store = OAuthStore::new(
+        Arc::clone(&shared),
+        "synthetic-spill-authority",
+        OAuthTtls::default(),
+    )
+    .unwrap();
+    let different_authority = OAuthStore::new(
+        Arc::clone(&shared),
+        "other-synthetic-authority",
+        OAuthTtls::default(),
+    )
+    .unwrap();
+    let different_store = OAuthStore::new(
+        Arc::new(Valkey::new(&url, Duration::from_millis(500)).unwrap()),
+        "synthetic-spill-authority",
+        OAuthTtls::default(),
+    )
+    .unwrap();
+    let mut continuation = store.legacy_census_continuation(LegacyOAuthKind::Code);
+    assert_eq!(
+        different_authority
+            .legacy_census_page(&mut continuation)
+            .await,
+        Err(Failure::InvalidInput)
+    );
+    assert_eq!(
+        different_store.legacy_census_page(&mut continuation).await,
+        Err(Failure::InvalidInput)
+    );
+
+    let first = store.legacy_census_page(&mut continuation).await.unwrap();
+    assert_eq!(first.records.len(), 128);
+    assert!(first.has_more);
+    assert_eq!(scan_count.load(Ordering::SeqCst), 1);
+    let second = store.legacy_census_page(&mut continuation).await.unwrap();
+    assert_eq!(second.records.len(), 1);
+    assert!(second.has_more);
+    assert_eq!(scan_count.load(Ordering::SeqCst), 1);
+    let terminal = store.legacy_census_page(&mut continuation).await.unwrap();
+    assert!(terminal.records.is_empty());
+    assert!(!terminal.has_more);
+    assert_eq!(scan_count.load(Ordering::SeqCst), 2);
+    let returned_ids = first
+        .records
+        .iter()
+        .chain(&second.records)
+        .map(|record| record.record_id.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(returned_ids, expected_ids);
+    assert!(
+        first
+            .records
+            .iter()
+            .chain(&second.records)
+            .all(|record| record.value_status == LegacyOAuthValueStatus::IdentityMatchesKey)
+    );
+    shared.close().await;
+    worker.join().unwrap();
+
+    let too_many = (0..4097)
+        .map(|index| format!("{prefix}overflow-{index:04}"))
+        .collect::<Vec<_>>();
+    let too_many_bytes = (0..129)
+        .map(|_| format!("{prefix}{}", "x".repeat(8192 - prefix.len())))
+        .collect::<Vec<_>>();
+    let malformed_cases = [
+        too_many,
+        too_many_bytes,
+        vec!["mcp:oauth:refresh:wrong-family".to_owned()],
+    ];
+    for keys in malformed_cases {
+        let (url, _, worker) = scan_mock(keys);
+        let valkey = Arc::new(Valkey::new(&url, Duration::from_millis(500)).unwrap());
+        let malformed_store = OAuthStore::new(
+            Arc::clone(&valkey),
+            "synthetic-malformed-authority",
+            OAuthTtls::default(),
+        )
+        .unwrap();
+        let mut continuation = malformed_store.legacy_census_continuation(LegacyOAuthKind::Code);
+        assert_eq!(
+            malformed_store.legacy_census_page(&mut continuation).await,
+            Err(Failure::Malformed)
+        );
+        assert_eq!(
+            malformed_store.legacy_census_page(&mut continuation).await,
+            Err(Failure::InvalidInput)
+        );
+        valkey.close().await;
+        worker.join().unwrap();
+    }
+}
+
+#[test]
+fn oauth_census_command_is_explicit_redacted_and_read_only() {
+    let secret = "do-not-print-this-credential";
+    let run = |args: &[&str], url: &str| {
+        Command::new(env!("CARGO_BIN_EXE_ssx-oauth-census"))
+            .args(args)
+            .env_clear()
+            .env("VALKEY_URL", url)
+            .output()
+            .unwrap()
+    };
+    for args in [&[][..], &["--help"][..], &["inspect", "--help"][..]] {
+        let output = run(args, &format!("invalid://{secret}"));
+        assert!(output.status.success());
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains("Usage: ssx-oauth-census inspect"));
+        assert!(!text.contains(secret));
+    }
+    let invalid = run(&["inspect", "--unknown"], &format!("invalid://{secret}"));
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(!String::from_utf8(invalid.stderr).unwrap().contains(secret));
+    let unavailable = run(&["inspect"], &format!("invalid://{secret}"));
+    assert_eq!(unavailable.status.code(), Some(1));
+    let unavailable_text = String::from_utf8(unavailable.stdout).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&unavailable_text).unwrap(),
+        serde_json::json!({"status":"inconclusive","reason":"store_unavailable"})
+    );
+    assert!(!unavailable_text.contains(secret));
+
+    let server = Server::start();
+    let fixtures = [
+        (
+            "mcp:oauth:client:synthetic-client-secret",
+            "{malformed-client",
+        ),
+        ("mcp:oauth:code:synthetic-code-secret", "{malformed-code"),
+        (
+            "mcp:oauth:access:synthetic-access-secret",
+            "{malformed-access",
+        ),
+        (
+            "mcp:oauth:refresh:synthetic-refresh-secret",
+            "{malformed-refresh",
+        ),
+    ];
+    for (key, value) in fixtures {
+        set(&server, key, value);
+    }
+    let before = fixtures.map(|(key, _)| get(&server, key));
+    let output = run(&["inspect"], &server.url);
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    let summary: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(summary["status"], "observations_returned");
+    assert_eq!(summary["point_in_time_complete"], false);
+    assert_eq!(summary["authority_attribution"], "none");
+    assert_eq!(summary["compatibility_evaluated"], false);
+    assert_eq!(summary["unique_rows"], 4);
+    assert_eq!(summary["row_observations"], 4);
+    for (index, family) in ["client", "code", "access", "refresh"].iter().enumerate() {
+        assert_eq!(summary["families"][family]["malformed_json"], 1);
+        assert_eq!(get(&server, fixtures[index].0), before[index]);
+        assert!(!text.contains(fixtures[index].0));
+        assert!(!text.contains(fixtures[index].1));
+    }
+    assert!(!text.contains(&server.url));
 }
 
 #[tokio::test]

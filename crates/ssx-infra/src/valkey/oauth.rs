@@ -60,7 +60,6 @@ impl StoredClient {
         })
     }
 }
-
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Linked {
@@ -117,7 +116,6 @@ pub struct OAuthStore {
 pub struct LegacyOAuthCensusPage {
     pub kind: LegacyOAuthKind,
     pub has_more: bool,
-    pub returned_records: usize,
     pub records: Vec<LegacyOAuthCensusRecord>,
     /// A sequential scan and reads, not a transactional snapshot.
     pub consistency: &'static str,
@@ -222,7 +220,7 @@ impl LegacyOAuthCensusContinuation {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LegacyOAuthKind {
     Client,
@@ -267,7 +265,7 @@ pub struct LegacyOAuthCensusRecord {
     pub logically_expired: Option<bool>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LegacyOAuthValueStatus {
     IdentityMatchesKey,
@@ -449,7 +447,6 @@ impl OAuthStore {
             return Ok(LegacyOAuthCensusPage {
                 kind,
                 has_more: continuation.has_more(),
-                returned_records: 0,
                 records: Vec::new(),
                 consistency: "sequential_read_only_not_transactional",
             });
@@ -468,7 +465,6 @@ impl OAuthStore {
         Ok(LegacyOAuthCensusPage {
             kind,
             has_more: continuation.has_more(),
-            returned_records: records.len(),
             records,
             consistency: "sequential_read_only_not_transactional",
         })
@@ -944,128 +940,5 @@ impl ssx_application::oauth::OAuthState for OAuthStore {
         c: &'a str,
     ) -> ssx_application::PortFuture<'a, Result<(), OAuthError>> {
         Box::pin(self.revoke(k, v, c))
-    }
-}
-
-#[cfg(test)]
-mod census_tests {
-    use super::*;
-
-    fn scan_reply(cursor: u64, names: Vec<String>) -> redis::Value {
-        redis::Value::Array(vec![
-            redis::Value::BulkString(cursor.to_string().into_bytes()),
-            redis::Value::Array(
-                names
-                    .into_iter()
-                    .map(|name| redis::Value::BulkString(name.into_bytes()))
-                    .collect(),
-            ),
-        ])
-    }
-
-    fn test_store() -> OAuthStore {
-        let valkey = Arc::new(
-            Valkey::new(
-                "redis://127.0.0.1:6379",
-                std::time::Duration::from_millis(100),
-            )
-            .unwrap(),
-        );
-        OAuthStore::new(valkey, "census-test-authority", OAuthTtls::default()).unwrap()
-    }
-
-    #[test]
-    fn legacy_scan_reply_spills_without_loss_or_rescan() {
-        let prefix = "mcp:oauth:code:";
-        let expected = (0..LEGACY_OAUTH_MAX_PAGE_KEYS + 1)
-            .map(|index| format!("{prefix}synthetic-code-{index:03}"))
-            .collect::<Vec<_>>();
-        let store = test_store();
-        let mut continuation = store.legacy_census_continuation(LegacyOAuthKind::Code);
-
-        let mut scan_requests = vec![continuation.scan_request_cursor().unwrap()];
-        continuation
-            .stage_scan_reply(scan_reply(41, expected.clone()), prefix)
-            .unwrap();
-        assert_eq!(continuation.scan_request_cursor(), None);
-
-        let first_page = continuation.page_keys().cloned().collect::<Vec<_>>();
-        assert_eq!(first_page.len(), LEGACY_OAUTH_MAX_PAGE_KEYS);
-        continuation.commit_page(first_page.len()).unwrap();
-        assert_eq!(continuation.scan_request_cursor(), None);
-
-        let second_page = continuation.page_keys().cloned().collect::<Vec<_>>();
-        assert_eq!(second_page.len(), 1);
-        continuation.commit_page(second_page.len()).unwrap();
-        assert_eq!(continuation.scan_request_cursor(), Some(41));
-        scan_requests.push(continuation.scan_request_cursor().unwrap());
-
-        let mut returned = first_page;
-        returned.extend(second_page);
-        assert_eq!(returned, expected);
-        assert_eq!(scan_requests, [0, 41]);
-
-        continuation
-            .stage_scan_reply(scan_reply(0, Vec::new()), prefix)
-            .unwrap();
-        continuation.commit_page(0).unwrap();
-        assert!(!continuation.has_more());
-        assert_eq!(continuation.scan_request_cursor(), None);
-
-        let mut entry_overflow = test_store().legacy_census_continuation(LegacyOAuthKind::Code);
-        let too_many = (0..LEGACY_OAUTH_MAX_SCAN_REPLY_KEYS + 1)
-            .map(|index| format!("{prefix}entry-{index:04}"))
-            .collect();
-        assert_eq!(
-            entry_overflow.stage_scan_reply(scan_reply(17, too_many), prefix),
-            Err(Failure::Malformed)
-        );
-        assert!(!entry_overflow.has_more());
-        assert!(entry_overflow.pending_keys.is_empty());
-
-        let mut byte_overflow = test_store().legacy_census_continuation(LegacyOAuthKind::Code);
-        let long_suffix = "x".repeat(LEGACY_OAUTH_MAX_KEY_BYTES - prefix.len());
-        let too_many_bytes = (0..129).map(|_| format!("{prefix}{long_suffix}")).collect();
-        assert_eq!(
-            byte_overflow.stage_scan_reply(scan_reply(17, too_many_bytes), prefix),
-            Err(Failure::Malformed)
-        );
-        assert!(!byte_overflow.has_more());
-        assert!(byte_overflow.pending_keys.is_empty());
-
-        let mut invalid_key = test_store().legacy_census_continuation(LegacyOAuthKind::Code);
-        assert_eq!(
-            invalid_key.stage_scan_reply(
-                scan_reply(17, vec!["mcp:oauth:refresh:private".into()]),
-                prefix
-            ),
-            Err(Failure::Malformed)
-        );
-        assert!(!invalid_key.has_more());
-        assert!(invalid_key.pending_keys.is_empty());
-    }
-
-    #[tokio::test]
-    async fn census_continuation_is_bound_to_store_and_authority() {
-        let store = test_store();
-        let mut continuation = store.legacy_census_continuation(LegacyOAuthKind::Code);
-        let different_authority = OAuthStore {
-            store: Arc::clone(&store.store),
-            prefix: "mcp:oauth:v1:{different-authority}".into(),
-            ttls: store.ttls,
-        };
-        assert_eq!(
-            different_authority
-                .legacy_census_page(&mut continuation)
-                .await,
-            Err(Failure::InvalidInput)
-        );
-
-        let different_store = test_store();
-        assert_eq!(
-            different_store.legacy_census_page(&mut continuation).await,
-            Err(Failure::InvalidInput)
-        );
-        assert_eq!(continuation.scan_request_cursor(), Some(0));
     }
 }

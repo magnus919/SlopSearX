@@ -49,13 +49,44 @@ that the observation leaves fixture bytes and types unchanged. The test also
 confirms the existing native T04 client/code/access/refresh readers still deny
 these legacy keys as missing. The exact test is required by
 `cargo xtask check T04` and runs in the existing private-Valkey T04 job. A
-deterministic state test injects one synthetic 129-key SCAN reply. It proves the
-reply drains as 128 records and then one record, with no next SCAN cursor
-available until the spill is consumed. A second state test verifies that a
-continuation is refused by a different Valkey connection or OAuth authority.
-The T04 gate runs both tests separately from its private-Valkey integration
-inventory. This slice adds a library primitive only. It is not wired to a
-command, HTTP or MCP surface.
+deterministic private RESP loopback drives a synthetic 129-key SCAN reply
+through the public `OAuthStore` API. It proves the reply drains as 128 records
+and then one record, with no next SCAN request until the spill is consumed. It
+also verifies continuation rejection for a different Valkey connection or
+OAuth authority and fail-closed behavior for over-count, over-byte, and
+wrong-family replies. The T04 gate runs this API integration test separately
+from its private-Valkey inventory. It also qualifies the operator-only
+`ssx-oauth-census inspect` executable. Build that binary from the `ssx-infra`
+package and explicitly set `VALKEY_URL` in the operator's environment. The
+command accepts no endpoint argument and has no implicit store default. No
+arguments, `--help`, and `inspect --help` print usage before reading
+configuration. Unknown arguments are rejected before configuration is read.
+The executable is not invoked by the server, worker, HTTP, or MCP paths. It is
+not included in the O04 release archive allowlist or the server/worker runtime
+images. Operators must build and run it separately when this inspection is
+authorized.
+
+The command visits all four legacy key families sequentially in one process.
+It bounds the pass to 60 seconds, 256 pages, and 32,768 row observations. It
+deduplicates an identical full observation for the same family and opaque row
+digest. Any conflicting duplicate or scan/read error makes the run
+inconclusive. Exceeding any bound also makes it inconclusive. The command does
+not emit a partial report on those paths. Its JSON output contains only family
+and value-status counts and aggregate row/page counts. It omits keys, record
+digests, values, TTLs, configuration, and endpoint details. Error output uses
+static reason codes and does not include Valkey error text or credentials.
+
+An `observations_returned` command result means only that the bounded pass
+returned rows. It explicitly reports `point_in_time_complete: false`,
+`authority_attribution: "none"`, and `compatibility_evaluated: false`. It is
+not proof of a complete inventory, stable keyspace, tenant ownership, or
+cross-version compatibility. The constructor's internal OAuth authority label
+and default TTL values are library plumbing only and are not applied to, or
+inferred from, legacy records. The process test supplies a disposable private
+Valkey instance with synthetic malformed values, checks the redacted summary,
+and verifies that every fixture value remains unchanged. It also checks help,
+no-argument, invalid-argument, and unavailable-store paths with secret-like
+configuration and verifies that output does not disclose it.
 
 This is only legacy OAuth inventory preparation. The legacy namespace has no
 authority partition. The API makes no tenant attribution. Native T04 records
