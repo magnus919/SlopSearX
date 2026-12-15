@@ -4,6 +4,7 @@ use super::{
     ANSWER_STAGE_USAGE as USAGE,
     answer_authority::VerifiedAnswerPermit,
     answer_wire::{self, Bindings, MAX_RECEIPT_BYTES},
+    capture_schedule::STAGE_WALL_SECONDS,
     transport::{digest as sha256, is_digest},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -16,7 +17,6 @@ use std::{
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-const WALL_LIMIT_SECONDS: u64 = 28_800;
 const MAX_ARTIFACT_BYTES: usize = 4_000_000;
 const MAX_ARTIFACT_TOTAL_BYTES: usize = 8_000_000;
 const MAX_CATALOG_BYTES: usize = 4_000_000;
@@ -852,11 +852,11 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
     let monotonic_deadline = clock["stage_deadline_monotonic"]
         .as_f64()
         .ok_or("answer stage clock monotonic values invalid")?;
-    if end - start != time::Duration::seconds(WALL_LIMIT_SECONDS as i64)
+    if end - start != time::Duration::seconds(STAGE_WALL_SECONDS as i64)
         || !monotonic_start.is_finite()
         || !monotonic_deadline.is_finite()
         || monotonic_start < 0.0
-        || (monotonic_deadline - monotonic_start - WALL_LIMIT_SECONDS as f64).abs() > 0.000_001
+        || (monotonic_deadline - monotonic_start - STAGE_WALL_SECONDS as f64).abs() > 0.000_001
         || ((end - start).as_seconds_f64() - (monotonic_deadline - monotonic_start)).abs() > 2.0
     {
         return Err("answer stage clock bound invalid".into());
@@ -1219,6 +1219,10 @@ mod tests {
         let mut manifest: Value =
             serde_json::from_slice(&issuer_shaped_request_manifest(&ids)).unwrap();
         let compiled = super::super::answer_pairs::compile_registered_material(&material).unwrap();
+        assert_eq!(
+            compiled.len(),
+            manifest["operations"].as_array().unwrap().len()
+        );
         for (row, operation) in manifest["operations"]
             .as_array_mut()
             .unwrap()

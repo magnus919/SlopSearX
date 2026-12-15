@@ -36,12 +36,12 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_authority.rs",
         "VerifiedAnswerPermit::verify",
-        "2d562f5781bf2349107da0452a80d7a674e010a0e39f3bab3dc11191c458fb73",
+        "963fa690ca168c3f398d849542395a53750960332c261623f0328d400aad43a8",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_stage.rs",
         "inspect_handoff",
-        "fae1faca84f94c7b3cdfc44a72daefb3c5db0a5b90973abef74ba466e7380daa",
+        "4eb6b155d46057204d85c10de2d36b7fe04ed83f931f691fa82416670e3beae7",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition.rs",
@@ -86,7 +86,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_wire.rs",
         "cli",
-        "8ff07bcab01e81a95c5553608b9fbec62fc15b150bbb9734a4b5602a558f0c4e",
+        "2a28a5824448fd02fc5a61b54c7a2980205c874d70e13b6281e473eb2b620b05",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_contexts.rs",
@@ -106,7 +106,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_schedule.rs",
         "cli",
-        "f504b814384d94826481bacf4478f0e3eccd0956bb7ad73078d4c38750fb27ef",
+        "c80c3602e248120898066f6e871ee080e3eee7ed4906b3cdf7e54fd364290939",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/coverage_request.rs",

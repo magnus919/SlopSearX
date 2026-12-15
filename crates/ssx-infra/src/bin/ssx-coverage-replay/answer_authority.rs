@@ -18,13 +18,6 @@ fn canonical<T: Serialize>(value: &T) -> Result<Vec<u8>, &'static str> {
     super::intent_replay::canonical(&value).map_err(|_| "answer permit canonical encoding invalid")
 }
 
-fn valid_hex(value: &str, length: usize) -> bool {
-    value.len() == length
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
 impl VerifiedAnswerPermit {
     pub(super) fn verify(
         bindings: &Bindings,
@@ -32,7 +25,7 @@ impl VerifiedAnswerPermit {
         expected_receipt_sha256: &str,
     ) -> Result<Self, &'static str> {
         if !valid_uuid(&bindings.stage_uuid)
-            || !valid_hex(&bindings.source_revision, 40)
+            || !super::operator_checkout::valid_revision(&bindings.source_revision)
             || [
                 &bindings.protocol_sha256,
                 &bindings.cohorts_sha256,

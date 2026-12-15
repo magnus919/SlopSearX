@@ -4285,6 +4285,7 @@ fn answer_stage_fixture_material_has_complete_wire_inventory() {
         String::from_utf8_lossy(&compiled.stderr)
     );
     let compiled: Value = serde_json::from_slice(&compiled.stdout).unwrap();
+    assert_eq!(compiled["operations"].as_array().unwrap().len(), rows.len());
     for (row, operation) in rows.iter().zip(compiled["operations"].as_array().unwrap()) {
         assert_eq!(row["operation_id"], operation["operation_id"]);
         assert_eq!(row["request_body_sha256"], operation["request_sha256"]);

@@ -181,11 +181,7 @@ fn authorize(input: &Input) -> Result<(Bindings, Url, String), &'static str> {
         || permit.scope != SCOPE
         || permit.decision != "allow"
         || !valid_uuid(&bindings.stage_uuid)
-        || bindings.source_revision.len() != 40
-        || !bindings
-            .source_revision
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        || !super::operator_checkout::valid_revision(&bindings.source_revision)
         || !is_digest(&bindings.protocol_sha256)
         || !is_digest(&bindings.cohorts_sha256)
         || bindings.operation_manifest_sha256 != digest(input.manifest_json.as_bytes())
