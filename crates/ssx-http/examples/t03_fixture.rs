@@ -197,6 +197,40 @@ impl ClientAdmission for Denied {
         Box::pin(async { false })
     }
 }
+// Keep this one canonical response so browser and machine projections share
+// the same acquisition without changing the other fixture journeys.
+#[derive(Default)]
+struct CrossFormatCache(Mutex<Option<(String, CacheEntry)>>);
+impl CacheRepository for CrossFormatCache {
+    fn read<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> PortFuture<'a, Result<Option<CacheEntry>, CacheFailure>> {
+        Box::pin(async move {
+            Ok(self
+                .0
+                .lock()
+                .unwrap()
+                .as_ref()
+                .filter(|(stored, _)| stored == key)
+                .map(|(_, entry)| entry.clone()))
+        })
+    }
+    fn write<'a>(
+        &'a self,
+        key: &'a str,
+        value: &'a CacheEntry,
+        _ttl: std::num::NonZeroU64,
+    ) -> PortFuture<'a, Result<(), CacheFailure>> {
+        Box::pin(async move {
+            if matches!(value, CacheEntry::Canonical(result) if result.response().query == "t03-view-parity")
+            {
+                *self.0.lock().unwrap() = Some((key.into(), value.clone()));
+            }
+            Ok(())
+        })
+    }
+}
 struct NegativeCache;
 impl CacheRepository for NegativeCache {
     fn read<'a>(
@@ -376,12 +410,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 rerank_identity: None,
                 routing_extension: None,
             },
-            cache: (scenario == "cached-error").then(|| {
-                Arc::new(CanonicalCache::new(
+            cache: match scenario.as_str() {
+                "cached-error" => Some(Arc::new(CanonicalCache::new(
                     Arc::new(NegativeCache),
                     CacheTtls::new(900, 60, 30).unwrap(),
-                ))
-            }),
+                ))),
+                "contract" => Some(Arc::new(CanonicalCache::new(
+                    Arc::new(CrossFormatCache::default()),
+                    CacheTtls::new(900, 60, 30).unwrap(),
+                ))),
+                _ => None,
+            },
             client_admission: (scenario == "rate-limited")
                 .then(|| Arc::new(Denied) as Arc<dyn ClientAdmission>),
             suggestions: Some(Arc::new(FixtureSuggestions)),

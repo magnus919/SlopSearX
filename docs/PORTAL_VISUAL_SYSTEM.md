@@ -23,13 +23,13 @@ toggle; it is not a light/dark system switch.
 | `--paper-lift` | `#2a2b26` | `#1a1b18` | hover/focus surfaces |
 | `--ink` | `#f4f0e8` | `#f8f3e9` | primary text |
 | `--muted` | `#a49e91` | `#a9a398` | secondary text |
-| `--quiet` | `#6e6a61` | `#716c62` | nonessential metadata |
+| `--quiet` | `#a19c90` | `#a29b90` | hints, filter explanations, and supporting metadata |
 | `--accent` | `#e5b567` | `#f0bd65` | action and focus accent |
 | `--signal` | `#a7d7c5` | `#b8e4d2` | healthy/provenance signal |
 
 Primary text and controls must meet WCAG 2.2 AA contrast (4.5:1 for normal
-text, 3:1 for large text and non-text focus indicators). `--quiet` is never the
-sole carrier of meaning and must not be used for required control text.
+text, 3:1 for large text and non-text focus indicators). The native styles
+also apply the normal-text minimum to quiet supporting copy and placeholders.
 
 ## Components and behavior
 

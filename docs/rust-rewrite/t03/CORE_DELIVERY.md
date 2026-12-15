@@ -273,3 +273,21 @@ The `results-normal` journey records whether the browser saw a visible
 `complementary` landmark named `Search summary`, the predicate in frozen browser
 assertion B:L96. The T03 validator requires `search_summary_visible: true` in
 each contract browser receipt and a null value for other scenarios.
+
+## Contrast and public view parity
+
+The browser gate records contrast for the empty search placeholder, search and
+footer hints, result path, filter help, and enforcement text in Dark and
+Darker. It reads the computed text or visible focus-outline color and samples
+three painted background points across the element with text hidden in the
+capture. It checks 4.5:1 for normal text and 3:1 for the search and result focus
+indicators. The Rust gate recomputes each ratio from the recorded colors.
+
+The public view parity journey renders a bounded OpenAlex result and reads the
+JSON and YAML URLs from the browser. One fixture acquisition supplies all three
+views. Retained receipts compare the query, result count, title, URL, snippet,
+source attribution, publication date, source outcome, and publication-date
+proof. HTML also explains unsupported language and SafeSearch. The machine
+formats retain their established metadata fields. Strict SafeSearch and
+restricted-source denials agree on HTTP status, message and field in all three
+formats, with zero fixture acquisition. JSON and YAML retain the same error codes.

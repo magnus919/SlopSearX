@@ -102,6 +102,8 @@ const requiredByScenario = {
     'viewport-narrow',
     'viewport-320css',
     'reduced-motion',
+    'browser-machine-parity',
+    'contrast',
   ],
   'cached-error': ['cached-error'],
   'rate-limited': ['rate-limited'],
@@ -136,6 +138,8 @@ let baseUrl = '';
 let scenario = '';
 let dateRoundtripEvidence = null;
 let searchSummaryVisible = null;
+const publicViewParity = { success: null, denials: [] };
+let contrastEvidence = null;
 
 function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
@@ -593,6 +597,175 @@ async function collectContractBudgets(landingMetric, resultsMetric, page) {
   }
 }
 
+async function machineViews(page, urls, status) {
+  const observations = {};
+  for (const [format, url] of Object.entries(urls)) {
+    assert.equal(url.origin, new URL(baseUrl).origin);
+    assert.equal(url.pathname, '/search');
+    assert.equal(url.searchParams.get('format'), format);
+    const response = await page.request.get(url.href, { maxRedirects: 0 });
+    assert.equal(response.status(), status);
+    assert.equal(response.url(), url.href);
+    const contentType = response.headers()['content-type'];
+    assert.equal(contentType.split(';', 1)[0], format === 'json' ? 'application/json' : 'text/vnd.yaml+markdown');
+    observations[format] = { url: response.url(), status, content_type: contentType, body: await response.text() };
+  }
+  return observations;
+}
+
+async function recordDenial(page, response, field) {
+  const urls = {};
+  for (const format of ['json', 'yaml']) {
+    const url = new URL(response.url());
+    url.searchParams.set('format', format);
+    urls[format] = url;
+  }
+  const alert = page.getByRole('alert');
+  assert(await alert.isVisible());
+  assert.equal(await alert.locator('p').innerText(), `Field: ${field}`);
+  publicViewParity.denials.push({
+    url: response.url(),
+    status: response.status(),
+    field: await page.locator('body').getAttribute('data-invalid-field'),
+    alert_message: await alert.locator('strong').innerText(),
+    machine: await machineViews(page, urls, response.status()),
+  });
+}
+
+async function recordViewParity(page) {
+  const query = 't03-view-parity';
+  const response = await searchByQuery(page, query, {
+    engines: 'openalex', language: 'fr', safesearch: '1', pageno: '1',
+    date_from: '2024-02-29', date_to: '2024-02-29',
+  });
+  assert.equal(response.status(), 200);
+  const card = page.locator('article[data-result-card]');
+  assert.equal(await card.count(), 1);
+  const link = card.locator('.result-link');
+  assert(await link.isVisible());
+  const urls = {};
+  for (const [format, label] of [['json', 'Open JSON view ↗'], ['yaml', 'Open YAML view ↗']]) {
+    const view = page.getByRole('link', { name: label, exact: true });
+    assert(await view.isVisible());
+    urls[format] = new URL(await view.getAttribute('href'), response.url());
+  }
+  publicViewParity.success = {
+    url: response.url(),
+    status: response.status(),
+    query: await page.getByRole('heading', { level: 1 }).innerText(),
+    result: {
+      title: await link.innerText(),
+      url: await link.getAttribute('href'),
+      content: await card.locator('.result-content').innerHTML(),
+      engines: await card.locator('.result-meta .result-pill').allTextContents(),
+      published: await card.locator('time').getAttribute('datetime'),
+    },
+    responsive: await page.locator('.results-top .summary').innerText(),
+    enforcement: await page.locator('p.enforcement[data-filter]').evaluateAll(elements =>
+      Object.fromEntries(elements.map(node => [node.dataset.filter, node.dataset.status]))),
+    date_proof: await page.locator('[data-publication-date-proof]').evaluate(element => {
+      const text = selector => element.querySelector(selector).textContent;
+      const bounds = attribute => Object.fromEntries(['date_from', 'date_to'].map(name => [
+        name, text(`[data-date-bound="${name}"] [data-date-${attribute}]`),
+      ]));
+      return {
+        status: text('[data-date-status]'),
+        engines: [text('[data-date-engine]')],
+        enforced_by: [text('[data-date-provenance]')],
+        requested: bounds('requested'),
+        applied: bounds('applied'),
+      };
+    }),
+    machine: await machineViews(page, urls, 200),
+  };
+}
+
+async function measureContrast(page, id, selector, { pseudo = null, focus = false } = {}) {
+  const target = page.locator(selector).first();
+  await target.scrollIntoViewIfNeeded();
+  assert(await target.isVisible(), id);
+  const computed = await target.evaluate((element, { pseudo, focus }) => {
+    const style = getComputedStyle(element, pseudo);
+    const color = focus ? style.outlineColor : style.color;
+    return {
+      color,
+      opacity: Number(style.opacity),
+      focusVisible: element.matches(':focus-visible'),
+      outlineStyle: style.outlineStyle,
+      outlineWidth: parseFloat(style.outlineWidth),
+    };
+  }, { pseudo, focus });
+  if (focus) {
+    assert(computed.focusVisible && computed.outlineStyle !== 'none' && computed.outlineWidth > 0, id);
+  }
+  const paintedText = pseudo ? `${selector}${pseudo}` : `${selector}, ${selector} *`;
+  const capture = await target.screenshot({
+    animations: 'disabled', scale: 'css',
+    style: `${paintedText} { color: transparent !important; text-shadow: none !important; }`,
+  });
+  const result = await page.evaluate(async ({ png, color, opacity }) => {
+    const image = new Image();
+    image.src = 'data:image/png;base64,' + png;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    const components = color.match(/[0-9.]+/g).map(Number);
+    const luminance = rgb => rgb.reduce((sum, byte, i) => {
+      const c = byte / 255;
+      return sum + [0.2126, 0.7152, 0.0722][i] * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+    }, 0);
+    const opacityAgainstBackground = (components[3] ?? 1) * opacity;
+    const samples = [0.25, 0.5, 0.75].map(position => {
+      const pixel = context.getImageData(Math.floor(canvas.width * position), Math.floor(canvas.height / 2), 1, 1).data;
+      const background = [...pixel.slice(0, 3)];
+      const foreground = background.map((byte, i) => components[i] * opacityAgainstBackground + byte * (1 - opacityAgainstBackground));
+      const light = luminance(foreground) + 0.05;
+      const dark = luminance(background) + 0.05;
+      return { background, ratio: Math.max(light, dark) / Math.min(light, dark) };
+    });
+    return { foreground: components.slice(0, 3), opacity: opacityAgainstBackground, samples };
+  }, { png: capture.toString('base64'), ...computed });
+  const minimum = focus ? 3 : 4.5;
+  assert(result.samples.every(sample => sample.ratio >= minimum), `${id}: ${JSON.stringify(result)}`);
+  return { id, minimum, focus_visible: focus ? computed.focusVisible : null, ...result };
+}
+
+async function recordContrast() {
+  const context = await newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  try {
+    const page = await context.newPage();
+    attachPageEvidence(page);
+    const themes = [];
+    for (const theme of ['dark', 'darker']) {
+      await navigate(page, '/');
+      if (theme === 'darker') await page.getByRole('button', { name: 'Use darker mode', exact: true }).click();
+      assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
+      const samples = [];
+      samples.push(await measureContrast(page, 'search-placeholder', '#portal-query', { pseudo: '::placeholder' }));
+      samples.push(await measureContrast(page, 'search-hint', '.search-hint > span'));
+      samples.push(await measureContrast(page, 'footer-hint', '.portal-footer > span'));
+      await page.locator('[data-theme-toggle]').focus();
+      await page.keyboard.press('Tab');
+      samples.push(await measureContrast(page, 'search-focus', '#portal-query', { focus: true }));
+      await searchByQuery(page, 'valkey', { categories: 'general', language: 'fr' });
+      assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
+      samples.push(await measureContrast(page, 'source-path', '.result-path'));
+      samples.push(await measureContrast(page, 'scope-help', '#strict-safesearch-note'));
+      samples.push(await measureContrast(page, 'enforcement', 'p.enforcement[data-filter="language"]'));
+      await page.locator('a.brand').focus();
+      await page.keyboard.press('j');
+      samples.push(await measureContrast(page, 'result-focus', '.result-link', { focus: true }));
+      themes.push({ theme, samples });
+    }
+    return themes;
+  } finally {
+    await context.close();
+  }
+}
+
 async function runContract() {
   interactionControls = await timingControls(browser);
   const context = await newContext({ viewport: { width: 1440, height: 900 } });
@@ -943,10 +1116,12 @@ async function runContract() {
     assert.deepEqual((await safeSearch.getAttribute('aria-describedby')).match(/\S+/g), [
       'portal-error', 'strict-safesearch-note',
     ]);
+    await recordDenial(page, strict, 'safesearch');
     const sensitive = await searchByQuery(page, 'restricted', { engines: 'hibp' });
     assert.equal(sensitive.status(), 403);
     assert.equal(await page.locator('select[name="engines"]').count(), 0);
     assert.equal(await page.locator('body').getAttribute('data-invalid-field'), 'engines');
+    await recordDenial(page, sensitive, 'engines');
   });
 
   await check('malicious-content', async () => {
@@ -1186,6 +1361,8 @@ async function runContract() {
   assert(resultsMetric, 'results budget sample was not captured');
   if (throttled) await collectContractBudgets(landingMetric, resultsMetric, page);
 
+  await check('browser-machine-parity', () => recordViewParity(page));
+  await check('contrast', async () => { contrastEvidence = await recordContrast(); });
   await context.close();
   contractBudgetProfileRequired = false;
 }
@@ -1318,7 +1495,14 @@ async function writeRuntimeEvidence() {
 }
 
 async function writeDateRoundtripEvidence() {
-  if (scenario !== 'contract' || !dateRoundtripEvidence) return;
+  if (scenario !== 'contract') return;
+  for (const [kind, data] of [['public-view-parity', publicViewParity], ['contrast', contrastEvidence]]) {
+    const path = pathFor(`${scenario}.${kind}.json`);
+    const bytes = Buffer.from(JSON.stringify(data, null, 2) + '\n');
+    writeFileSync(path, bytes, { flag: 'wx' });
+    artifacts.push({ path, sha256: sha256(bytes), bytes: bytes.byteLength, kind, width: null, height: null });
+  }
+  if (!dateRoundtripEvidence) return;
   const path = pathFor(scenario + '.browser-date-roundtrip.json');
   const bytes = Buffer.from(JSON.stringify(dateRoundtripEvidence, null, 2) + '\n');
   writeFileSync(path, bytes, { flag: 'wx' });

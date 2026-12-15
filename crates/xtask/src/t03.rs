@@ -3297,6 +3297,8 @@ fn journey_ids(scenario: &str) -> Result<&'static [&'static str]> {
             "viewport-narrow",
             "viewport-320css",
             "reduced-motion",
+            "browser-machine-parity",
+            "contrast",
         ]),
         "cached-error" => Ok(&["cached-error"]),
         "rate-limited" => Ok(&["rate-limited"]),
@@ -4720,6 +4722,313 @@ fn validate_date_roundtrip_call_log(
     }))
 }
 
+fn observed_contract_artifact(base: &Path, artifacts: &[Value], kind: &str) -> Result<Value> {
+    let matches: Vec<_> = artifacts.iter().filter(|row| row["kind"] == kind).collect();
+    let [artifact] = matches.as_slice() else {
+        return Err(format!("T03 expected one {kind} artifact"));
+    };
+    let path = roundtrip_string(artifact, "path", kind)?;
+    let (_, raw) = owned_file(base, path, 128 * 1024)?;
+    need(
+        artifact["sha256"] == hash(&raw),
+        "T03 artifact digest differs",
+    )?;
+    serde_json::from_slice(&raw).map_err(|error| error.to_string())
+}
+
+fn paired_machine_view(
+    browser: &Value,
+    format: &str,
+    base: &url::Url,
+    status: u64,
+) -> Result<Value> {
+    let machine = &browser["machine"][format];
+    let parse = |observation: &Value| -> Result<url::Url> {
+        let url = url::Url::parse(roundtrip_string(observation, "url", "public view")?)
+            .map_err(|error| error.to_string())?;
+        need(
+            url.origin() == base.origin()
+                && url.path() == "/search"
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.fragment().is_none(),
+            "T03 parity view request left its public fixture route",
+        )?;
+        Ok(url)
+    };
+    let html_url = parse(browser)?;
+    let machine_url = parse(machine)?;
+    let mut expected: Vec<_> = html_url
+        .query_pairs()
+        .filter(|(key, _)| key != "format")
+        .collect();
+    let mut actual: Vec<_> = machine_url
+        .query_pairs()
+        .filter(|(key, _)| key != "format")
+        .collect();
+    expected.sort();
+    actual.sort();
+    need(
+        expected == actual
+            && roundtrip_query_value(&machine_url, "format")?.as_deref() == Some(format)
+            && browser["status"] == status
+            && machine["status"] == status,
+        "T03 machine view changed parameters or response status",
+    )?;
+    let body = roundtrip_string(machine, "body", "machine view")?;
+    need(
+        !body.contains("must-not-render"),
+        "T03 machine error exposed an arbitrary parameter",
+    )?;
+    if format == "json" {
+        need(
+            machine["content_type"] == "application/json",
+            "T03 JSON media type differs",
+        )?;
+        return serde_json::from_str(body).map_err(|error| error.to_string());
+    }
+    need(
+        machine["content_type"] == "text/vnd.yaml+markdown; charset=utf-8",
+        "T03 YAML media type differs",
+    )?;
+    let yaml = if status == 200 {
+        body.split_once("\n---\n## Results Summary\n")
+            .ok_or("T03 YAML view lacks its Markdown summary")?
+            .0
+    } else {
+        body
+    };
+    let options = serde_saphyr::options! {
+        duplicate_keys: serde_saphyr::DuplicateKeyPolicy::Error,
+        budget: serde_saphyr::budget! { max_events: 10_000, max_aliases: 0, max_anchors: 0, flow_nesting_limit: 32 },
+    };
+    serde_saphyr::from_str_with_options(yaml, options).map_err(|error| error.to_string())
+}
+
+fn validate_public_view_parity(observation: &Value, calls: &str, base_url: &str) -> Result<()> {
+    let base = url::Url::parse(base_url).map_err(|error| error.to_string())?;
+    let success = &observation["success"];
+    let proof = &success["date_proof"];
+    validate_date_roundtrip_machine_proof(proof)?;
+    need(
+        success["query"] == "t03-view-parity"
+            && success["enforcement"]["language"] == "unsupported"
+            && success["enforcement"]["safesearch"] == "unsupported"
+            && success["enforcement"]["date_from"] == "enforced"
+            && success["enforcement"]["date_to"] == "enforced"
+            && success["responsive"]
+                .as_str()
+                .is_some_and(|text| text.contains("1 of 1 sources answered")),
+        "T03 HTML parity observations lost result or enforcement state",
+    )?;
+    for format in ["json", "yaml"] {
+        let view = paired_machine_view(success, format, &base, 200)?;
+        let meta = &view["meta"];
+        need(
+            view["query"] == success["query"]
+                && meta["cached"] == true
+                && meta.get("enforcement").is_none()
+                && meta["engine_status"]["openalex"]["status"] == "ok"
+                && meta["engine_status"]["openalex"]["results"] == 1,
+            "T03 preserved machine metadata disagrees with the rendered source outcome",
+        )?;
+        // Each HTTP read receives its own query ID, including cache hits.
+        // Cache-hit status and the single acquisition below prove reuse.
+        let query_id = roundtrip_string(meta, "query_id", "public view")?;
+        need(
+            query_id.strip_prefix("ssx-").is_some_and(|id| {
+                id.len() == 12 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+            }),
+            "T03 cached machine view lacks its request identity",
+        )?;
+        let results = view["results"]
+            .as_array()
+            .ok_or("T03 machine results missing")?;
+        let [result] = results.as_slice() else {
+            return Err("T03 machine view changed the rendered result count".into());
+        };
+        let date_field = if format == "json" {
+            "publishedDate"
+        } else {
+            "published"
+        };
+        for (field, machine_field) in [
+            ("title", "title"),
+            ("url", "url"),
+            ("content", "content"),
+            ("engines", "engines"),
+            ("published", date_field),
+        ] {
+            need(
+                result[machine_field] == success["result"][field],
+                &format!("T03 {format} result differs from HTML: {field}"),
+            )?;
+        }
+        let machine_proof = &meta["date_filter"];
+        for key in ["status", "engines", "enforced_by", "applied"] {
+            need(
+                proof[key] == machine_proof[key],
+                &format!("T03 {format} date enforcement differs from HTML: {key}"),
+            )?;
+        }
+        for bound in ["date_from", "date_to"] {
+            need(
+                proof["requested"][bound] == machine_proof["requested"][bound],
+                &format!("T03 {format} requested date differs from HTML: {bound}"),
+            )?;
+        }
+        need(
+            machine_proof["requested"].get("time_range") == Some(&Value::Null),
+            "T03 machine date proof must retain its unset time-range field",
+        )?;
+    }
+    let calls = calls
+        .lines()
+        .map(serde_json::from_str::<Value>)
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    let acquisitions: Vec<_> = calls
+        .iter()
+        .filter(|call| call["query"] == "t03-view-parity")
+        .collect();
+    need(
+        matches!(acquisitions.as_slice(), [call] if call["engine"] == "openalex" && call["date_from"] == "2024-02-29" && call["date_to"] == "2024-02-29")
+            && calls
+                .iter()
+                .all(|call| call["query"] != "<query>" && call["query"] != "restricted"),
+        "T03 public views reacquired a capture or dispatched a denied query",
+    )?;
+    let denials = observation["denials"]
+        .as_array()
+        .ok_or("T03 negotiated denials missing")?;
+    need(
+        denials.len() == 2,
+        "T03 negotiated denial inventory differs",
+    )?;
+    for (denial, (status, field, code)) in denials.iter().zip([
+        (400, "safesearch", "invalid_filter"),
+        (403, "engines", "engine_restricted"),
+    ]) {
+        need(
+            denial["field"] == field
+                && denial["alert_message"]
+                    .as_str()
+                    .is_some_and(|text| !text.is_empty()),
+            "T03 rendered denial field or message is missing",
+        )?;
+        for format in ["json", "yaml"] {
+            let view = paired_machine_view(denial, format, &base, status)?;
+            need(
+                view["field"] == field
+                    && view["error"] == code
+                    && view["message"] == denial["alert_message"],
+                &format!("T03 {format} denial disagrees with the rendered alert"),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_contrast(observation: &Value) -> Result<()> {
+    let luminance = |color: &[f64]| {
+        color
+            .iter()
+            .zip([0.2126, 0.7152, 0.0722])
+            .map(|(byte, weight)| {
+                let channel = byte / 255.;
+                weight
+                    * if channel <= 0.04045 {
+                        channel / 12.92
+                    } else {
+                        ((channel + 0.055) / 1.055).powf(2.4)
+                    }
+            })
+            .sum::<f64>()
+    };
+    let channels = |color: &Value| -> Result<Vec<f64>> {
+        let rgb = color.as_array().ok_or("T03 contrast color missing")?;
+        need(rgb.len() == 3, "T03 contrast RGB channels missing")?;
+        rgb.iter()
+            .map(|channel| {
+                channel
+                    .as_f64()
+                    .filter(|value| (0.0..=255.).contains(value))
+                    .ok_or_else(|| "T03 contrast color channel out of range".into())
+            })
+            .collect()
+    };
+    let themes = observation
+        .as_array()
+        .ok_or("T03 theme contrast measurements missing")?;
+    need(themes.len() == 2, "T03 theme contrast inventory differs")?;
+    for (theme, name) in themes.iter().zip(["dark", "darker"]) {
+        let samples = theme["samples"]
+            .as_array()
+            .ok_or("T03 contrast measurements missing")?;
+        let expected = [
+            "search-placeholder",
+            "search-hint",
+            "footer-hint",
+            "search-focus",
+            "source-path",
+            "scope-help",
+            "enforcement",
+            "result-focus",
+        ];
+        need(
+            theme["theme"] == name && samples.len() == expected.len(),
+            "T03 contrast sample inventory differs",
+        )?;
+        for (sample, id) in samples.iter().zip(expected) {
+            let is_focus = id.ends_with("-focus");
+            let minimum = if is_focus { 3. } else { 4.5 };
+            need(
+                sample["id"] == id
+                    && sample["minimum"] == minimum
+                    && if is_focus {
+                        sample["focus_visible"] == true
+                    } else {
+                        sample["focus_visible"].is_null()
+                    },
+                "T03 contrast sample identity or minimum differs",
+            )?;
+            let foreground = channels(&sample["foreground"])?;
+            let alpha = sample["opacity"]
+                .as_f64()
+                .filter(|alpha| (0.0..=1.).contains(alpha))
+                .ok_or("T03 contrast opacity invalid")?;
+            let pixels = sample["samples"]
+                .as_array()
+                .ok_or("T03 rendered background samples missing")?;
+            need(
+                pixels.len() == 3,
+                "T03 rendered contrast sample count differs",
+            )?;
+            for pixel in pixels {
+                let background = channels(&pixel["background"])?;
+                let painted: Vec<_> = foreground
+                    .iter()
+                    .zip(&background)
+                    .map(|(fg, bg)| fg * alpha + bg * (1. - alpha))
+                    .collect();
+                let a = luminance(&painted) + 0.05;
+                let b = luminance(&background) + 0.05;
+                let ratio = a.max(b) / a.min(b);
+                need(
+                    ratio >= minimum
+                        && pixel["ratio"]
+                            .as_f64()
+                            .is_some_and(|observed| (observed - ratio).abs() < 1e-9),
+                    &format!(
+                        "T03 {name} {id} contrast {ratio:.2} below {minimum} or receipt differs"
+                    ),
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn validate_http_error_evidence(
     receipt: &Value,
     scenario: &str,
@@ -5283,6 +5592,11 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
                 let artifacts = browser["receipt"]["artifacts"]
                     .as_array()
                     .ok_or("T03 browser date-roundtrip artifact inventory missing")?;
+                let view_parity =
+                    observed_contract_artifact(&browser_dir, artifacts, "public-view-parity")?;
+                validate_public_view_parity(&view_parity, calls, &fixture.base_url)?;
+                let contrast = observed_contract_artifact(&browser_dir, artifacts, "contrast")?;
+                validate_contrast(&contrast)?;
                 let date_artifacts: Vec<_> = artifacts
                     .iter()
                     .filter(|artifact| artifact["kind"] == "date-roundtrip")
