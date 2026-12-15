@@ -6,7 +6,6 @@ use sha2::{Digest, Sha256};
 use std::os::unix::fs::PermissionsExt;
 use std::{
     collections::BTreeMap,
-    ffi::OsString,
     fs,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
@@ -14,25 +13,13 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+#[path = "support/test_temp_root.rs"]
+mod test_temp_root;
+use test_temp_root::configured_scratch_root;
+
 static SCRATCH_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 const LEGACY_COMPACT_ACQUISITION_PLAN_SHA256: &str =
     "ba891f165859d7262ae3e691c8fe9512755ee06039524b5dc159c5dbd218fb51";
-
-fn configured_scratch_root(value: Option<OsString>) -> Result<PathBuf, &'static str> {
-    let message = "SLOPSEARX_TEST_TEMP_ROOT must be non-empty, absolute, and an existing non-symlink directory";
-    let root = value
-        .filter(|root| !root.is_empty())
-        .map(PathBuf::from)
-        .ok_or(message)?;
-    if !root.is_absolute() {
-        return Err(message);
-    }
-    let info = fs::symlink_metadata(&root).map_err(|_| message)?;
-    if !info.is_dir() || info.file_type().is_symlink() {
-        return Err(message);
-    }
-    Ok(root)
-}
 
 struct Scratch(PathBuf);
 impl Scratch {
@@ -56,8 +43,8 @@ impl Scratch {
 #[test]
 fn scratch_root_requires_explicit_nonempty_configuration() {
     assert!(configured_scratch_root(None).is_err());
-    assert!(configured_scratch_root(Some(OsString::new())).is_err());
-    assert!(configured_scratch_root(Some(OsString::from("relative-root"))).is_err());
+    assert!(configured_scratch_root(Some(std::ffi::OsString::new())).is_err());
+    assert!(configured_scratch_root(Some("relative-root".into())).is_err());
     let current = std::env::current_dir().unwrap();
     assert_eq!(
         configured_scratch_root(Some(current.clone().into_os_string())).unwrap(),
@@ -326,6 +313,47 @@ fn invoke_with_checkout(config: &Path, pin: &str, checkout: Option<&Path>) -> Ou
         command.arg("--checkout").arg(checkout);
     }
     command.output().unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn inspect_saved_origin_cli_refuses_missing_and_substituted_public_archive() {
+    let scratch = Scratch::new();
+    let missing_collection = scratch.0.join("missing-registered-origin-collection");
+    let missing_capture = scratch.0.join("missing-registered-origin-capture");
+    let missing = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        .args(["inspect-saved-origin"])
+        .arg(&missing_collection)
+        .arg(&missing_capture)
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+    assert!(missing.stdout.is_empty());
+
+    let collection = scratch.0.join("substituted-origin-collection");
+    let capture = scratch.0.join("substituted-origin-capture");
+    fs::create_dir(&collection).unwrap();
+    fs::create_dir(&capture).unwrap();
+    fs::set_permissions(&collection, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(&capture, fs::Permissions::from_mode(0o700)).unwrap();
+    let collection_file = collection.join("substituted-pool.json");
+    let capture_file = capture.join("substituted-inventory.json");
+    fs::write(&collection_file, b"not the registered saved origin\n").unwrap();
+    fs::write(&capture_file, b"{}\n").unwrap();
+    set_private_file_mode(&collection_file);
+    set_private_file_mode(&capture_file);
+    let substituted = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        .args(["inspect-saved-origin"])
+        .arg(&collection)
+        .arg(&capture)
+        .output()
+        .unwrap();
+    assert!(!substituted.status.success());
+    assert!(substituted.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&substituted.stderr)
+            .contains("saved corpus package digest mismatch")
+    );
 }
 
 #[test]
@@ -4110,6 +4138,11 @@ fn coverage_replay_help_lists_operator_commands_once() {
     );
     assert_eq!(
         help.matches("ssx-coverage-replay guarded-driver --status")
+            .count(),
+        1
+    );
+    assert_eq!(
+        help.matches("ssx-coverage-replay inspect-saved-origin COLLECTION CAPTURE")
             .count(),
         1
     );

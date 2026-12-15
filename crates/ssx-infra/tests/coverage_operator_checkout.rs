@@ -6,6 +6,8 @@ mod operator_checkout;
 mod operator_frozen_data;
 
 use operator_checkout::{PrivateRootState, inspect_private_directories, verify_checkout_sources};
+#[path = "support/test_temp_root.rs"]
+mod test_temp_root;
 #[cfg(unix)]
 use std::io::Write;
 #[cfg(unix)]
@@ -18,6 +20,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
+use test_temp_root::configured_scratch_root;
 
 static SCRATCH_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 #[cfg(unix)]
@@ -49,20 +52,6 @@ const ROOT_NAMES: &[&str] = &[
 ];
 
 struct Scratch(PathBuf);
-
-fn configured_scratch_root(value: Option<OsString>) -> Result<PathBuf, &'static str> {
-    let message = "SLOPSEARX_TEST_TEMP_ROOT must be non-empty, absolute, and an existing non-symlink directory";
-    let raw = value.filter(|value| !value.is_empty()).ok_or(message)?;
-    let root = PathBuf::from(raw);
-    if !root.is_absolute() {
-        return Err(message);
-    }
-    let info = fs::symlink_metadata(&root).map_err(|_| message)?;
-    if !info.is_dir() || info.file_type().is_symlink() {
-        return Err(message);
-    }
-    Ok(root)
-}
 
 impl Scratch {
     fn new() -> Self {

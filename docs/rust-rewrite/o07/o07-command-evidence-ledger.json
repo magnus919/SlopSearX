@@ -582,6 +582,21 @@
         {
           "kind": "cli",
           "executable": "ssx-coverage-replay",
+          "command": "inspect-saved-origin",
+          "argument_contract": "COLLECTION CAPTURE (Unix; historical package integrity only)",
+          "help_line": "ssx-coverage-replay inspect-saved-origin COLLECTION CAPTURE (Unix; historical package integrity only)",
+          "platform": "unix",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
+              "symbol": "inspect_registered_origin_cli"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
           "command": "prepare-collected-selector-inputs",
           "argument_contract": "COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 EVIDENCE_SHA256 (Unix)",
           "help_line": "ssx-coverage-replay prepare-collected-selector-inputs COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 EVIDENCE_SHA256 (Unix)",
@@ -626,6 +641,54 @@
         }
       ],
       "required_o07_tests": [
+        {
+          "name": "saved_package::tests::registered_saved_origin_pin_matches_the_checked_in_public_protocol",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "saved_package::tests::registered_saved_origin_protocol_matches_its_public_registration_snapshots",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "saved_package::tests::test_temp_root::configured_root_requires_an_explicit_existing_non_symlink_directory",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/tests/support/test_temp_root.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "saved_package::tests::synthetic_registration_exercises_historical_package_inspection_without_authority",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "saved_package::tests::registered_origin_inspection_counts_entries_across_both_roots",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "saved_package::tests::registered_origin_rejects_same_size_file_replacement_after_hashing",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "saved_package::tests::registered_origin_rejects_replaced_parent_and_changed_entry_inventory",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "inspect_saved_origin_cli_refuses_missing_and_substituted_public_archive",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "unix"
+        },
         {
           "name": "native_frozen_replay_snapshots_preserve_order_and_bind_every_artifact",
           "target": "integration:coverage_acquisition_schedule",

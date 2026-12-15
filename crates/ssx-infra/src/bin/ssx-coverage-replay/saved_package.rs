@@ -1,6 +1,10 @@
 //! Verify the exact byte inventory of a legacy saved collection and capture package.
 
-use super::transport::{digest, is_digest};
+use super::{
+    MAX_ARTIFACT_INVENTORY_TOTAL_BYTES,
+    transport::{digest, is_digest},
+};
+use super::{acquisition::valid_uuid, operator_checkout::valid_revision};
 use nix::{
     NixPath,
     dir::Dir,
@@ -19,6 +23,14 @@ use std::{
 const MAX_FILE_BYTES: u64 = 64_000_000;
 const MAX_SIDECAR_BYTES: u64 = 2_000_000;
 const PLAN_NAME: &str = "acquisition-plan.json";
+const MAX_ORIGIN_ENTRIES: usize = 8_192;
+const MAX_ORIGIN_DIRECTORIES: usize = 1_024;
+const MAX_ORIGIN_DEPTH: usize = 32;
+const REGISTERED_ORIGIN_PROTOCOL_SHA256: &str =
+    "647d1a09b9594f04798a9b891e609ed710c37111da62ecbf3e8e34d1b183c2bb";
+const REGISTERED_ORIGIN_PROTOCOL: &[u8] = include_bytes!(
+    "../../../../../docs/experiments/evidence/coverage-first-study/saved-development-method-materials/protocol.json"
+);
 pub(super) const DIRECTORY_FLAGS: OFlag = OFlag::O_RDONLY
     .union(OFlag::O_DIRECTORY)
     .union(OFlag::O_NOFOLLOW)
@@ -37,9 +49,33 @@ struct FileRow {
     tree: &'static str,
 }
 
+#[derive(Clone)]
+struct EntryObservation {
+    name: String,
+    stat: FileStat,
+    tree: &'static str,
+}
+
 fn identity_matches(first: &FileStat, second: &FileStat) -> bool {
     (first.st_dev, first.st_ino, first.st_mode, first.st_size)
         == (second.st_dev, second.st_ino, second.st_mode, second.st_size)
+}
+
+fn stable_stat_matches(first: &FileStat, second: &FileStat) -> bool {
+    first.st_dev == second.st_dev
+        && first.st_ino == second.st_ino
+        && first.st_nlink == second.st_nlink
+        && first.st_mode == second.st_mode
+        && first.st_uid == second.st_uid
+        && first.st_gid == second.st_gid
+        && first.st_rdev == second.st_rdev
+        && first.st_size == second.st_size
+        && first.st_blksize == second.st_blksize
+        && first.st_blocks == second.st_blocks
+        && first.st_mtime == second.st_mtime
+        && first.st_mtime_nsec == second.st_mtime_nsec
+        && first.st_ctime == second.st_ctime
+        && first.st_ctime_nsec == second.st_ctime_nsec
 }
 
 pub(super) fn directory_stat(dir: &Dir) -> Result<FileStat, String> {
@@ -96,16 +132,83 @@ pub(super) fn read_private<P: NixPath + ?Sized>(
     Ok(expected_bytes)
 }
 
+#[derive(Clone, Copy)]
+struct OriginTraversalLimits {
+    entries: usize,
+    directories: usize,
+    depth: usize,
+    total_bytes: u64,
+}
+
+const REGISTERED_ORIGIN_LIMITS: OriginTraversalLimits = OriginTraversalLimits {
+    entries: MAX_ORIGIN_ENTRIES,
+    directories: MAX_ORIGIN_DIRECTORIES,
+    depth: MAX_ORIGIN_DEPTH,
+    total_bytes: MAX_ARTIFACT_INVENTORY_TOTAL_BYTES,
+};
+
+#[derive(Default)]
+struct OriginTraversalBudget {
+    entries: usize,
+    directories: usize,
+    total_bytes: u64,
+}
+
+struct OriginTraversal<'a> {
+    limits: Option<OriginTraversalLimits>,
+    budget: &'a mut OriginTraversalBudget,
+    rows: Option<Vec<FileRow>>,
+    observations: Option<&'a mut Vec<EntryObservation>>,
+}
+
+fn directory_entries(
+    dir: &mut Dir,
+    limits: Option<OriginTraversalLimits>,
+    budget: &mut OriginTraversalBudget,
+) -> Result<Vec<nix::dir::Entry>, String> {
+    let mut entries = dir.iter();
+    if let Some(limits) = limits {
+        entries.try_fold(
+            Vec::new(),
+            |mut entries, entry| -> Result<Vec<nix::dir::Entry>, String> {
+                let entry = entry.map_err(|error| error.to_string())?;
+                if matches!(entry.file_name().to_str(), Ok("." | "..")) {
+                    return Ok(entries);
+                }
+                budget.entries = budget
+                    .entries
+                    .checked_add(1)
+                    .filter(|count| *count <= limits.entries)
+                    .ok_or("saved corpus origin directory entry limit exceeded")?;
+                entries.push(entry);
+                Ok(entries)
+            },
+        )
+    } else {
+        entries
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())
+    }
+}
+
 fn collect(
     dir: &mut Dir,
     prefix: &str,
     tree: &'static str,
-    rows: &mut Vec<FileRow>,
+    depth: usize,
+    traversal: &mut OriginTraversal<'_>,
 ) -> Result<(), String> {
-    let entries = dir
-        .iter()
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| error.to_string())?;
+    if traversal.limits.is_some_and(|limits| depth > limits.depth) {
+        return Err("saved corpus origin directory depth limit exceeded".into());
+    }
+    // The origin inspection path caps entries before retaining them. The
+    // existing verify-saved-package path preserves its historical behavior.
+    let directory_before = if traversal.limits.is_some() {
+        Some(fstat(&*dir).map_err(|error| error.to_string())?)
+    } else {
+        None
+    };
+    let entries = directory_entries(dir, traversal.limits, traversal.budget)?;
     for entry in entries {
         let entry = entry.file_name();
         let name = entry
@@ -120,65 +223,230 @@ fn collect(
             format!("{prefix}/{name}")
         };
         let info = entry_stat(dir, entry)?;
+        if let Some(observations) = traversal.observations.as_deref_mut() {
+            observations.push(EntryObservation {
+                name: relative.clone(),
+                stat: info,
+                tree,
+            });
+        }
         match SFlag::from_bits_truncate(info.st_mode) & SFlag::S_IFMT {
             SFlag::S_IFDIR => {
+                let child_depth = if let Some(limits) = traversal.limits {
+                    traversal.budget.directories = traversal
+                        .budget
+                        .directories
+                        .checked_add(1)
+                        .filter(|count| *count <= limits.directories)
+                        .ok_or("saved corpus origin directory count limit exceeded")?;
+                    depth
+                        .checked_add(1)
+                        .filter(|child_depth| *child_depth <= limits.depth)
+                        .ok_or("saved corpus origin directory depth limit exceeded")?
+                } else {
+                    depth.saturating_add(1)
+                };
                 let mut child = Dir::openat(&*dir, entry, DIRECTORY_FLAGS, Mode::empty())
                     .map_err(|error| error.to_string())?;
                 let opened = directory_stat(&child)?;
                 if !identity_matches(&info, &opened) {
                     return Err("saved corpus directory changed before reading".into());
                 }
-                collect(&mut child, &relative, tree, rows)?;
-                if !identity_matches(&opened, &entry_stat(dir, entry)?) {
+                collect(&mut child, &relative, tree, child_depth, traversal)?;
+                let current = entry_stat(dir, entry)?;
+                if (traversal.limits.is_some() && !stable_stat_matches(&opened, &current))
+                    || !identity_matches(&opened, &current)
+                {
                     return Err("saved corpus directory changed while reading".into());
                 }
             }
             SFlag::S_IFREG => {
-                let mut sha = Sha256::new();
-                let bytes =
-                    read_private(dir, entry, &info, MAX_FILE_BYTES, |chunk| sha.update(chunk))?;
-                rows.push(FileRow {
-                    bytes,
-                    name: relative,
-                    sha256: sha
-                        .finalize()
-                        .iter()
-                        .map(|byte| format!("{byte:02x}"))
-                        .collect(),
-                    tree,
-                });
+                if let Some(limits) = traversal.limits {
+                    let bytes = u64::try_from(info.st_size)
+                        .map_err(|_| "saved corpus file length is invalid")?;
+                    if bytes > MAX_FILE_BYTES {
+                        return Err(
+                            "saved corpus file must be regular, mode 0600 and within the byte limit"
+                                .into(),
+                        );
+                    }
+                    traversal.budget.total_bytes = traversal
+                        .budget
+                        .total_bytes
+                        .checked_add(bytes)
+                        .filter(|total| *total <= limits.total_bytes)
+                        .ok_or("saved corpus origin aggregate byte limit exceeded")?;
+                }
+                if let Some(rows) = traversal.rows.as_mut() {
+                    let mut sha = Sha256::new();
+                    let bytes =
+                        read_private(dir, entry, &info, MAX_FILE_BYTES, |chunk| sha.update(chunk))?;
+                    rows.push(FileRow {
+                        bytes,
+                        name: relative,
+                        sha256: sha
+                            .finalize()
+                            .iter()
+                            .map(|byte| format!("{byte:02x}"))
+                            .collect(),
+                        tree,
+                    });
+                } else if info.st_mode & 0o7777 != 0o600
+                    || u64::try_from(info.st_size).map_or(true, |bytes| bytes > MAX_FILE_BYTES)
+                {
+                    return Err(
+                        "saved corpus file must be regular, mode 0600 and within the byte limit"
+                            .into(),
+                    );
+                }
             }
             _ => return Err("saved corpus contains a symlink or non-regular file".into()),
+        }
+    }
+    if let Some(directory_before) = directory_before {
+        let directory_after = fstat(&*dir).map_err(|error| error.to_string())?;
+        if !stable_stat_matches(&directory_before, &directory_after) {
+            return Err("saved corpus directory changed while reading".into());
         }
     }
     Ok(())
 }
 
-fn tree_rows(path: &Path, tree: &'static str) -> Result<Vec<FileRow>, String> {
+fn tree_rows(
+    path: &Path,
+    tree: &'static str,
+    limits: Option<OriginTraversalLimits>,
+    budget: &mut OriginTraversalBudget,
+    read_files: bool,
+    mut observations: Option<&mut Vec<EntryObservation>>,
+) -> Result<Vec<FileRow>, String> {
+    if let Some(limits) = limits {
+        budget.directories = budget
+            .directories
+            .checked_add(1)
+            .filter(|count| *count <= limits.directories)
+            .ok_or("saved corpus origin directory count limit exceeded")?;
+    }
     let mut root =
         Dir::open(path, DIRECTORY_FLAGS, Mode::empty()).map_err(|error| error.to_string())?;
     let opened = directory_stat(&root)?;
-    let mut rows = Vec::new();
-    collect(&mut root, "", tree, &mut rows)?;
+    if let Some(observations) = observations.as_deref_mut() {
+        observations.push(EntryObservation {
+            name: String::new(),
+            stat: opened,
+            tree,
+        });
+    }
+    let mut traversal = OriginTraversal {
+        limits,
+        budget,
+        rows: read_files.then(Vec::new),
+        observations,
+    };
+    collect(&mut root, "", tree, 0, &mut traversal)?;
     let current =
         Dir::open(path, DIRECTORY_FLAGS, Mode::empty()).map_err(|error| error.to_string())?;
-    if !identity_matches(&opened, &directory_stat(&current)?) {
+    let current_stat = directory_stat(&current)?;
+    if (limits.is_some() && !stable_stat_matches(&opened, &current_stat))
+        || (limits.is_none() && !identity_matches(&opened, &current_stat))
+    {
         return Err("saved corpus package root changed while reading".into());
     }
+    let mut rows = traversal.rows.unwrap_or_default();
     rows.sort_unstable_by(|left, right| left.name.cmp(&right.name));
     Ok(rows)
 }
 
+fn verify_registered_origin(
+    collection: &Path,
+    capture: &Path,
+    limits: OriginTraversalLimits,
+    expected: &str,
+) -> Result<Vec<FileRow>, String> {
+    verify_with_limits(collection, capture, Some(limits), expected)
+}
+
 fn verify(collection: &Path, capture: &Path, expected: &str) -> Result<Vec<FileRow>, String> {
+    verify_with_limits(collection, capture, None, expected)
+}
+
+fn verify_with_limits(
+    collection: &Path,
+    capture: &Path,
+    limits: Option<OriginTraversalLimits>,
+    expected: &str,
+) -> Result<Vec<FileRow>, String> {
+    verify_with_limits_and_after_read(collection, capture, limits, expected, || {})
+}
+
+fn verify_with_limits_and_after_read(
+    collection: &Path,
+    capture: &Path,
+    limits: Option<OriginTraversalLimits>,
+    expected: &str,
+    after_read: impl FnOnce(),
+) -> Result<Vec<FileRow>, String> {
     if !is_digest(expected) {
         return Err("invalid saved corpus package SHA-256 pin".into());
     }
-    let mut rows = tree_rows(collection, "collection")?;
-    rows.extend(tree_rows(capture, "capture")?);
+    let mut budget = OriginTraversalBudget::default();
+    let mut observations = limits.map(|_| Vec::new());
+    let mut rows = tree_rows(
+        collection,
+        "collection",
+        limits,
+        &mut budget,
+        true,
+        observations.as_mut(),
+    )?;
+    rows.extend(tree_rows(
+        capture,
+        "capture",
+        limits,
+        &mut budget,
+        true,
+        observations.as_mut(),
+    )?);
     let mut encoded = serde_json::to_vec(&rows).map_err(|error| error.to_string())?;
     encoded.push(b'\n');
     if digest(&encoded) != expected {
         return Err("saved corpus package digest mismatch".into());
+    }
+    after_read();
+    if let (Some(limits), Some(mut original)) = (limits, observations) {
+        original.sort_unstable_by(|left, right| {
+            (left.tree, &left.name).cmp(&(right.tree, &right.name))
+        });
+        let mut current = Vec::new();
+        let mut rewalk_budget = OriginTraversalBudget::default();
+        let _ = tree_rows(
+            collection,
+            "collection",
+            Some(limits),
+            &mut rewalk_budget,
+            false,
+            Some(&mut current),
+        )?;
+        let _ = tree_rows(
+            capture,
+            "capture",
+            Some(limits),
+            &mut rewalk_budget,
+            false,
+            Some(&mut current),
+        )?;
+        current.sort_unstable_by(|left, right| {
+            (left.tree, &left.name).cmp(&(right.tree, &right.name))
+        });
+        if original.len() != current.len()
+            || original.iter().zip(&current).any(|(before, after)| {
+                before.tree != after.tree
+                    || before.name != after.name
+                    || !stable_stat_matches(&before.stat, &after.stat)
+            })
+        {
+            return Err("saved corpus package changed after reading".into());
+        }
     }
     Ok(rows)
 }
@@ -227,6 +495,158 @@ fn read_sidecar(collection: &Path, capture: &Path, sidecar: &Path) -> Result<Vec
 pub(super) struct RunnerSourcePin<'a> {
     pub(super) sha256: &'a str,
     pub(super) sidecar: &'a Path,
+}
+
+struct OriginRegistrationPin {
+    protocol_sha256: String,
+    stage_uuid: String,
+    source_revision: String,
+    package_sha256: String,
+    capture_producer_source_sha256: String,
+}
+
+fn registered_origin_pin() -> Result<OriginRegistrationPin, String> {
+    let protocol_sha256 = digest(REGISTERED_ORIGIN_PROTOCOL);
+    if protocol_sha256 != REGISTERED_ORIGIN_PROTOCOL_SHA256 {
+        return Err("registered saved-origin protocol pin mismatch".into());
+    }
+    super::capture_schedule::validate_unique_json_keys(REGISTERED_ORIGIN_PROTOCOL)
+        .map_err(|_| "registered saved-origin protocol is invalid")?;
+    let protocol: serde_json::Value = serde_json::from_slice(REGISTERED_ORIGIN_PROTOCOL)
+        .map_err(|_| "registered saved-origin protocol is invalid")?;
+    let origin = protocol
+        .get("saved_development_origin")
+        .and_then(serde_json::Value::as_object)
+        .ok_or("registered saved-origin protocol binding is invalid")?;
+    let stage_uuid = origin
+        .get("stage_uuid")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("registered saved-origin protocol binding is invalid")?;
+    let source_revision = origin
+        .get("source_revision")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("registered saved-origin protocol binding is invalid")?;
+    let package_sha256 = origin
+        .get("package_sha256")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("registered saved-origin protocol binding is invalid")?;
+    let capture_producer_source_sha256 = origin
+        .get("capture_producer_source_sha256")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("registered saved-origin protocol binding is invalid")?;
+    if protocol.get("schema").and_then(serde_json::Value::as_str)
+        != Some("coverage-first-study-protocol/3")
+        || protocol
+            .get("pool_input_mode")
+            .and_then(serde_json::Value::as_str)
+            != Some("frozen-pool/1")
+        || protocol
+            .get("pool_input_mode_by_stage")
+            .and_then(serde_json::Value::as_object)
+            .is_none_or(|modes| {
+                modes.len() != 2
+                    || modes.get("development").and_then(serde_json::Value::as_str)
+                        != Some("saved-corpus/1")
+                    || modes
+                        .get("confirmation")
+                        .and_then(serde_json::Value::as_str)
+                        != Some("frozen-pool/1")
+            })
+        || protocol
+            .get("inputs")
+            .and_then(serde_json::Value::as_object)
+            .and_then(|inputs| inputs.get("source_artifact_reuse"))
+            .and_then(serde_json::Value::as_str)
+            != Some("development-only")
+        || origin.len() != 6
+        || origin.keys().any(|key| {
+            !matches!(
+                key.as_str(),
+                "stage_uuid"
+                    | "source_revision"
+                    | "package_sha256"
+                    | "capture_producer_source_sha256"
+                    | "historical_grades_reused"
+                    | "original_quality_credit"
+            )
+        })
+        || !valid_uuid(stage_uuid)
+        || !valid_revision(source_revision)
+        || !is_digest(package_sha256)
+        || !is_digest(capture_producer_source_sha256)
+        || origin
+            .get("historical_grades_reused")
+            .and_then(serde_json::Value::as_bool)
+            != Some(false)
+        || origin
+            .get("original_quality_credit")
+            .and_then(serde_json::Value::as_bool)
+            != Some(false)
+    {
+        return Err("registered saved-origin protocol binding is invalid".into());
+    }
+    Ok(OriginRegistrationPin {
+        protocol_sha256,
+        stage_uuid: stage_uuid.to_owned(),
+        source_revision: source_revision.to_owned(),
+        package_sha256: package_sha256.to_owned(),
+        capture_producer_source_sha256: capture_producer_source_sha256.to_owned(),
+    })
+}
+
+fn inspect_origin_package(
+    collection: &Path,
+    capture: &Path,
+    pin: &OriginRegistrationPin,
+) -> Result<serde_json::Value, String> {
+    let rows = verify_registered_origin(
+        collection,
+        capture,
+        REGISTERED_ORIGIN_LIMITS,
+        &pin.package_sha256,
+    )?;
+    Ok(serde_json::json!({
+        "schema": "slopsearx-saved-origin-inspection/1",
+        "status": "historical-origin-package-verified",
+        "scope": "historical-origin-package-integrity-only",
+        "inventory_observation": "entry identity and checked metadata matched on the bounded rewalk",
+        "inspection_limitations": "no locks or atomic snapshot; entries can change after their last observation",
+        "registered_protocol_sha256": pin.protocol_sha256.as_str(),
+        "origin_stage_uuid": pin.stage_uuid.as_str(),
+        "origin_source_revision": pin.source_revision.as_str(),
+        "origin_package_sha256": pin.package_sha256.as_str(),
+        "registered_capture_producer_source_sha256": pin.capture_producer_source_sha256.as_str(),
+        "capture_producer_source": "not independently verified; only its public protocol pin is recorded",
+        "historical_operation_runner_source": "not verified; no public source-sidecar digest is registered",
+        "acquisition_plan": "not verified; no origin acquisition-plan digest is registered",
+        "traversal_limits": {
+            "entries": MAX_ORIGIN_ENTRIES,
+            "directories": MAX_ORIGIN_DIRECTORIES,
+            "depth": MAX_ORIGIN_DEPTH,
+            "file_bytes": MAX_FILE_BYTES,
+            "total_bytes": MAX_ARTIFACT_INVENTORY_TOTAL_BYTES,
+        },
+        "files": rows,
+        "target_stage_eligible": false,
+        "authority": "none",
+        "import_performed": false,
+        "historical_grades_reused": false,
+        "original_quality_credit": false,
+        "quality_credit": false,
+        "current_search_calls": 0,
+        "current_capture_calls": 0,
+    }))
+}
+
+pub(super) fn inspect_registered_origin_cli(
+    collection: &Path,
+    capture: &Path,
+) -> Result<(), String> {
+    let pin = registered_origin_pin()?;
+    let report = inspect_origin_package(collection, capture, &pin)?;
+    let mut stdout = std::io::stdout().lock();
+    serde_json::to_writer(&mut stdout, &report).map_err(|error| error.to_string())?;
+    stdout.write_all(b"\n").map_err(|error| error.to_string())
 }
 
 fn verify_runner_source(
@@ -311,6 +731,9 @@ pub(super) fn cli(
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod test_temp_root {
+        include!("../../../tests/support/test_temp_root.rs");
+    }
     use std::{
         fs::{self, DirBuilder, OpenOptions},
         os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt, symlink},
@@ -346,9 +769,9 @@ mod tests {
 
     fn fixture() -> (Scratch, PathBuf, PathBuf) {
         static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
-        let temp = std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir);
+        let temp =
+            test_temp_root::configured_scratch_root(std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT"))
+                .expect("configure SLOPSEARX_TEST_TEMP_ROOT for saved-package tests");
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -368,6 +791,288 @@ mod tests {
         file(&collection.join("a.json"), b"pool\n");
         file(&capture.join("inventory.json"), b"{}\n");
         (root, collection, capture)
+    }
+
+    fn assert_origin_limit_refusal(
+        collection: &Path,
+        capture: &Path,
+        limits: OriginTraversalLimits,
+        expected: &str,
+    ) {
+        let error = verify_registered_origin(collection, capture, limits, PACKAGE)
+            .err()
+            .expect("origin traversal limit refuses the package");
+        assert!(error.contains(expected), "{error}");
+    }
+
+    #[cfg(test)]
+    fn synthetic_test_registration() -> OriginRegistrationPin {
+        OriginRegistrationPin {
+            protocol_sha256: "3333333333333333333333333333333333333333333333333333333333333333"
+                .into(),
+            stage_uuid: "00000000-0000-4000-8000-000000000001".into(),
+            source_revision: "1111111111111111111111111111111111111111".into(),
+            package_sha256: PACKAGE.into(),
+            capture_producer_source_sha256:
+                "2222222222222222222222222222222222222222222222222222222222222222".into(),
+        }
+    }
+
+    #[test]
+    fn registered_saved_origin_pin_matches_the_checked_in_public_protocol() {
+        let pin = registered_origin_pin().unwrap();
+        assert_eq!(pin.protocol_sha256, REGISTERED_ORIGIN_PROTOCOL_SHA256);
+        assert_eq!(pin.stage_uuid, "8a0d2ff4-aa6f-4780-b720-0d1b7c273e8b");
+        assert_eq!(
+            pin.source_revision,
+            "d1d4cd35cb1e5653404d605345377e4447938704"
+        );
+        assert_eq!(
+            pin.package_sha256,
+            "c86991cf20eda03037fcfdc9e2989ded6a3e7a6cc91994d653e406a4aec7f558"
+        );
+        assert_eq!(
+            pin.capture_producer_source_sha256,
+            "a3aa05578c593965d7fb5bd7791d882a111b0385c7cf7312151be74e0cef7b69"
+        );
+        assert!(valid_uuid(&pin.stage_uuid));
+        assert!(valid_revision(&pin.source_revision));
+        assert!(is_digest(&pin.package_sha256));
+        assert!(is_digest(&pin.capture_producer_source_sha256));
+    }
+
+    #[test]
+    fn registered_saved_origin_protocol_matches_its_public_registration_snapshots() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let origin_protocol = fs::read(
+            root.join("docs/experiments/evidence/coverage-first-study/saved-development-method-materials/protocol.json"),
+        )
+        .unwrap();
+        assert_eq!(digest(&origin_protocol), REGISTERED_ORIGIN_PROTOCOL_SHA256);
+        let origin_protocol_value: serde_json::Value =
+            serde_json::from_slice(&origin_protocol).unwrap();
+        assert_eq!(
+            origin_protocol_value["saved_development_origin"]["stage_uuid"],
+            "8a0d2ff4-aa6f-4780-b720-0d1b7c273e8b"
+        );
+        assert_eq!(
+            origin_protocol_value["saved_development_origin"]["source_revision"],
+            "d1d4cd35cb1e5653404d605345377e4447938704"
+        );
+        assert_eq!(
+            origin_protocol_value["saved_development_origin"]["package_sha256"],
+            "c86991cf20eda03037fcfdc9e2989ded6a3e7a6cc91994d653e406a4aec7f558"
+        );
+        assert_eq!(
+            origin_protocol_value["saved_development_origin"]["capture_producer_source_sha256"],
+            "a3aa05578c593965d7fb5bd7791d882a111b0385c7cf7312151be74e0cef7b69"
+        );
+        for snapshot in [
+            "schema-fixed-registration-2026-10-15",
+            "atomic-handoff-registration-2026-10-15",
+            "float-compatible-saved-development-registration",
+        ] {
+            let directory = root
+                .join("docs/experiments/evidence/coverage-first-study")
+                .join(snapshot);
+            let protocol_bytes = fs::read(directory.join("protocol.json")).unwrap();
+            let protocol: serde_json::Value = serde_json::from_slice(&protocol_bytes).unwrap();
+            let status: serde_json::Value = serde_json::from_slice(
+                &fs::read(directory.join("static-registration-status.json")).unwrap(),
+            )
+            .unwrap();
+            let registration_bytes =
+                fs::read(directory.join("development/initial-registration.json")).unwrap();
+            let registration: serde_json::Value =
+                serde_json::from_slice(&registration_bytes).unwrap();
+            let target_protocol_sha256 = digest(&protocol_bytes);
+            assert_eq!(
+                status["protocol"]["sha256"], target_protocol_sha256,
+                "{snapshot}"
+            );
+            assert_eq!(
+                registration["pins"]["protocol"], target_protocol_sha256,
+                "{snapshot}"
+            );
+            assert_eq!(
+                protocol["saved_development_origin"],
+                origin_protocol_value["saved_development_origin"],
+                "{snapshot}"
+            );
+            assert_eq!(
+                protocol["pool_input_mode_by_stage"]["development"], "saved-corpus/1",
+                "{snapshot}"
+            );
+            assert_eq!(
+                protocol["pool_input_mode_by_stage"]["confirmation"], "frozen-pool/1",
+                "{snapshot}"
+            );
+            assert_eq!(
+                status["stages"]["development"]["initial_registration_sha256"],
+                digest(&registration_bytes),
+                "{snapshot}"
+            );
+            assert_eq!(
+                status["stages"]["development"]["stage_uuid"], registration["stage_uuid"],
+                "{snapshot}"
+            );
+            assert_eq!(registration["stage_kind"], "development", "{snapshot}");
+        }
+    }
+
+    #[test]
+    fn synthetic_registration_exercises_historical_package_inspection_without_authority() {
+        let (_root, collection, capture) = fixture();
+        let report =
+            inspect_origin_package(&collection, &capture, &synthetic_test_registration()).unwrap();
+        assert_eq!(report["status"], "historical-origin-package-verified");
+        assert_eq!(report["scope"], "historical-origin-package-integrity-only");
+        assert_eq!(
+            report["inventory_observation"],
+            "entry identity and checked metadata matched on the bounded rewalk"
+        );
+        assert_eq!(
+            report["inspection_limitations"],
+            "no locks or atomic snapshot; entries can change after their last observation"
+        );
+        assert_eq!(
+            report["origin_stage_uuid"],
+            "00000000-0000-4000-8000-000000000001"
+        );
+        assert_eq!(report["origin_package_sha256"], PACKAGE);
+        assert_eq!(report["historical_grades_reused"], false);
+        assert_eq!(report["original_quality_credit"], false);
+        assert_eq!(report["target_stage_eligible"], false);
+        assert_eq!(report["authority"], "none");
+        assert_eq!(report["import_performed"], false);
+        assert!(report["traversal_limits"].get("files").is_none());
+        assert_eq!(report["quality_credit"], false);
+        assert_eq!(report["traversal_limits"]["entries"], MAX_ORIGIN_ENTRIES);
+        assert_eq!(
+            report["traversal_limits"]["total_bytes"],
+            MAX_ARTIFACT_INVENTORY_TOTAL_BYTES
+        );
+        assert_eq!(report["current_search_calls"], 0);
+        assert_eq!(report["current_capture_calls"], 0);
+    }
+
+    #[test]
+    fn registered_origin_inspection_counts_entries_across_both_roots() {
+        let (_root, collection, capture) = fixture();
+        create_directory(&collection.join("empty-directory"));
+        create_directory(&capture.join("empty-directory"));
+        // Collection has five entries and capture has two; each is below six
+        // alone, while the shared budget includes empty directories in total.
+        let limits = OriginTraversalLimits {
+            entries: 6,
+            directories: 10,
+            depth: 10,
+            total_bytes: 100,
+        };
+        let mut collection_budget = OriginTraversalBudget::default();
+        tree_rows(
+            &collection,
+            "collection",
+            Some(limits),
+            &mut collection_budget,
+            true,
+            None,
+        )
+        .unwrap();
+        let mut capture_budget = OriginTraversalBudget::default();
+        tree_rows(
+            &capture,
+            "capture",
+            Some(limits),
+            &mut capture_budget,
+            true,
+            None,
+        )
+        .unwrap();
+        assert_eq!(collection_budget.entries, 5);
+        assert_eq!(capture_budget.entries, 2);
+        assert_origin_limit_refusal(&collection, &capture, limits, "entry limit");
+
+        let (_root, collection, capture) = fixture();
+        let limits = OriginTraversalLimits {
+            entries: 10,
+            directories: 2,
+            depth: 10,
+            total_bytes: 100,
+        };
+        assert_origin_limit_refusal(&collection, &capture, limits, "directory count limit");
+
+        let (_root, collection, capture) = fixture();
+        let limits = OriginTraversalLimits {
+            entries: 10,
+            directories: 10,
+            depth: 0,
+            total_bytes: 100,
+        };
+        assert_origin_limit_refusal(&collection, &capture, limits, "depth limit");
+
+        let (_root, collection, capture) = fixture();
+        let limits = OriginTraversalLimits {
+            entries: 10,
+            directories: 10,
+            depth: 10,
+            total_bytes: 15,
+        };
+        assert_origin_limit_refusal(&collection, &capture, limits, "aggregate byte limit");
+
+        let (_root, collection, capture) = fixture();
+        create_directory(&capture.join("empty-directory"));
+        let limits = OriginTraversalLimits {
+            entries: 10,
+            directories: 3,
+            depth: 10,
+            total_bytes: 100,
+        };
+        assert_origin_limit_refusal(&collection, &capture, limits, "directory count limit");
+    }
+
+    #[test]
+    fn registered_origin_rejects_same_size_file_replacement_after_hashing() {
+        let (_root, collection, capture) = fixture();
+        let original = collection.join("a/first");
+        let replacement = collection.join("a/replacement");
+        let result = verify_with_limits_and_after_read(
+            &collection,
+            &capture,
+            Some(REGISTERED_ORIGIN_LIMITS),
+            PACKAGE,
+            || {
+                drop(file(&replacement, b"evidencX"));
+                fs::rename(&replacement, &original).unwrap();
+            },
+        );
+        assert_eq!(
+            result.err().as_deref(),
+            Some("saved corpus package changed after reading")
+        );
+    }
+
+    #[test]
+    fn registered_origin_rejects_replaced_parent_and_changed_entry_inventory() {
+        let (root, collection, capture) = fixture();
+        let original_parent = collection.join("a");
+        let displaced_parent = root.0.join("displaced-a");
+        let replacement_parent = collection.join("a");
+        let result = verify_with_limits_and_after_read(
+            &collection,
+            &capture,
+            Some(REGISTERED_ORIGIN_LIMITS),
+            PACKAGE,
+            || {
+                fs::rename(&original_parent, &displaced_parent).unwrap();
+                create_directory(&replacement_parent);
+                drop(file(&replacement_parent.join("first"), b"evidence"));
+            },
+        );
+        assert_eq!(
+            result.err().as_deref(),
+            Some("saved corpus package changed after reading")
+        );
     }
 
     #[test]
@@ -471,7 +1176,15 @@ mod tests {
         fs::remove_dir(&embedded).unwrap();
         file(&embedded, contents);
         assert!(verify_plan(&collection, &capture, &rows, pin(Some(&sidecar))).is_err());
-        let rows = tree_rows(&collection, "collection").unwrap();
+        let rows = tree_rows(
+            &collection,
+            "collection",
+            None,
+            &mut OriginTraversalBudget::default(),
+            true,
+            None,
+        )
+        .unwrap();
         let accepted = verify_plan(&collection, &capture, &rows, pin(None)).unwrap();
         assert_eq!(accepted["source"], "embedded");
         assert!(verify_plan(&collection, &capture, &rows, pin(Some(&sidecar))).is_ok());

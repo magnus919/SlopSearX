@@ -3,7 +3,7 @@
 //! This coordinator consumes pinned replay fixtures only. It never starts a
 //! provider, imports Python, issues a gate receipt, or grants study authority.
 use super::{
-    operator_inputs, read_bounded,
+    MAX_ARTIFACT_INVENTORY_TOTAL_BYTES, operator_inputs, read_bounded,
     transport::{MAX_BUNDLE_BYTES, digest, is_digest},
 };
 use serde::Deserialize;
@@ -27,7 +27,6 @@ const MAX_STEP_STDOUT: usize = 64 * 1024 * 1024;
 const MAX_STEP_STDERR: usize = 64 * 1024;
 const MAX_ANSWER_OPERATIONS: usize = 18;
 const MAX_OUTPUT_FILES: usize = 8_192;
-const MAX_OUTPUT_BYTES: usize = 512 * 1024 * 1024;
 const MAX_STEP_RUNTIME: Duration = Duration::from_secs(120);
 
 #[derive(Deserialize)]
@@ -424,7 +423,7 @@ fn collect_output_files(
     root: &Path,
     current: &Path,
     files: &mut BTreeMap<String, String>,
-    total_bytes: &mut usize,
+    total_bytes: &mut u64,
 ) -> Result<(), String> {
     let mut entries = fs::read_dir(current)
         .map_err(|_| "offline stage output inventory unavailable")?
@@ -453,9 +452,11 @@ fn collect_output_files(
             .replace(std::path::MAIN_SEPARATOR, "/");
         let limit = 64 * 1024 * 1024;
         let bytes = read_bounded(&path, limit)?;
+        let file_bytes = u64::try_from(bytes.len())
+            .map_err(|_| "offline stage output inventory byte limit exceeded")?;
         *total_bytes = total_bytes
-            .checked_add(bytes.len())
-            .filter(|size| *size <= MAX_OUTPUT_BYTES)
+            .checked_add(file_bytes)
+            .filter(|size| *size <= MAX_ARTIFACT_INVENTORY_TOTAL_BYTES)
             .ok_or("offline stage output inventory byte limit exceeded")?;
         if files.insert(relative, digest(&bytes)).is_some() {
             return Err("offline stage output path duplicated".into());

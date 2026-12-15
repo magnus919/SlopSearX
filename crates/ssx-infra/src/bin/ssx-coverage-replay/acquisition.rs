@@ -1,5 +1,6 @@
 //! Predispatch schedule for a pinned registered coverage acquisition.
 use super::{
+    operator_checkout::valid_revision,
     read_bounded,
     transport::{digest, is_digest},
 };
@@ -215,7 +216,7 @@ pub(super) fn prepare(manifest_raw: &[u8], pin: &str, plan_raw: &[u8]) -> Result
     let stage = text(&manifest, "stage", ssx_json::MAX_JSON_BYTES)?;
     let stage_uuid = text(&manifest, "stage_uuid", 36)?;
     let source = text(&manifest, "source_revision", 40)?;
-    if !valid_uuid(stage_uuid) || source.len() != 40 || !source.bytes().all(lower_hex) {
+    if !valid_uuid(stage_uuid) || !valid_revision(source) {
         return Err("invalid acquisition stage UUID or source revision".into());
     }
     for field in [

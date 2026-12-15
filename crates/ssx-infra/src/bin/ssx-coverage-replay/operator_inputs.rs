@@ -5,6 +5,7 @@
 //! verifies an explicitly supplied source checkout and private-root metadata,
 //! but not the Python environment, confirmation receipts, admissions,
 //! credentials, or live authority.
+use super::{acquisition::valid_uuid as uuid, operator_checkout::valid_revision as revision};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 #[cfg(unix)]
@@ -165,25 +166,6 @@ fn digest(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-fn revision(value: &str) -> bool {
-    value.len() == 40
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-fn uuid(value: &str) -> bool {
-    value.len() == 36
-        && [8, 13, 18, 23]
-            .iter()
-            .all(|position| value.as_bytes()[*position] == b'-')
-        && value.bytes().enumerate().all(|(position, byte)| {
-            [8, 13, 18, 23].contains(&position)
-                || byte.is_ascii_digit()
-                || (b'a'..=b'f').contains(&byte)
-        })
 }
 
 fn object<'a>(value: &'a Value, code: &'static str) -> Result<&'a Map<String, Value>, String> {

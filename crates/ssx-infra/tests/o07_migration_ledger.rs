@@ -12,6 +12,7 @@ const LEDGER: &str =
 const O03: &str = include_str!("../../../docs/rust-rewrite/inventory/o03-active-tooling.json");
 const O07_GATE: &str = include_str!("../../xtask/src/o07.rs");
 const COVERAGE_REPLAY_MAIN: &str = include_str!("../src/bin/ssx-coverage-replay/main.rs");
+const SAVED_PACKAGE: &str = include_str!("../src/bin/ssx-coverage-replay/saved_package.rs");
 #[path = "o07_migration_ledger/test_links.rs"]
 mod test_links;
 use test_links::{REVIEWED_TEST_LINKS, ReviewedTestLink};
@@ -30,7 +31,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition.rs",
         "cli",
-        "0e1e59d4d140d5ea573b9881e327ca9deb121056b98f71820dbcb38f8db7d214",
+        "2a9c86b3dcfcce1cf6a980cf07e3b63e045bc1463406f2255db69e3ce84f0a7c",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_execution.rs",
@@ -125,32 +126,37 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/main.rs",
         "GUARDED_DRIVER_USAGE",
-        "c297e644d499d58b4feef45f23cd3bf1f9f5600ce1c0e7c46d28bf15885bbff1",
+        "78d99a3cf4b2e83d1e9e35a735ec9e6fe56a7af71bf4991b0922f2c9fc648564",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/main.rs",
         "replay_command",
-        "c297e644d499d58b4feef45f23cd3bf1f9f5600ce1c0e7c46d28bf15885bbff1",
+        "78d99a3cf4b2e83d1e9e35a735ec9e6fe56a7af71bf4991b0922f2c9fc648564",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/offline_stage.rs",
         "cli",
-        "f82d473d935a836f50b16f003a1e0f7d1f6a3c1c4322df5c152159535a056e38",
+        "fff315cdeb53e669702422f5e57e5f41aa3af21da81fd319388b69c60b9fab2f",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_checkout.rs",
         "verify_checkout_sources_with_pins",
-        "b37f1583793733b580097111f32113658c0024e7168d2a819061de993d6c2bc5",
+        "abbdc1e9638c1532067fb100e85fa09c7d90aa87eec72a0438130f60d17030b7",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_inputs.rs",
         "cli",
-        "082c75887a8024d858233dd0490dfd77a442f11af4c4ba302646b381700b6ce0",
+        "c6dc1238e426fdf26df01c68b72b0934cac43a0487213ab37b7c77c5033f7f57",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
         "cli",
-        "c95e04fdae6ac00971147038a24059f728b77eddc000fe8c2cde13f32d51d4c9",
+        "7a4733f4f0694baafc0da4db04703e993898ddbffc20f21d986680849aad9cd2",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
+        "inspect_registered_origin_cli",
+        "7a4733f4f0694baafc0da4db04703e993898ddbffc20f21d986680849aad9cd2",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_inputs.rs",
@@ -292,7 +298,10 @@ fn source_matches_target(source_path: &str, target: &str) -> bool {
             || (source_path == "crates/ssx-infra/src/coverage_guarded_driver.rs"
                 && COVERAGE_REPLAY_MAIN.contains(
                     "#[path = \"../../coverage_guarded_driver.rs\"]\nmod coverage_guarded_driver;",
-                )),
+                ))
+            || (source_path == "crates/ssx-infra/tests/support/test_temp_root.rs"
+                && SAVED_PACKAGE
+                    .contains("include!(\"../../../tests/support/test_temp_root.rs\");")),
         target if target.starts_with("integration:") => {
             let target = &target[12..];
             source_path == format!("crates/ssx-infra/tests/{target}.rs")

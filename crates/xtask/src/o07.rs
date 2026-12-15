@@ -47,6 +47,7 @@ const TEST_TARGETS: &[TestTarget] = &[
 ];
 
 const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector and source-capture inputs, research and W0 request compilation, archived response replay, registered selector stage replay, read-only operator config, referenced-file, explicit source-checkout, private-root metadata, and registered frozen-v4 input verification. The guarded-driver inspection derives explicitly untrusted facts from registered config, checkout, and stage plans and checks confirmation receipt bindings; a test-only binary-local no-call seam checks matching facts against an external typed O08 verifier. Neither inspection nor the test-only seam performs provider dispatch, full Python static preflight, issuer authentication, or authority issuance. Frozen collection permit and lease compatibility, request-ledger compilation from existing HTTP artifacts, and source-capture scheduling, permit verification, fixture execution, and response and context archiving are tested offline. Native frozen-pool operation, guarded transport, admission, cutoff, and terminal evidence are tested with offline fixtures. The registered frozen-stage coordinator has end-to-end synthetic success, inconclusive, and resealed-binding refusal coverage; it remains offline replay only and does not calculate terminal gates or issue authority. Live provider qualification remains open";
+const SAVED_ORIGIN_SCOPE: &str = "historical saved-origin package-tree integrity only: the digest-verified public protocol supplies origin identity and package digest; acquisition-plan and historical-runner sidecars are not verified because the public protocol does not pin them. Traversal uses bounded total entries across both roots, directories, depth, per-file bytes, and aggregate bytes. The per-file origin cap is stricter than the offline-stage cap, and aggregate limits match; traversal bounds are safeguards rather than protocol-declared evidence dimensions. The command grants no target-stage eligibility, authority, import, or quality credit and performs zero current search or capture calls. Synthetic success exists only through cfg(test) registration injection; real CLI refusal is checked for missing and substituted archives";
 
 const REQUIRED_TESTS: &[&str] = &[
     "answer_pairs::tests::native_answer_request_schedule_preserves_python_wire_bytes",
@@ -171,6 +172,22 @@ const REQUIRED_TESTS: &[&str] = &[
     "verify_operator_inputs_refuses_malformed_or_per_stage_input_modes",
     #[cfg(unix)]
     "verify_operator_inputs_refuses_frozen_or_saved_sources_for_live_mode",
+    #[cfg(unix)]
+    "inspect_saved_origin_cli_refuses_missing_and_substituted_public_archive",
+    #[cfg(unix)]
+    "saved_package::tests::registered_saved_origin_pin_matches_the_checked_in_public_protocol",
+    #[cfg(unix)]
+    "saved_package::tests::registered_saved_origin_protocol_matches_its_public_registration_snapshots",
+    #[cfg(unix)]
+    "saved_package::tests::test_temp_root::configured_root_requires_an_explicit_existing_non_symlink_directory",
+    #[cfg(unix)]
+    "saved_package::tests::synthetic_registration_exercises_historical_package_inspection_without_authority",
+    #[cfg(unix)]
+    "saved_package::tests::registered_origin_inspection_counts_entries_across_both_roots",
+    #[cfg(unix)]
+    "saved_package::tests::registered_origin_rejects_same_size_file_replacement_after_hashing",
+    #[cfg(unix)]
+    "saved_package::tests::registered_origin_rejects_replaced_parent_and_changed_entry_inventory",
     #[cfg(unix)]
     "verify_operator_inputs_refuses_nonprivate_config_and_symlink",
     #[cfg(not(unix))]
@@ -460,7 +477,7 @@ fn verify_replay_tests(stdout: &str, records: &mut Vec<Value>) -> Result<()> {
     verify_required_tests(stdout, REQUIRED_TESTS, "O07 replay")?;
     records.push(json!({
         "O07_replay": {
-            "scope": REPLAY_SCOPE,
+            "scope": format!("{REPLAY_SCOPE}; {SAVED_ORIGIN_SCOPE}"),
             "completed_tests": REQUIRED_TESTS,
         },
     }));
@@ -528,7 +545,7 @@ pub(super) fn cli(args: &[String]) -> Result<()> {
         "schema_version": 1,
         "plan_id": "O07",
         "status": if result.is_ok() { "passed" } else { "failed" },
-        "scope": REPLAY_SCOPE,
+        "scope": format!("{REPLAY_SCOPE}; {SAVED_ORIGIN_SCOPE}"),
         "source": {"head": head.trim(), "working_tree": tree, "files": files},
         "toolchain": toolchain,
         "identity_commands": identity_commands,
