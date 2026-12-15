@@ -125,19 +125,6 @@ viewport observation and screenshot. Both browser and Rust receipt inventories
 require this journey. The exact-main artifact above predates the compact
 journey. Review its named receipt in the successor run.
 
-### Grouping lifecycle predicates
-
-The independent source review proposes intentional differences for `F:L746`
-and `F:L792`. Those frozen formatter tests inject `expired`, `partial` and
-`empty` directly into an HTML formatting call. The Python HTTP route projects
-groups from its current response and produces `available` or `unavailable`.
-The Rust portal also projects each current response. It gives results with
-unsupported identity metadata a per-result explanation and renders an empty
-response without result cards. A public portal grouping snapshot does not
-persist across responses, so the expiry label has no corresponding public
-lifecycle. These findings await source-owner disposition. The frozen
-assertions and their acceptance states are preserved.
-
 ## Bounded publication-date proof presentation (#984)
 
 The selected `PublicPortal` renders the closed `SearchResponse.date_filter` proof used by JSON/YAML. It shows requested and applied inclusive bounds, the selected `openalex` engine and `upstream:openalex` provenance. The request or scope-enforcement preview cannot fabricate that proof. A separate source-outcome message distinguishes returned results, a valid empty response, an unavailable upstream and an unknown acquisition outcome; enforcing constraints does not establish that results were acquired.
@@ -162,9 +149,9 @@ registered HTTP/browser targets, retained literal comparisons, and the protected
 CI workflow dependency. It records the crosswalk as mapping evidence only. All
 98 original assertions remain unaccepted; source links do not prove execution,
 fixture equivalence, visual acceptance, or hosted CI results. The crosswalk
-currently has 45 native-test/gate links, 26 browser-journey links,
-18 retained HTTP-literal observations, three historical-only rows, and six
-unmapped rows. These are evidence links, not acceptance totals. The Rust
+has 51 native-test/gate links, 26 browser-journey links and 21 retained
+HTTP-literal observations. All 98 rows have a candidate mapping. The number of
+accepted original rows is zero. The Rust
 validator binds direct rows to an independent row-to-test/helper table and
 rejects changed helpers or fixture-relation labels. It also reports an explicit
 source-availability matrix: F:L615–617 and F:L664, plus B:L91/93/94/97/103,
@@ -179,13 +166,29 @@ The current helpers cover the exact escaped title/content, attributed strong
 highlight, packages selection and 1-of-2 outcome, partial filter status, disabled
 JSON links, RRF wording, publication conflict and DOI/PMID labels, and nonadjacent
 member links. The Jev display candidate renders configured `PubMed` while the
-legacy value is lowercase `pubmed`. Remaining rows retain precise limits:
-F:L550 is legacy `href="#"` versus native omission; F:L730/731/736 concern
-unsupported or differently refused repository namespace inputs; F:L746/L792
-are legacy injected grouping lifecycle states; F:L727, F:L808 and F:L534 (`data-theme-toggle`) remain historical-only because current tests
-do not assert those exact predicates. F:L643/648 remain whole-response literal
-observations, and F:L801–803 retain their renderer/budget boundary notes. All
-98 source assertions remain unaccepted.
+legacy value is lowercase `pubmed`. F:L643/648 remain whole-response literal
+observations, and F:L801–803 retain their renderer/budget boundary notes.
+
+### Rendered successors and source-owner decisions
+
+The native HTTP tests parse the masthead theme button (F:L534,
+`landing-form/landing-form-source`), both result disclosure summaries (F:L727,
+`states/state-groups`), and the alert containing the SafeSearch field error
+(F:L808, `denials/deny-strict`). The gate also checks the frozen literals against
+those retained response bodies. Review fixture equivalence before accepting
+those rows.
+
+| Frozen rows | Native HTTP evidence | Decision for the portal owner |
+| --- | --- | --- |
+| F:L550 | `states/state-malicious` retains the title and explains that the result has no safe web destination. The parsed card has no link. The direct renderer also checks the original URL, title and content. | Approve replacing the frozen formatter’s `href="#"` placeholder with a noninteractive result title. |
+| F:L730, F:L731, F:L736 | `states/state-repository-identities` derives a normalized group from the valid repository. It ignores `repository<script>` in both adapter payloads, preserves the invalid repository’s result card, and explains that `example&co/search` cannot supply an identity. Raw and escaped forged metadata are absent. | Approve rejecting these adapter inputs for grouping. The frozen formatter rendered caller-supplied group data that the public Rust interface never accepts. |
+| F:L746 | `states/state-groups`, `state-groups-page-2` and `state-groups-page-3` follow the native Next links for the same query. Group membership comes from each current response. | Disposition the frozen expiry label as inapplicable to public search. The Python HTTP route also computes groups from its current response. It uses `available` or `unavailable` and persists no public grouping snapshot. The frozen `expired` value was injected at the formatter boundary. |
+| F:L792 | On page two, one result retains a supported identity and the other explains why its identity is unsupported. Previous-page conflict links are absent. Page three shows the empty state without result cards or grouping disclosures. | Approve the per-result unsupported message and the empty response state as the public successor behavior. The two frozen labels were injected into a direct formatter call with a populated result. |
+
+The HTTP gate requires each named response, its status and dispatch count,
+and a joined fixture. These tests exercise the offline router and renderer.
+The four rows of decisions above still require source-owner review of the
+differences and exact-revision hosted validation.
 
 For the browser rows, each link carries the frozen predicate and its source
 viewport alongside the specifically registered native journey, expected
@@ -200,7 +203,7 @@ defaults to `engine=brave` and `engines={brave}` and sets
 `engines` collection, and derives grouping state from the current result. The
 50 KiB and 15 KiB limits are therefore candidate checks pending fixture review.
 
-The HTTP receipt validator applies 18 frozen formatter literal predicates to
+The HTTP receipt validator applies 21 frozen formatter literal predicates to
 named native responses for landing, result, malformed-content and error paths.
 The landing-form fixture starts with the darker theme and checks that the
 response declares that default. Each result includes its original source row and

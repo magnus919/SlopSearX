@@ -240,7 +240,43 @@ const SOURCE_AVAILABILITY_SUCCESSORS: [(&str, &str, &str, &str, &str); 9] = [
         "getAttribute('href'),\n      'https://example.com/result'",
     ),
 ];
-const DIRECT_RENDERER_SOURCE_SUCCESSORS: [(&str, &str, &str, &str); 33] = [
+const DIRECT_RENDERER_SOURCE_SUCCESSORS: [(&str, &str, &str, &str); 39] = [
+    (
+        "F:L550",
+        "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+        "assert_unlinked_result",
+        "candidate_unlinked_title_instead_of_fragment_link",
+    ),
+    (
+        "F:L730",
+        "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+        "assert_repository_identities",
+        "candidate_forged_namespace_ignored",
+    ),
+    (
+        "F:L731",
+        "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+        "assert_repository_identities",
+        "candidate_invalid_repository_identity_rejected",
+    ),
+    (
+        "F:L736",
+        "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+        "assert_repository_identities",
+        "candidate_forged_namespace_ignored",
+    ),
+    (
+        "F:L746",
+        "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+        "assert_grouping_page",
+        "candidate_response_local_grouping_without_expiry",
+    ),
+    (
+        "F:L792",
+        "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+        "assert_grouping_page",
+        "candidate_mixed_identity_and_empty_response_without_injected_grouping_status",
+    ),
     (
         "F:L548",
         "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
@@ -1674,7 +1710,7 @@ fn source_successor_crosswalk_controls(
         workflow_bytes.to_vec(),
     ));
 
-    let mut no_reason = baseline.clone();
+    let mut no_reason = downgrade(baseline.clone(), "F:L746")?;
     let row = no_reason["rows"]
         .as_array_mut()
         .unwrap()
@@ -1783,6 +1819,20 @@ fn source_successor_crosswalk_controls(
     mutants.push((
         "wrong_direct_renderer_helper",
         wrong_direct_helper,
+        workflow_bytes.to_vec(),
+    ));
+
+    let mut false_grouping_parity = baseline.clone();
+    let row = false_grouping_parity["rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["id"] == "F:L746")
+        .ok_or("F:L746 missing")?;
+    row["links"][0]["relation"] = json!("same_grouping_lifecycle");
+    mutants.push((
+        "false_grouping_lifecycle_parity",
+        false_grouping_parity,
         workflow_bytes.to_vec(),
     ));
 
@@ -2311,6 +2361,9 @@ fn expected_http() -> Vec<HttpExpected> {
         "all-failed",
         "long",
         "groups",
+        "groups-page-2",
+        "groups-page-3",
+        "repository-identities",
     ] {
         add(
             "states",
@@ -2631,12 +2684,18 @@ const RETAINED_FORMATTER_CHECKS: &[(&str, &str, &[FormatterPredicate])] = &[
         "landing-form-source",
         &[
             (532, true, "data-default-theme=\"darker\""),
+            (534, true, "data-theme-toggle"),
             (535, true, "Search <em>SlopSearX.</em>"),
             (536, true, "let stored = null"),
             (537, true, "storage is optional"),
         ],
     ),
     ("states", "state-malicious", &[(551, false, "javascript:")]),
+    (
+        "states",
+        "state-groups",
+        &[(727, true, "Why this result appeared")],
+    ),
     (
         "states",
         "state-local",
@@ -2672,6 +2731,7 @@ const RETAINED_FORMATTER_CHECKS: &[(&str, &str, &[FormatterPredicate])] = &[
         "denials",
         "deny-strict",
         &[
+            (808, true, "role=\"alert\""),
             (809, true, "Field: safesearch"),
             (810, true, "Return to search"),
         ],
@@ -5305,6 +5365,14 @@ mod tests {
         assert_eq!(evidence["row_count"], 98);
         assert_eq!(evidence["original_assertions_accepted"], 0);
         assert_eq!(
+            evidence["dispositions"],
+            json!({
+                "candidate_native_test_or_gate": 51,
+                "candidate_browser_journey": 26,
+                "candidate_http_literal_observation": 21,
+            })
+        );
+        assert_eq!(
             evidence["source_availability_successors"]
                 .as_array()
                 .unwrap()
@@ -5316,19 +5384,19 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .len(),
-            33
+            39
         );
         assert_eq!(
             evidence["active_literal_comparisons"]
                 .as_array()
                 .unwrap()
                 .len(),
-            18
+            21
         );
         let controls =
             source_successor_crosswalk_controls(&manifest, &crosswalk, PROTECTED_WORKFLOW)
                 .expect("crosswalk negative controls must reject known drift");
-        assert_eq!(controls["negative_controls"].as_array().unwrap().len(), 26);
+        assert_eq!(controls["negative_controls"].as_array().unwrap().len(), 27);
     }
 
     #[test]
@@ -5492,8 +5560,10 @@ mod tests {
             .as_array_mut()
             .unwrap()
             .iter_mut()
-            .find(|row| row["disposition"] == "unmapped")
+            .find(|row| row["id"] == "F:L746")
             .unwrap();
+        row["disposition"] = json!("unmapped");
+        row["links"] = json!([]);
         row["unmapped_reason"] = Value::Null;
         reject(missing_reason);
     }
@@ -5541,8 +5611,30 @@ mod tests {
             })
             .collect();
         let comparisons = retained_formatter_comparisons(&manifest, &wire).unwrap();
-        assert_eq!(comparisons.as_array().unwrap().len(), 18);
+        assert_eq!(comparisons.as_array().unwrap().len(), 21);
         let good = wire.clone();
+        for (binding, literal, id) in [
+            ("landing-form-source", "data-theme-toggle", "F:L534"),
+            ("state-groups", "Why this result appeared", "F:L727"),
+            ("deny-strict", "role=\"alert\"", "F:L808"),
+        ] {
+            let mut missing_literal = good.clone();
+            let receipt = missing_literal
+                .iter_mut()
+                .find(|receipt| receipt["binding"]["id"] == binding)
+                .unwrap();
+            receipt["observation"]["body"] = json!(
+                receipt["observation"]["body"]
+                    .as_str()
+                    .unwrap()
+                    .replace(literal, "")
+            );
+            assert!(
+                retained_formatter_comparisons(&manifest, &missing_literal)
+                    .unwrap_err()
+                    .contains(id)
+            );
+        }
         let target = wire
             .iter_mut()
             .find(|receipt| receipt["binding"]["id"] == "state-malicious")

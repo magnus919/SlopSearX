@@ -59,6 +59,28 @@ fn static_assets_and_highlight_boundary_preserve_safe_progressive_rendering() {
     assert!(result_html.contains("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;"));
     assert!(result_html.contains("&lt;img src=x onerror=alert(1)&gt;"));
     assert!(!result_html.contains("javascript:"));
+    assert_unlinked_result(&result_html, r#"<script>alert("x")</script>"#);
+}
+
+fn assert_unlinked_result(body: &str, expected_title: &str) {
+    let document = scraper::Html::parse_document(body);
+    let card_selector = scraper::Selector::parse("article[data-result-card]").unwrap();
+    let title_selector = scraper::Selector::parse("h2 > span.result-title").unwrap();
+    let link_selector = scraper::Selector::parse("a[href]").unwrap();
+    let mut cards = document.select(&card_selector);
+    let card = cards.next().expect("the unsafe URL retains a result card");
+    assert!(cards.next().is_none());
+    let title = card
+        .select(&title_selector)
+        .next()
+        .expect("readable non-link title");
+    assert_eq!(title.text().collect::<String>(), expected_title);
+    assert!(
+        card.text()
+            .collect::<String>()
+            .contains("This result has no safe web destination.")
+    );
+    assert!(card.select(&link_selector).next().is_none());
 }
 
 fn renderer_preserves_only_safe_highlight_tags() {
@@ -774,6 +796,7 @@ async fn malicious_optional_empty_partial_and_unavailable_states_are_truthful() 
         ("all-failed", 503),
         ("long", 200),
         ("groups", 200),
+        ("repository-identities", 200),
     ] {
         let (status, body) = p
             .get(
@@ -793,6 +816,7 @@ async fn malicious_optional_empty_partial_and_unavailable_states_are_truthful() 
                 assert!(body.contains("&lt;img src=x onerror=alert(1)&gt;"));
                 assert!(body.contains("<strong>safe match</strong>"));
                 assert!(!body.contains("class=\"result-link\""));
+                assert_unlinked_result(&body, "<img src=x onerror=alert(1)> & source");
             }
             "local" => {
                 let document = scraper::Html::parse_document(&body);
@@ -861,11 +885,22 @@ async fn malicious_optional_empty_partial_and_unavailable_states_are_truthful() 
                 );
                 assert!(!body.contains("Try next page →"));
             }
-            "groups" => assert!(
-                body.contains("CVE-2026-12345")
-                    && body.contains("Source-reported conflicts")
-                    && body.contains("#result-2")
-            ),
+            "groups" => {
+                assert!(
+                    body.contains("CVE-2026-12345")
+                        && body.contains("Source-reported conflicts")
+                        && body.contains("#result-2")
+                );
+                let page_two = assert_grouping_page(&body, 1).expect("next from grouped results");
+                let (status, next_body) = p.get(&page_two, "state-groups-page-2").await;
+                assert_eq!(status, 200);
+                let page_three =
+                    assert_grouping_page(&next_body, 2).expect("next from mixed results");
+                let (status, empty_body) = p.get(&page_three, "state-groups-page-3").await;
+                assert_eq!(status, 200);
+                assert!(assert_grouping_page(&empty_body, 3).is_none());
+            }
+            "repository-identities" => assert_repository_identities(&body),
             _ => {}
         }
     }
@@ -944,6 +979,123 @@ async fn malicious_optional_empty_partial_and_unavailable_states_are_truthful() 
     assert!(body.contains("Wikipedia"));
     assert_eq!(p.calls(), 4);
     p.stop().await;
+}
+
+fn assert_repository_identities(body: &str) {
+    let document = scraper::Html::parse_document(body);
+    let cards = scraper::Selector::parse("article[data-result-card]").unwrap();
+    let explanation = scraper::Selector::parse("details.result-explanation").unwrap();
+    let title = scraper::Selector::parse("h2").unwrap();
+    let script = scraper::Selector::parse("script").unwrap();
+    let mut labels = Vec::new();
+    for card in document.select(&cards) {
+        let label = card
+            .select(&title)
+            .next()
+            .unwrap()
+            .text()
+            .collect::<String>();
+        let details = card.select(&explanation).next().unwrap();
+        let text = details.text().collect::<String>();
+        match label.as_str() {
+            "Valid repository result" => {
+                assert!(text.contains("github_repository — repository: example-co/search"));
+            }
+            "Invalid repository result" => {
+                assert!(text.contains(
+                    "unsupported for this result (invalid inferred or conflicting identifier)"
+                ));
+                assert!(!text.contains("github_repository"));
+            }
+            _ => panic!("unexpected repository result {label}"),
+        }
+        assert!(card.select(&script).next().is_none());
+        labels.push(label);
+    }
+    labels.sort();
+    assert_eq!(
+        labels,
+        ["Invalid repository result", "Valid repository result"]
+    );
+    for rejected in [
+        "repository<script>",
+        "repository&lt;script&gt;",
+        "example&co",
+        "example&amp;co",
+    ] {
+        assert!(
+            !body.contains(rejected),
+            "unrecognized metadata leaked: {rejected}"
+        );
+    }
+}
+
+fn assert_grouping_page(body: &str, page: usize) -> Option<String> {
+    let document = scraper::Html::parse_document(body);
+    let count = |selector| {
+        document
+            .select(&scraper::Selector::parse(selector).unwrap())
+            .count()
+    };
+    let text = |selector| {
+        document
+            .select(&scraper::Selector::parse(selector).unwrap())
+            .map(|node| node.text().collect::<String>())
+            .collect::<Vec<_>>()
+    };
+    let summaries = text("article[data-result-card] details.result-explanation > summary");
+    let groups = text("details.result-explanation [data-status=available]");
+    let explanations = text("details.result-explanation");
+    let member_links = count("details.result-explanation a[href^='#result-']");
+    let current = text("[aria-current=page]");
+    assert_eq!(current.len(), 1);
+    assert_eq!(
+        current[0].trim_end_matches(" · more may be available"),
+        format!("Page {page}")
+    );
+    match page {
+        1 => {
+            assert_eq!(summaries, ["Why this result appeared"; 2]);
+            assert_eq!(groups.len(), 2);
+            assert!(groups.iter().all(|group| group.contains("CVE-2026-12345")));
+            assert_eq!(member_links, 4);
+        }
+        2 => {
+            assert_eq!(summaries, ["Why this result appeared"; 2]);
+            assert_eq!(groups.len(), 1);
+            assert!(groups[0].contains("CVE-2026-12345"));
+            assert_eq!(member_links, 0);
+            assert_eq!(
+                explanations
+                    .iter()
+                    .filter(|text| text
+                        .contains("unsupported for this result (missing or unsupported payload)"))
+                    .count(),
+                1
+            );
+        }
+        3 => {
+            assert_eq!(text(".results-list .empty > h2"), ["No results found"]);
+            assert_eq!(count("article[data-result-card]"), 0);
+            assert!(summaries.is_empty() && groups.is_empty() && explanations.is_empty());
+        }
+        _ => unreachable!(),
+    }
+    assert!(!body.contains("expired with its source snapshot"));
+    let next = scraper::Selector::parse(
+        "a[aria-label='Next result page'], a[aria-label='Try next result page']",
+    )
+    .unwrap();
+    document.select(&next).next().map(|link| {
+        let href = link.attr("href").unwrap();
+        let (path, query) = href.split_once('?').unwrap();
+        assert_eq!(path, "/search");
+        let fields: std::collections::BTreeMap<_, _> =
+            url::form_urlencoded::parse(query.as_bytes()).collect();
+        assert_eq!(fields["q"], "groups");
+        assert_eq!(fields["pageno"], (page + 1).to_string());
+        href.to_owned()
+    })
 }
 
 #[tokio::test]
@@ -1121,6 +1273,17 @@ async fn invalid_and_sensitive_submissions_keep_only_escaped_public_fields_witho
         }
         if id == "strict" {
             assert!(body.contains("value=\"&lt;query&gt;\""));
+            let document = scraper::Html::parse_document(&body);
+            let alert = scraper::Selector::parse("main #portal-error[role=alert]").unwrap();
+            let mut alerts = document.select(&alert);
+            let error = alerts.next().expect("error shell exposes an alert");
+            assert!(alerts.next().is_none());
+            assert!(
+                error
+                    .text()
+                    .collect::<String>()
+                    .contains("Field: safesearch")
+            );
         }
     }
     assert_eq!(p.calls(), 0);
@@ -1248,6 +1411,9 @@ async fn landing_native_form_submits_query_and_scope_together_from_both_buttons(
     let (status, body) = process.get("/", "landing-form-source").await;
     assert_eq!(status, 200);
     let document = scraper::Html::parse_document(&body);
+    let toggle =
+        scraper::Selector::parse("main header button[data-theme-toggle][type=button]").unwrap();
+    assert_eq!(document.select(&toggle).count(), 1);
     let forms = scraper::Selector::parse("form").unwrap();
     let form = document.select(&forms).next().unwrap();
     assert_eq!(document.select(&forms).count(), 1);

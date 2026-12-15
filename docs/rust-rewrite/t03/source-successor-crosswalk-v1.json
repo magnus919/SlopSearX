@@ -32,7 +32,7 @@
     },
     {
       "path": "crates/ssx-http/tests/t03.rs",
-      "sha256": "1fd8f23a05cba913a5c76a26dca5bd4bcbd0ba0b8c74dcf9ace6d3bd9454ba84"
+      "sha256": "27a35db28fc0a0536370d6a2955789c38d897981f2b59ab0f6b3cc4e0d8507a5"
     },
     {
       "path": "crates/ssx-http/tests/t03-browser/run.mjs",
@@ -79,7 +79,7 @@
       "source_availability_evidence",
       "compact_formatter_budgets"
     ],
-    "test_source_sha256": "1fd8f23a05cba913a5c76a26dca5bd4bcbd0ba0b8c74dcf9ace6d3bd9454ba84",
+    "test_source_sha256": "27a35db28fc0a0536370d6a2955789c38d897981f2b59ab0f6b3cc4e0d8507a5",
     "browser_source_sha256": "18db3c2ef6361cb1a663d74581080ccccae556c6d1348945601484144fdea380"
   },
   "protected_workflow_contract": {
@@ -138,10 +138,24 @@
       "id": "F:L534",
       "frozen_classification": "existing_counterpart_candidate",
       "original_assertion_accepted": false,
-      "disposition": "historical_reference_only",
-      "links": [],
+      "disposition": "candidate_http_literal_observation",
+      "links": [
+        {
+          "kind": "retained_http_literal_observation",
+          "gate_path": "crates/xtask/src/t03.rs",
+          "validator": "retained_formatter_comparisons",
+          "producer_path": "crates/ssx-http/tests/t03.rs",
+          "producer_test": "landing_native_form_submits_query_and_scope_together_from_both_buttons",
+          "receipt_group": "landing-form",
+          "binding_id": "landing-form-source",
+          "receipt_field": "observation.body",
+          "relation": "literal_observation_only",
+          "fixture_equivalence": "not_reviewed",
+          "note": "The native landing form test parses the actual masthead button with the data-theme-toggle attribute. The gate also checks the frozen literal in the retained response."
+        }
+      ],
       "historical_native_evidence_count": 1,
-      "unmapped_reason": "Historical Python checks the data-theme-toggle selector in landing HTML. Current browser test exercises theme controls by accessible button names, but no current T03 assertion checks this exact selector marker."
+      "unmapped_reason": null
     },
     {
       "id": "F:L535",
@@ -224,7 +238,7 @@
           "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
           "helper": null,
           "relation": "same_controlled_title_and_content_inputs",
-          "note": "The current native HTTP test constructs the same script title and img content values and asserts escaped text plus absence of the unsafe scheme. It does not assert the legacy href=\"#\" representation for F:L550."
+          "note": "The direct renderer uses the same script title and img content values and checks escaped text plus absence of the unsafe scheme. The result title remains readable in a card without a link; F:L550 records the candidate representation difference."
         }
       ],
       "historical_native_evidence_count": 0,
@@ -242,7 +256,7 @@
           "test": "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
           "helper": null,
           "relation": "same_controlled_title_and_content_inputs",
-          "note": "The current native HTTP test constructs the same script title and img content values and asserts escaped text plus absence of the unsafe scheme. It does not assert the legacy href=\"#\" representation for F:L550."
+          "note": "The direct renderer uses the same script title and img content values and checks escaped text plus absence of the unsafe scheme. The result title remains readable in a card without a link; F:L550 records the candidate representation difference."
         }
       ],
       "historical_native_evidence_count": 0,
@@ -252,10 +266,19 @@
       "id": "F:L550",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+          "helper": "assert_unlinked_result",
+          "relation": "candidate_unlinked_title_instead_of_fragment_link",
+          "note": "states/state-malicious retains the original result card title as readable text, shows the missing safe destination notice and has no link inside the result card. The direct renderer also checks the exact frozen unsafe URL, title and snippet. The legacy href=# placeholder is an outstanding representation decision."
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "Legacy formatter emits href=\"#\" for an unsafe URL. Native renderer omits the result-title link entirely; current test only asserts the javascript scheme is absent. This representation difference is not covered as parity."
+      "unmapped_reason": null
     },
     {
       "id": "F:L551",
@@ -1127,10 +1150,24 @@
       "id": "F:L727",
       "frozen_classification": "existing_counterpart_candidate",
       "original_assertion_accepted": false,
-      "disposition": "historical_reference_only",
-      "links": [],
+      "disposition": "candidate_http_literal_observation",
+      "links": [
+        {
+          "kind": "retained_http_literal_observation",
+          "gate_path": "crates/xtask/src/t03.rs",
+          "validator": "retained_formatter_comparisons",
+          "producer_path": "crates/ssx-http/tests/t03.rs",
+          "producer_test": "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+          "receipt_group": "states",
+          "binding_id": "state-groups",
+          "receipt_field": "observation.body",
+          "relation": "literal_observation_only",
+          "fixture_equivalence": "not_reviewed",
+          "note": "The native public search test checks the exact summary text on both grouped result cards. The gate checks the same frozen literal in the grouped-results response; the legacy direct formatter injected grouping data."
+        }
+      ],
       "historical_native_evidence_count": 2,
-      "unmapped_reason": "Current native helper reads explanation text after selecting details.result-explanation but does not assert the exact visible summary text “Why this result appeared”; keep this source row historical-only."
+      "unmapped_reason": null
     },
     {
       "id": "F:L728",
@@ -1172,19 +1209,37 @@
       "id": "F:L730",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+          "helper": "assert_repository_identities",
+          "relation": "candidate_forged_namespace_ignored",
+          "note": "states/state-repository-identities supplies the frozen namespace string as adapter payload metadata. A valid repository is grouped under the normalized GitHub namespace. The forged namespace is absent as raw markup and escaped text. Legacy formatter input was a caller-supplied group, so this proves a different boundary."
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "Legacy formatter accepts caller-supplied result_groups namespace and escapes repository<script>. Native Collector does not accept forged group state; current typed repository test rejects unsupported identity and does not render that namespace. No equivalent input boundary is established."
+      "unmapped_reason": null
     },
     {
       "id": "F:L731",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+          "helper": "assert_repository_identities",
+          "relation": "candidate_invalid_repository_identity_rejected",
+          "note": "states/state-repository-identities supplies example&co/search as adapter data. The result remains visible and says its grouping identity is unsupported. The invalid owner is absent as raw and escaped text. Legacy formatter displayed the injected group identifier."
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "Legacy formatter displays escaped example&co from caller-supplied repository identity. Native typed repository test rejects example&co/search and omits it, rather than rendering the escaped identifier."
+      "unmapped_reason": null
     },
     {
       "id": "F:L732",
@@ -1267,19 +1322,37 @@
       "id": "F:L736",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+          "helper": "assert_repository_identities",
+          "relation": "candidate_forged_namespace_ignored",
+          "note": "states/state-repository-identities supplies the exact repository<script> value as adapter metadata and verifies raw and escaped absence from the whole response and no script in either parsed result card. The native portal computes groups from validated adapter identity fields."
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "Legacy fixture checks raw repository<script> is absent after rendering. Current native repository fixture uses repository_override and example&co, not the same malicious namespace string; this exact negative predicate remains unmapped."
+      "unmapped_reason": null
     },
     {
       "id": "F:L746",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+          "helper": "assert_grouping_page",
+          "relation": "candidate_response_local_grouping_without_expiry",
+          "note": "states/state-groups and its linked state-groups-page-2 and state-groups-page-3 responses prove grouping is rebuilt from each current page of results. No public grouping snapshot is retained. The intentionally absent expiry state remains a source-owner disposition decision."
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "Legacy formatter receives grouping_status=expired and renders “expired with its source snapshot”. Native public search derives current grouping state and has no expired snapshot-status input; this lifecycle state is not represented."
+      "unmapped_reason": null
     },
     {
       "id": "F:L747",
@@ -1367,10 +1440,19 @@
       "id": "F:L792",
       "frozen_classification": "unresolved_fixture_predicate_or_contract_gap",
       "original_assertion_accepted": false,
-      "disposition": "unmapped",
-      "links": [],
+      "disposition": "candidate_native_test_or_gate",
+      "links": [
+        {
+          "kind": "direct_renderer_test",
+          "path": "crates/ssx-http/tests/t03.rs",
+          "test": "malicious_optional_empty_partial_and_unavailable_states_are_truthful",
+          "helper": "assert_grouping_page",
+          "relation": "candidate_mixed_identity_and_empty_response_without_injected_grouping_status",
+          "note": "states/state-groups-page-2 shows one valid identity and one explicit unsupported identity without previous-page membership links. states/state-groups-page-3 shows the empty state with no cards or disclosures. The legacy formatter injected two labels for a populated result."
+        }
+      ],
       "historical_native_evidence_count": 0,
-      "unmapped_reason": "Legacy formatter accepts explicit partial/empty grouping_status parameters. Native public renderer derives grouping availability from the current response and does not expose these caller-supplied lifecycle states; preserve as an unmapped interface difference."
+      "unmapped_reason": null
     },
     {
       "id": "F:L801",
@@ -1435,10 +1517,24 @@
       "id": "F:L808",
       "frozen_classification": "existing_counterpart_candidate",
       "original_assertion_accepted": false,
-      "disposition": "historical_reference_only",
-      "links": [],
+      "disposition": "candidate_http_literal_observation",
+      "links": [
+        {
+          "kind": "retained_http_literal_observation",
+          "gate_path": "crates/xtask/src/t03.rs",
+          "validator": "retained_formatter_comparisons",
+          "producer_path": "crates/ssx-http/tests/t03.rs",
+          "producer_test": "invalid_and_sensitive_submissions_keep_only_escaped_public_fields_without_dispatch",
+          "receipt_group": "denials",
+          "binding_id": "deny-strict",
+          "receipt_field": "observation.body",
+          "relation": "literal_observation_only",
+          "fixture_equivalence": "not_reviewed",
+          "note": "The native invalid SafeSearch request returns 400 without engine dispatch and exposes role=alert on the field error in the parsed shell. The gate checks the frozen literal in that retained response."
+        }
+      ],
       "historical_native_evidence_count": 2,
-      "unmapped_reason": "Current T03 tests do not assert the legacy format_error_html role=alert shell predicate; preserve this as historical-only."
+      "unmapped_reason": null
     },
     {
       "id": "F:L809",
