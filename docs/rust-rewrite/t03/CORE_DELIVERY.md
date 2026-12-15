@@ -166,29 +166,37 @@ The current helpers cover the exact escaped title/content, attributed strong
 highlight, packages selection and 1-of-2 outcome, partial filter status, disabled
 JSON links, RRF wording, publication conflict and DOI/PMID labels, and nonadjacent
 member links. The Jev display candidate renders configured `PubMed` while the
-legacy value is lowercase `pubmed`. F:L643/648 remain whole-response literal
-observations, and F:L801–803 retain their renderer/budget boundary notes.
+legacy value is lowercase `pubmed`. F:L643/648 retain their whole-response
+literal observations. For F:L647 and F:L648, the inherited page-two HTTP test
+also parses the single Previous and Next links and checks page one and three
+respectively. Both targets preserve `q=test`, `categories=general` and
+`time_range=month`. Negative controls reject duplicate links, duplicate page
+parameters and incorrect destinations.
 
-### Rendered successors and source-owner decisions
+### Reviewed native successors
+
+Independent review at `dfd333500849b7360ca0f7a138341b00e02ee083` approved the
+nine native successors documented here. This review covers the observed
+native behavior and the decisions in the table. The frozen inventory retains
+all 98 original rows and zero original assertion acceptances.
 
 The native HTTP tests parse the masthead theme button (F:L534,
 `landing-form/landing-form-source`), both result disclosure summaries (F:L727,
 `states/state-groups`), and the alert containing the SafeSearch field error
-(F:L808, `denials/deny-strict`). The gate also checks the frozen literals against
-those retained response bodies. Review fixture equivalence before accepting
-those rows.
+(F:L808, `denials/deny-strict`). The gate checks the frozen literals against
+the retained response bodies. The review approved these three rendered
+counterparts within their native fixtures.
 
-| Frozen rows | Native HTTP evidence | Decision for the portal owner |
+| Frozen rows | Native HTTP evidence | Reviewed decision |
 | --- | --- | --- |
-| F:L550 | `states/state-malicious` retains the title and explains that the result has no safe web destination. The parsed card has no link. The direct renderer also checks the original URL, title and content. | Approve replacing the frozen formatter’s `href="#"` placeholder with a noninteractive result title. |
-| F:L730, F:L731, F:L736 | `states/state-repository-identities` derives a normalized group from the valid repository. It ignores `repository<script>` in both adapter payloads, preserves the invalid repository’s result card, and explains that `example&co/search` cannot supply an identity. Raw and escaped forged metadata are absent. | Approve rejecting these adapter inputs for grouping. The frozen formatter rendered caller-supplied group data that the public Rust interface never accepts. |
-| F:L746 | `states/state-groups`, `state-groups-page-2` and `state-groups-page-3` follow the native Next links for the same query. Group membership comes from each current response. | Disposition the frozen expiry label as inapplicable to public search. The Python HTTP route also computes groups from its current response. It uses `available` or `unavailable` and persists no public grouping snapshot. The frozen `expired` value was injected at the formatter boundary. |
-| F:L792 | On page two, one result retains a supported identity and the other explains why its identity is unsupported. Previous-page conflict links are absent. Page three shows the empty state without result cards or grouping disclosures. | Approve the per-result unsupported message and the empty response state as the public successor behavior. The two frozen labels were injected into a direct formatter call with a populated result. |
+| F:L550 | `states/state-malicious` retains the title and explains that the result has no safe web destination. The parsed card has no link. The direct renderer also checks the original URL, title and content. | The noninteractive title is the intentional successor to the formatter’s `href="#"` placeholder. |
+| F:L730, F:L731, F:L736 | `states/state-repository-identities` derives a normalized group from the valid repository. It ignores `repository<script>` in both adapter payloads, preserves the invalid repository’s card, and explains that `example&co/search` cannot supply an identity. Raw and escaped forged metadata are absent. | Typed adapter identities define the native grouping boundary. The historical formatter accepted a caller-supplied group. |
+| F:L746 | `states/state-groups`, `state-groups-page-2` and `state-groups-page-3` follow the native Next links for the same query. Group membership comes from each current response. | Response-local grouping is intentional. The Python HTTP route also computes groups from each response, uses `available` or `unavailable`, and persists no public grouping snapshot. The frozen formatter received an injected `expired` value. |
+| F:L792 | On page two, one result retains a supported identity and the other explains why its identity is unsupported. Previous-page conflict links are absent. Page three shows the empty state without result cards or grouping disclosures. | The per-result unsupported message and the empty response are the intentional public states. The frozen formatter received two injected labels on a populated result. |
 
 The HTTP gate requires 111 named responses across 13 fixtures. It validates
-each response, its status and dispatch count, and each fixture’s joined exit. These tests exercise the offline router and renderer.
-The four rows of decisions above still require source-owner review of the
-differences and exact-revision hosted validation.
+each response, its status and dispatch count, and each fixture’s joined exit.
+Exact-revision hosted validation remains required.
 
 For the browser rows, each link carries the frozen predicate and its source
 viewport alongside the specifically registered native journey, expected
@@ -201,7 +209,9 @@ The size crosswalk also preserves the compact-fixture delta: Python's helper
 defaults to `engine=brave` and `engines={brave}` and sets
 `grouping_status=empty`, while the native fixture has `engine=brave`, an empty
 `engines` collection, and derives grouping state from the current result. The
-50 KiB and 15 KiB limits are therefore candidate checks pending fixture review.
+same independent review accepted this native fixture for measuring the
+50 KiB uncompressed and 15 KiB gzip limits only. The fixture delta remains
+recorded and does not establish Python formatter or grouping equivalence.
 
 The HTTP receipt validator applies 21 frozen formatter literal predicates to
 named native responses for landing, result, malformed-content and error paths.
@@ -213,9 +223,9 @@ button named “Use dark mode”. The check covers the entire
 malformed-content response for the forbidden URL scheme. A separate
 `state-local` response uses the frozen loopback URL and verifies both
 the ineligible handoff label and its literal-IP reason (F:L747 and F:L748).
-The gate rejects missing, duplicate or mismatched evidence. Source-owner review of fixture equivalence
-remains pending. The historical inventory and its acceptance states are
-preserved. The compact-results budget uses the original query and single ordinary result
+The gate rejects missing, duplicate or mismatched evidence. The historical
+inventory retains its original acceptance states. The compact-results budget
+uses the original query and single ordinary result
 in a direct native formatter fixture. The native renderer derives grouping
 from the result. The gate measures that receipt’s exact UTF-8 bytes and its
 level-nine gzip representation against the original 50 KiB and 15 KiB caps.

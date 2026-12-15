@@ -352,7 +352,7 @@ const DIRECT_RENDERER_SOURCE_SUCCESSORS: [(&str, &str, &str, &str); 39] = [
     (
         "F:L647",
         "inherited_scope_and_date_journeys_cover_all_16_literal_assertions",
-        "",
+        "validate_inherited_pagination",
         "candidate_live_http_fixture",
     ),
     (

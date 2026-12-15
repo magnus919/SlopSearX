@@ -578,6 +578,41 @@ fn renderer_pagination_context_preserves_original_three_state_contract() {
     }
 }
 
+fn validate_inherited_pagination(body: &str) -> Result<(), String> {
+    let document = scraper::Html::parse_document(body);
+    for (label, page) in [("Previous result page", "1"), ("Try next result page", "3")] {
+        let selector =
+            scraper::Selector::parse(&format!(r#"nav.pagination a[aria-label="{label}"]"#,))
+                .unwrap();
+        let matches: Vec<_> = document.select(&selector).collect();
+        let [link] = matches.as_slice() else {
+            return Err(format!("{label}: expected exactly one pagination link"));
+        };
+        let Some((path, query)) = link.attr("href").and_then(|href| href.split_once('?')) else {
+            return Err(format!("{label}: missing search link query"));
+        };
+        if path != "/search" {
+            return Err(format!("{label}: unexpected path {path}"));
+        }
+        let pairs: Vec<_> = url::form_urlencoded::parse(query.as_bytes()).collect();
+        for (field, expected) in [
+            ("q", "test"),
+            ("categories", "general"),
+            ("time_range", "month"),
+            ("pageno", page),
+        ] {
+            let actual = pairs
+                .iter()
+                .filter(|(key, _)| key == field)
+                .map(|(_, value)| value.as_ref());
+            if !actual.eq([expected]) {
+                return Err(format!("{label}: expected exactly one {field}={expected}"));
+            }
+        }
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn inherited_scope_and_date_journeys_cover_all_16_literal_assertions() {
     let mut p = Process::start("inherited", "contract");
@@ -603,6 +638,32 @@ async fn inherited_scope_and_date_journeys_cover_all_16_literal_assertions() {
     ] {
         assert!(body.contains(literal), "missing source assertion {literal}");
     }
+    validate_inherited_pagination(&body).expect("inherited page-one and page-three URLs");
+
+    let wrong_previous = body.replacen("pageno=1", "pageno=4", 1);
+    assert_eq!(
+        validate_inherited_pagination(&wrong_previous).unwrap_err(),
+        "Previous result page: expected exactly one pageno=1"
+    );
+    let wrong_next = body.replacen("pageno=3", "pageno=4", 1);
+    assert_eq!(
+        validate_inherited_pagination(&wrong_next).unwrap_err(),
+        "Try next result page: expected exactly one pageno=3"
+    );
+    let duplicate_page = body.replacen("pageno=1", "pageno=1&amp;pageno=1", 1);
+    assert_eq!(
+        validate_inherited_pagination(&duplicate_page).unwrap_err(),
+        "Previous result page: expected exactly one pageno=1"
+    );
+    let duplicate_link = body.replacen(
+        "</nav>",
+        r#"<a aria-label="Previous result page">Duplicate Previous</a></nav>"#,
+        1,
+    );
+    assert_eq!(
+        validate_inherited_pagination(&duplicate_link).unwrap_err(),
+        "Previous result page: expected exactly one pagination link"
+    );
     let (status, body) = p
         .get(
             "/search?q=climate&engines=openalex&date_from=2024-02-29",

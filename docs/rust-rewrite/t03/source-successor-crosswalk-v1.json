@@ -32,7 +32,7 @@
     },
     {
       "path": "crates/ssx-http/tests/t03.rs",
-      "sha256": "27a35db28fc0a0536370d6a2955789c38d897981f2b59ab0f6b3cc4e0d8507a5"
+      "sha256": "3eb02da5646bb307a5bfd8ca16376899ef1e7640f6e9c128b5c3a1366724b4a8"
     },
     {
       "path": "crates/ssx-http/tests/t03-browser/run.mjs",
@@ -79,7 +79,7 @@
       "source_availability_evidence",
       "compact_formatter_budgets"
     ],
-    "test_source_sha256": "27a35db28fc0a0536370d6a2955789c38d897981f2b59ab0f6b3cc4e0d8507a5",
+    "test_source_sha256": "3eb02da5646bb307a5bfd8ca16376899ef1e7640f6e9c128b5c3a1366724b4a8",
     "browser_source_sha256": "18db3c2ef6361cb1a663d74581080ccccae556c6d1348945601484144fdea380"
   },
   "protected_workflow_contract": {
@@ -719,9 +719,9 @@
           "kind": "direct_renderer_test",
           "path": "crates/ssx-http/tests/t03.rs",
           "test": "inherited_scope_and_date_journeys_cover_all_16_literal_assertions",
-          "helper": null,
+          "helper": "validate_inherited_pagination",
           "relation": "candidate_live_http_fixture",
-          "note": "The live native HTTP test asserts Past month and Try next page on page two with inherited scope. Query/response fixtures differ from the formatter-only Python fixture."
+          "note": "The live native HTTP test locates exactly one Previous result page link on the inherited page-two response. Its parsed /search target preserves q=test, categories=general and time_range=month and sets pageno=1 exactly once. The helper verifies page three in the same response and rejects duplicate links, duplicate page parameters and wrong destinations. The Python formatter fixture used different query and scope inputs."
         }
       ],
       "historical_native_evidence_count": 1,
@@ -744,7 +744,7 @@
           "receipt_field": "observation.body",
           "relation": "literal_observation_only",
           "fixture_equivalence": "not_reviewed",
-          "note": "The frozen Python input is query=valkey, categories=packages, language=en, time_range=month, safesearch=1, page=2 with two selected and one responsive source. The current HTTP observation uses q=test, categories=general, pageno=2, time_range=month; it omits the Python language/safesearch/source-count inputs and differs in query and category. Literal presence only; fixture equivalence is not reviewed."
+          "note": "The frozen Python input is query=valkey, categories=packages, language=en, time_range=month, safesearch=1, page=2 with two selected and one responsive source. The current HTTP observation uses q=test, categories=general, pageno=2, time_range=month; it omits the Python language/safesearch/source-count inputs and differs in query and category. Literal presence only; fixture equivalence is not reviewed. The named test additionally verifies that the single parsed next link targets /search with pageno=3 and preserves the native query, category and month scope."
         }
       ],
       "historical_native_evidence_count": 1,
