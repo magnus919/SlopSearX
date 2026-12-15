@@ -500,8 +500,8 @@ const O07_OPERATOR_TESTS: [SourceSuccessor; 4] = [
         old_blob: "8afea2673a7874b8848ce05486efb6d60a9593ec",
         old_sha: "df3f81a39e305851ad5c08941f54c77fb63ab3ec30af2c451871b2de7a794e50",
         old_size: 15835,
-        new_sha: "926d5b04970c00b03a3eebde477ae52c45309ee9476fbd69f536715f5c8e1c11",
-        new_size: 73567,
+        new_sha: "b8879fcb44770ea7fa70f050e03075833adc550276ff8cda4e660872d7c35b3c",
+        new_size: 75126,
     },
 ];
 

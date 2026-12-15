@@ -80,10 +80,16 @@ commands remain independent of this inspector.
 
 The terminal inventory uses the shared answer-stage result schema and the
 `coverage-native-answer-execution-controls/1` control schema. The producer
-field hashes a canonical map of the compiled Rust source files listed in
-`answer_coordinator::source_sha256`. The controls field hashes the bytes of
-`answer_wire.rs`. The native transport digest identifies the running
-executable. Operation timeout values and dispatch counts come from the native
+field hashes a canonical map of the replay binary's full source directory,
+including `main.rs` and its local data, plus the explicitly listed external
+source files and embedded production materials in
+`answer_coordinator::source_sha256`. This conservative scope includes modules
+unrelated to answer execution. The independent Python probe inventories the
+flat source directory and checks its contents against the Rust declaration.
+The controls field hashes the bytes of `answer_wire.rs`. The separately pinned
+native transport digest identifies the running executable, including its
+compiled dependencies. The source map does not enumerate all workspace or
+third-party dependency sources. Operation timeout values and dispatch counts come from the native
 wire invocation. The coordinator writes a correction if the stage deadline
 passes while the final inventory is being made durable.
 

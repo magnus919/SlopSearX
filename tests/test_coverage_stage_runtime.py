@@ -1296,6 +1296,54 @@ class StageRuntimeWiringTests(unittest.IsolatedAsyncioTestCase):
                 dispatch.assert_not_called()
 
 
+_NATIVE_ANSWER_EXTERNAL_SOURCES = (
+    "crates/ssx-infra/src/coverage_collection.rs",
+    "crates/ssx-infra/src/coverage_collection/frozen_clock.rs",
+    "crates/ssx-infra/src/coverage_guarded_driver.rs",
+    "docs/experiments/evidence/EXP-100/answerer-prompt.txt",
+    "docs/experiments/evidence/coverage-first-study/draft-v2/selector-readiness-inputs.json",
+    "docs/experiments/evidence/coverage-first-study/saved-development-method-materials/protocol.json",
+)
+
+
+def _native_answer_source_map(root):
+    """Independently inventory the flat replay source directory and its local inputs."""
+    repository = root.parents[4]
+    files = sorted(root.iterdir())
+    if not files or any(p.is_symlink() or not p.is_file() or p.suffix not in {".rs", ".json"} for p in files):
+        raise ValueError("native-answer-source-scope-invalid")
+    paths = {p.name: p for p in files}
+    for name in _NATIVE_ANSWER_EXTERNAL_SOURCES:
+        path = repository / name
+        if name in paths or path.is_symlink() or not path.is_file():
+            raise ValueError("native-answer-external-source-invalid")
+        paths[name] = path
+    return {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in paths.items()}
+
+
+def test_native_answer_source_inventory_covers_replay_directory():
+    import re
+
+    root = Path(__file__).resolve().parents[1] / "crates/ssx-infra/src/bin/ssx-coverage-replay"
+    source_map = _native_answer_source_map(root)
+    declaration = re.search(
+        r"let mut source = replay_sources!\((.*?)\);", (root / "answer_coordinator.rs").read_text(), re.S
+    )
+    assert declaration is not None
+    names = re.findall(r'"([^"]+)"', declaration.group(1))
+    assert len(names) == len(set(names))
+    assert set(names) == {path.name for path in root.iterdir()}
+    assert set(source_map) == set(names) | set(_NATIVE_ANSWER_EXTERNAL_SOURCES)
+    assert "coverage_response.rs" in source_map
+    changed = dict(source_map)
+    changed["coverage_response.rs"] = hashlib.sha256((root / "coverage_response.rs").read_bytes() + b"\n").hexdigest()
+
+    def encode(value):
+        return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+
+    assert hashlib.sha256(encode(changed)).digest() != hashlib.sha256(encode(source_map)).digest()
+
+
 def native_answer_consumer_probe(path):
     """Consume real native terminal evidence using independent Python pins."""
     import base64
@@ -1397,33 +1445,9 @@ def native_answer_consumer_probe(path):
         answer.NativeAnswerRequestEvidence(manifest_pin, requests),
     )
     root = Path(__file__).resolve().parents[1] / "crates/ssx-infra/src/bin/ssx-coverage-replay"
-    sources = (
-        "answer_coordinator.rs",
-        "answer_stage.rs",
-        "answer_authority.rs",
-        "answer_pairs.rs",
-        "answer_replay.rs",
-        "answer_wire.rs",
-        "response_archive.rs",
-        "selector_wire.rs",
-        "owned_wire.rs",
-        "saved_package.rs",
-        "frozen_request_ledger.rs",
-        "intent_replay.rs",
-        "capture_schedule.rs",
-        "operator_inputs.rs",
-        "operator_checkout.rs",
-        "acquisition.rs",
-        "acquisition_wire.rs",
-        "frozen_pools.rs",
-        "transport.rs",
-        "operator_frozen_data.rs",
-        "operator_frozen_data.json",
-        "selector_stage.rs",
-    )
-    source_map = {name: sha((root / name).read_bytes()) for name in sources}
+    source_map = _native_answer_source_map(root)
     producer = sha(json.dumps(source_map, sort_keys=True, separators=(",", ":")).encode())
-    controls = sha((root / "answer_wire.rs").read_bytes())
+    controls = source_map["answer_wire.rs"]
     executable = hashlib.sha256()
     with Path(fixture["executable"]).open("rb") as stream:
         for chunk in iter(lambda: stream.read(65536), b""):

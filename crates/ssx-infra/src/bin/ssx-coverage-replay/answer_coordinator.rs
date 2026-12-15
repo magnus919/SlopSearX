@@ -58,32 +58,110 @@ fn running_executable_sha256() -> Result<String, String> {
         .collect())
 }
 
-/// Fingerprint the compiled native producer closure independently of the executable.
+// Keep the flat binary source inventory explicit at compile time. The independent
+// Python inventory test rejects missing, duplicate, nested, and unexpected files.
+macro_rules! replay_sources {
+    ($($name:literal),+ $(,)?) => {{
+        let mut entries = serde_json::Map::new();
+        $(entries.insert($name.to_owned(), json!(digest(include_bytes!($name))));)+
+        Value::Object(entries)
+    }};
+}
+
+/// Fingerprint the full replay binary source scope and its direct local inputs.
+/// The separately pinned executable covers the compiled image and dependencies.
 pub(super) fn source_sha256() -> Result<String, String> {
-    let source = json!({
-        "answer_coordinator.rs": digest(include_bytes!("answer_coordinator.rs")),
-        "answer_stage.rs": digest(include_bytes!("answer_stage.rs")),
-        "answer_authority.rs": digest(include_bytes!("answer_authority.rs")),
-        "answer_pairs.rs": digest(include_bytes!("answer_pairs.rs")),
-        "answer_replay.rs": digest(include_bytes!("answer_replay.rs")),
-        "answer_wire.rs": digest(include_bytes!("answer_wire.rs")),
-        "response_archive.rs": digest(include_bytes!("response_archive.rs")),
-        "selector_wire.rs": digest(include_bytes!("selector_wire.rs")),
-        "owned_wire.rs": digest(include_bytes!("owned_wire.rs")),
-        "saved_package.rs": digest(include_bytes!("saved_package.rs")),
-        "frozen_request_ledger.rs": digest(include_bytes!("frozen_request_ledger.rs")),
-        "intent_replay.rs": digest(include_bytes!("intent_replay.rs")),
-        "capture_schedule.rs": digest(include_bytes!("capture_schedule.rs")),
-        "operator_inputs.rs": digest(include_bytes!("operator_inputs.rs")),
-        "operator_checkout.rs": digest(include_bytes!("operator_checkout.rs")),
-        "acquisition.rs": digest(include_bytes!("acquisition.rs")),
-        "acquisition_wire.rs": digest(include_bytes!("acquisition_wire.rs")),
-        "frozen_pools.rs": digest(include_bytes!("frozen_pools.rs")),
-        "transport.rs": digest(include_bytes!("transport.rs")),
-        "operator_frozen_data.rs": digest(include_bytes!("operator_frozen_data.rs")),
-        "operator_frozen_data.json": digest(include_bytes!("operator_frozen_data.json")),
-        "selector_stage.rs": digest(include_bytes!("selector_stage.rs"))
-    });
+    let mut source = replay_sources!(
+        "acquisition.rs",
+        "acquisition_archive.rs",
+        "acquisition_authority.rs",
+        "acquisition_cooldown.rs",
+        "acquisition_execution.rs",
+        "acquisition_guard.rs",
+        "acquisition_live_pools.rs",
+        "acquisition_live_stage.rs",
+        "acquisition_live_terminal.rs",
+        "acquisition_stage.rs",
+        "acquisition_wire.rs",
+        "answer_authority.rs",
+        "answer_coordinator.rs",
+        "answer_pairs.rs",
+        "answer_replay.rs",
+        "answer_stage.rs",
+        "answer_wire.rs",
+        "capture_artifacts.rs",
+        "capture_authority.rs",
+        "capture_body.rs",
+        "capture_contexts.rs",
+        "capture_execution.rs",
+        "capture_http.rs",
+        "capture_live.rs",
+        "capture_schedule.rs",
+        "coverage_request.rs",
+        "coverage_response.rs",
+        "frozen_collection_receipts.rs",
+        "frozen_collection_selector.rs",
+        "frozen_pools.rs",
+        "frozen_request_ledger.rs",
+        "guarded_driver.rs",
+        "intent_replay.rs",
+        "main.rs",
+        "offline_stage.rs",
+        "operator_checkout.rs",
+        "operator_frozen_data.json",
+        "operator_frozen_data.rs",
+        "operator_inputs.rs",
+        "owned_wire.rs",
+        "response_archive.rs",
+        "saved_package.rs",
+        "selector_inputs.rs",
+        "selector_stage.rs",
+        "selector_wire.rs",
+        "transport.rs",
+        "w0_request.rs",
+        "w0_response.rs",
+    );
+    let external: &[(&str, &[u8])] = &[
+        (
+            "crates/ssx-infra/src/coverage_collection.rs",
+            include_bytes!("../../coverage_collection.rs"),
+        ),
+        (
+            "crates/ssx-infra/src/coverage_collection/frozen_clock.rs",
+            include_bytes!("../../coverage_collection/frozen_clock.rs"),
+        ),
+        (
+            "crates/ssx-infra/src/coverage_guarded_driver.rs",
+            include_bytes!("../../coverage_guarded_driver.rs"),
+        ),
+        (
+            "docs/experiments/evidence/EXP-100/answerer-prompt.txt",
+            include_bytes!("../../../../../docs/experiments/evidence/EXP-100/answerer-prompt.txt"),
+        ),
+        (
+            "docs/experiments/evidence/coverage-first-study/draft-v2/selector-readiness-inputs.json",
+            include_bytes!(
+                "../../../../../docs/experiments/evidence/coverage-first-study/draft-v2/selector-readiness-inputs.json"
+            ),
+        ),
+        (
+            "docs/experiments/evidence/coverage-first-study/saved-development-method-materials/protocol.json",
+            include_bytes!(
+                "../../../../../docs/experiments/evidence/coverage-first-study/saved-development-method-materials/protocol.json"
+            ),
+        ),
+    ];
+    let entries = source
+        .as_object_mut()
+        .ok_or("answer source inventory invalid")?;
+    for (key, bytes) in external {
+        if entries
+            .insert((*key).to_owned(), json!(digest(bytes)))
+            .is_some()
+        {
+            return Err("duplicate answer source inventory key".into());
+        }
+    }
     Ok(digest(&canonical(&source)?))
 }
 
