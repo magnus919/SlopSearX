@@ -78,6 +78,11 @@ integration test exercises the production portal renderer with a real registered
 OpenAlex adapter but does not claim the remaining browser, visual, accessibility
 or release acceptance.
 
+The preceding paragraph records the gaps at the time of this integration.
+[ADR 011](../../adr/011-automate-portal-release-evidence.md) and
+[Portal acceptance](../../PORTAL_ACCEPTANCE.md) define the current browser and
+accessibility evidence requirements.
+
 ## Local execution identity
 
 Code revision `24db49cb5ba2c00cd15e7acb36242ae297983975`, based on upstream
