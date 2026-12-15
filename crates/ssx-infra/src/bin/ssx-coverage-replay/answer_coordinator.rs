@@ -22,6 +22,42 @@ use std::{
 };
 use url::Url;
 
+/// Hash the running image, even if its pathname is replaced after exec.
+fn running_executable_sha256() -> Result<String, String> {
+    // Linux provides a descriptor to the executing inode. Never fall back to
+    // current_exe on Linux, since that path can name a replacement image.
+    #[cfg(target_os = "linux")]
+    let file = std::fs::File::open("/proc/self/exe").map_err(|e| e.to_string())?;
+    #[cfg(not(target_os = "linux"))]
+    let file = std::fs::File::open(std::env::current_exe().map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+
+    // Match the native acquisition executable bound.
+    const LIMIT: u64 = 256 * 1024 * 1024;
+    let metadata = file.metadata().map_err(|e| e.to_string())?;
+    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > LIMIT {
+        return Err("answer executable exceeds its bound".into());
+    }
+    let mut reader = file.take(LIMIT + 1);
+    let mut hash = Sha256::new();
+    let mut buffer = [0u8; 16 * 1024];
+    loop {
+        let n = reader.read(&mut buffer).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buffer[..n]);
+    }
+    if LIMIT + 1 - reader.limit() != metadata.len() {
+        return Err("answer executable size changed".into());
+    }
+    Ok(hash
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
 /// Fingerprint the compiled native producer closure independently of the executable.
 pub(super) fn source_sha256() -> Result<String, String> {
     let source = json!({
@@ -196,22 +232,7 @@ pub(super) async fn execute(h: VerifiedAnswerHandoff) -> Result<Value, String> {
     .await?;
     let producer_sha = source_sha256()?;
     let controls_sha = digest(include_bytes!("answer_wire.rs"));
-    let mut executable = std::fs::File::open(std::env::current_exe().map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
-    let mut hash = Sha256::new();
-    let mut buffer = [0u8; 65536];
-    loop {
-        let n = executable.read(&mut buffer).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
-        }
-        hash.update(&buffer[..n]);
-    }
-    let executable_sha = hash
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+    let executable_sha = running_executable_sha256()?;
     if resolved_pin != h.bindings.resolved_destination_sha256 {
         return Err("answer destination differs from issuer binding".into());
     }
@@ -509,5 +530,79 @@ mod destination_tests {
         assert!(select_private_address(&[], &pin).is_err());
         assert!(select_private_address(&[b, public], &pin).is_err());
         assert!(select_private_address(&[public, b], &pin).is_err());
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod executable_tests {
+    use super::running_executable_sha256;
+    use std::{
+        fs,
+        os::unix::fs::DirBuilderExt,
+        path::{Path, PathBuf},
+        process::Command,
+        time::{Duration, Instant},
+    };
+
+    struct Scratch(PathBuf);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn wait_for(path: &Path) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !path.exists() {
+            assert!(
+                Instant::now() < deadline,
+                "executable test synchronization timed out"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn hashes_running_image_after_path_replacement() {
+        const CHILD: &str = "SSX_TEST_EXECUTABLE_REPLACEMENT_DIR";
+        if let Some(root) = std::env::var_os(CHILD) {
+            let root = PathBuf::from(root);
+            fs::write(root.join("ready"), b"ready").unwrap();
+            wait_for(&root.join("replaced"));
+            let expected = fs::read_to_string(root.join("expected")).unwrap();
+            assert_eq!(running_executable_sha256().unwrap(), expected);
+            assert_eq!(fs::read(root.join("child")).unwrap(), b"replacement");
+            return;
+        }
+
+        let temp_root = std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let root = temp_root.join(format!("ssx-answer-exe-{}", std::process::id()));
+        fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+        let scratch = Scratch(root);
+        let executable = scratch.0.join("child");
+        fs::copy("/proc/self/exe", &executable).unwrap();
+        fs::write(
+            scratch.0.join("expected"),
+            running_executable_sha256().unwrap(),
+        )
+        .unwrap();
+        let mut child = Command::new(&executable)
+            .args([
+                "--exact",
+                "answer_coordinator::executable_tests::hashes_running_image_after_path_replacement",
+                "--nocapture",
+            ])
+            .env(CHILD, &scratch.0)
+            .spawn()
+            .unwrap();
+        wait_for(&scratch.0.join("ready"));
+        let replacement = scratch.0.join("replacement");
+        fs::write(&replacement, b"replacement").unwrap();
+        fs::rename(replacement, &executable).unwrap();
+        fs::write(scratch.0.join("replaced"), b"replaced").unwrap();
+        assert!(child.wait().unwrap().success());
     }
 }
