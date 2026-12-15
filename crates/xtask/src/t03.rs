@@ -5079,7 +5079,7 @@ pub(crate) fn validator_controls() -> Result<()> {
     let rows:Vec<_>=SCENARIOS.into_iter().flat_map(|scenario|ENGINES.into_iter().map(move |engine|json!({"scenario":scenario,"engine":engine,"source_sha256":"synthetic-validator-input","terminal":{"stop_sent":true,"child_joined":true,"child_exit_success":true,"tree_retired":true,"stdout_eof":true,"stdout_tail_bytes":0,"stderr_bytes":0}}))).collect();
     controls(&rows, "synthetic-validator-input")?;
     need(
-        expected_http().len() == 108 && HTTP_TESTS.len() == 11,
+        expected_http().len() == HTTP_RECEIPT_COUNT && HTTP_TESTS.len() == 11,
         "closed HTTP inventory",
     )
 }
@@ -5358,9 +5358,8 @@ mod tests {
     }
 
     #[test]
-    fn compiled_http_receipt_inventory_matches_its_registered_count() {
-        let expected = super::expected_http();
-        assert_eq!(expected.len(), super::HTTP_RECEIPT_COUNT);
+    fn validator_controls_match_registered_inventories() {
+        super::validator_controls().unwrap();
     }
 
     #[test]
