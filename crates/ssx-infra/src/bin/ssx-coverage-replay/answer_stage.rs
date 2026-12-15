@@ -1700,8 +1700,8 @@ mod coordinator_tests {
             let fixture_path = base.join("consumer-probe.json");
             private_file(&fixture_path, &serde_json::to_vec(&fixture).unwrap());
             let status = std::process::Command::new(python)
-                .arg("-m")
-                .arg("tests.native_answer_consumer_probe")
+                .arg("-c")
+                .arg("import sys; from tests.test_coverage_stage_runtime import native_answer_consumer_probe; native_answer_consumer_probe(sys.argv[1])")
                 .arg(&fixture_path)
                 .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
                 .status()

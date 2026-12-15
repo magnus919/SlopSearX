@@ -41,7 +41,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_stage.rs",
         "inspect_handoff",
-        "75c9bbb17dea6175d8fae6498d4cd1518a7f54ba285a09fa95319baaabbc9b3d",
+        "4c672a6aca783b1e0a1f74f484551b19d8989df844461f7140cec58268163374",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition.rs",
