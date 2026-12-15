@@ -1655,7 +1655,10 @@ mod coordinator_tests {
             "complete-structurally-valid-not-semantically-graded"
         );
         assert_eq!(result["owned_http_calls"], 18);
-        let controls = &result["execution_control_attestation"];
+        let terminal_path =
+            directories["answer_results"].join(format!("{stage}.answer-terminal-inventory.json"));
+        let terminal: Value = serde_json::from_slice(&fs::read(terminal_path).unwrap()).unwrap();
+        let controls = &terminal["execution_control_attestation"];
         let body: Value = serde_json::from_str(ops[2]["request_json"].as_str().unwrap()).unwrap();
         assert_eq!(controls["output_tokens_limit_applied"], body["max_tokens"]);
         assert_eq!(
