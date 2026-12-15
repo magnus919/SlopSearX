@@ -73,10 +73,13 @@ verification and selector replay. An operator who supplies an attacker-chosen
 input and pin grants that input trust. The issuer receipt does not itself bind
 the new independent input pin.
 
-To revert this slice, remove `answer_stage` and `answer_authority` module
-registration, the Linux dispatch arm and help entry in `main.rs`, their O07
-test registrations, and this document. Existing answer dispatch and replay
-commands remain independent of this inspector.
+To roll back native answer inspection and coordination, remove the
+`answer_stage`, `answer_authority`, and `answer_coordinator` module registrations
+in `main.rs`. Remove the Linux dispatch arms for `inspect-answer-stage-handoff`
+and `execute-registered-answer-stage`, their `ANSWER_STAGE_USAGE` and
+`ANSWER_EXECUTION_USAGE` constants, and their `--help` entries. Remove both
+commands' O07 command and test registrations and this document. Keep the
+existing `dispatch-registered-answer` and `replay-registered-answer` commands.
 
 The terminal inventory uses the shared answer-stage result schema and the
 `coverage-native-answer-execution-controls/1` control schema. The producer
