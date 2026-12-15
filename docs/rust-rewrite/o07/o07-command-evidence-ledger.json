@@ -84,6 +84,25 @@
             }
           ],
           "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "execute-registered-answer-stage",
+          "argument_contract": "--config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 (Linux)",
+          "help_line": "ssx-coverage-replay execute-registered-answer-stage --config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 (Linux)",
+          "platform": "linux",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_coordinator.rs",
+              "symbol": "execute"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_stage.rs",
+              "symbol": "inspect_handoff"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
@@ -182,11 +201,17 @@
           "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_stage.rs",
           "platform": "unix"
+        },
+        {
+          "name": "answer_stage::coordinator_tests::registered_coordinator_runs_only_bound_requests_and_refuses_reuse",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_stage.rs",
+          "platform": "unix"
         }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "No unified answer-stage executor; O08 receipts/accounting excluded."
+        "Independent issuer and production provider qualification remain external. O08 receipts and accounting are excluded."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,

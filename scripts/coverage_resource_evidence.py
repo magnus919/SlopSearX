@@ -94,6 +94,15 @@ class NativeCapturePins:
 
 
 @dataclass(frozen=True)
+class NativeAnswerPins:
+    """Independently supplied native coordinator source, wire source, and executable digests."""
+
+    producer_sha256: str
+    controls_sha256: str
+    executable_sha256: str
+
+
+@dataclass(frozen=True)
 class NativeCaptureOperation:
     status: str
     request_sha256: str | None
@@ -2264,6 +2273,7 @@ def collect_resource_evidence(**kwargs) -> ResourceEvidenceReport:
             answer_archive_root=Path(kwargs["answer_archive_root"]),
             answer_result_root=Path(kwargs["answer_result_root"]),
             native_transport_sha256=kwargs.get("expected_native_answer_transport_sha256"),
+            native_answer_pins=kwargs.get("native_answer_pins"),
             expected_terminal_sha256=kwargs["expected_answer_terminal_sha256"],
             expected_manifest_sha256=kwargs["expected_answer_operation_manifest_sha256"],
         )
@@ -2394,6 +2404,20 @@ def collect_resource_evidence(**kwargs) -> ResourceEvidenceReport:
 
 def _answer_observations(**kwargs) -> dict[str, object]:
     stage_uuid = kwargs["stage_uuid"]
+    pins = kwargs.get("native_answer_pins")
+    legacy_native_pin = kwargs.get("native_transport_sha256")
+    if pins is not None and (
+        type(pins) is not NativeAnswerPins
+        or legacy_native_pin is not None
+        or any(
+            type(pin) is not str or not _SHA.fullmatch(pin)
+            for pin in (pins.producer_sha256, pins.controls_sha256, pins.executable_sha256)
+        )
+    ):
+        raise ResourceEvidenceError("native-answer-pins-invalid")
+    native_pin = pins.executable_sha256 if pins is not None else legacy_native_pin
+    if native_pin is not None and (type(native_pin) is not str or not _SHA.fullmatch(native_pin)):
+        raise ResourceEvidenceError("answer-native-transport-pin-invalid")
     result = kwargs["answer_result"]
     if result.stage_uuid != stage_uuid or result.semantic_grade is not False:
         raise ResourceEvidenceError("answer-stage-binding-mismatch")
@@ -2419,6 +2443,8 @@ def _answer_observations(**kwargs) -> dict[str, object]:
     }
     if (
         type(terminal) is not dict
+        or terminal.get("schema") != answer_execution.RESULT_SCHEMA
+        or terminal.get("semantic_grade") is not False
         or answer_execution._canonical(terminal) != terminal_bytes
         or any(terminal.get(k) != v for k, v in expected_terminal.items())
         or terminal.get("status") != "complete-structurally-valid-not-semantically-graded"
@@ -2431,7 +2457,7 @@ def _answer_observations(**kwargs) -> dict[str, object]:
             kwargs["answer_tasks"],
             endpoint_security_mode=terminal.get("endpoint_security_mode"),
             expected_manifest_sha256=kwargs["expected_manifest_sha256"],
-            native_required=kwargs.get("native_transport_sha256") is not None,
+            native_required=native_pin is not None,
         )
     except answer_execution.AnswerExecutionError as exc:
         raise ResourceEvidenceError("answer-request-manifest-mismatch") from exc
@@ -2441,7 +2467,7 @@ def _answer_observations(**kwargs) -> dict[str, object]:
     if type(rows) is not list or len(rows) != 18 or list(result.operations) != rows:
         raise ResourceEvidenceError("answer-operation-inventory-mismatch")
     control_attestation = terminal.get("execution_control_attestation")
-    if control_attestation is None and kwargs.get("native_transport_sha256") is not None:
+    if control_attestation is None and native_pin is not None:
         raise ResourceEvidenceError("answer-native-transport-attestation-missing")
     control_operations = None
     answerer_timeout = None
@@ -2456,18 +2482,30 @@ def _answer_observations(**kwargs) -> dict[str, object]:
             "protocol_sha256": kwargs["protocol_sha256"],
             "cohorts_sha256": kwargs["cohorts_sha256"],
             "operation_plan_sha256": kwargs["expected_manifest_sha256"],
-            "producer_module_sha256": execution_controls.module_source_sha256(answer_execution.__file__),
-            "execution_controls_module_sha256": execution_controls.module_source_sha256(execution_controls.__file__),
             "timeout_seconds_limit_configured": answer_execution.REQUEST_TIMEOUT_SECONDS,
             "response_bytes_limit_applied": answer_execution.MAX_RESPONSE_BYTES,
             "request_bytes_limit_applied": answer_execution.MAX_REQUEST_BYTES,
             "output_tokens_limit_applied": answer_execution.MAX_OUTPUT_TOKENS,
         }
         retry_policy = control_attestation.get("transport_retry_policy") if type(control_attestation) is dict else None
-        native_pin = kwargs.get("native_transport_sha256")
+        if pins is not None:
+            expected_control_bindings.update(
+                {
+                    "schema": "coverage-native-answer-execution-controls/1",
+                    "producer_module_sha256": pins.producer_sha256,
+                    "execution_controls_module_sha256": pins.controls_sha256,
+                }
+            )
+        else:
+            expected_control_bindings.update(
+                {
+                    "producer_module_sha256": execution_controls.module_source_sha256(answer_execution.__file__),
+                    "execution_controls_module_sha256": execution_controls.module_source_sha256(
+                        execution_controls.__file__
+                    ),
+                }
+            )
         if native_pin is not None:
-            if type(native_pin) is not str or not _SHA.fullmatch(native_pin):
-                raise ResourceEvidenceError("answer-native-transport-pin-invalid")
             expected_control_bindings["native_transport_sha256"] = native_pin
             expected_retry_fields = {
                 "transport_retry_policy": "configured-zero-owned-reqwest-transport",
@@ -2533,9 +2571,7 @@ def _answer_observations(**kwargs) -> dict[str, object]:
         if retry_policy in {"configured-zero-owned-httpx-transport", "configured-zero-owned-reqwest-transport"}:
             answerer_retries = 0
     try:
-        native = answer_execution._native_response_index(
-            result, requests, required=kwargs.get("native_transport_sha256") is not None
-        )
+        native = answer_execution._native_response_index(result, requests, required=native_pin is not None)
     except answer_execution.AnswerExecutionError as exc:
         raise ResourceEvidenceError("answer-native-response-inventory") from exc
     max_request = max_response = max_words = 0

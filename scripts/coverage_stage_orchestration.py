@@ -345,6 +345,14 @@ class AnswerEvidence:
     archive_root: Path
     result_root: Path
     native_transport_sha256: str | None = None
+    native_answer_pins: coverage_resource_evidence.NativeAnswerPins | None = None
+
+
+def _answer_resource_pins(evidence: AnswerEvidence) -> dict[str, object]:
+    """Keep native producer pins separate from legacy Python plus native transport."""
+    if evidence.native_answer_pins is not None:
+        return {"native_answer_pins": evidence.native_answer_pins, "expected_native_answer_transport_sha256": None}
+    return {"native_answer_pins": None, "expected_native_answer_transport_sha256": evidence.native_transport_sha256}
 
 
 @dataclass(frozen=True)
@@ -834,7 +842,17 @@ def _validate_answer_evidence(
         or terminal.get("operations") != list(result.operations)
     ):
         raise OrchestrationError("answerer-terminal-inventory-binding")
+    pins = evidence.native_answer_pins
     native_pin = evidence.native_transport_sha256
+    if pins is not None and (
+        type(pins) is not coverage_resource_evidence.NativeAnswerPins
+        or any(
+            type(pin) is not str or not _SHA256.fullmatch(pin)
+            for pin in (pins.producer_sha256, pins.controls_sha256, pins.executable_sha256)
+        )
+        or native_pin != pins.executable_sha256
+    ):
+        raise OrchestrationError("answerer-native-pins-invalid")
     if native_pin is not None:
         controls = terminal.get("execution_control_attestation")
         if (
@@ -843,6 +861,15 @@ def _validate_answer_evidence(
             or type(controls) is not dict
             or controls.get("native_transport_sha256") != native_pin
             or controls.get("operation_plan_sha256") != terminal.get("answer_manifest_sha256")
+            or (
+                pins is not None
+                and (
+                    controls.get("schema") != "coverage-native-answer-execution-controls/1"
+                    or controls.get("producer_module_sha256") != pins.producer_sha256
+                    or controls.get("execution_controls_module_sha256") != pins.controls_sha256
+                )
+            )
+            or (pins is None and controls.get("schema") != "coverage-answer-execution-controls/1")
         ):
             raise OrchestrationError("answerer-native-transport-binding")
     security_mode = terminal.get("endpoint_security_mode")
@@ -1984,7 +2011,7 @@ async def coordinate_coverage_stage(
                 answer_tasks=answer_tasks,
                 answer_archive_root=answer_evidence.archive_root,
                 answer_result_root=answer_evidence.result_root,
-                expected_native_answer_transport_sha256=answer_evidence.native_transport_sha256,
+                **_answer_resource_pins(answer_evidence),
                 expected_answer_terminal_sha256=_sha(answer_evidence.terminal_inventory_bytes),
                 expected_answer_operation_manifest_sha256=answer_terminal.get("answer_manifest_sha256"),
                 prepared_references=prepared_references,
