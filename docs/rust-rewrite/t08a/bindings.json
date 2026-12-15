@@ -87,8 +87,8 @@
     },
     {
       "path": "Cargo.lock",
-      "bytes": 101640,
-      "sha256": "e9ce038493984cc7609a537138848a96bd234dad236cfa92c24d3c0540123493",
+      "bytes": 102150,
+      "sha256": "aed62f7ae54f874e6b272ccd15bc7032bf36f97916a4794d9af799fd6079c292",
       "mode": 420,
       "unix_modes": [
         420
@@ -325,8 +325,8 @@
       "unix_modes": [
         420
       ],
-      "bytes": 1024,
-      "sha256": "c13d53e4f1d97ec68d120dbc5efd907ce0e35e126aca8ab5bf591c10cc22b481"
+      "bytes": 1040,
+      "sha256": "25ffd15a7cb96f93a5c9537236b6a6e86af52b0424f47ae5b4406b12a04e53ac"
     },
     {
       "path": "crates/xtask/src/a07/source_composition.rs",
@@ -1297,8 +1297,8 @@
       "unix_modes": [
         420
       ],
-      "bytes": 23918,
-      "sha256": "f66ffb1e6c412a99106ebdf6ee4e2e5f26e0ebf61300f817fd01732e2fc77197"
+      "bytes": 28737,
+      "sha256": "dea2223a144517efbf4e38c59e1df4625d59e5304665d244e3aab9f8dbaef4e2"
     },
     {
       "path": "docs/rust-rewrite/t08a/o07-collection-lease-infra-afterimage.json",
@@ -3775,6 +3775,15 @@
       ],
       "bytes": 2615,
       "sha256": "fb7219733070d93c7b34e7f4015577e2f938649e841cb9c2f6874f476fc3f9da"
+    },
+    {
+      "path": "docs/rust-rewrite/t08a/t03-png-tool-afterimage-v1.json",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ],
+      "bytes": 2037,
+      "sha256": "4ef767881e758abee4ac170cb0c643aa8abc472038331ec0136097b6e7396d47"
     }
   ]
 }
