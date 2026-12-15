@@ -2,14 +2,16 @@
 use super::{
     acquisition::valid_uuid,
     capture_schedule::validate_unique_json_keys,
-    coverage_request, intent_replay,
+    coverage_request,
+    coverage_response::UniqueMap,
+    intent_replay,
     operator_checkout::valid_revision,
     selector_stage,
     transport::{digest, is_digest},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Value, json, value::RawValue};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_BYTES: usize = 64_000_000;
@@ -329,6 +331,80 @@ fn selector_inventory(skips: &[Option<String>]) -> Result<Vec<PlannedCall>, Stri
         .collect())
 }
 
+// Inspect protocol objects without converting unrelated integers to floating
+// point. A Python integer may exceed serde_json's numeric range. Resource or
+// decoding failures on object-shaped protocols must never downgrade a versioned
+// selector contract to an opaque v1 protocol.
+fn inspect_protocol(raw: &RawValue, depth: usize) -> Result<(), String> {
+    if depth > 100 {
+        return Err("protocol-depth-limit".into());
+    }
+    let text = raw.get();
+    match text.as_bytes().first() {
+        Some(b'{') => {
+            let object: UniqueMap<Box<RawValue>> =
+                serde_json::from_str(text).map_err(|_| "protocol-object-invalid")?;
+            for value in object.0.values() {
+                inspect_protocol(value, depth + 1)?;
+            }
+        }
+        Some(b'[') => {
+            let array: Vec<Box<RawValue>> =
+                serde_json::from_str(text).map_err(|_| "protocol-array-invalid")?;
+            for value in &array {
+                inspect_protocol(value, depth + 1)?;
+            }
+        }
+        Some(b'-' | b'0'..=b'9') => {
+            if text.bytes().any(|byte| matches!(byte, b'.' | b'e' | b'E')) {
+                if !text.parse::<f64>().is_ok_and(f64::is_finite) {
+                    return Err("protocol-number-invalid".into());
+                }
+            } else if text.trim_start_matches('-').len() > 4300 {
+                return Err("protocol-integer-limit".into());
+            }
+        }
+        Some(b'"') => {
+            let _: String = serde_json::from_str(text).map_err(|_| "protocol-string-invalid")?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn protocol_map_schema(raw: &[u8]) -> Result<Option<String>, String> {
+    let first = raw.iter().copied().find(|byte| !byte.is_ascii_whitespace());
+    if first != Some(b'{') {
+        return Ok(None);
+    }
+    let root: Box<RawValue> = serde_json::from_slice(raw).map_err(|_| "protocol-object-invalid")?;
+    inspect_protocol(&root, 0)?;
+    let object: UniqueMap<Box<RawValue>> =
+        serde_json::from_str(root.get()).map_err(|_| "protocol-object-invalid")?;
+    let Some(schema) = object.0.get("selector_input_map_schema") else {
+        return Ok(None);
+    };
+    let schema: String =
+        serde_json::from_str(schema.get()).map_err(|_| "selector-input-map-schema-unsupported")?;
+    if !matches!(
+        schema.as_str(),
+        "coverage-selector-input-map/2-draft" | "coverage-selector-input-map/2-registered"
+    ) {
+        return Err("selector-input-map-schema-unsupported".into());
+    }
+    if schema.ends_with("/2-registered")
+        && !object
+            .0
+            .get("selector_input_map_status")
+            .is_some_and(|raw| {
+                serde_json::from_str::<String>(raw.get()).is_ok_and(|status| status == "registered")
+            })
+    {
+        return Err("selector-input-map-registration-status-required".into());
+    }
+    Ok(Some(schema))
+}
+
 fn verify(input: Input) -> Result<Value, String> {
     let registration_raw = decode(&input.registration_base64)?;
     if !is_digest(&input.expected_registration_sha256)
@@ -440,35 +516,7 @@ fn verify(input: Input) -> Result<Value, String> {
     }
     verify_closure(&documents["qualified_source_closure"], &input)?;
     verify_manifest(&documents["task_input_manifest"], stage, &input.task_ids)?;
-    let protocol = parse(&documents["protocol"]).ok();
-    let map_schema = protocol
-        .as_ref()
-        .and_then(|p| p.get("selector_input_map_schema"));
-    let map_schema = match map_schema {
-        None => None,
-        Some(v) => {
-            let s = v
-                .as_str()
-                .filter(|s| {
-                    matches!(
-                        *s,
-                        "coverage-selector-input-map/2-draft"
-                            | "coverage-selector-input-map/2-registered"
-                    )
-                })
-                .ok_or("selector-input-map-schema-unsupported")?;
-            if s.ends_with("/2-registered")
-                && protocol
-                    .as_ref()
-                    .and_then(|p| p.get("selector_input_map_status"))
-                    .and_then(Value::as_str)
-                    != Some("registered")
-            {
-                return Err("selector-input-map-registration-status-required".into());
-            }
-            Some(s.to_string())
-        }
-    };
+    let map_schema = protocol_map_schema(&documents["protocol"])?;
     for name in [
         "source_capture_manifest",
         "reference_manifest",

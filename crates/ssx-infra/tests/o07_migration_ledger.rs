@@ -31,17 +31,17 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/study_preflight.rs",
         "cli",
-        "4b6c908d9344c3d102724d48755b517309db4adaac5c4769c9ec36e691ac27de",
+        "ddd1589128ca313140fb7f63afda1700d4dd17edf9c842fbcdda2ff1c4926ba7",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/study_preflight.rs",
         "selector_inventory",
-        "4b6c908d9344c3d102724d48755b517309db4adaac5c4769c9ec36e691ac27de",
+        "ddd1589128ca313140fb7f63afda1700d4dd17edf9c842fbcdda2ff1c4926ba7",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/study_preflight.rs",
         "verify",
-        "4b6c908d9344c3d102724d48755b517309db4adaac5c4769c9ec36e691ac27de",
+        "ddd1589128ca313140fb7f63afda1700d4dd17edf9c842fbcdda2ff1c4926ba7",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/main.rs",

@@ -38,6 +38,23 @@ impl Drop for Scratch {
     }
 }
 
+fn reseal_material(input: &mut Value, material: &str, changed: &[u8]) {
+    let pin = sha256(changed);
+    input["materials_base64"][material] = json!(STANDARD.encode(changed));
+    input["expected_pins"][material] = json!(pin);
+    if material == "capture_plan" || material == "acquisition_plan" {
+        input[format!("{material}_base64")] = json!(STANDARD.encode(changed));
+    }
+    let registration = STANDARD
+        .decode(input["registration_base64"].as_str().unwrap())
+        .unwrap();
+    let mut registration: Value = serde_json::from_slice(&registration).unwrap();
+    registration["pins"][material] = json!(pin);
+    let registration = serde_json::to_vec(&registration).unwrap();
+    input["registration_base64"] = json!(STANDARD.encode(&registration));
+    input["expected_registration_sha256"] = json!(sha256(&registration));
+}
+
 #[test]
 fn native_study_preflight_checks_pinned_python_fixture_and_resealed_mutations() {
     const FIXTURE: &[u8] = include_bytes!("fixtures/study-preflight-development.json");
@@ -92,20 +109,7 @@ fn native_study_preflight_checks_pinned_python_fixture_and_resealed_mutations() 
             _ => doc["tasks"][0][field] = replacement,
         }
         let changed = serde_json::to_vec(&doc).unwrap();
-        let pin = sha256(&changed);
-        input["materials_base64"][material] = json!(STANDARD.encode(&changed));
-        input["expected_pins"][material] = json!(pin);
-        if material == "capture_plan" || material == "acquisition_plan" {
-            input[format!("{material}_base64")] = json!(STANDARD.encode(&changed));
-        }
-        let registration = STANDARD
-            .decode(input["registration_base64"].as_str().unwrap())
-            .unwrap();
-        let mut registration: Value = serde_json::from_slice(&registration).unwrap();
-        registration["pins"][material] = json!(pin);
-        let registration = serde_json::to_vec(&registration).unwrap();
-        input["registration_base64"] = json!(STANDARD.encode(&registration));
-        input["expected_registration_sha256"] = json!(sha256(&registration));
+        reseal_material(&mut input, material, &changed);
         let raw = serde_json::to_vec(&input).unwrap();
         let result = run(&raw, &sha256(&raw));
         assert!(!result.status.success(), "{material}");
@@ -117,6 +121,34 @@ fn native_study_preflight_checks_pinned_python_fixture_and_resealed_mutations() 
         assert!(
             String::from_utf8_lossy(&result.stderr).contains(expected),
             "{material}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    for (schema, depth, accepted) in [
+        ("coverage-selector-input-map/2-registered", 0, true),
+        ("unsupported/99", 0, false),
+        ("unsupported/99", 110, false),
+    ] {
+        let mut input: Value = serde_json::from_slice(FIXTURE).unwrap();
+        let protocol = if depth == 0 {
+            format!(
+                r#"{{"selector_input_map_schema":"{schema}","selector_input_map_status":"registered","large_integer":{}}}"#,
+                "9".repeat(400)
+            )
+        } else {
+            format!(
+                r#"{{"selector_input_map_schema":"{schema}","nested":{}0{}}}"#,
+                "[".repeat(depth),
+                "]".repeat(depth)
+            )
+        };
+        reseal_material(&mut input, "protocol", protocol.as_bytes());
+        let raw = serde_json::to_vec(&input).unwrap();
+        let result = run(&raw, &sha256(&raw));
+        assert_eq!(
+            result.status.success(),
+            accepted,
+            "{schema} depth {depth}: {}",
             String::from_utf8_lossy(&result.stderr)
         );
     }
