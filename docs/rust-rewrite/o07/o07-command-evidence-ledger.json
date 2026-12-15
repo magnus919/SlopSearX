@@ -2545,6 +2545,29 @@
             }
           ],
           "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "preflight-study",
+          "argument_contract": "INPUT SHA256",
+          "help_line": "ssx-coverage-replay preflight-study INPUT SHA256",
+          "platform": "any",
+          "probe": "missing-arguments-refusal",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/study_preflight.rs",
+              "symbol": "cli"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/study_preflight.rs",
+              "symbol": "selector_inventory"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/study_preflight.rs",
+              "symbol": "verify"
+            }
+          ]
         }
       ],
       "required_o07_tests": [
@@ -2565,11 +2588,18 @@
           "target": "integration:coverage_operator_inputs",
           "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
           "platform": "unix"
+        },
+        {
+          "name": "native_study_preflight_checks_pinned_python_fixture_and_resealed_mutations",
+          "target": "integration:coverage_study_preflight",
+          "source": "crates/ssx-infra/tests/coverage_study_preflight.rs",
+          "platform": "any"
         }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "Native operator inspection is a bounded static and registered-input subset, not full Python preflight: dynamic runtime/environment/module checks, private-root creation, and authority issuance remain absent.",
+        "The native preflight verifies caller-supplied independently pinned bytes and revision labels. It does not authenticate their provenance, inspect a checkout, create private roots, issue authority, or execute providers.",
+        "Public plan validators and run accounting remain separate Python APIs; preflight exercises native plan validation but does not expose the complete study-run lifecycle.",
         "Both registered C27 frozen-v4 process cases use synthetic development receipts; receipt binding verifies, then the legacy cohort contract rejects one critical check per facet where two are required. No successful C27 coordinator receipt or pass is established."
       ],
       "python_retirement_accepted": false,

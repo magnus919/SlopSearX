@@ -1,0 +1,578 @@
+//! Offline verification of externally sealed study inputs. This module grants no authority.
+use super::{
+    acquisition::valid_uuid,
+    capture_schedule::validate_unique_json_keys,
+    coverage_request, intent_replay,
+    operator_checkout::valid_revision,
+    selector_stage,
+    transport::{digest, is_digest},
+};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+
+const MAX_BYTES: usize = 64_000_000;
+pub(super) const MAX_ENVELOPE_BYTES: usize = 1_200_000_000;
+const PINS: [&str; 11] = [
+    "protocol",
+    "qualified_source_closure",
+    "coverage_source",
+    "production_rerank_source",
+    "dependency_lock",
+    "task_input_manifest",
+    "source_capture_manifest",
+    "reference_manifest",
+    "answer_assessment_plan",
+    "acquisition_plan",
+    "capture_plan",
+];
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Input {
+    registration_base64: String,
+    expected_registration_sha256: String,
+    expected_stage_uuid: String,
+    forbidden_stage_uuids: Vec<String>,
+    expected_source_revision: String,
+    observed_source_revision: String,
+    materials_base64: BTreeMap<String, String>,
+    expected_pins: BTreeMap<String, String>,
+    acquisition_plan_base64: String,
+    capture_plan_base64: String,
+    task_ids: Vec<String>,
+    navigation_skip_reasons: Vec<Option<String>>,
+    development_receipt_base64: Option<String>,
+    expected_development_receipt_sha256: Option<String>,
+    expected_development_stage_uuid: Option<String>,
+    band_companion_base64: Option<String>,
+    expected_band_companion_sha256: Option<String>,
+    expected_source_pins: Option<BTreeMap<String, String>>,
+}
+
+fn decode(raw: &str) -> Result<Vec<u8>, String> {
+    if raw.len() > MAX_BYTES.div_ceil(3) * 4 {
+        return Err("input-size".into());
+    }
+    let bytes = STANDARD.decode(raw).map_err(|_| "input-base64")?;
+    if bytes.len() > MAX_BYTES || STANDARD.encode(&bytes) != raw {
+        return Err("input-base64".into());
+    }
+    Ok(bytes)
+}
+
+fn parse(raw: &[u8]) -> Result<Value, String> {
+    if raw.len() > MAX_BYTES {
+        return Err("json-size".into());
+    }
+    validate_unique_json_keys(raw).map_err(|_| "json-invalid")?;
+    serde_json::from_slice(raw).map_err(|_| "json-invalid".into())
+}
+
+fn keys(value: &Value, expected: &[&str]) -> bool {
+    value.as_object().is_some_and(|obj| {
+        obj.len() == expected.len() && expected.iter().all(|key| obj.contains_key(*key))
+    })
+}
+
+fn str_eq(value: &Value, expected: &str) -> bool {
+    value.as_str() == Some(expected)
+}
+
+fn valid_task_id(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 96
+        && s.as_bytes()[0].is_ascii_alphanumeric()
+        && s.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+}
+
+fn string_list(value: &Value) -> Result<Vec<&str>, String> {
+    value
+        .as_array()
+        .ok_or("string-list")?
+        .iter()
+        .map(|v| v.as_str().ok_or_else(|| "string-list".into()))
+        .collect()
+}
+
+fn verify_manifest(raw: &[u8], stage: &str, tasks: &[String]) -> Result<(), String> {
+    let doc = parse(raw)?;
+    if !keys(
+        &doc,
+        &["schema", "stage_uuid", "research_tasks", "navigation_tasks"],
+    ) || !str_eq(&doc["schema"], "coverage-study-input-manifest/1")
+        || !str_eq(&doc["stage_uuid"], stage)
+        || intent_replay::canonical(&doc)? != raw
+    {
+        return Err("input-manifest-schema-or-canonical".into());
+    }
+    let research = doc["research_tasks"]
+        .as_array()
+        .filter(|v| v.len() == 8)
+        .ok_or("input-research-task-count")?;
+    let navigation = doc["navigation_tasks"]
+        .as_array()
+        .filter(|v| v.len() == 5)
+        .ok_or("input-navigation-task-count")?;
+    let mut large = 0;
+    for (task, id) in research.iter().zip(&tasks[..8]) {
+        if !keys(
+            task,
+            &[
+                "task_id",
+                "query",
+                "purpose",
+                "facets",
+                "candidates",
+                "incumbent_order",
+                "compiled_request_sha256",
+            ],
+        ) || !str_eq(&task["task_id"], id)
+        {
+            return Err("input-research-task-shape".into());
+        }
+        let input = json!({"query":task["query"], "purpose":task["purpose"], "facets":task["facets"], "candidates":task["candidates"], "incumbent_order":task["incumbent_order"]});
+        let (body, selection) = coverage_request::compile_manifest_input(input)
+            .map_err(|_| "input-research-task-invalid")?;
+        if !str_eq(&task["compiled_request_sha256"], &digest(&body)) {
+            return Err("input-compiled-request-mismatch".into());
+        }
+        large += usize::from(selection.candidate_ids.len() >= 41);
+    }
+    if large < 4 {
+        return Err("input-large-pool-minimum".into());
+    }
+    for (task, id) in navigation.iter().zip(&tasks[8..]) {
+        if !keys(
+            task,
+            &[
+                "task_id",
+                "query",
+                "target_candidate_id",
+                "pool_ids",
+                "w0_order",
+            ],
+        ) || !str_eq(&task["task_id"], id)
+        {
+            return Err("input-navigation-task-shape".into());
+        }
+        let query = task["query"]
+            .as_str()
+            .ok_or("input-navigation-query-invalid")?;
+        if query.len() > 4096 || query.trim_matches(ssx_json::python_whitespace).is_empty() {
+            return Err("input-navigation-query-invalid".into());
+        }
+        let pool = string_list(&task["pool_ids"])?;
+        let order = string_list(&task["w0_order"])?;
+        let pool_set: BTreeSet<_> = pool.iter().copied().collect();
+        let order_set: BTreeSet<_> = order.iter().copied().collect();
+        if pool.is_empty()
+            || pool_set.len() != pool.len()
+            || order.len() != pool.len()
+            || order_set != pool_set
+            || !task["target_candidate_id"]
+                .as_str()
+                .is_some_and(|id| pool_set.contains(id))
+        {
+            return Err("input-navigation-pool-or-order".into());
+        }
+    }
+    Ok(())
+}
+
+fn verify_closure(raw: &[u8], input: &Input) -> Result<(), String> {
+    let doc = parse(raw)?;
+    let v2 = str_eq(&doc["schema"], "coverage-study-qualified-source-closure/2");
+    if !(v2 || str_eq(&doc["schema"], "coverage-study-qualified-source-closure/1"))
+        || !keys(
+            &doc,
+            if v2 {
+                &["schema", "source_revision", "material_pins", "source_pins"]
+            } else {
+                &["schema", "source_revision", "material_pins"]
+            },
+        )
+        || !str_eq(&doc["source_revision"], &input.expected_source_revision)
+    {
+        return Err("qualified-source-closure-schema".into());
+    }
+    let source_names = [
+        "coverage_source",
+        "production_rerank_source",
+        "dependency_lock",
+    ];
+    let mut expected = serde_json::Map::new();
+    for name in source_names {
+        expected.insert(
+            name.into(),
+            json!(
+                input
+                    .expected_pins
+                    .get(name)
+                    .ok_or("qualified-source-material-pin-shape")?
+            ),
+        );
+    }
+    if v2 {
+        let pin = input
+            .expected_band_companion_sha256
+            .as_ref()
+            .filter(|s| is_digest(s))
+            .ok_or("qualified-source-companion-pin-required")?;
+        expected.insert("band_companion".into(), json!(pin));
+        let source_pins = input
+            .expected_source_pins
+            .as_ref()
+            .ok_or("qualified-source-code-pins-required")?;
+        if doc["source_pins"] != json!(source_pins) {
+            return Err("qualified-source-code-pin-mismatch".into());
+        }
+    } else if input.expected_band_companion_sha256.is_some() || input.expected_source_pins.is_some()
+    {
+        return Err("qualified-source-v2-required".into());
+    }
+    if doc["material_pins"] != Value::Object(expected) {
+        return Err("qualified-source-material-pin-mismatch".into());
+    }
+    Ok(())
+}
+
+fn verify_plan(raw: &[u8], stage: &str, tasks: &[String], capture: bool) -> Result<u64, String> {
+    let doc = parse(raw)?;
+    let (schema, fields): (&str, &[&str]) = if capture {
+        (
+            "coverage-study-capture-plan/1",
+            &["schema", "stage_uuid", "tasks", "health_calls"],
+        )
+    } else {
+        (
+            "coverage-study-acquisition-plan/1",
+            &["schema", "stage_uuid", "tasks"],
+        )
+    };
+    if !keys(&doc, fields)
+        || !str_eq(&doc["schema"], schema)
+        || !str_eq(&doc["stage_uuid"], stage)
+        || (capture && doc["health_calls"].as_u64() != Some(1))
+    {
+        return Err("plan-schema".into());
+    }
+    let rows = doc["tasks"]
+        .as_array()
+        .filter(|v| v.len() == tasks.len())
+        .ok_or("plan-count")?;
+    let mut total = 0u64;
+    for (row, id) in rows.iter().zip(tasks) {
+        if !keys(
+            row,
+            if capture {
+                &["task_id", "scraper_calls"]
+            } else {
+                &["task_id", "engine_calls"]
+            },
+        ) || !str_eq(&row["task_id"], id)
+        {
+            return Err("plan-task-inventory".into());
+        }
+        if capture {
+            total = total
+                .checked_add(row["scraper_calls"].as_u64().ok_or("capture-call-count")?)
+                .ok_or("capture-stage-limit")?;
+        } else {
+            let calls = &row["engine_calls"];
+            let limits = [
+                ("wikipedia", 2),
+                ("arxiv", 2),
+                ("github", 1),
+                ("openalex", 1),
+            ];
+            if !keys(calls, &["wikipedia", "arxiv", "github", "openalex"]) {
+                return Err("acquisition-engine-names".into());
+            }
+            for (name, limit) in limits {
+                total += calls[name]
+                    .as_u64()
+                    .filter(|n| *n <= limit)
+                    .ok_or("acquisition-per-task-limit")?;
+            }
+        }
+    }
+    if total > if capture { 640 } else { 53 } {
+        return Err("plan-stage-limit".into());
+    }
+    Ok(total)
+}
+
+struct PlannedCall {
+    operation_id: String,
+    family: &'static str,
+}
+
+// The shared selector schedule owns the IDs. Families follow the frozen schedule
+// boundaries used by the Python selector_inventory contract.
+fn selector_inventory(skips: &[Option<String>]) -> Result<Vec<PlannedCall>, String> {
+    let ids = selector_stage::expected_registered_operation_ids(8, skips)?;
+    Ok(ids
+        .into_iter()
+        .enumerate()
+        .map(|(index, operation_id)| PlannedCall {
+            operation_id,
+            family: match index {
+                0..=1 => "neutral-readiness",
+                2..=17 => "research-base",
+                18..=33 => "research-variant",
+                _ => "navigation",
+            },
+        })
+        .collect())
+}
+
+fn verify(input: Input) -> Result<Value, String> {
+    let registration_raw = decode(&input.registration_base64)?;
+    if !is_digest(&input.expected_registration_sha256)
+        || digest(&registration_raw) != input.expected_registration_sha256
+    {
+        return Err("registration-digest-mismatch".into());
+    }
+    let stage = &input.expected_stage_uuid;
+    let forbidden: BTreeSet<_> = input.forbidden_stage_uuids.iter().collect();
+    if !valid_uuid(stage)
+        || forbidden.is_empty()
+        || forbidden.len() != input.forbidden_stage_uuids.len()
+        || forbidden.contains(stage)
+        || forbidden.iter().any(|id| !valid_uuid(id))
+    {
+        return Err("stage-uuid-not-fresh".into());
+    }
+    if !valid_revision(&input.expected_source_revision)
+        || input.observed_source_revision != input.expected_source_revision
+    {
+        return Err("source-revision-mismatch".into());
+    }
+    if input.task_ids.len() != 13
+        || input.task_ids.iter().any(|id| !valid_task_id(id))
+        || input.task_ids.iter().collect::<BTreeSet<_>>().len() != 13
+    {
+        return Err("expected-task-inventory-invalid".into());
+    }
+    let inventory = selector_inventory(&input.navigation_skip_reasons)?;
+    let operations: Vec<_> = inventory
+        .iter()
+        .map(|call| call.operation_id.clone())
+        .collect();
+    debug_assert!(inventory.iter().all(|call| !call.family.is_empty()));
+    let reg = parse(&registration_raw)?;
+    let companion_registered = reg.get("band_companion_sha256");
+    let mut reg_keys = vec![
+        "schema",
+        "stage_uuid",
+        "stage_kind",
+        "source_revision",
+        "pins",
+        "operation_ids",
+        "navigation_skip_reasons",
+        "task_ids",
+    ];
+    if companion_registered.is_some() {
+        reg_keys.push("band_companion_sha256");
+    }
+    if !keys(&reg, &reg_keys)
+        || !str_eq(&reg["schema"], "coverage-study-stage-registration/1")
+        || !str_eq(&reg["stage_uuid"], stage)
+        || !str_eq(&reg["source_revision"], &input.expected_source_revision)
+        || reg["task_ids"] != json!(input.task_ids)
+        || reg["operation_ids"] != json!(operations)
+        || reg["navigation_skip_reasons"] != json!(input.navigation_skip_reasons)
+        || companion_registered
+            != input
+                .expected_band_companion_sha256
+                .as_ref()
+                .map(|v| json!(v))
+                .as_ref()
+    {
+        return Err("registration-binding-mismatch".into());
+    }
+    let kind = reg["stage_kind"]
+        .as_str()
+        .filter(|v| matches!(*v, "development" | "confirmation"))
+        .ok_or("stage-kind-invalid")?;
+    if input.materials_base64.len() != PINS.len()
+        || input.expected_pins.len() != PINS.len()
+        || !keys(&reg["pins"], &PINS)
+    {
+        return Err("material-inventory-shape".into());
+    }
+    // Decode and hash each material once. Retain only the JSON documents needed below.
+    let mut documents = BTreeMap::new();
+    for name in PINS {
+        let raw = decode(
+            input
+                .materials_base64
+                .get(name)
+                .ok_or("material-inventory-shape")?,
+        )?;
+        let pin = input
+            .expected_pins
+            .get(name)
+            .filter(|p| is_digest(p))
+            .ok_or("external-pin-invalid")?;
+        if !str_eq(&reg["pins"][name], pin) || digest(&raw) != *pin {
+            return Err(format!("material-pin-mismatch:{name}"));
+        }
+        if !matches!(
+            name,
+            "coverage_source" | "production_rerank_source" | "dependency_lock"
+        ) {
+            documents.insert(name, raw);
+        }
+    }
+    let companion = input
+        .band_companion_base64
+        .as_deref()
+        .map(decode)
+        .transpose()?;
+    match (&companion, &input.expected_band_companion_sha256) {
+        (None, None) => {}
+        (Some(raw), Some(pin)) if is_digest(pin) && digest(raw) == *pin => {}
+        _ => return Err("band-companion-binding-incomplete-or-mismatch".into()),
+    }
+    verify_closure(&documents["qualified_source_closure"], &input)?;
+    verify_manifest(&documents["task_input_manifest"], stage, &input.task_ids)?;
+    let protocol = parse(&documents["protocol"]).ok();
+    let map_schema = protocol
+        .as_ref()
+        .and_then(|p| p.get("selector_input_map_schema"));
+    let map_schema = match map_schema {
+        None => None,
+        Some(v) => {
+            let s = v
+                .as_str()
+                .filter(|s| {
+                    matches!(
+                        *s,
+                        "coverage-selector-input-map/2-draft"
+                            | "coverage-selector-input-map/2-registered"
+                    )
+                })
+                .ok_or("selector-input-map-schema-unsupported")?;
+            if s.ends_with("/2-registered")
+                && protocol
+                    .as_ref()
+                    .and_then(|p| p.get("selector_input_map_status"))
+                    .and_then(Value::as_str)
+                    != Some("registered")
+            {
+                return Err("selector-input-map-registration-status-required".into());
+            }
+            Some(s.to_string())
+        }
+    };
+    for name in [
+        "source_capture_manifest",
+        "reference_manifest",
+        "answer_assessment_plan",
+    ] {
+        let doc = parse(&documents[name])?;
+        if doc["schema"].as_str().is_none() || !str_eq(&doc["stage_uuid"], stage) {
+            return Err(format!("{name}-stage-mismatch"));
+        }
+    }
+    let acquisition = decode(&input.acquisition_plan_base64)?;
+    let capture = decode(&input.capture_plan_base64)?;
+    if digest(&acquisition) != input.expected_pins["acquisition_plan"]
+        || digest(&capture) != input.expected_pins["capture_plan"]
+    {
+        return Err("plan-digest-mismatch".into());
+    }
+    let acquisition_calls = verify_plan(&acquisition, stage, &input.task_ids, false)?;
+    let scraper_calls = verify_plan(&capture, stage, &input.task_ids, true)?;
+    if kind == "development" {
+        if input.development_receipt_base64.is_some()
+            || input.expected_development_receipt_sha256.is_some()
+            || input.expected_development_stage_uuid.is_some()
+        {
+            return Err("development-receipt-unexpected".into());
+        }
+    } else {
+        let receipt = decode(
+            input
+                .development_receipt_base64
+                .as_deref()
+                .ok_or("confirmation-needs-sealed-development-pass")?,
+        )?;
+        let pin = input
+            .expected_development_receipt_sha256
+            .as_deref()
+            .filter(|p| is_digest(p))
+            .ok_or("development-receipt-pin-invalid")?;
+        let expected = input
+            .expected_development_stage_uuid
+            .as_deref()
+            .filter(|s| valid_uuid(s))
+            .ok_or("development-stage-uuid-invalid")?;
+        if digest(&receipt) != pin {
+            return Err("development-receipt-digest-mismatch".into());
+        }
+        let doc = parse(&receipt)?;
+        if !keys(
+            &doc,
+            &[
+                "schema",
+                "stage_uuid",
+                "stage_kind",
+                "status",
+                "protocol_sha256",
+                "source_revision",
+                "source_closure_sha256",
+                "result_sha256",
+            ],
+        ) || !str_eq(&doc["schema"], "coverage-study-development-gate-receipt/1")
+            || !str_eq(&doc["stage_uuid"], expected)
+            || expected == stage
+            || forbidden.contains(&expected.to_string())
+            || !str_eq(&doc["stage_kind"], "development")
+            || !str_eq(&doc["status"], "passed")
+            || !str_eq(&doc["protocol_sha256"], &input.expected_pins["protocol"])
+            || !str_eq(&doc["source_revision"], &input.expected_source_revision)
+            || !str_eq(
+                &doc["source_closure_sha256"],
+                &input.expected_pins["qualified_source_closure"],
+            )
+            || !doc["result_sha256"].as_str().is_some_and(is_digest)
+        {
+            return Err("development-receipt-binding-mismatch".into());
+        }
+    }
+    Ok(json!({
+        "stage_uuid":stage, "stage_kind":kind, "source_revision":input.expected_source_revision,
+        "registration_sha256":input.expected_registration_sha256, "pins":input.expected_pins,
+        "navigation_skip_reasons":input.navigation_skip_reasons, "operation_ids":operations,
+        "acquisition_calls":acquisition_calls, "scraper_calls":scraper_calls, "health_calls":1,
+        "status":"preflight-verified-not-admitted", "fresh_execution_authorized":false,
+        "selector_input_map_required":map_schema.is_some(), "selector_input_map_schema":map_schema
+    }))
+}
+
+pub(super) fn cli(args: &[std::ffi::OsString]) -> Result<(), String> {
+    let [path, pin] = args else {
+        return Err("preflight-study INPUT SHA256".into());
+    };
+    let pin = pin
+        .to_str()
+        .filter(|p| is_digest(p))
+        .ok_or("preflight-envelope-pin-invalid")?;
+    let raw = super::read_bounded(std::path::Path::new(path), MAX_ENVELOPE_BYTES)?;
+    if digest(&raw) != pin {
+        return Err("preflight-envelope-digest-mismatch".into());
+    }
+    validate_unique_json_keys(&raw).map_err(|_| "preflight-envelope-json-invalid")?;
+    let input = serde_json::from_slice(&raw).map_err(|_| "preflight-envelope-schema")?;
+    let result = verify(input)?;
+    println!(
+        "{}",
+        serde_json::to_string(&result).map_err(|_| "preflight-output")?
+    );
+    Ok(())
+}

@@ -9,6 +9,13 @@ pub(super) struct ReviewedTestLink {
 
 pub(super) const REVIEWED_TEST_LINKS: &[ReviewedTestLink] = &[
     ReviewedTestLink {
+        name: "native_study_preflight_checks_pinned_python_fixture_and_resealed_mutations",
+        target: "integration:coverage_study_preflight",
+        source: "crates/ssx-infra/tests/coverage_study_preflight.rs",
+        platform: "any",
+        source_sha256: "46257c929ca080eeb004703eb73593bdc8622c798a1e1b726e1de1c60cb8c11c",
+    },
+    ReviewedTestLink {
         name: "acquisition_execution::live_tests::live_operation_ranks_a_native_result_and_binds_both_source_exchanges",
         target: "bin:ssx-coverage-replay",
         source: "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_execution.rs",
