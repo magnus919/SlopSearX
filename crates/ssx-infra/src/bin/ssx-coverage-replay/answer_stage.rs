@@ -1,12 +1,12 @@
 //! Read-only verification of the registered #1407 answer handoff and issuer permit.
 
 use super::{
+    ANSWER_STAGE_USAGE as USAGE,
     answer_authority::{AnswerBindings, MAX_RECEIPT_BYTES, VerifiedAnswerPermit},
     answer_wire,
     transport::{digest as sha256, is_digest},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -16,18 +16,13 @@ use std::{
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-const LOCATOR_SCHEMA: &str = "coverage-native-answer-stage-locator/1";
 const WALL_LIMIT_SECONDS: u64 = 28_800;
 const MAX_ARTIFACT_BYTES: usize = 4_000_000;
 const MAX_ARTIFACT_TOTAL_BYTES: usize = 8_000_000;
 const MAX_CATALOG_BYTES: usize = 4_000_000;
 const MAX_HANDOFF_REQUEST_BYTES: usize = 128_000;
-const USAGE: &str = "usage: ssx-coverage-replay inspect-answer-stage-handoff --config PATH --config-sha256 SHA256 --checkout PATH";
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct StageLocator {
-    schema: String,
     config_path: PathBuf,
     config_sha256: String,
     checkout_path: PathBuf,
@@ -361,6 +356,16 @@ fn verify_rebuilt_material(material: &[u8], pair_input: &[u8], stage: &str) -> R
     Ok(())
 }
 
+// Registered files retain their exact source bytes, including formatting and newlines.
+fn validate_registered_json(raw: &[u8], expected: &[u8]) -> Result<Value, String> {
+    if raw != expected {
+        return Err("answer handoff registered input bytes mismatch".into());
+    }
+    super::capture_schedule::validate_unique_json_keys(raw)
+        .map_err(|_| "answer handoff registered input duplicate key")?;
+    serde_json::from_slice(raw).map_err(|_| "answer handoff registered input invalid".into())
+}
+
 fn private_directory(path: &Path) -> Result<(), String> {
     #[cfg(unix)]
     {
@@ -475,7 +480,7 @@ fn pinned_artifact(root: &Path, name: &str, pin: &str, limit: usize) -> Result<V
 }
 
 fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, String> {
-    if locator.schema != LOCATOR_SCHEMA || !is_digest(&locator.config_sha256) {
+    if !is_digest(&locator.config_sha256) {
         return Err("answer stage locator invalid".into());
     }
     let verified = super::operator_inputs::verify(&locator.config_path, &locator.config_sha256)?;
@@ -635,6 +640,7 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
             return Err("answer handoff required artifact missing".into());
         }
     }
+    let mut registered = BTreeMap::new();
     for (artifact_name, input_name) in [
         ("protocol", "protocol"),
         ("cohorts", "cohorts"),
@@ -652,8 +658,12 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
                 .map(Vec::as_slice)
                 .ok_or("answer handoff registered input missing")?
         };
-        if artifacts.get(artifact_name).map(Vec::as_slice) != Some(expected) {
-            return Err("answer handoff registered input bytes mismatch".into());
+        let raw = artifacts
+            .get(artifact_name)
+            .ok_or("answer handoff registered input missing")?;
+        let value = validate_registered_json(raw, expected)?;
+        if matches!(artifact_name, "protocol" | "source-closure") {
+            registered.insert(artifact_name, value);
         }
     }
     for (input_name, input_bytes) in &verified.artifacts {
@@ -665,8 +675,9 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
             return Err("answer handoff static material mismatch".into());
         }
     }
-    let protocol: Value = serde_json::from_slice(&artifacts["protocol"])
-        .map_err(|_| "answer handoff protocol invalid")?;
+    let protocol = registered
+        .get("protocol")
+        .ok_or("answer handoff protocol missing")?;
     let pool_mode = protocol["pool_input_mode"]
         .as_str()
         .unwrap_or("live-acquisition/1");
@@ -717,27 +728,21 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
         }
         _ => return Err("answer stage pool input mode unsupported".into()),
     }
-    for name in [
-        "active-registration",
-        "protocol",
-        "cohorts",
-        "source-closure",
-    ] {
-        let raw = artifacts
-            .get(name)
-            .ok_or("answer handoff registered input missing")?;
-        super::capture_schedule::validate_unique_json_keys(raw)
-            .map_err(|_| "answer handoff registered input duplicate key")?;
-        let value: Value =
-            serde_json::from_slice(raw).map_err(|_| "answer handoff registered input invalid")?;
-        if canonical_value(&value)? != *raw {
-            return Err("answer handoff registered input not canonical".into());
-        }
+    let active_registration = &artifacts["active-registration"];
+    super::capture_schedule::validate_unique_json_keys(active_registration)
+        .map_err(|_| "answer handoff registered input duplicate key")?;
+    let active_value: Value = serde_json::from_slice(active_registration)
+        .map_err(|_| "answer handoff registered input invalid")?;
+    if canonical_value(&active_value)? != *active_registration
+        || (config["stage_kind"] == "development"
+            && active_registration != &artifacts["initial-registration"])
+    {
+        return Err("answer handoff active registration invalid".into());
     }
-    let registration: Value = serde_json::from_slice(&artifacts["active-registration"])
-        .map_err(|_| "answer handoff registration invalid")?;
-    let source_closure: Value = serde_json::from_slice(&artifacts["source-closure"])
-        .map_err(|_| "answer handoff source closure invalid")?;
+    let registration = active_value;
+    let source_closure = registered
+        .get("source-closure")
+        .ok_or("answer handoff source closure missing")?;
     let protocol_sha = sha256(&artifacts["protocol"]);
     let cohorts_sha = sha256(&artifacts["cohorts"]);
     let closure_sha = sha256(&artifacts["source-closure"]);
@@ -978,7 +983,6 @@ pub(super) async fn cli(args: &[std::ffi::OsString]) -> Result<(), String> {
         }
     }
     let locator = StageLocator {
-        schema: LOCATOR_SCHEMA.to_owned(),
         config_path: config_path.ok_or(USAGE)?,
         config_sha256: config_sha256.ok_or(USAGE)?,
         checkout_path: checkout_path.ok_or(USAGE)?,
@@ -1156,6 +1160,15 @@ mod tests {
             "operations":operations
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn native_answer_registered_json_preserves_pinned_formatting() {
+        let raw = b"{\n  \"a\": 1\n}\r\n";
+        assert_eq!(validate_registered_json(raw, raw).unwrap()["a"], 1);
+        assert!(validate_registered_json(b"{\"a\":1}", raw).is_err());
+        let duplicate = b"{\"a\":1,\"a\":2}";
+        assert!(validate_registered_json(duplicate, duplicate).is_err());
     }
 
     #[test]

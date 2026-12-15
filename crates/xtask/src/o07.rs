@@ -59,6 +59,8 @@ const REQUIRED_TESTS: &[&str] = &[
     #[cfg(unix)]
     "answer_stage::tests::native_answer_task_material_refuses_duplicate_tasks_arm_and_body_pin_drift",
     #[cfg(unix)]
+    "answer_stage::tests::native_answer_registered_json_preserves_pinned_formatting",
+    #[cfg(unix)]
     "answer_stage::tests::native_answer_material_refuses_resealed_catalog_and_delivery_metadata",
     #[cfg(unix)]
     "answer_stage::tests::native_answer_request_manifest_binds_recompiled_wire_bytes",

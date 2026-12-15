@@ -154,6 +154,12 @@
           "platform": "unix"
         },
         {
+          "name": "answer_stage::tests::native_answer_registered_json_preserves_pinned_formatting",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_stage.rs",
+          "platform": "unix"
+        },
+        {
           "name": "answer_stage::tests::native_answer_material_refuses_resealed_catalog_and_delivery_metadata",
           "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_stage.rs",

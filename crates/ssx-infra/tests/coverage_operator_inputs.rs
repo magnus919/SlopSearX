@@ -4413,6 +4413,7 @@ fn inspect_answer_stage_handoff_accepts_complete_private_issuer_handoff_and_refu
             match name {
                 "qualified_source_closure" => "source-closure",
                 "initial_registration" => "initial-registration",
+                "candidate_identity" => "candidate-identity",
                 _ => name,
             }
             .to_owned(),
