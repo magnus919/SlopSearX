@@ -325,6 +325,37 @@ fn validate_answer_request_manifest(
     Ok((manifest, operation_ids))
 }
 
+fn validate_bound_answer_request_manifest(
+    raw: &[u8],
+    material: &[u8],
+    stage: &str,
+    mode: &str,
+) -> Result<(Value, Vec<String>), String> {
+    let ids = validate_answer_task_material(material, stage)?;
+    let (manifest, operation_ids) = validate_answer_request_manifest(raw, &ids, mode)?;
+    let compiled = super::answer_pairs::compile_registered_material(material)?;
+    let rows = manifest["operations"]
+        .as_array()
+        .ok_or("missing answer operations")?;
+    if compiled.len() != rows.len() {
+        return Err("compiled answer operation count mismatch".into());
+    }
+    for (row, operation) in rows.iter().zip(&compiled) {
+        let body = operation["request_json"]
+            .as_str()
+            .ok_or("compiled answer body missing")?;
+        let body_sha256 = sha256(body.as_bytes());
+        if row["operation_id"] != operation["operation_id"]
+            || row["request_body_sha256"] != body_sha256
+            || row["request_bytes"] != body.len() as u64
+            || operation["request_sha256"] != body_sha256
+        {
+            return Err("compiled answer operation manifest mismatch".into());
+        }
+    }
+    Ok((manifest, operation_ids))
+}
+
 fn private_directory(path: &Path) -> Result<(), String> {
     #[cfg(unix)]
     {
@@ -723,8 +754,6 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
     {
         return Err("answer handoff registered artifacts mismatch".into());
     }
-    let expected_operation_ids =
-        validate_answer_task_material(&artifacts["answer-task-material"], stage)?;
     let operation_manifest = &artifacts["answer-request-manifest"];
     super::capture_schedule::validate_unique_json_keys(operation_manifest)
         .map_err(|_| "answer request manifest duplicate key")?;
@@ -743,9 +772,10 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
     let expected_mode = operation_manifest_value["endpoint_security_mode"]
         .as_str()
         .ok_or("answer request manifest mode missing")?;
-    let (_, operation_ids) = validate_answer_request_manifest(
+    let (_, operation_ids) = validate_bound_answer_request_manifest(
         operation_manifest,
-        &expected_operation_ids,
+        &artifacts["answer-task-material"],
+        stage,
         expected_mode,
     )?;
     super::capture_schedule::validate_unique_json_keys(&artifacts["stage-clock"])
@@ -966,10 +996,18 @@ mod tests {
     }
 
     fn issuer_shaped_task_material(stage: &str) -> Vec<u8> {
-        let body = b"synthetic answer input";
         let catalog = b"{}";
         let tasks = (1..=8)
             .map(|index| {
+                let task = json!({
+                    "task_id":format!("R{index}"), "kind":"research",
+                    "query":"synthetic query", "purpose":"fixture",
+                    "critical_checks":[{"id":"F01","description":"check"}]
+                });
+                let body = canonical_value(&json!({
+                    "task":task, "cards":[], "opening_outcomes":[],
+                    "delivered_sources":[], "output_schema":{}
+                })).unwrap();
                 json!({
                     "task_id":format!("R{index}"),
                     "kind":"research",
@@ -977,8 +1015,8 @@ mod tests {
                     "purpose":"fixture",
                     "critical_checks":[{"id":"F01","description":"check"}],
                     "answers":[
-                        {"arm":"w0","body_base64":STANDARD.encode(body),"body_sha256":sha256(body),"delivered_source_ids":[],"delivered_evidence_ids":[]},
-                        {"arm":"candidate","body_base64":STANDARD.encode(body),"body_sha256":sha256(body),"delivered_source_ids":[],"delivered_evidence_ids":[]}
+                        {"arm":"w0","body_base64":STANDARD.encode(&body),"body_sha256":sha256(&body),"delivered_source_ids":[],"delivered_evidence_ids":[]},
+                        {"arm":"candidate","body_base64":STANDARD.encode(&body),"body_sha256":sha256(&body),"delivered_source_ids":[],"delivered_evidence_ids":[]}
                     ],
                     "catalog_base64":STANDARD.encode(catalog),
                     "catalog_sha256":sha256(catalog)
@@ -1079,6 +1117,48 @@ mod tests {
             "operations":operations
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn native_answer_request_manifest_binds_recompiled_wire_bytes() {
+        let stage = "11111111-2222-4333-8444-555555555555";
+        let material = issuer_shaped_task_material(stage);
+        let ids = validate_answer_task_material(&material, stage).unwrap();
+        let mut manifest: Value =
+            serde_json::from_slice(&issuer_shaped_request_manifest(&ids)).unwrap();
+        let compiled = super::super::answer_pairs::compile_registered_material(&material).unwrap();
+        for (row, operation) in manifest["operations"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .zip(compiled)
+        {
+            row["request_body_sha256"] = operation["request_sha256"].clone();
+            row["request_bytes"] = json!(operation["request_json"].as_str().unwrap().len());
+        }
+        let raw = canonical_value(&manifest).unwrap();
+        assert!(
+            validate_bound_answer_request_manifest(&raw, &material, stage, "https-required")
+                .is_ok()
+        );
+        let mut changed: Value = serde_json::from_slice(&material).unwrap();
+        let answer = &mut changed["tasks"][7]["answers"][1];
+        let decoded = STANDARD
+            .decode(answer["body_base64"].as_str().unwrap())
+            .unwrap();
+        let mut body: Value = serde_json::from_slice(&decoded).unwrap();
+        body["delivered_sources"] = json!([{"text":"changed"}]);
+        let bytes = canonical_value(&body).unwrap();
+        answer["body_base64"] = json!(STANDARD.encode(&bytes));
+        answer["body_sha256"] = json!(sha256(&bytes));
+        let changed = canonical_value(&changed).unwrap();
+        assert!(validate_answer_task_material(&changed, stage).is_ok());
+        assert!(super::super::answer_pairs::compile_registered_material(&changed).is_ok());
+        assert_eq!(
+            validate_bound_answer_request_manifest(&raw, &changed, stage, "https-required")
+                .unwrap_err(),
+            "compiled answer operation manifest mismatch"
+        );
     }
 
     #[test]

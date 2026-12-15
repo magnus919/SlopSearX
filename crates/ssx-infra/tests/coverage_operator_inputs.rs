@@ -4258,40 +4258,49 @@ fn inspect_answer_stage_handoff_accepts_complete_private_issuer_handoff_and_refu
     }))
     .unwrap();
 
-    let body = b"synthetic request body";
-    let operation_ids = (1..=8)
-        .flat_map(|i| [format!("answer-R{i}-w0"), format!("answer-R{i}-candidate")])
-        .fold(
-            vec!["readiness-1".to_owned(), "readiness-2".to_owned()],
-            |mut ids, id| {
-                ids.push(id);
-                ids
-            },
-        );
     let task_rows = (1..=8).map(|i| {
-        let answers = ["w0", "candidate"].map(|arm| json!({
-            "arm":arm,
-            "body_base64":STANDARD.encode(body),
-            "body_sha256":sha256(body),
-            "delivered_source_ids":[],
-            "delivered_evidence_ids":[]
-        }));
-        json!({
+        let task = json!({
             "task_id":format!("R{i}"),"kind":"research","query":"synthetic query","purpose":"fixture",
-            "critical_checks":[{"id":"F01","description":"check"}],
-            "answers":answers,
-            "catalog_base64":STANDARD.encode(b"{}"),"catalog_sha256":sha256(b"{}")
-        })
+            "critical_checks":[{"id":"F01","description":"check"}]
+        });
+        let body = serde_json::to_vec(&json!({
+            "task":task,"cards":[],"opening_outcomes":[],"delivered_sources":[],"output_schema":{}
+        })).unwrap();
+        let answers = ["w0", "candidate"].map(|arm| json!({
+            "arm":arm,"body_base64":STANDARD.encode(&body),"body_sha256":sha256(&body),
+            "delivered_source_ids":[],"delivered_evidence_ids":[]
+        }));
+        let mut row = task.as_object().unwrap().clone();
+        row.insert("answers".into(), json!(answers));
+        row.insert("catalog_base64".into(), json!(STANDARD.encode(b"{}")));
+        row.insert("catalog_sha256".into(), json!(sha256(b"{}")));
+        Value::Object(row)
     }).collect::<Vec<_>>();
     let task_material = serde_json::to_vec(
         &json!({"schema":"coverage-answer-task-material/1","stage_uuid":stage,"tasks":task_rows}),
     )
     .unwrap();
+    let prompt = include_str!("../../../docs/experiments/evidence/EXP-100/answerer-prompt.txt");
     let operations = operation_ids.iter().enumerate().map(|(i, id)| {
         let readiness = i < 2;
         let (task_id, arm) = if readiness { (format!("neutral-{}", i + 1), Value::Null) }
             else { let rest = id.strip_prefix("answer-").unwrap(); let (task, arm) = rest.rsplit_once('-').unwrap(); (task.to_owned(), json!(arm)) };
-        json!({"slot":i+1,"operation_id":id,"kind":if readiness {"readiness"} else {"answer"},"task_id":task_id,"arm":arm,"request_body_sha256":sha256(body),"request_bytes":body.len()})
+        let (system, user) = if readiness {
+            (r#"Return exactly the JSON object {"ready":true}."#, "This is a synthetic endpoint readiness check, not study evidence.".to_owned())
+        } else {
+            let task = &task_rows[(i - 2) / 2];
+            let user = json!({
+                "task_id":task["task_id"],"kind":task["kind"],"query":task["query"],
+                "purpose":task["purpose"],"critical_checks":task["critical_checks"],
+                "cards":[],"outcomes":[],"sources":[],"schema":{}
+            }).to_string();
+            (prompt, user)
+        };
+        let body = serde_json::to_vec(&json!({
+            "model":"free","messages":[{"role":"system","content":system},{"role":"user","content":user}],
+            "max_tokens":8192,"temperature":0,"response_format":{"type":"json_object"}
+        })).unwrap();
+        json!({"slot":i+1,"operation_id":id,"kind":if readiness {"readiness"} else {"answer"},"task_id":task_id,"arm":arm,"request_body_sha256":sha256(&body),"request_bytes":body.len()})
     }).collect::<Vec<_>>();
     let operation_manifest = serde_json::to_vec(
         &json!({"endpoint_security_mode":"https-required","operations":operations}),

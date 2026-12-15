@@ -154,6 +154,12 @@
           "platform": "unix"
         },
         {
+          "name": "answer_stage::tests::native_answer_request_manifest_binds_recompiled_wire_bytes",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_stage.rs",
+          "platform": "unix"
+        },
+        {
           "name": "answer_stage::tests::native_answer_request_manifest_accepts_exact_task_order_and_mode",
           "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_stage.rs",

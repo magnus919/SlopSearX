@@ -39,6 +39,8 @@ authenticate who produced that receipt and does not replace Python's full
 operator preflight or external issuer checks. Live answer execution remains
 outside this native command.
 
+The inspector recompiles each wire request from the frozen prompt and pinned task material, then verifies the ordered operation IDs, byte lengths and SHA-256 hashes against the approved manifest.
+
 To revert this slice, remove `answer_stage` and `answer_authority` module
 registration, the Linux dispatch arm and help entry in `main.rs`, their O07
 test registrations, and this document. Existing answer dispatch and replay

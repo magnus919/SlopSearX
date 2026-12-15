@@ -54,6 +54,7 @@ const REQUIRED_TESTS: &[&str] = &[
     "answer_authority::tests::native_answer_authority_refuses_mismatched_pin_binding_and_unknown_fields",
     "answer_stage::tests::native_answer_task_material_accepts_python_issuer_shape_and_binds_operation_order",
     "answer_stage::tests::native_answer_task_material_refuses_duplicate_tasks_arm_and_body_pin_drift",
+    "answer_stage::tests::native_answer_request_manifest_binds_recompiled_wire_bytes",
     "answer_stage::tests::native_answer_request_manifest_accepts_exact_task_order_and_mode",
     "answer_stage::tests::native_answer_request_manifest_refuses_wrong_mode_order_task_and_duplicate_ids",
     "answer_stage::tests::native_answer_handoff_accepts_issuer_shaped_request_and_manifest",

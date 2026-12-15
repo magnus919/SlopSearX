@@ -452,6 +452,45 @@ fn compile_request_operations(input: &RequestSchedule) -> Result<Vec<Value>, Str
     Ok(operations)
 }
 
+/// Recompile wire bodies from the independently pinned task material.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn compile_registered_material(raw: &[u8]) -> Result<Vec<Value>, String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let material: Value = serde_json::from_slice(raw).map_err(|_| "invalid answer material")?;
+    let tasks = material["tasks"].as_array().ok_or("missing answer tasks")?;
+    let mut schedule = Vec::new();
+    for task in tasks {
+        let metadata = json!({
+            "task_id":task["task_id"], "kind":task["kind"], "query":task["query"],
+            "purpose":task["purpose"], "critical_checks":task["critical_checks"]
+        });
+        let answers = task["answers"].as_array().ok_or("missing answer arms")?;
+        let mut arms = Vec::new();
+        for answer in answers {
+            let body = STANDARD
+                .decode(answer["body_base64"].as_str().ok_or("missing body")?)
+                .map_err(|_| "invalid answer body encoding")?;
+            let body_json = String::from_utf8(body).map_err(|_| "invalid answer body UTF-8")?;
+            arms.push(RequestAnswer {
+                arm: answer["arm"].as_str().ok_or("missing arm")?.to_owned(),
+                body_json,
+                body_sha256: answer["body_sha256"]
+                    .as_str()
+                    .ok_or("missing body pin")?
+                    .to_owned(),
+            });
+        }
+        schedule.push(RequestTask {
+            task: metadata,
+            answers: arms.try_into().map_err(|_| "invalid answer arms")?,
+        });
+    }
+    compile_request_operations(&RequestSchedule {
+        prompt: ANSWER_PROMPT.to_owned(),
+        tasks: schedule,
+    })
+}
+
 pub(super) fn request_cli(input: &Path, input_sha256: &str) -> Result<(), String> {
     let raw = read_bounded(input, MAX_INPUT_BYTES)?;
     if digest(&raw) != input_sha256 {

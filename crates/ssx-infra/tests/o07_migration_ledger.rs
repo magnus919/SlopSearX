@@ -41,7 +41,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_stage.rs",
         "inspect_handoff",
-        "c56da32607a7bae7576d8f97290c12998d5ef1125e5496cb14fb8c02505e1b25",
+        "1aa5be350bdb5930c149b3e3b7dae76ab0e14f6c7c408b6d431543317771a5bc",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition.rs",
@@ -66,12 +66,12 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_pairs.rs",
         "cli",
-        "471b46afb9f045202c4f2574f6e15b2dbf1ae94fc08ab781f06d6f9d801700a6",
+        "886a1819393c6ed00ae7df723372be4db89e9ac8ff51abfde0faf83a47dac454",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_pairs.rs",
         "request_cli",
-        "471b46afb9f045202c4f2574f6e15b2dbf1ae94fc08ab781f06d6f9d801700a6",
+        "886a1819393c6ed00ae7df723372be4db89e9ac8ff51abfde0faf83a47dac454",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_replay.rs",
