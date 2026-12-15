@@ -1,9 +1,6 @@
 use ssx_application::{cache::CacheTtls, policy::SearchPolicy};
 use ssx_config::load_config_with;
-use ssx_http::{
-    HttpState, discovery,
-    html::{PortalOptions, PublicHtml},
-};
+use ssx_http::{HttpState, discovery, html::PortalOptions, portal::PublicPortal};
 use ssx_infra::{
     observability::{Options, Telemetry},
     search::SearchSettings,
@@ -137,19 +134,24 @@ fn transport_state(
         engines.to_vec(),
         categories.into_iter().collect(),
     )?;
+    let formats = runtime.config.search.formats.iter().cloned().collect();
+    let theme = PortalOptions::from_environment(env).theme;
+    let html = Arc::new(PublicPortal::new(
+        &discovery.config,
+        &formats,
+        theme.as_str(),
+    ));
     Ok(HttpState {
         search: runtime.search.clone(),
         policy,
         telemetry,
-        formats: runtime.config.search.formats.iter().cloned().collect(),
+        formats,
         discovery: discovery.config,
         health_contexts: discovery.health_contexts,
         valkey_connected: Arc::new(move || connected.load(Ordering::Relaxed)),
         valkey_fail_closed: true,
         valkey_quota_configured: true,
-        html: Arc::new(PublicHtml::from_options(PortalOptions::from_environment(
-            env,
-        ))),
+        html,
     })
 }
 

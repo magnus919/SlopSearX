@@ -22,7 +22,7 @@ impl PortalTheme {
             Self::Dark
         }
     }
-    fn text(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Dark => "dark",
             Self::Darker => "darker",
@@ -56,7 +56,7 @@ impl PublicHtml {
     }
     pub fn from_options(options: PortalOptions) -> Self {
         Self {
-            theme: options.theme.text().into(),
+            theme: options.theme.as_str().into(),
         }
     }
     fn document(&self, title: &str, body: &str) -> String {
