@@ -32,12 +32,14 @@ fn validate(raw: &[u8], exporter: &[u8], lua: &[u8]) -> Result<Value> {
     };
     Ok(v)
 }
-const TESTS: &[&str] = &[
+const PRIVATE_VALKEY_TESTS: &[&str] = &[
     "captured_source_flow_replays_binding_lifetimes_rotation_and_revocation",
     "credentials_debug_and_durable_grants_do_not_expose_tokens",
     "empty_existing_records_are_collisions_and_preflight_is_nonmutating",
     "expiry_is_valkey_authoritative_and_outage_never_falls_back",
     "independent_instances_single_use_and_exact_binding",
+    "legacy_oauth_census_is_bounded_redacted_and_read_only",
+    "oauth_census_command_is_explicit_redacted_and_read_only",
     "lost_write_response_is_unknown_and_never_retried",
     "malformed_asymmetric_links_never_delete_unrelated_pair",
     "malformed_schema_and_oversize_records_fail_without_writes",
@@ -48,6 +50,24 @@ const TESTS: &[&str] = &[
     "source_registration_model_dump_roundtrips_complete_nullable_metadata",
     "wrong_type_and_invalid_binding_are_nonmutating_and_authorities_isolate",
 ];
+const LEGACY_CENSUS_LOOPBACK_TESTS: &[&str] =
+    &["legacy_oauth_census_public_api_drains_and_rejects_scan_replies"];
+const CENSUS_COMMAND_TESTS: &[&str] = &[
+    "tests::accepts_only_explicit_inspection_and_help",
+    "tests::conflicting_duplicate_rows_are_not_collapsed",
+];
+fn required_integration_tests() -> Result<BTreeSet<&'static str>> {
+    let mut expected = BTreeSet::new();
+    for name in PRIVATE_VALKEY_TESTS
+        .iter()
+        .chain(LEGACY_CENSUS_LOOPBACK_TESTS.iter())
+    {
+        if !expected.insert(*name) {
+            return Err("T04 required integration test groups overlap".into());
+        }
+    }
+    Ok(expected)
+}
 pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     let read = |p: &str| fs::read(root.join(p)).map_err(|e| e.to_string());
     let corpus = validate(
@@ -110,7 +130,8 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
         .lines()
         .filter_map(|s| s.strip_suffix(": test"))
         .collect::<BTreeSet<_>>();
-    if names != TESTS.iter().copied().collect() {
+    let expected_tests = required_integration_tests()?;
+    if names != expected_tests {
         return Err("T04 critical test inventory differs".into());
     }
     let output = command(
@@ -119,8 +140,50 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
         &["test", "--locked", "-p", "ssx-infra", "--test", "t04"],
         records,
     )?;
-    if !output.contains("14 passed; 0 failed; 0 ignored") {
+    let expected_integration_result =
+        format!("{} passed; 0 failed; 0 ignored", expected_tests.len());
+    if !output.contains(&expected_integration_result) {
         return Err("T04 native integration tests missing or ignored".into());
+    }
+    let command_list = command(
+        root,
+        "cargo",
+        &[
+            "test",
+            "--locked",
+            "-p",
+            "ssx-infra",
+            "--bin",
+            "ssx-oauth-census",
+            "--",
+            "--list",
+        ],
+        records,
+    )?;
+    let command_tests = command_list
+        .lines()
+        .filter_map(|line| line.strip_suffix(": test"))
+        .collect::<BTreeSet<_>>();
+    if command_tests != CENSUS_COMMAND_TESTS.iter().copied().collect() {
+        return Err("T04 OAuth census command test inventory differs".into());
+    }
+    let command_output = command(
+        root,
+        "cargo",
+        &[
+            "test",
+            "--locked",
+            "-p",
+            "ssx-infra",
+            "--bin",
+            "ssx-oauth-census",
+        ],
+        records,
+    )?;
+    let expected_command_result =
+        format!("{} passed; 0 failed; 0 ignored", CENSUS_COMMAND_TESTS.len());
+    if !command_output.contains(&expected_command_result) {
+        return Err("T04 OAuth census command tests missing or ignored".into());
     }
     let domain_list = command(
         root,
@@ -171,7 +234,7 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     if !docs.contains("1 passed; 0 failed; 0 ignored") {
         return Err("T04 credential serialization negative missing".into());
     }
-    records.push(json!({"kind":"t04_authority","source_baseline":BASELINE,"corpus_sha256":CORPUS,"private_valkey_tests":13,"scope":"state transitions only; no endpoint, provider or deployment claim"}));
+    records.push(json!({"kind":"t04_authority","source_baseline":BASELINE,"corpus_sha256":CORPUS,"integration_tests":expected_tests.len(),"private_valkey_tests":PRIVATE_VALKEY_TESTS.len(),"legacy_census_loopback_tests":LEGACY_CENSUS_LOOPBACK_TESTS.len(),"oauth_census_command_unit_tests":CENSUS_COMMAND_TESTS.len(),"scope":"state transitions and bounded read-only legacy OAuth census and operator inspection command only; no endpoint, migration, reverse-compatibility, provider or deployment claim"}));
     Ok(())
 }
 #[cfg(test)]

@@ -1,8 +1,12 @@
 //! T04 authority. No local fallback, implicit retries or endpoint validation.
+pub use super::census_support::TtlObservation;
 use super::{Failure, Read, Valkey};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use ssx_domain::oauth::*;
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeSet, VecDeque},
+    sync::Arc,
+};
 const TRANSITION: &str = include_str!("oauth/transition.lua");
 const SCHEMA: u8 = 1;
 #[derive(Serialize, Deserialize)]
@@ -56,7 +60,6 @@ impl StoredClient {
         })
     }
 }
-
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Linked {
@@ -106,6 +109,232 @@ pub struct OAuthStore {
     prefix: String,
     ttls: OAuthTtls,
 }
+
+/// One bounded read-only observation from the legacy Python OAuth namespace.
+/// Values, raw keys, and identifiers are never included in the returned rows.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LegacyOAuthCensusPage {
+    pub kind: LegacyOAuthKind,
+    pub has_more: bool,
+    pub records: Vec<LegacyOAuthCensusRecord>,
+    /// A sequential scan and reads, not a transactional snapshot.
+    pub consistency: &'static str,
+}
+
+/// Process-local continuation for one legacy family scan.
+///
+/// This deliberately has no `Debug`, `Clone`, or serialization implementation.
+/// It can contain raw legacy keys until the current SCAN reply has been drained.
+pub struct LegacyOAuthCensusContinuation {
+    kind: LegacyOAuthKind,
+    owner_store: Arc<Valkey>,
+    owner_prefix: String,
+    next_scan_cursor: Option<u64>,
+    staged_scan_cursor: Option<u64>,
+    pending_keys: VecDeque<String>,
+    poisoned: bool,
+}
+
+impl LegacyOAuthCensusContinuation {
+    fn new(kind: LegacyOAuthKind, owner_store: Arc<Valkey>, owner_prefix: String) -> Self {
+        Self {
+            kind,
+            owner_store,
+            owner_prefix,
+            next_scan_cursor: Some(0),
+            staged_scan_cursor: None,
+            pending_keys: VecDeque::new(),
+            poisoned: false,
+        }
+    }
+
+    fn scan_request_cursor(&self) -> Option<u64> {
+        if self.poisoned || self.staged_scan_cursor.is_some() || !self.pending_keys.is_empty() {
+            None
+        } else {
+            self.next_scan_cursor
+        }
+    }
+
+    fn stage_scan_reply(
+        &mut self,
+        reply: redis::Value,
+        expected_prefix: &str,
+    ) -> Result<(), Failure> {
+        if self.poisoned
+            || self.staged_scan_cursor.is_some()
+            || !self.pending_keys.is_empty()
+            || self.next_scan_cursor.is_none()
+        {
+            self.poison();
+            return Err(Failure::InvalidInput);
+        }
+
+        let (next_cursor, names) = match decode_legacy_scan_reply(reply, expected_prefix) {
+            Ok(decoded) => decoded,
+            Err(error) => {
+                self.poison();
+                return Err(error);
+            }
+        };
+
+        self.pending_keys = VecDeque::from(names);
+        self.staged_scan_cursor = Some(next_cursor);
+        Ok(())
+    }
+
+    fn page_keys(&self) -> impl Iterator<Item = &String> {
+        self.pending_keys.iter().take(LEGACY_OAUTH_MAX_PAGE_KEYS)
+    }
+
+    fn commit_page(&mut self, count: usize) -> Result<(), Failure> {
+        if count > LEGACY_OAUTH_MAX_PAGE_KEYS || count > self.pending_keys.len() {
+            self.poison();
+            return Err(Failure::InvalidInput);
+        }
+        for _ in 0..count {
+            self.pending_keys.pop_front();
+        }
+        if self.pending_keys.is_empty() {
+            let next = self
+                .staged_scan_cursor
+                .take()
+                .ok_or(Failure::InvalidInput)?;
+            self.next_scan_cursor = (next != 0).then_some(next);
+        }
+        Ok(())
+    }
+
+    fn has_more(&self) -> bool {
+        !self.poisoned
+            && (self.staged_scan_cursor.is_some()
+                || !self.pending_keys.is_empty()
+                || self.next_scan_cursor.is_some())
+    }
+
+    fn poison(&mut self) {
+        self.poisoned = true;
+        self.next_scan_cursor = None;
+        self.staged_scan_cursor = None;
+        self.pending_keys.clear();
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LegacyOAuthKind {
+    Client,
+    Code,
+    Access,
+    Refresh,
+}
+
+impl LegacyOAuthKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Client => "client",
+            Self::Code => "code",
+            Self::Access => "access",
+            Self::Refresh => "refresh",
+        }
+    }
+
+    fn embedded_id_field(self) -> &'static str {
+        match self {
+            Self::Client => "client_id",
+            Self::Code => "code",
+            Self::Access | Self::Refresh => "token",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LegacyOAuthCensusRecord {
+    /// SHA-256 of the exact legacy key bytes; the raw identifier is omitted.
+    pub record_id: String,
+    /// SHA-256 of exact persisted value bytes when a bounded string read succeeded.
+    pub content_sha256: Option<String>,
+    pub value_status: LegacyOAuthValueStatus,
+    pub record_ttl: TtlObservation,
+    /// Hashes allow cross-page binding checks without disclosing OAuth values.
+    pub identity_id_sha256: Option<String>,
+    pub identity_matches_key: Option<bool>,
+    pub client_id_sha256: Option<String>,
+    pub counterpart_id_sha256: Option<String>,
+    pub logical_expiry_seconds: Option<f64>,
+    pub logically_expired: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LegacyOAuthValueStatus {
+    IdentityMatchesKey,
+    MissingDuringObservation,
+    WrongType,
+    Oversized,
+    MalformedJson,
+    MalformedRecord,
+    IdentityMismatch,
+}
+
+const LEGACY_OAUTH_SCAN_COUNT: usize = 32;
+const LEGACY_OAUTH_MAX_PAGE_KEYS: usize = 128;
+const LEGACY_OAUTH_MAX_SCAN_REPLY_KEYS: usize = 4_096;
+const LEGACY_OAUTH_MAX_SCAN_REPLY_BYTES: usize = 1_048_576;
+const LEGACY_OAUTH_MAX_KEY_BYTES: usize = 8_192;
+const LEGACY_OAUTH_MAX_RECORD_BYTES: usize = 65_536;
+
+fn decode_legacy_scan_reply(
+    reply: redis::Value,
+    expected_prefix: &str,
+) -> Result<(u64, Vec<String>), Failure> {
+    let (cursor_value, keys_value) = match reply {
+        redis::Value::Array(mut values) if values.len() == 2 => {
+            let keys = values.pop().ok_or(Failure::Malformed)?;
+            let cursor = values.pop().ok_or(Failure::Malformed)?;
+            (cursor, keys)
+        }
+        _ => return Err(Failure::Malformed),
+    };
+    let cursor: u64 = redis::from_redis_value(cursor_value).map_err(|_| Failure::Malformed)?;
+    let keys = match keys_value {
+        redis::Value::Array(keys) => keys,
+        _ => return Err(Failure::Malformed),
+    };
+    if keys.len() > LEGACY_OAUTH_MAX_SCAN_REPLY_KEYS {
+        return Err(Failure::Malformed);
+    }
+
+    let mut total_key_bytes = 0usize;
+    let mut names = Vec::with_capacity(keys.len());
+    for key in keys {
+        let key_bytes = match &key {
+            redis::Value::BulkString(bytes) => bytes.len(),
+            redis::Value::SimpleString(text) => text.len(),
+            _ => return Err(Failure::Malformed),
+        };
+        total_key_bytes = total_key_bytes
+            .checked_add(key_bytes)
+            .filter(|total| *total <= LEGACY_OAUTH_MAX_SCAN_REPLY_BYTES)
+            .ok_or(Failure::Malformed)?;
+        if key_bytes > LEGACY_OAUTH_MAX_KEY_BYTES {
+            return Err(Failure::Malformed);
+        }
+        let name = match key {
+            redis::Value::BulkString(bytes) => {
+                String::from_utf8(bytes).map_err(|_| Failure::Malformed)?
+            }
+            redis::Value::SimpleString(text) => text,
+            _ => return Err(Failure::Malformed),
+        };
+        if !name.starts_with(expected_prefix) {
+            return Err(Failure::Malformed);
+        }
+        names.push(name);
+    }
+    Ok((cursor, names))
+}
+
 fn error(e: Failure) -> OAuthError {
     match e {
         Failure::Closed => OAuthError::Closed,
@@ -173,6 +402,168 @@ impl OAuthStore {
     }
     async fn now(&self) -> Result<u64, OAuthError> {
         Ok(self.store.quota_time().await.map_err(error)?.milliseconds())
+    }
+
+    /// Start an opaque scan continuation bound to this connection and authority.
+    pub fn legacy_census_continuation(
+        &self,
+        kind: LegacyOAuthKind,
+    ) -> LegacyOAuthCensusContinuation {
+        LegacyOAuthCensusContinuation::new(kind, Arc::clone(&self.store), self.prefix.clone())
+    }
+
+    /// Inspect one bounded page of legacy Python OAuth records. The old
+    /// namespace is global and has no authority partition, so this method
+    /// does not infer tenant or authority ownership. Use one process-local
+    /// continuation per family and repeat the full pass before reconciliation.
+    pub async fn legacy_census_page(
+        &self,
+        continuation: &mut LegacyOAuthCensusContinuation,
+    ) -> Result<LegacyOAuthCensusPage, Failure> {
+        if !Arc::ptr_eq(&self.store, &continuation.owner_store)
+            || self.prefix != continuation.owner_prefix
+        {
+            return Err(Failure::InvalidInput);
+        }
+        if continuation.poisoned {
+            return Err(Failure::InvalidInput);
+        }
+        let kind = continuation.kind;
+        let prefix = format!("mcp:oauth:{}:", kind.as_str());
+        if let Some(cursor) = continuation.scan_request_cursor() {
+            let mut scan = redis::cmd("SCAN");
+            scan.arg(cursor)
+                .arg("MATCH")
+                .arg(super::keys::literal_scan_prefix(&prefix))
+                .arg("COUNT")
+                .arg(LEGACY_OAUTH_SCAN_COUNT);
+            let reply = self.store.execute(scan, false).await?;
+            continuation.stage_scan_reply(reply, &prefix)?;
+        } else if continuation.pending_keys.is_empty() {
+            return Err(Failure::InvalidInput);
+        }
+        if continuation.pending_keys.is_empty() {
+            continuation.commit_page(0)?;
+            return Ok(LegacyOAuthCensusPage {
+                kind,
+                has_more: continuation.has_more(),
+                records: Vec::new(),
+                consistency: "sequential_read_only_not_transactional",
+            });
+        }
+        let now = self.store.quota_time().await?.milliseconds();
+        let page_count = continuation
+            .pending_keys
+            .len()
+            .min(LEGACY_OAUTH_MAX_PAGE_KEYS);
+        let mut records = Vec::with_capacity(page_count);
+        for name in continuation.page_keys() {
+            let suffix = name.strip_prefix(&prefix).ok_or(Failure::Malformed)?;
+            records.push(self.observe_legacy_record(kind, name, suffix, now).await?);
+        }
+        continuation.commit_page(records.len())?;
+        Ok(LegacyOAuthCensusPage {
+            kind,
+            has_more: continuation.has_more(),
+            records,
+            consistency: "sequential_read_only_not_transactional",
+        })
+    }
+
+    async fn observe_legacy_record(
+        &self,
+        kind: LegacyOAuthKind,
+        key: &str,
+        key_id: &str,
+        now_ms: u64,
+    ) -> Result<LegacyOAuthCensusRecord, Failure> {
+        let mut observation = LegacyOAuthCensusRecord {
+            record_id: super::census_support::digest(key.as_bytes()),
+            content_sha256: None,
+            value_status: LegacyOAuthValueStatus::MissingDuringObservation,
+            record_ttl: super::census_support::ttl(self.store.as_ref(), key).await?,
+            identity_id_sha256: None,
+            identity_matches_key: None,
+            client_id_sha256: None,
+            counterpart_id_sha256: None,
+            logical_expiry_seconds: None,
+            logically_expired: None,
+        };
+        let mut type_cmd = redis::cmd("TYPE");
+        type_cmd.arg(key);
+        let key_type: String = redis::from_redis_value(self.store.execute(type_cmd, false).await?)
+            .map_err(|_| Failure::Malformed)?;
+        match key_type.as_str() {
+            "none" => {}
+            "string" => {
+                let mut value_cmd = redis::cmd("GETRANGE");
+                value_cmd.arg(key).arg(0).arg(LEGACY_OAUTH_MAX_RECORD_BYTES);
+                let raw: Vec<u8> =
+                    redis::from_redis_value(self.store.execute(value_cmd, false).await?)
+                        .map_err(|_| Failure::Malformed)?;
+                let mut after_cmd = redis::cmd("TYPE");
+                after_cmd.arg(key);
+                let after_type: String =
+                    redis::from_redis_value(self.store.execute(after_cmd, false).await?)
+                        .map_err(|_| Failure::Malformed)?;
+                match after_type.as_str() {
+                    "none" => {}
+                    "string" if raw.len() > LEGACY_OAUTH_MAX_RECORD_BYTES => {
+                        observation.value_status = LegacyOAuthValueStatus::Oversized;
+                    }
+                    "string" => {
+                        observation.content_sha256 = Some(super::census_support::digest(&raw));
+                        let value = match serde_json::from_slice::<serde_json::Value>(&raw) {
+                            Ok(value) if value.is_object() => value,
+                            Ok(_) => {
+                                observation.value_status = LegacyOAuthValueStatus::MalformedRecord;
+                                return Ok(observation);
+                            }
+                            Err(_) => {
+                                observation.value_status = LegacyOAuthValueStatus::MalformedJson;
+                                return Ok(observation);
+                            }
+                        };
+                        let embedded = value[kind.embedded_id_field()]
+                            .as_str()
+                            .filter(|value| !value.is_empty());
+                        observation.identity_id_sha256 =
+                            embedded.map(|v| super::census_support::digest(v.as_bytes()));
+                        observation.identity_matches_key = embedded.map(|value| value == key_id);
+                        observation.value_status = match observation.identity_matches_key {
+                            None => LegacyOAuthValueStatus::MalformedRecord,
+                            Some(false) => LegacyOAuthValueStatus::IdentityMismatch,
+                            Some(true) => LegacyOAuthValueStatus::IdentityMatchesKey,
+                        };
+                        observation.client_id_sha256 = value["client_id"]
+                            .as_str()
+                            .filter(|value| !value.is_empty())
+                            .map(|v| super::census_support::digest(v.as_bytes()));
+                        let counterpart_field = match kind {
+                            LegacyOAuthKind::Access => Some("refresh_token"),
+                            LegacyOAuthKind::Refresh => Some("access_token"),
+                            _ => None,
+                        };
+                        observation.counterpart_id_sha256 = counterpart_field
+                            .and_then(|field| value[field].as_str())
+                            .filter(|value| !value.is_empty())
+                            .map(|v| super::census_support::digest(v.as_bytes()));
+                        let expiry = if kind == LegacyOAuthKind::Client {
+                            None
+                        } else {
+                            value["expires_at"]
+                                .as_f64()
+                                .filter(|v| v.is_finite() && *v >= 0.0)
+                        };
+                        observation.logical_expiry_seconds = expiry;
+                        observation.logically_expired = expiry.map(|v| v <= now_ms as f64 / 1000.0);
+                    }
+                    _ => observation.value_status = LegacyOAuthValueStatus::WrongType,
+                }
+            }
+            _ => observation.value_status = LegacyOAuthValueStatus::WrongType,
+        }
+        Ok(observation)
     }
     async fn read<T: DeserializeOwned>(
         &self,
