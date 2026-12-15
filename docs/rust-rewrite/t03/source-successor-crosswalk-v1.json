@@ -32,7 +32,7 @@
     },
     {
       "path": "crates/ssx-http/tests/t03.rs",
-      "sha256": "3eb02da5646bb307a5bfd8ca16376899ef1e7640f6e9c128b5c3a1366724b4a8"
+      "sha256": "7b03ef52361af2abc0704386cf5e42324da4a35fcfa23042608be0a6738ee44f"
     },
     {
       "path": "crates/ssx-http/tests/t03-browser/run.mjs",
@@ -79,7 +79,7 @@
       "source_availability_evidence",
       "compact_formatter_budgets"
     ],
-    "test_source_sha256": "3eb02da5646bb307a5bfd8ca16376899ef1e7640f6e9c128b5c3a1366724b4a8",
+    "test_source_sha256": "7b03ef52361af2abc0704386cf5e42324da4a35fcfa23042608be0a6738ee44f",
     "browser_source_sha256": "18db3c2ef6361cb1a663d74581080ccccae556c6d1348945601484144fdea380"
   },
   "protected_workflow_contract": {

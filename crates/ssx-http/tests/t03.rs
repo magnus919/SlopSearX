@@ -578,6 +578,30 @@ fn renderer_pagination_context_preserves_original_three_state_contract() {
     }
 }
 
+fn validate_pagination_href(
+    href: Option<&str>,
+    label: &str,
+    expected_fields: &[(&str, &str)],
+) -> Result<(), String> {
+    let Some((path, query)) = href.and_then(|href| href.split_once('?')) else {
+        return Err(format!("{label}: missing search link query"));
+    };
+    if path != "/search" {
+        return Err(format!("{label}: unexpected path {path}"));
+    }
+    let pairs: Vec<_> = url::form_urlencoded::parse(query.as_bytes()).collect();
+    for &(field, expected) in expected_fields {
+        let actual = pairs
+            .iter()
+            .filter(|(key, _)| key == field)
+            .map(|(_, value)| value.as_ref());
+        if !actual.eq([expected]) {
+            return Err(format!("{label}: expected exactly one {field}={expected}"));
+        }
+    }
+    Ok(())
+}
+
 fn validate_inherited_pagination(body: &str) -> Result<(), String> {
     let document = scraper::Html::parse_document(body);
     for (label, page) in [("Previous result page", "1"), ("Try next result page", "3")] {
@@ -588,27 +612,16 @@ fn validate_inherited_pagination(body: &str) -> Result<(), String> {
         let [link] = matches.as_slice() else {
             return Err(format!("{label}: expected exactly one pagination link"));
         };
-        let Some((path, query)) = link.attr("href").and_then(|href| href.split_once('?')) else {
-            return Err(format!("{label}: missing search link query"));
-        };
-        if path != "/search" {
-            return Err(format!("{label}: unexpected path {path}"));
-        }
-        let pairs: Vec<_> = url::form_urlencoded::parse(query.as_bytes()).collect();
-        for (field, expected) in [
-            ("q", "test"),
-            ("categories", "general"),
-            ("time_range", "month"),
-            ("pageno", page),
-        ] {
-            let actual = pairs
-                .iter()
-                .filter(|(key, _)| key == field)
-                .map(|(_, value)| value.as_ref());
-            if !actual.eq([expected]) {
-                return Err(format!("{label}: expected exactly one {field}={expected}"));
-            }
-        }
+        validate_pagination_href(
+            link.attr("href"),
+            label,
+            &[
+                ("q", "test"),
+                ("categories", "general"),
+                ("time_range", "month"),
+                ("pageno", page),
+            ],
+        )?;
     }
     Ok(())
 }
@@ -953,6 +966,7 @@ async fn malicious_optional_empty_partial_and_unavailable_states_are_truthful() 
                         && body.contains("#result-2")
                 );
                 let page_two = assert_grouping_page(&body, 1).expect("next from grouped results");
+                assert_grouping_next_link_controls(&page_two);
                 let (status, next_body) = p.get(&page_two, "state-groups-page-2").await;
                 assert_eq!(status, 200);
                 let page_three =
@@ -1143,20 +1157,84 @@ fn assert_grouping_page(body: &str, page: usize) -> Option<String> {
         _ => unreachable!(),
     }
     assert!(!body.contains("expired with its source snapshot"));
+    validate_grouping_next_link(&document, page).expect("grouping next-page link contract")
+}
+
+fn validate_grouping_next_link(
+    document: &scraper::Html,
+    page: usize,
+) -> Result<Option<String>, String> {
     let next = scraper::Selector::parse(
         "a[aria-label='Next result page'], a[aria-label='Try next result page']",
     )
     .unwrap();
-    document.select(&next).next().map(|link| {
-        let href = link.attr("href").unwrap();
-        let (path, query) = href.split_once('?').unwrap();
-        assert_eq!(path, "/search");
-        let fields: std::collections::BTreeMap<_, _> =
-            url::form_urlencoded::parse(query.as_bytes()).collect();
-        assert_eq!(fields["q"], "groups");
-        assert_eq!(fields["pageno"], (page + 1).to_string());
-        href.to_owned()
-    })
+    let links: Vec<_> = document.select(&next).collect();
+    if page == 3 {
+        return if links.is_empty() {
+            Ok(None)
+        } else {
+            Err("grouping page 3: expected no next-page link".into())
+        };
+    }
+    let label = format!("grouping page {page}");
+    let [link] = links.as_slice() else {
+        return Err(format!("{label}: expected exactly one next-page link"));
+    };
+    let next_page = (page + 1).to_string();
+    let href = link.attr("href");
+    validate_pagination_href(
+        href,
+        &label,
+        &[
+            ("q", "groups"),
+            ("pageno", &next_page),
+            ("categories", "general"),
+        ],
+    )?;
+    Ok(href.map(str::to_owned))
+}
+
+fn assert_grouping_next_link_controls(href: &str) {
+    let anchor = |url: &str| {
+        format!(
+            r#"<a aria-label="Try next result page" href="{}">Next</a>"#,
+            url.replace('&', "&amp;")
+        )
+    };
+    let validate =
+        |html: &str| validate_grouping_next_link(&scraper::Html::parse_fragment(html), 1);
+    let original = anchor(href);
+    assert_eq!(validate(&original).unwrap().as_deref(), Some(href));
+    for invalid in [String::new(), format!("{original}{original}")] {
+        assert_eq!(
+            validate(&invalid).unwrap_err(),
+            "grouping page 1: expected exactly one next-page link"
+        );
+    }
+    assert_eq!(
+        validate_grouping_next_link(&scraper::Html::parse_fragment(&original), 3).unwrap_err(),
+        "grouping page 3: expected no next-page link"
+    );
+
+    let (path, query) = href.split_once('?').unwrap();
+    for (field, value) in [("q", "groups"), ("pageno", "2"), ("categories", "general")] {
+        let mut remaining = url::form_urlencoded::Serializer::new(String::new());
+        remaining.extend_pairs(
+            url::form_urlencoded::parse(query.as_bytes()).filter(|(key, _)| key != field),
+        );
+        let missing = format!("{path}?{}", remaining.finish());
+        let duplicate = format!("{href}&{field}={value}");
+        for invalid in [missing, duplicate] {
+            assert_eq!(
+                validate(&anchor(&invalid)).unwrap_err(),
+                format!("grouping page 1: expected exactly one {field}={value}")
+            );
+        }
+    }
+    assert_eq!(
+        validate(&anchor(&format!("{href}&categories=science"))).unwrap_err(),
+        "grouping page 1: expected exactly one categories=general"
+    );
 }
 
 #[tokio::test]
