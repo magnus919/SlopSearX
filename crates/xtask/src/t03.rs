@@ -510,6 +510,7 @@ const DIRECT_FORMATTER_RECEIPT_SUCCESSORS: [(&str, &str, &str, &str); 5] = [
 ];
 const DIRECT_SIZE_SUCCESSOR_IDS: [&str; 3] = ["F:L801", "F:L802", "F:L803"];
 const CURRENT_MEDIA_SUCCESSOR_IDS: [&str; 4] = ["F:L828", "F:L829", "F:L830", "F:L831"];
+const HTTP_RECEIPT_COUNT: usize = 111;
 const HTTP_TESTS: [&str; 11] = [
     "static_assets_and_highlight_boundary_preserve_safe_progressive_rendering",
     "inherited_scope_and_date_journeys_cover_all_16_literal_assertions",
@@ -2423,7 +2424,7 @@ fn group_for(path: &Path, groups: &BTreeSet<&str>) -> Result<String> {
 fn validate_http(base: &Path, stdout: &str, binary: &Path, binary_sha: &str) -> Result<Value> {
     let expected = expected_http();
     need(
-        expected.len() == 108,
+        expected.len() == HTTP_RECEIPT_COUNT,
         "compiled HTTP receipt inventory is incomplete",
     )?;
     let groups: BTreeSet<_> = expected.iter().map(|row| row.group).collect();
@@ -5354,6 +5355,12 @@ mod tests {
             serde_json::from_slice(SOURCE_ASSERTIONS).unwrap(),
             serde_json::from_slice(SOURCE_SUCCESSOR_CROSSWALK).unwrap(),
         )
+    }
+
+    #[test]
+    fn compiled_http_receipt_inventory_matches_its_registered_count() {
+        let expected = super::expected_http();
+        assert_eq!(expected.len(), super::HTTP_RECEIPT_COUNT);
     }
 
     #[test]

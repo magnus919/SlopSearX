@@ -185,8 +185,8 @@ those rows.
 | F:L746 | `states/state-groups`, `state-groups-page-2` and `state-groups-page-3` follow the native Next links for the same query. Group membership comes from each current response. | Disposition the frozen expiry label as inapplicable to public search. The Python HTTP route also computes groups from its current response. It uses `available` or `unavailable` and persists no public grouping snapshot. The frozen `expired` value was injected at the formatter boundary. |
 | F:L792 | On page two, one result retains a supported identity and the other explains why its identity is unsupported. Previous-page conflict links are absent. Page three shows the empty state without result cards or grouping disclosures. | Approve the per-result unsupported message and the empty response state as the public successor behavior. The two frozen labels were injected into a direct formatter call with a populated result. |
 
-The HTTP gate requires each named response, its status and dispatch count,
-and a joined fixture. These tests exercise the offline router and renderer.
+The HTTP gate requires 111 named responses across 13 fixtures. It validates
+each response, its status and dispatch count, and each fixture’s joined exit. These tests exercise the offline router and renderer.
 The four rows of decisions above still require source-owner review of the
 differences and exact-revision hosted validation.
 
