@@ -358,6 +358,7 @@ try {
     for (const [name, selector] of [
       ['query', '#portal-query'],
       ['source', '#result-1 .result-source-line'],
+      ['engine', '#result-1 .result-meta .result-pill'],
       ['result', '#result-1 .result-link'],
       ['next', 'a[aria-label="Try next result page"]'],
     ]) {
@@ -388,7 +389,8 @@ try {
       assert(box.bounds.top >= 0 && box.bounds.bottom <= box.height, name + ' fits the visible height');
       assert(box.points.length > 0 && box.points.every(point => point.clear), name + ' is unobscured at ' + width);
     }
-    assert(layout.targets.source.text.length > 0, 'source attribution is missing');
+    assert.equal(layout.targets.source.text, 'example.org', 'result site attribution');
+    assert.equal(layout.targets.engine.text, 'alpha', 'result engine attribution');
     layout.live_results = await observe(() => document.querySelector('.results-list').getAttribute('aria-live'));
     assert.equal(layout.live_results, 'polite');
 
@@ -409,6 +411,9 @@ try {
     await press('j');
     layout.result_focused = await observe(() => document.activeElement === document.querySelector('#result-1 .result-link'));
     assert(layout.result_focused, 'j must focus the result link');
+    layout.result_focus_style = await focusedControl();
+    assert(layout.result_focus_style.focusVisible && layout.result_focus_style.outline !== 'none',
+      'result link must retain a keyboard focus indicator');
     await execute("document.activeElement.scrollIntoView({block:'center', behavior:'auto'})");
     await press('\uE007');
     layout.activation = await observe(() => window.t03SafariActivation ?? null);
@@ -455,6 +460,8 @@ try {
   const loggedCalls = (await readFile(adapterCallsPath, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
   assert(!loggedCalls.some(request => request.query === 'safari-repair'));
   await screenshot('invalid-safesearch-recovery');
+  await execute("document.querySelector('#portal-error').scrollIntoView({block:'center'})");
+  await screenshot('invalid-safesearch-alert');
   receipt.cases.push('invalid-filter-announcement');
 
   // Frame the full snippet in the desktop viewport before taking its screenshot.
