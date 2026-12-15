@@ -211,7 +211,7 @@ fn input_for(row: &Value) -> Result<Value, String> {
     }))
 }
 
-fn canonical(value: &Value) -> Result<Vec<u8>, String> {
+pub(super) fn canonical(value: &Value) -> Result<Vec<u8>, String> {
     ssx_json::canonical_json_text(&value.to_string(), ssx_json::JsonProfile::Utf8Compact)
         .map_err(|_| "result-json-invalid".into())
 }

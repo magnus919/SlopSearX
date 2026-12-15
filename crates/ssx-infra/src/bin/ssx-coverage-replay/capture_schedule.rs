@@ -22,7 +22,7 @@ pub(super) const MAX_CONTEXT_CHARS: usize = 8_000;
 const MAX_SOURCE_CHUNK: usize = 20;
 pub(super) const MAX_RESPONSE_BYTES: usize = 2_000_000;
 const REQUEST_TIMEOUT_SECONDS: usize = 30;
-const STAGE_WALL_SECONDS: usize = 28_800;
+pub(super) const STAGE_WALL_SECONDS: usize = 28_800;
 // Allow all 640 rows at their registered size limits, including JSON escaping.
 pub(super) const MAX_MANIFEST_BYTES: usize = 40 * 1024 * 1024;
 pub(super) const MAX_PROTOCOL_BYTES: usize = 4 * 1024 * 1024;

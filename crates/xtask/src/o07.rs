@@ -46,10 +46,32 @@ const TEST_TARGETS: &[TestTarget] = &[
     },
 ];
 
-const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector and source-capture inputs, research and W0 request compilation, archived response replay, registered selector stage replay, read-only operator config, referenced-file, explicit source-checkout, private-root metadata, and registered frozen-v4 input verification. The guarded-driver inspection derives explicitly untrusted facts from registered config, checkout, and stage plans and checks confirmation receipt bindings; a test-only binary-local no-call seam checks matching facts against an external typed O08 verifier. Neither inspection nor the test-only seam performs provider dispatch, full Python static preflight, issuer authentication, or authority issuance. Frozen collection permit and lease compatibility, request-ledger compilation from existing HTTP artifacts, and source-capture scheduling, permit verification, fixture execution, and response and context archiving are tested offline. Native frozen-pool operation, guarded transport, admission, cutoff, and terminal evidence are tested with offline fixtures. The registered frozen-stage coordinator has end-to-end synthetic success, inconclusive, and resealed-binding refusal coverage; it remains offline replay only and does not calculate terminal gates or issue authority. Live provider qualification remains open";
+const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full-stage replay, durable replay pool snapshots, verified frozen selector and source-capture inputs, research and W0 request compilation, archived response replay, registered selector stage replay, read-only operator config, referenced-file, explicit source-checkout, private-root metadata, and registered frozen-v4 input verification. The guarded-driver inspection derives explicitly untrusted facts from registered config, checkout, and stage plans and checks confirmation receipt bindings; a test-only binary-local no-call seam checks matching facts against an external typed O08 verifier. The answer-stage command verifies the registered #1407 handoff envelope, artifact pins, active stage clock, independently pinned issuer receipt, and exact answer permit bindings, then reports that dispatch was not performed. Neither inspection performs provider dispatch, full Python static preflight, issuer identity authentication beyond the independent receipt digest, or authority issuance. Frozen collection permit and lease compatibility, request-ledger compilation from existing HTTP artifacts, and source-capture scheduling, permit verification, fixture execution, and response and context archiving are tested offline. Native frozen-pool operation, guarded transport, admission, cutoff, and terminal evidence are tested with offline fixtures. The registered frozen-stage coordinator has end-to-end synthetic success, inconclusive, and resealed-binding refusal coverage; it remains offline replay only and does not calculate terminal gates or issue authority. Live provider qualification remains open";
 const SAVED_ORIGIN_SCOPE: &str = "historical saved-origin package-tree integrity only: the digest-verified public protocol supplies origin identity and package digest; acquisition-plan and historical-runner sidecars are not verified because the public protocol does not pin them. Traversal uses bounded total entries across both roots, directories, depth, per-file bytes, and aggregate bytes. The per-file origin cap is stricter than the offline-stage cap, and aggregate limits match; traversal bounds are safeguards rather than protocol-declared evidence dimensions. The command grants no target-stage eligibility, authority, import, or quality credit and performs zero current search or capture calls. Synthetic success exists only through cfg(test) registration injection; real CLI refusal is checked for missing and substituted archives";
 
 const REQUIRED_TESTS: &[&str] = &[
+    #[cfg(unix)]
+    "answer_authority::tests::native_answer_authority_accepts_pinned_issuer_receipt",
+    #[cfg(unix)]
+    "answer_authority::tests::native_answer_authority_refuses_mismatched_pin_binding_and_unknown_fields",
+    #[cfg(unix)]
+    "answer_stage::tests::native_answer_task_material_accepts_python_issuer_shape_and_binds_operation_order",
+    #[cfg(unix)]
+    "answer_stage::tests::native_answer_task_material_refuses_duplicate_tasks_arm_and_body_pin_drift",
+    #[cfg(unix)]
+    "answer_stage::tests::native_answer_registered_json_preserves_pinned_formatting",
+    #[cfg(unix)]
+    "answer_stage::tests::native_answer_material_refuses_resealed_catalog_and_delivery_metadata",
+    #[cfg(unix)]
+    "answer_stage::tests::native_answer_request_manifest_binds_recompiled_wire_bytes",
+    #[cfg(unix)]
+    "answer_stage::tests::native_answer_request_manifest_accepts_exact_task_order_and_mode",
+    #[cfg(unix)]
+    "answer_stage::tests::native_answer_request_manifest_refuses_wrong_mode_order_task_and_duplicate_ids",
+    #[cfg(unix)]
+    "answer_stage::tests::native_answer_handoff_accepts_issuer_shaped_request_and_manifest",
+    #[cfg(unix)]
+    "answer_stage::tests::native_answer_handoff_refuses_digest_scope_duplicate_and_shape_drift",
     "answer_pairs::tests::native_answer_request_schedule_preserves_python_wire_bytes",
     "answer_replay::tests::answer_replay_restores_only_delivered_citations_and_counts_words",
     "answer_replay::tests::answer_replay_classifies_readiness_and_nested_duplicate_keys",
@@ -226,6 +248,10 @@ const REQUIRED_TESTS: &[&str] = &[
     "verify_operator_inputs_checkout_mode_rejects_include_before_helper_execution",
     "scratch_root_requires_explicit_nonempty_configuration",
     "coverage_replay_help_lists_operator_commands_once",
+    #[cfg(target_os = "linux")]
+    "inspect_answer_stage_handoff_cli_refuses_missing_or_duplicate_arguments",
+    #[cfg(target_os = "linux")]
+    "inspect_answer_stage_handoff_accepts_complete_private_issuer_handoff_and_refuses_tampered_pin",
     "checkout_scratch_root_requires_absolute_existing_real_directory",
     #[cfg(unix)]
     "checkout_scratch_root_rejects_symlink_directory",

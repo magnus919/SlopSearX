@@ -61,6 +61,29 @@
             }
           ],
           "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "inspect-answer-stage-handoff",
+          "argument_contract": "--config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 (Linux; read-only)",
+          "help_line": "ssx-coverage-replay inspect-answer-stage-handoff --config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 (Linux; read-only)",
+          "platform": "linux",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/main.rs",
+              "symbol": "inspect-answer-stage-handoff"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_stage.rs",
+              "symbol": "inspect_handoff"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_authority.rs",
+              "symbol": "VerifiedAnswerPermit::verify"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
@@ -81,6 +104,84 @@
           "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_replay.rs",
           "platform": "any"
+        },
+        {
+          "name": "answer_stage::tests::native_answer_handoff_accepts_issuer_shaped_request_and_manifest",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_stage.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "answer_stage::tests::native_answer_handoff_refuses_digest_scope_duplicate_and_shape_drift",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_stage.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "answer_authority::tests::native_answer_authority_accepts_pinned_issuer_receipt",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_authority.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "answer_authority::tests::native_answer_authority_refuses_mismatched_pin_binding_and_unknown_fields",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_authority.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "inspect_answer_stage_handoff_cli_refuses_missing_or_duplicate_arguments",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "linux"
+        },
+        {
+          "name": "inspect_answer_stage_handoff_accepts_complete_private_issuer_handoff_and_refuses_tampered_pin",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "linux"
+        },
+        {
+          "name": "answer_stage::tests::native_answer_task_material_accepts_python_issuer_shape_and_binds_operation_order",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_stage.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "answer_stage::tests::native_answer_task_material_refuses_duplicate_tasks_arm_and_body_pin_drift",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_stage.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "answer_stage::tests::native_answer_registered_json_preserves_pinned_formatting",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_stage.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "answer_stage::tests::native_answer_material_refuses_resealed_catalog_and_delivery_metadata",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_stage.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "answer_stage::tests::native_answer_request_manifest_binds_recompiled_wire_bytes",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_stage.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "answer_stage::tests::native_answer_request_manifest_accepts_exact_task_order_and_mode",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_stage.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "answer_stage::tests::native_answer_request_manifest_refuses_wrong_mode_order_task_and_duplicate_ids",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_stage.rs",
+          "platform": "unix"
         }
       ],
       "parity_boundary": "tested-subset-only",
@@ -181,6 +282,21 @@
       ],
       "completion_claim": "partial_native_subset",
       "native_surfaces": [
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "prepare-answer-material",
+          "argument_contract": "INPUT SHA256 STAGE_UUID",
+          "help_line": "ssx-coverage-replay prepare-answer-material INPUT SHA256 STAGE_UUID",
+          "platform": "any",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_pairs.rs",
+              "symbol": "material_cli"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
+        },
         {
           "kind": "cli",
           "executable": "ssx-coverage-replay",

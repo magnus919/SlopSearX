@@ -9,7 +9,7 @@ use super::{
 };
 use nix::{dir::Dir, sys::stat::Mode, unistd::geteuid};
 use reqwest::{RequestBuilder, header};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
@@ -21,9 +21,10 @@ use std::{
 use url::{Host, Url};
 
 const SCOPE: &str = "answer-execution";
-const MAX_CALLS: usize = 18;
-const MAX_REQUEST: usize = 384_000;
-const MAX_RESPONSE: usize = 2_000_000;
+pub(super) const MAX_CALLS: usize = 18;
+pub(super) const MAX_RECEIPT_BYTES: usize = 16_384;
+pub(super) const MAX_REQUEST: usize = 384_000;
+pub(super) const MAX_RESPONSE: usize = 2_000_000;
 const MAX_MILLISECONDS: u64 = 30_000;
 #[cfg(target_os = "linux")]
 const MAX_INPUT: u64 = 3_000_000;
@@ -45,42 +46,41 @@ struct Input {
     milliseconds: u64,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Permit {
-    schema: String,
-    scope: String,
-    decision: String,
-    bindings: Bindings,
-    evidence: Limits,
+pub(super) struct Permit {
+    pub(super) schema: String,
+    pub(super) scope: String,
+    pub(super) decision: String,
+    pub(super) bindings: Bindings,
+    pub(super) evidence: Limits,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct Bindings {
-    stage_uuid: String,
-    source_revision: String,
-    protocol_sha256: String,
-    cohorts_sha256: String,
-    operation_manifest_sha256: String,
-    endpoint_sha256: String,
-    resolved_destination_sha256: String,
-    endpoint_security_mode: String,
-    operation_ids: Vec<String>,
+pub(super) struct Bindings {
+    pub(super) stage_uuid: String,
+    pub(super) source_revision: String,
+    pub(super) protocol_sha256: String,
+    pub(super) cohorts_sha256: String,
+    pub(super) operation_manifest_sha256: String,
+    pub(super) endpoint_sha256: String,
+    pub(super) resolved_destination_sha256: String,
+    pub(super) endpoint_security_mode: String,
+    pub(super) operation_ids: Vec<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Limits {
-    max_calls: usize,
-    request_bytes_maximum: usize,
-    response_bytes_maximum: usize,
+pub(super) struct Limits {
+    pub(super) max_calls: usize,
+    pub(super) request_bytes_maximum: usize,
+    pub(super) response_bytes_maximum: usize,
 }
 
 fn sha_json(value: &Value) -> Result<String, &'static str> {
-    let bytes =
-        ssx_json::canonical_json_text(&value.to_string(), ssx_json::JsonProfile::Utf8Compact)
-            .map_err(|_| "answer wire canonical binding invalid")?;
+    let bytes = super::intent_replay::canonical(value)
+        .map_err(|_| "answer wire canonical binding invalid")?;
     Ok(digest(&bytes))
 }
 
@@ -158,7 +158,7 @@ fn destination(input: &Input, bindings: &Bindings) -> Result<Url, &'static str> 
 }
 
 fn authorize(input: &Input) -> Result<(Bindings, Url, String), &'static str> {
-    if input.permit_json.len() > 16_384
+    if input.permit_json.len() > MAX_RECEIPT_BYTES
         || digest(input.permit_json.as_bytes()) != input.permit_sha256
         || input.manifest_json.len() > 16_384
         || !(1..=MAX_REQUEST).contains(&input.request_json.len())
@@ -181,11 +181,7 @@ fn authorize(input: &Input) -> Result<(Bindings, Url, String), &'static str> {
         || permit.scope != SCOPE
         || permit.decision != "allow"
         || !valid_uuid(&bindings.stage_uuid)
-        || bindings.source_revision.len() != 40
-        || !bindings
-            .source_revision
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        || !super::operator_checkout::valid_revision(&bindings.source_revision)
         || !is_digest(&bindings.protocol_sha256)
         || !is_digest(&bindings.cohorts_sha256)
         || bindings.operation_manifest_sha256 != digest(input.manifest_json.as_bytes())

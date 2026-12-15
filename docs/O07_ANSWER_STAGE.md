@@ -1,0 +1,79 @@
+# Native answer handoff inspection
+
+The Python operator runner's `OperatorRunner._answer_authority` creates the
+`answer-execution` request through `OperatorReceiptHandoff.request_async` and
+waits for the external `coverage_external_issuer.py` process to write
+`responses/permit.receipt` plus the independent `pins/permit.sha256` sidecar.
+The native command is:
+
+```text
+ssx-coverage-replay inspect-answer-stage-handoff --config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256
+```
+
+It reads the registered configuration and checkout, verifies the #1407 request
+envelope and canonical request/manifest digests, checks every private artifact
+against the manifest and registered input bytes, validates the stage clock and
+the independent issuer receipt pin, and verifies that the permit binds the
+registered stage, protocol, cohorts, operation manifest, endpoint, destination,
+mode, operation IDs, and evidence limits. The command returns a
+`VerifiedAnswerHandoff` report whose `dispatch` field states that this command
+did not dispatch.
+
+The Linux integration fixture invokes the actual CLI against a temporary
+registered source checkout and private handoff tree. It supplies all registered
+static inputs, a stage clock, the complete 8-task/18-operation task and request
+manifests, a canonical #1407 request and artifact manifest, and an independently
+pinned issuer-shaped receipt. It checks the inspector report and then changes
+the receipt pin and checks that the real command refuses it. All values are
+synthetic and the test never contacts the issuer or provider. Parser and
+receipt unit tests add duplicate-key, extra-field, digest, scope, ordering,
+task, arm, and binding refusal controls. This exercises the production file
+loader and verifier composition, but does not prove interoperability with a
+running Python issuer or a real stage's active environment.
+
+This command does not invoke the provider, consume a stage or operation lease,
+archive responses, replay model output, calculate a gate, or issue authority.
+The receipt digest is trusted only because it is independently recorded in
+the private handoff pin sidecar. The command does not cryptographically
+authenticate who produced that receipt and does not replace Python's full
+operator preflight or external issuer checks. Live answer execution remains
+outside this native command.
+
+The inspector recompiles each wire request from the frozen prompt and pinned task material, then verifies the ordered operation IDs, byte lengths and SHA-256 hashes against the approved manifest.
+
+## Independent material input
+
+The inspector requires a separately supplied, absolute private file containing the
+canonical JSON array of eight sealed-context answer-pair inputs and an
+independently obtained SHA-256 pin. The file must have mode 0600 in an owned
+0700 directory outside the handoff tree. The inspector runs the native
+`answer_pairs::prepare_material` producer and compares its complete canonical
+artifact bytes with the handoff, including catalogs and delivered IDs. It also
+recompiles and checks the approved request manifest.
+
+To reproduce the producer input, use the registered-source reconstruction in
+`PhaseArtifactReceiptIssuer._rebuild_frozen_answer_tasks`. It verifies the
+registration, capture inventory, selector receipts and archived responses,
+then reconstructs orders and calls
+`coverage_stage_orchestration._prepare_answer_tasks`. At that function's
+`compile_pairs` boundary, the requests argument is the required array. In a
+separately trusted reconstruction environment, wrap the compiler callback to
+save `coverage_consumer_inputs._canonical(list(requests))` to the private input
+file and delegate to the existing compiler. Preserve the verified stage UUID
+and source revision with the independently recorded input digest. The callback
+must run during reconstruction from registered sources, never from the
+handoff's answer-task-material or a copy of its self-reported hashes.
+
+The native producer can also be exercised directly with
+`ssx-coverage-replay prepare-answer-material INPUT SHA256 STAGE_UUID`.
+Its stdout contains the canonical material followed by one newline. The pin
+must come from the trusted reconstruction channel. The inspector does not
+authenticate that channel or independently reproduce the Python source
+verification and selector replay. An operator who supplies an attacker-chosen
+input and pin grants that input trust. The issuer receipt does not itself bind
+the new independent input pin.
+
+To revert this slice, remove `answer_stage` and `answer_authority` module
+registration, the Linux dispatch arm and help entry in `main.rs`, their O07
+test registrations, and this document. Existing answer dispatch and replay
+commands remain independent of this inspector.

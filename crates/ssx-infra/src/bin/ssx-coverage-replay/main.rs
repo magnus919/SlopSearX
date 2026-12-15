@@ -17,8 +17,14 @@ mod acquisition_live_terminal;
 mod acquisition_stage;
 #[cfg(all(unix, any(target_os = "linux", test)))]
 mod acquisition_wire;
+#[cfg(all(unix, any(target_os = "linux", test)))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod answer_authority;
 mod answer_pairs;
 mod answer_replay;
+#[cfg(all(unix, any(target_os = "linux", test)))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod answer_stage;
 #[cfg(all(unix, any(target_os = "linux", test)))]
 mod answer_wire;
 mod capture_artifacts;
@@ -95,7 +101,7 @@ use std::{
 };
 use transport::{Engine, EngineReplay, MAX_BUNDLE_BYTES};
 
-const USAGE: &str = "Usage: ssx-coverage-replay replay --plan PLAN --plan-sha256 SHA256 --input BUNDLE --input-sha256 SHA256 --output RECEIPT\n       ssx-coverage-replay BUNDLE SHA256 PLAN.json\n       ssx-coverage-replay verify-operator-inputs --config PATH --config-sha256 SHA256 [--checkout PATH]\n       ssx-coverage-replay prepare-acquisition MANIFEST SHA256 ACQUISITION_PLAN\n       ssx-coverage-replay prepare-answer-pairs INPUT SHA256\n       ssx-coverage-replay prepare-answer-requests INPUT SHA256\n       ssx-coverage-replay replay-registered-answer INPUT SHA256 ARCHIVE\n       ssx-coverage-replay dispatch-registered-answer LEASE_DIRECTORY (Linux)\n       ssx-coverage-replay project-capture-contexts INPUT SHA256\n       ssx-coverage-replay prepare-source-capture MANIFEST SHA256 PROTOCOL SHA256 [--permit RECEIPT SHA256 CANDIDATE_IDENTITY]\n       ssx-coverage-replay replay-source-capture MANIFEST SHA256 PROTOCOL SHA256 CANDIDATE_IDENTITY FIXTURE SHA256 [--archive DIRECTORY]\n       ssx-coverage-replay source-capture-source-sha256 (Linux)\n       ssx-coverage-replay capture-sources MANIFEST SHA256 PROTOCOL SHA256 CANDIDATE_IDENTITY ADMISSION SHA256 CANDIDATE_HTTPS_URL LEASE_DIRECTORY RECEIPT_DIRECTORY [--token-file PATH] (Linux)\n       ssx-coverage-replay replay-acquisition-operation MANIFEST SHA256 ACQUISITION_PLAN OPERATION BUNDLE SHA256\n       ssx-coverage-replay replay-acquisition-stage MANIFEST SHA256 ACQUISITION_PLAN INDEX SHA256 [--snapshots DIRECTORY] [--admission DESCRIPTOR SHA256 LEASE_DIRECTORY]\n       ssx-coverage-replay compile-frozen-collection-receipts COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 (Unix)\n       ssx-coverage-replay collect-frozen-pools INPUT_DIRECTORY DESCRIPTOR_SHA256 COLLECTION LEASE_DIRECTORY (Linux)\n       ssx-coverage-replay publish-frozen-collection-receipts COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 STAGE_CLOCK (Linux)\n       ssx-coverage-replay compile-frozen-request-ledger COLLECTION MANIFEST_SHA256 ATTEMPTS (Unix)\n       ssx-coverage-replay prepare-collected-selector-inputs COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 EVIDENCE_SHA256 (Unix)\n       ssx-coverage-replay compile-collected-selector-request COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 EVIDENCE_SHA256 OPERATION ARM VARIANT (Unix)\n       ssx-coverage-replay replay-collected-selector-response COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 EVIDENCE_SHA256 OPERATION ARM VARIANT ARCHIVE RECEIPT_SHA256 (Unix)\n       ssx-coverage-replay prepare-selector-inputs SNAPSHOTS SHA256\n       ssx-coverage-replay compile-coverage-request SNAPSHOTS SHA256 OPERATION [base|repeat|rotate]\n       ssx-coverage-replay compile-w0-request SNAPSHOTS SHA256 OPERATION [base|repeat|rotate]\n       ssx-coverage-replay replay-w0-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-coverage-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-selector-stage SNAPSHOTS SHA256 REGISTRATION SHA256 ARCHIVE INDEX SHA256\n       ssx-coverage-replay replay-intent-ranking MANIFEST SHA256 STAGE_UUID SOURCE_REVISION ARCHIVE_ROOT OP1[,OP2...] [--result-sha256 SHA256]\n       ssx-coverage-replay verify-saved-package COLLECTION CAPTURE SHA256 [--plan SHA256 [SIDECAR]] [--runner-source SHA256 SIDECAR] (Unix)";
+const USAGE: &str = "Usage: ssx-coverage-replay replay --plan PLAN --plan-sha256 SHA256 --input BUNDLE --input-sha256 SHA256 --output RECEIPT\n       ssx-coverage-replay BUNDLE SHA256 PLAN.json\n       ssx-coverage-replay verify-operator-inputs --config PATH --config-sha256 SHA256 [--checkout PATH]\n       ssx-coverage-replay prepare-acquisition MANIFEST SHA256 ACQUISITION_PLAN\n       ssx-coverage-replay prepare-answer-pairs INPUT SHA256\n       ssx-coverage-replay prepare-answer-requests INPUT SHA256\n       ssx-coverage-replay prepare-answer-material INPUT SHA256 STAGE_UUID\n       ssx-coverage-replay replay-registered-answer INPUT SHA256 ARCHIVE\n       ssx-coverage-replay dispatch-registered-answer LEASE_DIRECTORY (Linux)\n       ssx-coverage-replay project-capture-contexts INPUT SHA256\n       ssx-coverage-replay prepare-source-capture MANIFEST SHA256 PROTOCOL SHA256 [--permit RECEIPT SHA256 CANDIDATE_IDENTITY]\n       ssx-coverage-replay replay-source-capture MANIFEST SHA256 PROTOCOL SHA256 CANDIDATE_IDENTITY FIXTURE SHA256 [--archive DIRECTORY]\n       ssx-coverage-replay source-capture-source-sha256 (Linux)\n       ssx-coverage-replay capture-sources MANIFEST SHA256 PROTOCOL SHA256 CANDIDATE_IDENTITY ADMISSION SHA256 CANDIDATE_HTTPS_URL LEASE_DIRECTORY RECEIPT_DIRECTORY [--token-file PATH] (Linux)\n       ssx-coverage-replay replay-acquisition-operation MANIFEST SHA256 ACQUISITION_PLAN OPERATION BUNDLE SHA256\n       ssx-coverage-replay replay-acquisition-stage MANIFEST SHA256 ACQUISITION_PLAN INDEX SHA256 [--snapshots DIRECTORY] [--admission DESCRIPTOR SHA256 LEASE_DIRECTORY]\n       ssx-coverage-replay compile-frozen-collection-receipts COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 (Unix)\n       ssx-coverage-replay collect-frozen-pools INPUT_DIRECTORY DESCRIPTOR_SHA256 COLLECTION LEASE_DIRECTORY (Linux)\n       ssx-coverage-replay publish-frozen-collection-receipts COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 STAGE_CLOCK (Linux)\n       ssx-coverage-replay compile-frozen-request-ledger COLLECTION MANIFEST_SHA256 ATTEMPTS (Unix)\n       ssx-coverage-replay prepare-collected-selector-inputs COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 EVIDENCE_SHA256 (Unix)\n       ssx-coverage-replay compile-collected-selector-request COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 EVIDENCE_SHA256 OPERATION ARM VARIANT (Unix)\n       ssx-coverage-replay replay-collected-selector-response COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 EVIDENCE_SHA256 OPERATION ARM VARIANT ARCHIVE RECEIPT_SHA256 (Unix)\n       ssx-coverage-replay prepare-selector-inputs SNAPSHOTS SHA256\n       ssx-coverage-replay compile-coverage-request SNAPSHOTS SHA256 OPERATION [base|repeat|rotate]\n       ssx-coverage-replay compile-w0-request SNAPSHOTS SHA256 OPERATION [base|repeat|rotate]\n       ssx-coverage-replay replay-w0-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-coverage-response SNAPSHOTS SHA256 OPERATION VARIANT ARCHIVE RECEIPT_SHA256\n       ssx-coverage-replay replay-selector-stage SNAPSHOTS SHA256 REGISTRATION SHA256 ARCHIVE INDEX SHA256\n       ssx-coverage-replay replay-intent-ranking MANIFEST SHA256 STAGE_UUID SOURCE_REVISION ARCHIVE_ROOT OP1[,OP2...] [--result-sha256 SHA256]\n       ssx-coverage-replay verify-saved-package COLLECTION CAPTURE SHA256 [--plan SHA256 [SIDECAR]] [--runner-source SHA256 SIDECAR] (Unix)";
 const MAX_PLAN_BYTES: usize = 64 * 1024;
 const GUARDED_DRIVER_USAGE: &str = "ssx-coverage-replay guarded-driver --status\n       ssx-coverage-replay guarded-driver inspect --config PATH --config-sha256 SHA256 --checkout PATH";
 const SAVED_ORIGIN_USAGE: &str = "ssx-coverage-replay inspect-saved-origin COLLECTION CAPTURE (Unix; historical package integrity only)";
@@ -103,6 +109,7 @@ const OFFLINE_STAGE_USAGE: &str = concat!(
     "ssx-coverage-replay replay-registered-frozen-stage --config PATH --config-sha256 SHA256 ",
     "--checkout PATH --fixture PATH --fixture-sha256 SHA256 --output-directory PATH"
 );
+const ANSWER_STAGE_USAGE: &str = "ssx-coverage-replay inspect-answer-stage-handoff --config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 (Linux; read-only)";
 const MAX_DISPATCHES: usize = 32;
 const PLAN_DEADLINE: Duration = Duration::from_secs(30);
 
@@ -439,7 +446,7 @@ async fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() == 1 && args[0] == OsStr::new("--help") {
         println!(
-            "{USAGE}\n       {OFFLINE_STAGE_USAGE}\n       {GUARDED_DRIVER_USAGE}\n       {SAVED_ORIGIN_USAGE}"
+            "{USAGE}\n       {OFFLINE_STAGE_USAGE}\n       {ANSWER_STAGE_USAGE}\n       {GUARDED_DRIVER_USAGE}\n       {SAVED_ORIGIN_USAGE}"
         );
         return Ok(());
     }
@@ -488,6 +495,21 @@ async fn main() -> Result<(), String> {
         && command == OsStr::new("dispatch-registered-answer")
     {
         return answer_wire::cli(Path::new(root)).await;
+    }
+    if let [command, input, pin, stage] = args.as_slice()
+        && command == OsStr::new("prepare-answer-material")
+    {
+        return answer_pairs::material_cli(
+            Path::new(input),
+            pin.to_str().ok_or("invalid answer input pin")?,
+            stage.to_str().ok_or("invalid answer stage UUID")?,
+        );
+    }
+    #[cfg(target_os = "linux")]
+    if let [command, options @ ..] = args.as_slice()
+        && command == OsStr::new("inspect-answer-stage-handoff")
+    {
+        return answer_stage::cli(options).await;
     }
     if let [command, input, pin, archive] = args.as_slice()
         && command == OsStr::new("replay-registered-answer")

@@ -233,13 +233,9 @@ fn prepare_task(task: Task) -> Result<Value, String> {
     }))
 }
 
-pub(super) fn cli(input: &Path, input_sha256: &str) -> Result<(), String> {
-    let raw = read_bounded(input, MAX_INPUT_BYTES)?;
-    if digest(&raw) != input_sha256 {
-        return Err("paired answer input digest mismatch".into());
-    }
+fn prepare_pairs(raw: &[u8]) -> Result<Vec<Value>, String> {
     let value: Value =
-        serde_json::from_slice(&raw).map_err(|_| "invalid paired answer input JSON")?;
+        serde_json::from_slice(raw).map_err(|_| "invalid paired answer input JSON")?;
     if bytes(&value)? != raw {
         return Err("paired answer input JSON is not canonical".into());
     }
@@ -254,10 +250,77 @@ pub(super) fn cli(input: &Path, input_sha256: &str) -> Result<(), String> {
     {
         return Err("invalid paired answer task inventory".into());
     }
-    let pairs = tasks
-        .into_iter()
-        .map(prepare_task)
-        .collect::<Result<Vec<_>, _>>()?;
+    tasks.into_iter().map(prepare_task).collect()
+}
+
+/// Rebuild the complete task artifact from separately pinned sealed-context inputs.
+pub(super) fn prepare_material(raw: &[u8], stage: &str) -> Result<Vec<u8>, String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    if !super::acquisition::valid_uuid(stage) {
+        return Err("answer material stage UUID invalid".into());
+    }
+    let pairs = prepare_pairs(raw)?;
+    if pairs.len() != MAX_TASKS {
+        return Err("answer material requires eight tasks".into());
+    }
+    let mut tasks = Vec::with_capacity(pairs.len());
+    for pair in pairs {
+        let answers = pair["answers"]
+            .as_array()
+            .ok_or("answer pair arms missing")?;
+        let mut rows = Vec::with_capacity(answers.len());
+        for answer in answers {
+            let body = bytes(&answer["body"])?;
+            rows.push(json!({
+                "arm":answer["arm"], "body_base64":STANDARD.encode(&body),
+                "body_sha256":answer["body_sha256"],
+                "delivered_source_ids":answer["delivered_source_ids"],
+                "delivered_evidence_ids":answer["delivered_evidence_ids"]
+            }));
+        }
+        let catalog = bytes(&pair["catalog"])?;
+        let body: Value = serde_json::from_slice(
+            &STANDARD
+                .decode(
+                    rows[0]["body_base64"]
+                        .as_str()
+                        .ok_or("answer body missing")?,
+                )
+                .map_err(|_| "answer body encoding invalid")?,
+        )
+        .map_err(|_| "answer body invalid")?;
+        let task = &body["task"];
+        tasks.push(json!({
+            "task_id":task["task_id"], "kind":task["kind"], "query":task["query"],
+            "purpose":task["purpose"], "critical_checks":task["critical_checks"],
+            "answers":rows, "catalog_base64":STANDARD.encode(&catalog),
+            "catalog_sha256":pair["catalog_sha256"]
+        }));
+    }
+    super::intent_replay::canonical(&json!({
+        "schema":"coverage-answer-task-material/1", "stage_uuid":stage, "tasks":tasks
+    }))
+}
+
+pub(super) fn material_cli(input: &Path, pin: &str, stage: &str) -> Result<(), String> {
+    let raw = read_bounded(input, MAX_INPUT_BYTES)?;
+    if digest(&raw) != pin {
+        return Err("paired answer input digest mismatch".into());
+    }
+    let material = prepare_material(&raw, stage)?;
+    let mut stdout = std::io::stdout().lock();
+    stdout
+        .write_all(&material)
+        .map_err(|error| error.to_string())?;
+    stdout.write_all(b"\n").map_err(|error| error.to_string())
+}
+
+pub(super) fn cli(input: &Path, input_sha256: &str) -> Result<(), String> {
+    let raw = read_bounded(input, MAX_INPUT_BYTES)?;
+    if digest(&raw) != input_sha256 {
+        return Err("paired answer input digest mismatch".into());
+    }
+    let pairs = prepare_pairs(&raw)?;
     let output = json!({
         "schema": "slopsearx-coverage-answer-pairs/1", "input_sha256": input_sha256,
         "provider_requests": 0, "pairs": pairs,
@@ -450,6 +513,45 @@ fn compile_request_operations(input: &RequestSchedule) -> Result<Vec<Value>, Str
         }
     }
     Ok(operations)
+}
+
+/// Recompile wire bodies from the independently pinned task material.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn compile_registered_material(raw: &[u8]) -> Result<Vec<Value>, String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let material: Value = serde_json::from_slice(raw).map_err(|_| "invalid answer material")?;
+    let tasks = material["tasks"].as_array().ok_or("missing answer tasks")?;
+    let mut schedule = Vec::new();
+    for task in tasks {
+        let metadata = json!({
+            "task_id":task["task_id"], "kind":task["kind"], "query":task["query"],
+            "purpose":task["purpose"], "critical_checks":task["critical_checks"]
+        });
+        let answers = task["answers"].as_array().ok_or("missing answer arms")?;
+        let mut arms = Vec::new();
+        for answer in answers {
+            let body = STANDARD
+                .decode(answer["body_base64"].as_str().ok_or("missing body")?)
+                .map_err(|_| "invalid answer body encoding")?;
+            let body_json = String::from_utf8(body).map_err(|_| "invalid answer body UTF-8")?;
+            arms.push(RequestAnswer {
+                arm: answer["arm"].as_str().ok_or("missing arm")?.to_owned(),
+                body_json,
+                body_sha256: answer["body_sha256"]
+                    .as_str()
+                    .ok_or("missing body pin")?
+                    .to_owned(),
+            });
+        }
+        schedule.push(RequestTask {
+            task: metadata,
+            answers: arms.try_into().map_err(|_| "invalid answer arms")?,
+        });
+    }
+    compile_request_operations(&RequestSchedule {
+        prompt: ANSWER_PROMPT.to_owned(),
+        tasks: schedule,
+    })
 }
 
 pub(super) fn request_cli(input: &Path, input_sha256: &str) -> Result<(), String> {

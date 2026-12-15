@@ -29,6 +29,21 @@ const EXPECTED_REGRESSION_TESTS: &[&str] = &[
 ];
 const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/main.rs",
+        "inspect-answer-stage-handoff",
+        "ceaaf99136b42536deb55786f25b91242a9c7502217f4d06e1f28b558a8613c0",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_authority.rs",
+        "VerifiedAnswerPermit::verify",
+        "963fa690ca168c3f398d849542395a53750960332c261623f0328d400aad43a8",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_stage.rs",
+        "inspect_handoff",
+        "4eb6b155d46057204d85c10de2d36b7fe04ed83f931f691fa82416670e3beae7",
+    ),
+    (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition.rs",
         "cli",
         "2a9c86b3dcfcce1cf6a980cf07e3b63e045bc1463406f2255db69e3ce84f0a7c",
@@ -50,13 +65,18 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_pairs.rs",
+        "material_cli",
+        "07f05995a9d90a85f582f33ce3a9ba78d93f0a7e2749b64667be6c20b686600e",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_pairs.rs",
         "cli",
-        "471b46afb9f045202c4f2574f6e15b2dbf1ae94fc08ab781f06d6f9d801700a6",
+        "07f05995a9d90a85f582f33ce3a9ba78d93f0a7e2749b64667be6c20b686600e",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_pairs.rs",
         "request_cli",
-        "471b46afb9f045202c4f2574f6e15b2dbf1ae94fc08ab781f06d6f9d801700a6",
+        "07f05995a9d90a85f582f33ce3a9ba78d93f0a7e2749b64667be6c20b686600e",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_replay.rs",
@@ -66,7 +86,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_wire.rs",
         "cli",
-        "b44e5043bbfb5905b23babd99924d2eb135ce65919508fdca3531ed4151f06d1",
+        "2a28a5824448fd02fc5a61b54c7a2980205c874d70e13b6281e473eb2b620b05",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_contexts.rs",
@@ -86,12 +106,12 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_schedule.rs",
         "cli",
-        "f504b814384d94826481bacf4478f0e3eccd0956bb7ad73078d4c38750fb27ef",
+        "c80c3602e248120898066f6e871ee080e3eee7ed4906b3cdf7e54fd364290939",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/coverage_request.rs",
         "cli",
-        "24eb6f67169e94e5aaaa1303ec1dad1258e37841c83b454a5b9438ed930c7aee",
+        "f5e0b5742d30d32b0eeb3445ec8017cfa443487479b3248e6d719f29c82ceb6b",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/coverage_response.rs",
@@ -121,17 +141,17 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/intent_replay.rs",
         "cli",
-        "537426bfd70fcd287da8ce4f6cc14eae0295b9e19f2694edaf52e0db518c2dc5",
+        "eea17bf2fc4a8fd0d8016235e5acca159a9e00a364250f2c9808642f053fcb2a",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/main.rs",
         "GUARDED_DRIVER_USAGE",
-        "78d99a3cf4b2e83d1e9e35a735ec9e6fe56a7af71bf4991b0922f2c9fc648564",
+        "ceaaf99136b42536deb55786f25b91242a9c7502217f4d06e1f28b558a8613c0",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/main.rs",
         "replay_command",
-        "78d99a3cf4b2e83d1e9e35a735ec9e6fe56a7af71bf4991b0922f2c9fc648564",
+        "ceaaf99136b42536deb55786f25b91242a9c7502217f4d06e1f28b558a8613c0",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/offline_stage.rs",
@@ -367,7 +387,7 @@ fn validate_test_source_hash(
     expected_sha256: &str,
 ) -> Result<(), String> {
     let source_path = checked_repo_source(native_root, source_path, "crates/ssx-infra/")?;
-    let source = fs::read(source_path).map_err(|_| "required-test-source-missing")?;
+    let source = fs::read(&source_path).map_err(|_| "required-test-source-missing")?;
     let actual_sha256 = sha256_hex(&source);
     if actual_sha256 != expected_sha256 {
         return Err("required-test-source-hash-mismatch".into());
