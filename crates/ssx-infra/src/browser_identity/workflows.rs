@@ -410,7 +410,7 @@ impl BrowserWorkflows {
         if !valid_id(id) || !self.kind_granted(kind) {
             return Err(BrowserError::Missing);
         }
-        let (row, research_control) = match kind {
+        let (row, mut research_control) = match kind {
             Kind::Research | Kind::DependencyDossier => {
                 let id = JobId::new(id).map_err(|_| BrowserError::Missing)?;
                 let snapshot = ResearchStore::new(self.store.clone(), tenant.clone())
@@ -423,7 +423,8 @@ impl BrowserWorkflows {
                 let control = (kind == Kind::Research).then(|| BrowserResearchControl {
                     revision: snapshot.revision(),
                     can_cancel: snapshot.can_cancel(now),
-                    can_retry: snapshot.can_retry(now),
+                    can_retry: context.grants.contains("workflow.research.retry")
+                        && snapshot.can_retry(now),
                     cancellation_requested: snapshot.job.cancel_requested
                         && matches!(snapshot.job.state.as_str(), "queued" | "running"),
                 });
@@ -453,6 +454,14 @@ impl BrowserWorkflows {
         let evidence = Evidence::new(self, tenant);
         evidence.validate_source(&row).await?;
         let sections = evidence.sections(&row).await?;
+        if let Some(control) = &mut research_control
+            && control.can_retry
+        {
+            let id = JobId::new(id).map_err(|_| BrowserError::Missing)?;
+            control.can_retry = ResearchStore::new(self.store.clone(), tenant.clone())
+                .browser_retry_unleased(&id)
+                .await;
+        }
         Ok(BrowserWorkflowPage::Detail(BrowserWorkflowDetail {
             item: row.item(),
             evidence: sections,

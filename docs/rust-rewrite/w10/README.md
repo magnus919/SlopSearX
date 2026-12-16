@@ -108,8 +108,10 @@ The native retry endpoint queues work for the existing research worker. The
 Python route runs a retry inline. The native console redirects a browser back
 to the research detail, where the state reflects the retained job. A machine
 client receives HTTP 202 with the detail URL in `Location`. Retry keeps the
-original deadline, history and reservation charges. A live worker lease wins
-over retry. Cancellation records a durable request, and the worker finalizes
+original deadline, history and reservation charges. The retry form appears
+when Valkey confirms the job has no worker lease. If a worker acquires the
+lease before submission, the action returns a conflict. Cancellation records
+a durable request, and the worker finalizes
 the job at its next authoritative turn. Completed evidence remains available.
 The worker may already have handed off an in-flight provider request when
 cancellation arrives. Provision the existing research worker for this tenant

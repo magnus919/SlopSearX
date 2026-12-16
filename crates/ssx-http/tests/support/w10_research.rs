@@ -2,7 +2,10 @@
 use super::{Fixture, PrivateValkey, fixture_workflows, index, reader_policy, select_controls};
 use ssx_application::{
     NoopSink, PortFuture, SearchEngine,
-    browser_identity::{BrowserMutation, BrowserWorkflow},
+    browser_identity::{
+        BrowserMutation, BrowserWorkflow, BrowserWorkflowKind, BrowserWorkflowPage,
+        BrowserWorkflowRead,
+    },
     cache::RoutingIdentity,
     snapshot::{SnapshotRepository, SnapshotService, SnapshotTtl},
 };
@@ -184,7 +187,7 @@ impl SearchEngine for OfflineResearch {
     }
 }
 
-fn worker(fixture: &ResearchFixture, engine: Arc<OfflineResearch>) -> ResearchRunner {
+fn worker(fixture: &ResearchFixture, engine: Arc<dyn SearchEngine>) -> ResearchRunner {
     let policy = reader_policy();
     let search = SearchService::new(
         SearchConfig::default(),
@@ -472,6 +475,26 @@ async fn w10_research_actions_fence_replay_and_reauthorize() {
     );
 }
 
+fn browser_context(tenant: &TenantId) -> BrowserContext {
+    BrowserContext {
+        principal_id: "principal".into(),
+        tenant_id: tenant.to_string(),
+        tenant_label: "Tenant A".into(),
+        grants: [
+            "workflow.read",
+            "workflow.research.retry",
+            "workflow.research.cancel",
+        ]
+        .map(str::to_owned)
+        .into_iter()
+        .collect(),
+        principal_revision: 1,
+        membership_revision: 1,
+        generation: 1,
+        csrf: BrowserSecret::new("w10-fixture-only-csrf".into()).unwrap(),
+    }
+}
+
 /// Pause selected EVAL requests before sending them to the real Valkey. The
 /// fixture's worker uses a separate, direct connection while the browser waits.
 struct PausedResearchValkey {
@@ -554,23 +577,7 @@ async fn w10_research_replay_rechecks_worker_drift() {
     let form = f.form(RETRY, "retry").await;
     assert_eq!(f.submit(RETRY, "retry", &form, true).await.status(), 202);
     let receipts = f.receipt_deadlines();
-    let context = BrowserContext {
-        principal_id: "principal".into(),
-        tenant_id: f.tenant.to_string(),
-        tenant_label: "Tenant A".into(),
-        grants: [
-            "workflow.read",
-            "workflow.research.retry",
-            "workflow.research.cancel",
-        ]
-        .map(str::to_owned)
-        .into_iter()
-        .collect(),
-        principal_revision: 1,
-        membership_revision: 1,
-        generation: 1,
-        csrf: BrowserSecret::new("w10-fixture-only-csrf".into()).unwrap(),
-    };
+    let context = browser_context(&f.tenant);
     let mut proxy = PausedResearchValkey::start(&f.portal.valkey, 1).await;
     let browser = proxy.workflows();
     let engine = Arc::new(OfflineResearch::default());
@@ -671,4 +678,146 @@ async fn w10_research_replay_rechecks_worker_drift() {
     assert_eq!(result, Err(BrowserError::Unavailable));
     assert!(!f.fetch(CANCEL).await.cancel_requested);
     assert_eq!(f.receipt_deadlines(), receipts);
+}
+
+#[derive(Default)]
+struct HeldOfflineResearch {
+    engine: OfflineResearch,
+    entered: tokio::sync::Notify,
+    resume: tokio::sync::Notify,
+}
+
+impl SearchEngine for HeldOfflineResearch {
+    fn search<'a>(&'a self, request: &'a SearchRequest) -> PortFuture<'a, AdapterResponse> {
+        Box::pin(async move {
+            self.entered.notify_one();
+            self.resume.notified().await;
+            self.engine.search(request).await
+        })
+    }
+}
+
+#[tokio::test]
+#[ignore = "run the explicit W10 gate with real Valkey leases and the protected TLS console"]
+async fn w10_research_retry_form_requires_free_lease() {
+    let f = ResearchFixture::new().await;
+    let mut job = f.job(RETRY, "queued");
+    job.queries[0].state = "failed".into();
+    job.queries.push(ResearchQuery {
+        index: 1,
+        query: "Later pending query".into(),
+        intent: "web".into(),
+        engines: vec!["wikipedia".into()],
+        ..Default::default()
+    });
+    f.create(&job).await;
+    assert_eq!(f.portal.login().await.status(), 303);
+    index::choose(&f.portal, "a").await;
+
+    let engine = Arc::new(HeldOfflineResearch::default());
+    let runner = worker(&f, engine.clone());
+    let (_shutdown, stop) = tokio::sync::watch::channel(false);
+    let inspect = async {
+        engine.entered.notified().await;
+        let running = f.fetch(RETRY).await;
+        assert_eq!(running.state, "running");
+        assert!(running.queries[0].retryable());
+        assert_eq!(running.queries[1].state, "running");
+        let html = f
+            .portal
+            .get(&detail(RETRY))
+            .await
+            .error_for_status()
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(select_controls(&html, "form[action$='/retry']").is_empty());
+        assert_eq!(select_controls(&html, "form[action$='/cancel']").len(), 3);
+        engine.resume.notify_one();
+    };
+    let (completed, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(runner.run_once(stop), inspect)
+    })
+    .await
+    .unwrap();
+    let completed = completed.unwrap().unwrap();
+    assert_eq!(completed.state, "partial");
+    assert_eq!(*engine.engine.0.lock().unwrap(), ["Later pending query"]);
+    let form = f.form(RETRY, "retry").await;
+    assert!(f.receipt_deadlines().is_empty());
+
+    // A denied lease probe cannot enable the form, even when the job and its
+    // evidence remain readable. Only this private test account lacks EXISTS.
+    assert_eq!(
+        redis::cmd("ACL")
+            .arg("SETUSER")
+            .arg("w10-no-lease-probe")
+            .arg("on")
+            .arg(">fixture-only-password")
+            .arg("~*")
+            .arg("+@read")
+            .arg("+client|setinfo")
+            .arg("+time")
+            .arg("+ping")
+            .arg("-exists")
+            .query::<String>(&mut f.portal.valkey.connection())
+            .unwrap(),
+        "OK"
+    );
+    let restricted = Valkey::new(
+        &format!(
+            "{}?user=w10-no-lease-probe&pass=fixture-only-password",
+            f.portal.valkey.url
+        ),
+        Duration::from_secs(2),
+    )
+    .unwrap();
+    let browser = fixture_workflows(
+        Arc::new(restricted),
+        reader_policy(),
+        BTreeMap::from([("wikipedia".into(), false)]),
+    );
+    let page = browser
+        .read(
+            &browser_context(&f.tenant),
+            BrowserWorkflowRead::Detail {
+                kind: BrowserWorkflowKind::Research,
+                id: RETRY,
+                event_cursor: None,
+            },
+        )
+        .await
+        .unwrap();
+    let BrowserWorkflowPage::Detail(page) = page else {
+        panic!("expected readable research detail")
+    };
+    assert_eq!(page.item.state, "partial");
+    assert!(!page.evidence.is_empty());
+    assert!(!page.research_control.unwrap().can_retry);
+
+    // Represent a worker between acquiring its lease and updating the job.
+    // An unchanged form revision cannot bypass the submit-time lease check.
+    let id = JobId::new(RETRY).unwrap();
+    let token = f
+        .backend
+        .acquire(
+            &keys::research("lease", &f.tenant, RETRY).unwrap(),
+            &mut index::ResearchTokens,
+            NonZeroU64::new(20).unwrap(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let unchanged = f.fetch(RETRY).await.to_payload().unwrap();
+    assert_eq!(f.submit(RETRY, "retry", &form, true).await.status(), 409);
+    assert_eq!(f.fetch(RETRY).await.to_payload().unwrap(), unchanged);
+    assert!(f.receipt_deadlines().is_empty());
+    assert_eq!(
+        f.jobs.release(&id, &token).await.unwrap(),
+        ssx_infra::valkey::Ownership::Applied
+    );
+    assert_eq!(f.submit(RETRY, "retry", &form, true).await.status(), 202);
+    assert_eq!(f.fetch(RETRY).await.state, "queued");
+    assert_eq!(f.receipt_deadlines().len(), 1);
 }

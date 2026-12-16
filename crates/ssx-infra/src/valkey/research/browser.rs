@@ -109,6 +109,17 @@ impl ResearchStore {
         })
     }
 
+    /// The form is eligible only when Valkey confirms there is no live lease.
+    /// Keep the submit-time lease check in the action transaction for races.
+    pub(crate) async fn browser_retry_unleased(&self, id: &JobId) -> bool {
+        let mut query = redis::cmd("EXISTS");
+        query.arg(self.key("lease", id.as_str()));
+        matches!(
+            self.store.execute(query, false).await,
+            Ok(redis::Value::Int(0))
+        )
+    }
+
     pub(crate) async fn browser_mutate(
         &self,
         observed: &BrowserResearchSnapshot,
