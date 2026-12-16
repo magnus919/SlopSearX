@@ -36,7 +36,7 @@ const RMCP_SEARCH_SOURCE: &str = include_str!("../t08a/rmcp-search-clock-afterim
 const RMCP_SEARCH_SHA: &str = "41ac09394815a14b008e9590299317e6a73ba552a1b927bea27190e0886c894a";
 const W10_HTTP_MANIFEST: &str = "crates/ssx-http/Cargo.toml";
 const W10_BROWSER: &str = "crates/ssx-http/src/browser_identity.rs";
-const W10_BROWSER_BYTES: usize = 39731;
+const W10_BROWSER_BYTES: usize = 40901;
 const W10_BROWSER_BASE: &str = "e1bc597070a5ddc96e2c20b2ccdb1d55e5788474";
 const W10_HTTP_MANIFEST_BYTES: usize = 973;
 const W10_T09_BYTES: usize = 71120;
@@ -47,6 +47,10 @@ const W10_INDEX_SOURCE_PATH: &str = "docs/rust-rewrite/t03/w10-index-source-afte
 const W10_INDEX_SOURCE: &str = include_str!("w10-index-source-afterimages.json");
 const W10_INDEX_SHA: &str = "5d6dcbbc502f294b0a4795e1498a6f775bbf9a3783f80340b6b264a801803058";
 const W10_INDEX_BASE: &str = "76534965e01b1f2b086a013c9200751ec7f2f091";
+const W10_FINAL_SOURCE_PATH: &str = "docs/rust-rewrite/t03/w10-final-browser-afterimage.json";
+const W10_FINAL_SOURCE: &str = include_str!("w10-final-browser-afterimage.json");
+const W10_FINAL_SHA: &str = "13d8b68008922f62d3a0f63ffd22a65f00c2fe40615024427ecc1c2a38e997a3";
+const W10_FINAL_BASE: &str = "11afcfa70ccc6a62d3720209c87303acd2c93a34";
 const W10_COMPOSE_SOURCE_PATH: &str = "docs/rust-rewrite/t03/w10-compose-source-afterimages.json";
 const W10_COMPOSE_SOURCE: &str = include_str!("w10-compose-source-afterimages.json");
 const W10_COMPOSE_SHA: &str = "82c4e34a58006a4a6ecafbaa513aefb9ec5be37914fb1dca2513177f26c8a92f";
@@ -404,6 +408,12 @@ fn w10_compose_prior(path: &str, physical: &[u8], mode: u32) -> Result<Vec<u8>> 
 }
 
 fn w10_prior(path: &str, physical: &[u8], mode: u32) -> Result<Vec<u8>> {
+    let final_frame = (path == W10_BROWSER)
+        .then(|| {
+            rmcp_source_afterimage::prior(W10_FINAL_SOURCE, W10_FINAL_SHA, path, physical, mode)
+        })
+        .transpose()?;
+    let physical = final_frame.as_deref().unwrap_or(physical);
     let ack_frame = if matches!(path, W10_BROWSER | T09_RATE_PATH) {
         let compose_predecessor = w10_compose_prior(path, physical, mode)?;
         let research_predecessor = w10_research_prior(path, &compose_predecessor, mode)?;
@@ -1152,12 +1162,34 @@ pub(crate) fn controls(root: &Path) -> Result<()> {
             == W10_COMPOSE_SOURCE.as_bytes(),
         "exact physical W10 staged composition source catalog",
     )?;
+    need(
+        regular(root, W10_FINAL_SOURCE_PATH, W10_FINAL_SOURCE.len())?
+            == W10_FINAL_SOURCE.as_bytes(),
+        "exact physical W10 final browser source afterimage",
+    )?;
     for (path, size) in [
         (W10_BROWSER, W10_BROWSER_BYTES),
         (T09_RATE_PATH, W10_T09_BYTES),
     ] {
         let physical = regular(root, path, size)?;
-        let compose_predecessor = w10_compose_prior(path, &physical, 0o644)?;
+        let final_predecessor = if path == W10_BROWSER {
+            let prior = rmcp_source_afterimage::prior(
+                W10_FINAL_SOURCE,
+                W10_FINAL_SHA,
+                path,
+                &physical,
+                0o644,
+            )?;
+            need(
+                prior == git(root, &["show", &format!("{W10_FINAL_BASE}:{path}")])?
+                    && w10_prior(path, &prior, 0o644).is_err(),
+                "W10 final browser frame projects exact merged composition and rejects substitution",
+            )?;
+            prior
+        } else {
+            physical
+        };
+        let compose_predecessor = w10_compose_prior(path, &final_predecessor, 0o644)?;
         need(
             compose_predecessor == git(root, &["show", &format!("{W10_COMPOSE_BASE}:{path}")])?
                 && w10_prior(path, &compose_predecessor, 0o644).is_err(),

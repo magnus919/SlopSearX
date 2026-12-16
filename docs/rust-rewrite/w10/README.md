@@ -28,8 +28,7 @@ form acknowledges events through the last item on the displayed inbox page.
 Research forms let authorized workspace members cancel outstanding work or
 queue failed and empty searches for retry. A staged search can start
 a research job from its selected retained snapshot. The staged form takes a
-bounded question and one of the four native research strategies. Final
-protected browser qualification remains part of #916.
+bounded question and one of the four native research strategies.
 
 ## Offline qualification
 
@@ -67,6 +66,30 @@ turn. Staged-composition protocol tests cover current membership, credentials,
 CSRF, stale forms, duplicate admission, and a lost reply. A paused Valkey
 transaction checks byte drift in both source records and logical snapshot
 expiry while the snapshot payload is still retained.
+
+## Acceptance evidence
+
+| Contract | Named evidence |
+| --- | --- |
+| Sign-in recovery, tenant separation and session expiry | The Chromium recovery journey starts at a rejected callback, follows the keyboard recovery link, chooses and switches workspaces, and submits a retained form after Valkey has logically expired its active session. It signs out and follows a fresh protected navigation back to workspace selection. |
+| Duplication and forbidden actions | The Chromium journey resubmits the identical saved action, attempts an earlier workspace’s form after switching, and checks the single durable transition and event. The saved, research and staged protocol cases also cover concurrent requests, stale revisions and lost replies. |
+| Machine negotiation | The TLS matrix checks JSON problems and absence of redirects for unauthenticated access, pending workspace selection, a foreign object and a cross-workspace cursor, and an expired form submission. Authentication errors include the session challenge. |
+| Uniform object denial | The TLS matrix interleaves three rounds for unknown, foreign, expired, policy-denied, credential-unavailable and malformed retained research objects in HTML and JSON. For each representation it checks equal status, content type, cache policy and body, and retains every labeled duration under the existing two-second loopback fixture bound. Deployment timing and overload qualification belong to G02. |
+| Accessible recovery and escaped evidence | Chromium checks page titles, language, viewport, named headings and controls, keyboard focus, recovery navigation and reflow at 320 and 1280 CSS px. The retained-evidence journeys also check escaped HTML and links. |
+| Public independence and audit | Real T09 TLS, native HTTP cookie parity, and the W10 public peer compare the public root and search across GET and POST in HTML, JSON, YAML, CSV and RSS. T09 records the audit and credential protections. |
+
+An expired HTML form submission redirects to a local sign-in recovery page.
+Following its link starts OIDC in a separate browser navigation and returns
+to the workflow index. The console retains `form-action 'self'`. Machine requests
+still receive a 401 problem response.
+
+The hosted x86 Rust Foundation runtime job runs W10 after T09 with the same
+pinned private Valkey binary and the lock-matched Chromium client. It retains
+`W10.json` and the public-cookie peer receipts in the runtime artifact. The
+gate requires both browser viewport receipts, the complete timing matrix, and
+one passing execution of each named case. Compare the receipt’s source SHA to
+the reviewed hosted revision before accepting #916. The protected T03 browser
+gate continues to cover public search separately.
 
 ## Listener and authority
 
