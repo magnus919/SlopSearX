@@ -1038,7 +1038,10 @@ async fn mutation(
             problem(409, "Action already submitted or changed")
         }
         Err(BrowserError::Unavailable | BrowserError::Closed | BrowserError::CompletionUnknown)
-            if matches!(audit, BrowserAuditAction::SavedControl) =>
+            if matches!(
+                audit,
+                BrowserAuditAction::SavedControl | BrowserAuditAction::SavedAck
+            ) =>
         {
             let _ = rt
                 .identity

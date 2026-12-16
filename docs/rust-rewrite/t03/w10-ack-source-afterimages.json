@@ -1,0 +1,40 @@
+[
+  {
+    "path": "crates/ssx-http/src/browser_identity.rs",
+    "current_bytes": 37608,
+    "current_sha256": "e04ed533e7d696508e0235ce707ace6a6c4c13de63ce6139cfddbac03066abf9",
+    "prior_bytes": 37531,
+    "prior_sha256": "47a69c98c1a909340c0b59a5aaa2b7e4f5bb2d0245332511bc664872ff1223f6",
+    "spans": [
+      {
+        "at": 35362,
+        "current": "            if matches!(\n                audit,\n                BrowserAuditAction::SavedControl | BrowserAuditAction::SavedAck\n            ) =>\n",
+        "prior": "            if matches!(audit, BrowserAuditAction::SavedControl) =>\n"
+      }
+    ]
+  },
+  {
+    "path": "crates/ssx-http/tests/t09.rs",
+    "current_bytes": 70592,
+    "current_sha256": "018575ed20f172ffba18edf87ecae2a264d24f72d8937a1d36d09f522e278892",
+    "prior_bytes": 70479,
+    "prior_sha256": "c293676c58fc26c75b1437624ff88718bb98e0480e5513a53d2f187d24111995",
+    "spans": [
+      {
+        "at": 13139,
+        "current": "                .extend([\"workflow.saved.control\", \"workflow.saved.ack\"].map(str::to_owned));\n",
+        "prior": "                .insert(\"workflow.saved.control\".into());\n"
+      },
+      {
+        "at": 13392,
+        "current": "                b.grants.remove(\"workflow.saved.ack\");\n",
+        "prior": ""
+      },
+      {
+        "at": 14993,
+        "current": "                &[\"workflow.saved.control\", \"workflow.saved.ack\"],\n",
+        "prior": "                &[\"workflow.saved.control\"],\n"
+      }
+    ]
+  }
+]

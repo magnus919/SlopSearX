@@ -20,11 +20,13 @@ use ssx_domain::{
 };
 use ssx_infra::{
     browser_identity::BrowserWorkflows,
-    saved_events::{EventPublisher, StaticEventAuthority, observations::NoopEventObserver},
+    saved_events::{
+        EventPublisher, StaticEventAuthority, codec::ConsumerId, observations::NoopEventObserver,
+    },
     valkey::{
         browser_identity::BrowserStore,
         keys,
-        saved::SavedStore,
+        saved::{SavedStore, events::acknowledgement_key},
         search_runtime::{native_staged_limits, native_workflow_grants},
     },
 };
@@ -177,8 +179,16 @@ impl BrowserWorkflow for SavedFixtureWorkflows {
 }
 
 fn form_controls(html: &str) -> BTreeMap<String, String> {
+    select_controls(html, "form[action$='/pause'], form[action$='/resume']")
+}
+
+fn select_controls(html: &str, form: &str) -> BTreeMap<String, String> {
     let doc = Html::parse_document(html);
-    doc.select(&Selector::parse("form[action^='/workflows/'] input[type=hidden]").unwrap())
+    doc.select(&Selector::parse(form).unwrap())
+        .flat_map(|form| {
+            form.select(&Selector::parse("input[type=hidden]").unwrap())
+                .collect::<Vec<_>>()
+        })
         .map(|input| {
             (
                 input.value().attr("name").unwrap().to_owned(),
@@ -446,6 +456,255 @@ async fn w10_saved_protocol_transition_and_replay() {
     );
     assert_eq!(definition(&f).await.revision, 4);
     assert_eq!(events(&f), 2);
+}
+
+async fn select_tenant(fixture: &Fixture, tenant: &str) {
+    let chooser = fixture.get("/auth/tenant").await.text().await.unwrap();
+    assert_eq!(
+        fixture
+            .post(
+                "/auth/tenant",
+                &[("csrf", &csrf(&chooser)), ("tenant", tenant)],
+                &fixture.portal.url
+            )
+            .await
+            .status(),
+        303
+    );
+}
+
+async fn saved_form(fixture: &Fixture, action: &str) -> BTreeMap<String, String> {
+    let page = fixture
+        .get(FIRST)
+        .await
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    select_controls(&page, &format!("form[action$='/{action}']"))
+}
+
+async fn submit_saved(
+    fixture: &Fixture,
+    action: &str,
+    form: &BTreeMap<String, String>,
+) -> reqwest::Response {
+    fixture
+        .post(
+            &format!("{FIRST}/{action}"),
+            &form_fields(form),
+            &fixture.portal.url,
+        )
+        .await
+}
+
+fn workspace_ack_key() -> String {
+    let hashed = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, b"principal");
+    let suffix = hashed.as_ref()[..12]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    acknowledgement_key(
+        &TenantId::new("a").unwrap(),
+        &ConsumerId::new(format!("portal-{suffix}")).unwrap(),
+    )
+}
+
+fn newest_event(fixture: &Fixture) -> String {
+    let stream = keys::saved("events", &TenantId::new("a").unwrap(), None).unwrap();
+    let rows = redis::cmd("XREVRANGE")
+        .arg(stream)
+        .arg("+")
+        .arg("-")
+        .arg("COUNT")
+        .arg(1)
+        .query::<Vec<(String, Vec<Vec<u8>>)>>(&mut fixture.valkey.connection())
+        .unwrap();
+    rows.into_iter().next().unwrap().0
+}
+
+#[tokio::test]
+#[ignore = "run the explicit W10 gate with private TLS, Valkey and Chromium"]
+async fn w10_saved_acknowledgement_fences_and_replays() {
+    let f = Fixture::with_saved(true, true).await;
+    assert_eq!(f.login().await.status(), 303);
+    select_tenant(&f, "a").await;
+    assert!(saved_form(&f, "ack").await.is_empty());
+    assert_eq!(
+        submit_saved(&f, "pause", &saved_form(&f, "pause").await)
+            .await
+            .status(),
+        303
+    );
+    let first_event = newest_event(&f);
+    let ack_key = workspace_ack_key();
+    let read_ack = || {
+        redis::cmd("GET")
+            .arg(&ack_key)
+            .query::<Option<String>>(&mut f.valkey.connection())
+            .unwrap()
+    };
+    let stale = saved_form(&f, "ack").await;
+    assert_eq!(stale["expected_revision"], "2");
+    assert!(!stale["cursor"].contains(&first_event));
+    assert_eq!(
+        f.post(
+            &format!("{FIRST}/ack"),
+            &form_fields(&stale),
+            "https://foreign.invalid"
+        )
+        .await
+        .status(),
+        403
+    );
+    assert_eq!(read_ack(), None);
+    assert_eq!(
+        submit_saved(&f, "resume", &saved_form(&f, "resume").await)
+            .await
+            .status(),
+        303
+    );
+    assert_eq!(submit_saved(&f, "ack", &stale).await.status(), 409);
+    assert_eq!(read_ack(), None);
+
+    let valid = saved_form(&f, "ack").await;
+    assert_eq!(valid["expected_revision"], "3");
+    let mut forged = valid.clone();
+    forged.insert("cursor".into(), format!("{}z", forged["cursor"]));
+    for (target, form) in [
+        (format!("{FIRST}/ack"), forged),
+        (
+            "/workflows/saved_search/nonexistent/ack".into(),
+            valid.clone(),
+        ),
+        (format!("{FOREIGN}/ack"), valid.clone()),
+    ] {
+        let mut form = form;
+        form.insert(
+            "idempotency_key".into(),
+            format!("negative-{target}-control"),
+        );
+        let response = f
+            .client
+            .post(format!("{}{target}", f.portal.url))
+            .header("origin", &f.portal.url)
+            .header("accept", "application/json")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(
+                url::form_urlencoded::Serializer::new(String::new())
+                    .extend_pairs(form.iter())
+                    .finish(),
+            )
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 404);
+        assert_eq!(
+            response.json::<serde_json::Value>().await.unwrap()["status"],
+            404
+        );
+    }
+    assert_eq!(read_ack(), None);
+    select_tenant(&f, "b").await;
+    let mut other_workspace = valid.clone();
+    other_workspace.insert(
+        "csrf".into(),
+        csrf(&f.get(FOREIGN).await.text().await.unwrap()),
+    );
+    assert_eq!(
+        f.post(
+            &format!("{FOREIGN}/ack"),
+            &form_fields(&other_workspace),
+            &f.portal.url
+        )
+        .await
+        .status(),
+        403
+    );
+    assert_eq!(read_ack(), None);
+    select_tenant(&f, "a").await;
+    let valid = saved_form(&f, "ack").await;
+    let (one, two) = tokio::join!(
+        submit_saved(&f, "ack", &valid),
+        submit_saved(&f, "ack", &valid)
+    );
+    assert!(
+        [one.status(), two.status()]
+            .iter()
+            .any(|status| status.as_u16() == 303)
+    );
+    assert!(
+        [one.status(), two.status()]
+            .iter()
+            .all(|status| matches!(status.as_u16(), 303 | 409))
+    );
+    assert_eq!(read_ack().as_deref(), Some(first_event.as_str()));
+    assert_eq!(events(&f), 1);
+    assert!(saved_form(&f, "ack").await.is_empty());
+    assert_eq!(definition(&f).await.revision, 3);
+
+    assert_eq!(
+        submit_saved(&f, "pause", &saved_form(&f, "pause").await)
+            .await
+            .status(),
+        303
+    );
+    let second_event = newest_event(&f);
+    let second = saved_form(&f, "ack").await;
+    f.workflows.fail.store(true, Ordering::SeqCst);
+    let lost = submit_saved(&f, "ack", &second).await;
+    assert_eq!(lost.status(), 503);
+    assert_eq!(
+        lost.json::<serde_json::Value>().await.unwrap()["title"],
+        "Action outcome temporarily unavailable"
+    );
+    assert_eq!(read_ack().as_deref(), Some(second_event.as_str()));
+    assert_eq!(submit_saved(&f, "ack", &second).await.status(), 409);
+    let expires = || {
+        redis::cmd("PEXPIRETIME")
+            .arg(&ack_key)
+            .query::<i64>(&mut f.valkey.connection())
+            .unwrap()
+    };
+    let after_commit = expires();
+    delete_private_keys(&f, "portal:native:v1:*:mutation:*");
+    assert_eq!(submit_saved(&f, "ack", &second).await.status(), 303);
+    assert_eq!(
+        expires(),
+        after_commit,
+        "durable replay must not rewrite the workspace acknowledgement"
+    );
+    assert_eq!(events(&f), 2);
+    assert_eq!(definition(&f).await.revision, 4);
+
+    assert_eq!(
+        submit_saved(&f, "resume", &saved_form(&f, "resume").await)
+            .await
+            .status(),
+        303
+    );
+    assert_eq!(
+        submit_saved(&f, "pause", &saved_form(&f, "pause").await)
+            .await
+            .status(),
+        303
+    );
+    let last_event = newest_event(&f);
+    let expiring = saved_form(&f, "ack").await;
+    delete_private_keys(&f, "portal:native:v1:*:session:*");
+    let denied = submit_saved(&f, "ack", &expiring).await;
+    assert_eq!(denied.status(), 303);
+    assert!(
+        denied.headers()["location"]
+            .to_str()
+            .unwrap()
+            .starts_with("/auth/login?")
+    );
+    assert_eq!(read_ack().as_deref(), Some(second_event.as_str()));
+    index::browser_journey(&f, "inbox-ack", "inbox-ack").await;
+    assert_eq!(read_ack().as_deref(), Some(last_event.as_str()));
+    assert_eq!(events(&f), 3);
 }
 
 #[tokio::test]

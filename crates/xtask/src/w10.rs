@@ -6,6 +6,7 @@ use std::path::Path;
 const CASES: &[&str] = &[
     "w10_saved::w10_saved_protocol_transition_and_replay",
     "w10_saved::w10_saved_keyboard_browser_journey",
+    "w10_saved::w10_saved_acknowledgement_fences_and_replays",
     "w10_saved::index::w10_combined_index_cursor_evidence",
     "w10_saved::index::w10_research_retry_keeps_authorized_attempt_snapshots",
     "w10_saved::index::w10_fractional_cursors_and_renewed_research_ttl",
@@ -69,6 +70,6 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
         }
     }
     records.push(json!({"role":"w10-protected-workflow-read-and-saved-control", "completed_cases":CASES,
-        "remaining":["research cancel and retry","saved event acknowledgement","staged composition","final protected browser qualification"]}));
+        "remaining":["research cancel and retry","staged composition","final protected browser qualification"]}));
     Ok(())
 }

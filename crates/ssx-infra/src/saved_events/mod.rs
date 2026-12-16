@@ -152,6 +152,14 @@ impl EventPublisher {
         Ok(progress.cursor)
     }
 }
+pub(crate) struct SavedBrowserAck<'a> {
+    pub(crate) id: &'a ssx_domain::SavedSearchId,
+    pub(crate) consumer: &'a ConsumerId,
+    pub(crate) cursor: &'a Cursor,
+    pub(crate) idempotency: &'a str,
+    pub(crate) revision: u64,
+}
+
 pub struct SavedBrowserControl<'a> {
     pub id: &'a ssx_domain::SavedSearchId,
     pub principal: &'a str,
@@ -160,11 +168,12 @@ pub struct SavedBrowserControl<'a> {
     pub paused: bool,
 }
 
-struct EventRead {
-    value: Value,
+pub(crate) struct EventRead {
+    pub(crate) value: Value,
     outcome: ReadOutcome,
     oldest: Option<BacklogAge>,
-    continuation: Option<Cursor>,
+    pub(crate) continuation: Option<Cursor>,
+    pub(crate) acknowledgement: Option<Cursor>,
 }
 
 #[derive(Clone)]
@@ -208,7 +217,7 @@ impl EventService {
         }
         .await;
         match self.observe_read(result) {
-            Ok((value, _)) => value,
+            Ok(read) => read.value,
             Err(error) => error,
         }
     }
@@ -218,7 +227,7 @@ impl EventService {
         consumer: &ConsumerId,
         cursor: Option<&Cursor>,
         limit: usize,
-    ) -> Result<(Value, Option<Cursor>), Value> {
+    ) -> Result<EventRead, Value> {
         let result = async {
             self.grant()?;
             self.read_inner(consumer, cursor, limit, true).await
@@ -227,17 +236,14 @@ impl EventService {
         self.observe_read(result)
     }
 
-    fn observe_read(
-        &self,
-        result: Result<EventRead, Value>,
-    ) -> Result<(Value, Option<Cursor>), Value> {
+    fn observe_read(&self, result: Result<EventRead, Value>) -> Result<EventRead, Value> {
         match result {
             Ok(read) => {
                 self.publisher.observer.observe(EventObservation::Read {
                     outcome: read.outcome,
                     oldest_age_seconds: read.oldest,
                 });
-                Ok((read.value, read.continuation))
+                Ok(read)
             }
             Err(error) => {
                 self.publisher.observer.observe(EventObservation::Read {
@@ -278,6 +284,11 @@ impl EventService {
         } else {
             None
         };
+        let acknowledgement = batch
+            .events
+            .last()
+            .filter(|(cursor, _)| cursor > &batch.acknowledged)
+            .map(|(cursor, _)| cursor.clone());
         let mut events = Vec::new();
         let mut redacted_count = 0;
         for (cursor, event) in &batch.events {
@@ -324,6 +335,7 @@ impl EventService {
             outcome,
             oldest,
             continuation,
+            acknowledgement,
         })
     }
     pub async fn ack(&self, consumer: &str, cursor: &str) -> Value {
@@ -364,6 +376,36 @@ impl EventService {
                 AckStatus::Idempotent => AckOutcome::Idempotent,
             },
         ))
+    }
+    pub(crate) async fn ack_from_browser(
+        &self,
+        request: &SavedBrowserAck<'_>,
+        policy: &ssx_application::saved::SavedPolicy<'_>,
+    ) -> Result<(), EventError> {
+        if !self.publisher.authority.events_granted() {
+            return Err(Error::Missing.into());
+        }
+        let result = self
+            .store
+            .acknowledge_from_browser(request, policy, self.publisher.limits)
+            .await;
+        let observation = match &result {
+            Ok(ack) => match ack.status {
+                AckStatus::Advanced => AckOutcome::Advanced,
+                AckStatus::Idempotent => AckOutcome::Idempotent,
+            },
+            Err(EventError::ConsumerCapacity) => {
+                self.publisher
+                    .observer
+                    .observe(EventObservation::Capacity(Capacity::Consumer));
+                AckOutcome::Rejected
+            }
+            Err(_) => AckOutcome::Rejected,
+        };
+        self.publisher
+            .observer
+            .observe(EventObservation::Ack(observation));
+        result.map(|_| ())
     }
     pub async fn control_from_browser(
         &self,
