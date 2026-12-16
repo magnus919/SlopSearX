@@ -323,36 +323,119 @@ impl SavedStore {
             return Err(Error::Missing);
         }
         let next = prepare_pause(policy, &current, true, now)?;
-        let event = Event::definition(
-            &next,
-            crate::saved_events::codec::EventType::DefinitionPaused,
-            now,
-            &crate::saved_events::codec::event_id()?,
-        )?;
+        let cursor = self
+            .commit_saved_control(&next, &raw, now, Some(limits), None)
+            .await?
+            .flatten()
+            .ok_or(Error::Malformed)?;
+        Ok((next, cursor))
+    }
+
+    pub(crate) async fn control_from_browser(
+        &self,
+        request: &crate::saved_events::SavedBrowserControl<'_>,
+        policy: &SavedPolicy<'_>,
+        limits: Option<EventLimits>,
+    ) -> Result<bool, Error> {
+        use sha2::{Digest, Sha256};
+        let (raw, current) = self.raw(request.id).await?;
+        let now = self.now().await?;
+        if current.deleted
+            || current.expires_at.get() <= now
+            || !policy.saved_granted
+            || policy
+                .search
+                .retained_engine_rejection(&current.engines, "engines")
+                .is_err()
+        {
+            return Err(Error::Missing);
+        }
+        let fingerprint = |parts: &[&str]| -> Result<String, Error> {
+            let bytes = ssx_json::to_vec(&ssx_json::json!(parts)).map_err(|_| Error::Malformed)?;
+            Ok(Sha256::digest(bytes)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect())
+        };
+        let identity =
+            fingerprint(&[self.tenant.as_str(), request.principal, request.idempotency])?;
+        let key = format!("portal:saved-control:v1:{identity}");
+        let transition = if request.paused { "pause" } else { "resume" };
+        let revision = request.revision.to_string();
+        let digest = fingerprint(&[request.id.as_str(), &revision, transition])?;
+        match self.backend.get(&key).await {
+            Read::Found(bytes) if bytes == digest.as_bytes() => return Ok(false),
+            Read::Found(_) => return Err(Error::Conflict),
+            Read::Missing => (),
+            Read::Unavailable => return Err(Error::Store(Failure::Unavailable)),
+            Read::Closed => return Err(Error::Store(Failure::Closed)),
+            Read::Malformed => return Err(Error::Malformed),
+        }
+        if current.revision != request.revision {
+            return Err(Error::Conflict);
+        }
+        let next = prepare_pause(policy, &current, request.paused, now)?;
+        Ok(self
+            .commit_saved_control(&next, &raw, now, limits, Some((&key, &digest)))
+            .await?
+            .is_some())
+    }
+
+    /// Outer None is a durable replay. Inner None is an applied change without an outbox event.
+    async fn commit_saved_control(
+        &self,
+        next: &SavedDefinition,
+        raw: &[u8],
+        now: f64,
+        limits: Option<EventLimits>,
+        receipt: Option<(&str, &str)>,
+    ) -> Result<Option<Option<Cursor>>, Error> {
+        let id = next.search_id.as_str();
+        let event = if next.paused && limits.is_some() {
+            Event::definition(
+                next,
+                crate::saved_events::codec::EventType::DefinitionPaused,
+                now,
+                &crate::saved_events::codec::event_id()?,
+            )?
+            .bytes()?
+        } else {
+            Vec::new()
+        };
+        let limits = limits.unwrap_or_default();
         let bytes = ssx_json::to_vec(&next.stored_payload()?).map_err(|_| Error::Malformed)?;
         let mut cmd = redis::cmd("EVAL");
         cmd.arg(PAUSE)
-            .arg(6)
-            .arg(self.key("definition", id.as_str()))
+            .arg(6 + usize::from(receipt.is_some()))
+            .arg(self.key("definition", id))
             .arg(self.index("due"))
-            .arg(self.key("lease", id.as_str()))
-            .arg(self.key("baseline", id.as_str()))
+            .arg(self.key("lease", id))
+            .arg(self.key("baseline", id))
             .arg(self.index("recent"))
-            .arg(self.index("events"))
-            .arg(raw)
+            .arg(self.index("events"));
+        if let Some((key, _)) = receipt {
+            cmd.arg(key);
+        }
+        cmd.arg(raw)
             .arg(bytes)
             .arg(next.expires_at.get())
             .arg(next.created_at.get())
             .arg(next.next_due.get())
-            .arg(id.as_str())
-            .arg(event.bytes()?)
+            .arg(id)
+            .arg(event)
             .arg(limits.retention_seconds)
-            .arg(limits.capacity);
+            .arg(limits.capacity)
+            .arg(if next.paused { "1" } else { "0" });
+        if let Some((_, digest)) = receipt {
+            cmd.arg(digest);
+        }
         let (status, cursor): (i64, String) =
             redis::from_redis_value(self.backend.execute(cmd, true).await?)
                 .map_err(|_| Error::Malformed)?;
         match status {
-            1 => Ok((next, Cursor::new(cursor)?)),
+            1 if cursor.is_empty() => Ok(Some(None)),
+            1 => Ok(Some(Some(Cursor::new(cursor)?))),
+            2 if receipt.is_some() => Ok(None),
             -1 => Err(Error::Missing),
             -2 => Err(Error::Conflict),
             -5 => Err(Error::OutboxCapacity),

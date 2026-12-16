@@ -1,6 +1,9 @@
 //! Actual TLS loopback IdP/browser peers and private Valkey only. No provider calls.
 #[path = "support/t03_peer.rs"]
 mod t03_peer;
+#[cfg(feature = "w10-test")]
+#[path = "support/w10_saved.rs"]
+mod w10_saved;
 use aws_lc_rs::{
     rand::SystemRandom,
     rsa::KeySize,
@@ -155,7 +158,7 @@ struct Workflows {
     calls: AtomicUsize,
     received: Mutex<Vec<Vec<(String, String)>>>,
     debug: Mutex<Vec<String>>,
-    fail: std::sync::atomic::AtomicBool,
+    fail: Arc<std::sync::atomic::AtomicBool>,
 }
 impl BrowserWorkflow for Workflows {
     fn read<'a>(
@@ -163,7 +166,7 @@ impl BrowserWorkflow for Workflows {
         c: &'a BrowserContext,
         kind: Option<&'a str>,
         id: Option<&'a str>,
-    ) -> PortFuture<'a, Result<String, BrowserError>> {
+    ) -> PortFuture<'a, Result<BrowserWorkflowPage, BrowserError>> {
         Box::pin(async move {
             if kind.is_some()
                 && id
@@ -175,7 +178,10 @@ impl BrowserWorkflow for Workflows {
             {
                 return Err(BrowserError::Missing);
             }
-            Ok(format!("{}:{}", c.tenant_label, c.tenant_id))
+            Ok(BrowserWorkflowPage::Summary(format!(
+                "{}:{}",
+                c.tenant_label, c.tenant_id
+            )))
         })
     }
     fn mutate<'a>(
@@ -358,6 +364,9 @@ struct Fixture {
 }
 impl Fixture {
     async fn new(multi: bool) -> Self {
+        Self::with_saved(multi, false).await
+    }
+    async fn with_saved(multi: bool, saved: bool) -> Self {
         let valkey = PrivateValkey::start();
         let (config, root) = tls();
         let idp_listener = listener().await;
@@ -389,8 +398,16 @@ impl Fixture {
             revision: 1,
             enabled: true,
         }];
+        if saved {
+            memberships[0]
+                .grants
+                .insert("workflow.saved.control".into());
+        }
         if multi {
             let mut b = memberships[0].clone();
+            if saved {
+                b.grants.remove("workflow.saved.control");
+            }
             b.tenant_id = "b".into();
             b.display_name = "Tenant B".into();
             memberships.push(b)
@@ -427,15 +444,29 @@ impl Fixture {
             .unwrap(),
         );
         let workflows = Arc::new(Workflows::default());
+        #[cfg(feature = "w10-test")]
+        let (workflow, enabled): (Arc<dyn BrowserWorkflow>, &[&str]) = if saved {
+            (
+                Arc::new(w10_saved::seed_and_open(&valkey, workflows.fail.clone()).await),
+                &["workflow.saved.control"],
+            )
+        } else {
+            (
+                workflows.clone(),
+                &["workflow.research.cancel", "workflow.compose"],
+            )
+        };
+        #[cfg(not(feature = "w10-test"))]
+        let (workflow, enabled): (Arc<dyn BrowserWorkflow>, &[&str]) = (
+            workflows.clone(),
+            &["workflow.research.cancel", "workflow.compose"],
+        );
         let runtime = BrowserRuntime::new(
             authority.clone(),
-            workflows.clone(),
+            workflow,
             &portal_origin,
             actions(),
-            ["workflow.research.cancel", "workflow.compose"]
-                .into_iter()
-                .map(String::from)
-                .collect(),
+            enabled.iter().map(|action| (*action).to_owned()).collect(),
             false,
         )
         .unwrap();

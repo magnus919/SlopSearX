@@ -152,6 +152,14 @@ impl EventPublisher {
         Ok(progress.cursor)
     }
 }
+pub struct SavedBrowserControl<'a> {
+    pub id: &'a ssx_domain::SavedSearchId,
+    pub principal: &'a str,
+    pub idempotency: &'a str,
+    pub revision: u64,
+    pub paused: bool,
+}
+
 #[derive(Clone)]
 pub struct EventService {
     store: SavedStore,
@@ -299,6 +307,30 @@ impl EventService {
             },
         ))
     }
+    pub async fn control_from_browser(
+        &self,
+        request: &SavedBrowserControl<'_>,
+        policy: &ssx_application::saved::SavedPolicy<'_>,
+    ) -> Result<(), Error> {
+        let publish = request.paused && self.publisher.authority.events_granted();
+        let result = self
+            .store
+            .control_from_browser(request, policy, publish.then_some(self.publisher.limits))
+            .await;
+        match result {
+            Ok(true) if publish => self
+                .publisher
+                .observer
+                .observe(EventObservation::Published(EventType::DefinitionPaused)),
+            Err(Error::OutboxCapacity) => self
+                .publisher
+                .observer
+                .observe(EventObservation::Capacity(Capacity::Stream)),
+            _ => (),
+        }
+        result.map(|_| ())
+    }
+
     pub async fn pause(
         &self,
         id: &ssx_domain::SavedSearchId,

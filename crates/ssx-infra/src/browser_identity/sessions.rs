@@ -35,6 +35,10 @@ impl BrowserKeys {
         }
         Ok(Self { current, previous })
     }
+    pub fn audit_key(&self) -> Result<BrowserSecret, BrowserError> {
+        BrowserSecret::new(mac(&self.current, b"portal-audit"))
+    }
+
     fn candidates(&self, prefix: &str, handle: &BrowserSecret, now: u64) -> Vec<String> {
         let mut keys = vec![format!(
             "{prefix}:{}",

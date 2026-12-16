@@ -9,6 +9,7 @@ use axum::{
     routing::{get, post},
 };
 use ssx_application::browser_identity::{BrowserIdentity, BrowserMutation, BrowserWorkflow};
+mod workflow_portal;
 use ssx_domain::browser_identity::*;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -169,6 +170,44 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Brow
         Self(*stream.remote_addr())
     }
 }
+pub fn browser_tls_config(
+    certificates: &[u8],
+    key: &[u8],
+) -> Result<Arc<rustls::ServerConfig>, BrowserError> {
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
+    let certificates = CertificateDer::pem_slice_iter(certificates)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| BrowserError::InvalidInput)?;
+    let key = PrivateKeyDer::from_pem_slice(key).map_err(|_| BrowserError::InvalidInput)?;
+    let config = rustls::ServerConfig::builder_with_provider(
+        rustls::crypto::aws_lc_rs::default_provider().into(),
+    )
+    .with_safe_default_protocol_versions()
+    .map_err(|_| BrowserError::InvalidInput)?
+    .with_no_client_auth()
+    .with_single_cert(certificates, key)
+    .map_err(|_| BrowserError::InvalidInput)?;
+    Ok(Arc::new(config))
+}
+
+/// Standalone T09 listener. The public search listener has its own routing and peer identity.
+pub async fn serve_workflow_console(
+    listener: tokio::net::TcpListener,
+    tls: Arc<rustls::ServerConfig>,
+    runtime: BrowserRuntime,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
+    let router = browser_router(runtime).route("/", get(|| async {
+        axum::response::Html(r#"<!doctype html><html lang="en"><title>Workflow console</title><h1>Workflow console</h1><a href="/workflows">Open workflows</a>"#)
+    }));
+    axum::serve(
+        BrowserTlsListener::new(listener, tls),
+        router.into_make_service_with_connect_info::<BrowserTlsPeer>(),
+    )
+    .with_graceful_shutdown(shutdown)
+    .await
+}
+
 pub fn browser_router(runtime: BrowserRuntime) -> Router {
     Router::new()
         .route("/auth/login", get(login))
@@ -180,6 +219,7 @@ pub fn browser_router(runtime: BrowserRuntime) -> Router {
         .route("/workflows/{kind}/{id}/{action}", post(mutation))
         .route_layer(middleware::from_fn_with_state(runtime.clone(), boundary))
         .with_state(runtime)
+        .route("/workflows/console.css", get(workflow_portal::stylesheet))
 }
 async fn boundary(State(rt): State<BrowserRuntime>, request: Request, next: Next) -> Response {
     let id = match request_id(request.headers()) {
@@ -708,7 +748,10 @@ async fn detail(
 ) -> Response {
     read(rt, request, Some((kind, id))).await
 }
-fn unavailable() -> Response {
+fn unavailable(machine_request: bool) -> Response {
+    if machine_request {
+        return problem(404, "Not found or unavailable");
+    }
     let mut r=axum::response::Html("<!doctype html><h1>Not found or unavailable</h1><p>The workflow is unavailable. It may be unknown, expired, revoked, or outside your current access.</p>").into_response();
     *r.status_mut() = StatusCode::NOT_FOUND;
     r
@@ -772,7 +815,13 @@ async fn read(rt: BrowserRequest, request: Request, object: Option<(String, Stri
     {
         return problem(503, "Audit temporarily unavailable");
     }
-    match result{Ok(body)=>axum::response::Html(format!("<h1>Workflows</h1><pre>{}</pre><form method=\"post\" action=\"/auth/logout\"><input type=\"hidden\" name=\"csrf\" value=\"{}\"><button>Sign out</button></form>",escape(&body),c.csrf.expose())).into_response(),Err(_)=>unavailable()}
+    match result {
+        Ok(page) => workflow_portal::render(page, &c, &rt.mutations),
+        Err(BrowserError::Unavailable | BrowserError::Closed | BrowserError::CompletionUnknown) => {
+            problem(503, "Workflow access temporarily unavailable")
+        }
+        Err(_) => unavailable(machine(request.headers())),
+    }
 }
 async fn mutation(
     Extension(rt): Extension<BrowserRequest>,
@@ -954,6 +1003,22 @@ async fn mutation(
             .await;
             problem(409, "Action already submitted or changed")
         }
+        Err(BrowserError::Unavailable | BrowserError::Closed | BrowserError::CompletionUnknown)
+            if matches!(audit, BrowserAuditAction::SavedControl) =>
+        {
+            let _ = rt
+                .identity
+                .audit(
+                    &rt.request_id,
+                    audit,
+                    BrowserAuditOutcome::Failed,
+                    BrowserAuditReason::StoreUnavailable,
+                    Some(&c),
+                    Some((&kind, &id)),
+                )
+                .await;
+            problem(503, "Action outcome temporarily unavailable")
+        }
         Err(_) => {
             denied(
                 &rt,
@@ -963,7 +1028,7 @@ async fn mutation(
                 Some((&kind, &id)),
             )
             .await;
-            unavailable()
+            unavailable(machine(&headers))
         }
     }
 }

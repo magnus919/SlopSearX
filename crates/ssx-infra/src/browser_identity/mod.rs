@@ -103,3 +103,5 @@ pub(crate) fn strict_json(bytes: &[u8]) -> Result<Value, BrowserError> {
     d.end().map_err(|_| BrowserError::Malformed)?;
     Ok(v)
 }
+mod workflows;
+pub use workflows::SavedBrowserWorkflows;

@@ -78,6 +78,8 @@ const OAUTH_MCP_SHA: &str = "0d5fc70fe07b34019f0a0aeffd9843bafd1c5e5ea831a922f89
 const T07_IDNA_EDGE: usize = 70349;
 const T07_TEXT_EDGE: usize = 70373;
 const T03_READER_PATH: &str = "docs/rust-rewrite/t03/source-successor-v1.rs";
+const W10_T03_READER_SOURCE: &str = include_str!("w10-t03-reader-afterimage.json");
+const W10_T03_READER_SHA: &str = "54c295a0276f41f36fce676afc2c1b9da0f25a44107f4f9daa09b4ffe7ae33c2";
 const T09_T03_READER_SOURCE: &str = include_str!("t09-t03-reader-afterimage.json");
 const T09_T03_READER_SHA: &str = "e4113304ad4054a298f51cf2fabccd1749b2c423560c4e3c7bff9928fa4a5d39";
 
@@ -454,13 +456,22 @@ fn project_row(row: &Row, current: &[u8]) -> Result<Vec<u8>> {
         a11_replay_source::NATIVE_READER | a11_replay_source::SHARED_READER => {
             Some(a11_replay_source::prior(&row.path, current)?)
         }
-        T03_READER_PATH => Some(source_afterimage::prior(
-            T09_T03_READER_SOURCE,
-            T09_T03_READER_SHA,
-            &row.path,
-            current,
-            0o644,
-        )?),
+        T03_READER_PATH => {
+            let t09 = source_afterimage::prior(
+                W10_T03_READER_SOURCE,
+                W10_T03_READER_SHA,
+                &row.path,
+                current,
+                0o644,
+            )?;
+            Some(source_afterimage::prior(
+                T09_T03_READER_SOURCE,
+                T09_T03_READER_SHA,
+                &row.path,
+                &t09,
+                0o644,
+            )?)
+        }
         _ => None,
     };
     project_spans(row, preceding.as_deref().unwrap_or(current))

@@ -1,6 +1,7 @@
 use clap::Parser;
 
 mod native_search;
+mod workflow_console;
 
 #[derive(Parser)]
 #[command(about = "SlopSearX native HTTP server")]
@@ -16,10 +17,17 @@ struct Args {
     /// Select an enabled adapter. Repeat to narrow the configured set.
     #[arg(long)]
     engine: Vec<String>,
+    /// Serve the opt-in saved-workflow TLS listener instead of public HTTP.
+    #[arg(long, conflicts_with = "engine")]
+    workflow_console: bool,
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let args = Args::parse();
-    native_search::serve(args.listen, args.engine, args.allow_non_loopback).await
+    if args.workflow_console {
+        workflow_console::serve(args.listen, args.allow_non_loopback).await
+    } else {
+        native_search::serve(args.listen, args.engine, args.allow_non_loopback).await
+    }
 }
