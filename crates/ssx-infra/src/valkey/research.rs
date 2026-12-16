@@ -1,5 +1,6 @@
 //! Tenant-scoped research authority built on F07. No worker loop or provider calls.
 pub(crate) mod browser;
+pub(crate) mod browser_compose;
 pub mod census;
 use super::{
     Failure, Ownership, Read, TokenSource, Valkey, keys,
@@ -53,7 +54,8 @@ if existing then
     if not id then return {-1, ''} end
     return {0, id}
 end
-local legacy = redis.pcall('GET', KEYS[3])
+-- Browser commands only accept their native mapping, never a legacy alias.
+local legacy = ARGV[12] == nil and redis.pcall('GET', KEYS[3])
 if type(legacy) == 'string' then
     local id = verified_id(legacy)
     if id then

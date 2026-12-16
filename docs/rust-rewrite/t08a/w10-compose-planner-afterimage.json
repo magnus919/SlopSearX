@@ -1,0 +1,69 @@
+{
+  "path": "crates/ssx-infra/src/research_planning.rs",
+  "current_bytes": 103132,
+  "current_sha256": "056d1d4e950fdbcc3805fe944e141bfca26f6e95b67e1195be9188f90ee07990",
+  "prior_bytes": 99385,
+  "prior_sha256": "a76617778e4bc488daec3597a7318e41b27a208896fd124ea366f88dc04df7e8",
+  "spans": [
+    {
+      "at": 371,
+      "current": "        research::{\n            Error as StoreError, JobRead, ResearchStore, browser_compose::BrowserCompositionFence,\n        },\n",
+      "prior": "        research::{Error as StoreError, JobRead, ResearchStore},\n"
+    },
+    {
+      "at": 22096,
+      "current": "struct BrowserAdmission<'a> {\n    fence: &'a BrowserCompositionFence,\n    permitted: &'a (dyn Fn(&ResearchJob) -> bool + Sync),\n}\n\n",
+      "prior": ""
+    },
+    {
+      "at": 44987,
+      "current": "        stop: watch::Receiver<bool>,\n    ) -> Result<(ResearchJob, bool)> {\n        self.admit_inner(tenant, args, stop, None).await\n    }\n\n    pub(crate) async fn admit_browser_composed(\n        mut self,\n        tenant: TenantId,\n        args: &Value,\n        sources: Arc<SourceResolver>,\n        fence: &BrowserCompositionFence,\n        permitted: &(dyn Fn(&ResearchJob) -> bool + Sync),\n    ) -> Result<(ResearchJob, bool)> {\n        self.sources.insert(tenant.clone(), sources);\n        let (_stop_guard, stop) = watch::channel(false);\n        self.admit_inner(\n            tenant,\n            args,\n            stop,\n            Some(BrowserAdmission { fence, permitted }),\n        )\n        .await\n    }\n\n    async fn admit_inner(\n        &self,\n        tenant: TenantId,\n        args: &Value,\n",
+      "prior": ""
+    },
+    {
+      "at": 45830,
+      "current": "        browser: Option<BrowserAdmission<'_>>,\n",
+      "prior": ""
+    },
+    {
+      "at": 45916,
+      "current": "        let browser_fence = browser.as_ref().map(|admission| admission.fence);\n",
+      "prior": ""
+    },
+    {
+      "at": 47172,
+      "current": "        if let Some(fence) = browser_fence\n            && source.as_ref().is_none_or(|source| !fence.matches(source))\n        {\n            return Err(bad(\n                \"idempotency_conflict\",\n                \"staged evidence changed during admission\",\n            ));\n        }\n",
+      "prior": ""
+    },
+    {
+      "at": 47506,
+      "current": "            let mut request = json!({\n                \"source\": source.artifact.to_value(),\n                \"question\": question,\n                \"strategy\": strategy,\n                \"max_queries\": args[\"max_queries\"],\n                \"max_engines_per_query\": args[\"max_engines_per_query\"],\n                \"deadline\": args[\"deadline\"],\n                \"initial_plan\": args[\"initial_plan\"],\n                \"subquestions\": args[\"subquestions\"],\n                \"max_attempts\": args[\"max_attempts\"],\n                \"max_engine_attempts\": args[\"max_engine_attempts\"],\n                \"max_results\": args[\"max_results\"]\n            });\n            if let Some(fence) = browser_fence {\n                request[\"question\"] = json!(raw_question);\n                request[\"browser_revision\"] = json!(fence.submitted_revision);\n                request[\"browser_snapshot_digest\"] = json!(fence.snapshot_digest());\n            }\n            sha(&request, true)\n",
+      "prior": "            sha(\n                &json!({\n                    \"source\": source.artifact.to_value(),\n                    \"question\": question,\n                    \"strategy\": strategy,\n                    \"max_queries\": args[\"max_queries\"],\n                    \"max_engines_per_query\": args[\"max_engines_per_query\"],\n                    \"deadline\": args[\"deadline\"],\n                    \"initial_plan\": args[\"initial_plan\"],\n                    \"subquestions\": args[\"subquestions\"],\n                    \"max_attempts\": args[\"max_attempts\"],\n                    \"max_engine_attempts\": args[\"max_engine_attempts\"],\n                    \"max_results\": args[\"max_results\"]\n                }),\n                true,\n            )\n"
+    },
+    {
+      "at": 48933,
+      "current": "        if browser_fence.is_none()\n            && let Some(key) = idempotency_key.as_ref().filter(|key| !key.is_empty())\n        {\n",
+      "prior": "        if let Some(key) = idempotency_key.as_ref().filter(|key| !key.is_empty()) {\n"
+    },
+    {
+      "at": 51685,
+      "current": "        let (mut queries, mut warnings) = match args.get(\"initial_plan\") {\n",
+      "prior": "        let (queries, warnings) = match args.get(\"initial_plan\") {\n"
+    },
+    {
+      "at": 52377,
+      "current": "        if browser_fence.is_some() {\n            // The composed worker reauthorizes every persisted query. Keep\n            // unavailable template scopes in warnings, with no queued query.\n            queries.retain(|query| {\n                if query.engines.is_empty() {\n                    warnings.push(format!(\n                        \"No permitted engines for intent '{}'\",\n                        query.intent\n                    ));\n                    false\n                } else {\n                    true\n                }\n            });\n            if queries.is_empty() {\n                return Err(bad(\"source_policy_denied\", \"no permitted research scopes\"));\n            }\n            for (index, query) in queries.iter_mut().enumerate() {\n                query.index = index as u64;\n            }\n        }\n",
+      "prior": ""
+    },
+    {
+      "at": 55082,
+      "current": "        if let Some(admission) = &browser\n            && !(admission.permitted)(&job)\n        {\n            return Err(bad(\n                \"source_policy_denied\",\n                \"workflow authorization changed\",\n            ));\n        }\n        let jobs = self.jobs.for_tenant(tenant);\n        let (accepted, created) = if let Some(fence) = browser_fence {\n            jobs.create_browser_composed(&job, fence)\n                .await\n                .map_err(|error| match error {\n                    StoreError::Conflict => bad(\n                        \"idempotency_conflict\",\n                        \"staged evidence changed during admission\",\n                    ),\n                    StoreError::Missing | StoreError::Expired => {\n                        bad(\"source_not_found\", \"source artifact was not found\")\n                    }\n                    error => store_error(error),\n                })?\n        } else {\n            jobs.create(&job).await.map_err(store_error)?\n        };\n",
+      "prior": "        let (accepted, created) = self\n            .jobs\n            .for_tenant(tenant)\n            .create(&job)\n            .await\n            .map_err(store_error)?;\n"
+    },
+    {
+      "at": 56173,
+      "current": "        }\n        if let Some(admission) = &browser {\n            if !(admission.permitted)(&accepted) {\n                return Err(bad(\n                    \"source_policy_denied\",\n                    \"workflow authorization changed\",\n                ));\n            }\n            let id = JobId::new(&accepted.job_id).map_err(domain)?;\n            jobs.repair_indexes(&id).await.map_err(store_error)?;\n",
+      "prior": ""
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 //! Tenant-scoped retained workflow reads and actions.
+mod compose;
 mod evidence;
 use self::evidence::Evidence;
 use super::{equals, hex, mac};
@@ -26,8 +27,9 @@ use ssx_application::{
     PortFuture,
     browser_identity::{
         BrowserEvidenceSection, BrowserMutation, BrowserResearchControl,
-        BrowserSavedControl as Control, BrowserSavedInbox, BrowserWorkflow, BrowserWorkflowDetail,
-        BrowserWorkflowItem, BrowserWorkflowKind as Kind, BrowserWorkflowPage, BrowserWorkflowRead,
+        BrowserSavedControl as Control, BrowserSavedInbox, BrowserStagedCompose, BrowserWorkflow,
+        BrowserWorkflowDetail, BrowserWorkflowItem, BrowserWorkflowKind as Kind,
+        BrowserWorkflowPage, BrowserWorkflowRead,
     },
     policy::{PolicyService, ScopeProposal},
     saved::{SavedLimits, SavedPolicy},
@@ -208,23 +210,7 @@ impl BrowserWorkflows {
             return false;
         }
         match row {
-            Retained::Research(job, _) => {
-                self.search_policy.validate_research_workflow(job).is_ok()
-                    && job.queries.iter().all(|query| {
-                        self.search_policy
-                            .authorize(ScopeProposal::from_research_query(query))
-                            .is_ok_and(|scope| {
-                                let approved = &scope.preview().scope.selected_engines;
-                                query.engines.iter().all(|engine| {
-                                    approved.contains(engine) && self.auth_ready(engine)
-                                }) && approved.iter().all(|engine| query.engines.contains(engine))
-                            })
-                            && self
-                                .search_policy
-                                .retained_engine_rejection(&query.evidence_engines, "engines")
-                                .is_ok()
-                    })
-            }
+            Retained::Research(job, _) => self.permitted_research(job),
             Retained::Saved(row) => {
                 !row.deleted
                     && row.expires_at.get() > now.seconds()
@@ -250,6 +236,26 @@ impl BrowserWorkflows {
                         })
             }
         }
+    }
+
+    fn permitted_research(&self, job: &ResearchJob) -> bool {
+        self.search_policy.validate_research_workflow(job).is_ok()
+            && job.queries.iter().all(|query| {
+                self.search_policy
+                    .authorize(ScopeProposal::from_research_query(query))
+                    .is_ok_and(|scope| {
+                        let approved = &scope.preview().scope.selected_engines;
+                        query
+                            .engines
+                            .iter()
+                            .all(|engine| approved.contains(engine) && self.auth_ready(engine))
+                            && approved.iter().all(|engine| query.engines.contains(engine))
+                    })
+                    && self
+                        .search_policy
+                        .retained_engine_rejection(&query.evidence_engines, "engines")
+                        .is_ok()
+            })
     }
 
     fn auth_ready(&self, engine: &str) -> bool {
@@ -410,7 +416,7 @@ impl BrowserWorkflows {
         if !valid_id(id) || !self.kind_granted(kind) {
             return Err(BrowserError::Missing);
         }
-        let (row, mut research_control) = match kind {
+        let (row, mut research_control, staged_compose) = match kind {
             Kind::Research | Kind::DependencyDossier => {
                 let id = JobId::new(id).map_err(|_| BrowserError::Missing)?;
                 let snapshot = ResearchStore::new(self.store.clone(), tenant.clone())
@@ -428,13 +434,29 @@ impl BrowserWorkflows {
                     cancellation_requested: snapshot.job.cancel_requested
                         && matches!(snapshot.job.state.as_str(), "queued" | "running"),
                 });
-                (Retained::Research(snapshot.job, kind), control)
+                (Retained::Research(snapshot.job, kind), control, None)
             }
             Kind::SavedSearch => {
                 let id = SavedSearchId::new(id).map_err(|_| BrowserError::Missing)?;
                 return self
                     .saved_detail(context, tenant, now, &id, event_cursor)
                     .await;
+            }
+            Kind::StagedSearch if self.can_compose(context) => {
+                let id = StagedSearchId::new(id).map_err(|_| BrowserError::Missing)?;
+                let staged = ResearchStore::new(self.store.clone(), tenant.clone())
+                    .browser_staged_source(&id, now)
+                    .await
+                    .map_err(research_error)?;
+                let control = BrowserStagedCompose {
+                    revision: staged.revision(),
+                    max_question_length: self.search_policy.policy.max_query_length,
+                };
+                (
+                    Retained::Staged(staged.record),
+                    None,
+                    Some(Box::new(control)),
+                )
             }
             Kind::StagedSearch => {
                 let id = StagedSearchId::new(id).map_err(|_| BrowserError::Missing)?;
@@ -443,7 +465,7 @@ impl BrowserWorkflows {
                     .await
                     .map_err(store_error)?
                 {
-                    RecordRead::Found(row) => (Retained::Staged(row), None),
+                    RecordRead::Found(row) => (Retained::Staged(row), None, None),
                     _ => return Err(BrowserError::Missing),
                 }
             }
@@ -466,6 +488,7 @@ impl BrowserWorkflows {
             item: row.item(),
             evidence: sections,
             research_control,
+            staged_compose,
             saved_control: None,
             saved_inbox: None,
         }))
@@ -579,6 +602,7 @@ impl BrowserWorkflows {
             item: row.item(),
             evidence,
             research_control: None,
+            staged_compose: None,
             saved_control,
             saved_inbox,
         }))
@@ -683,6 +707,10 @@ fn store_error(error: Failure) -> BrowserError {
 }
 
 impl BrowserWorkflow for BrowserWorkflows {
+    fn atomic_staged_composition(&self) -> bool {
+        true
+    }
+
     fn atomic_research_actions(&self) -> bool {
         true
     }
@@ -745,6 +773,7 @@ impl BrowserWorkflow for BrowserWorkflows {
                         )
                         .await;
                 }
+                ("staged_search", "compose") => return self.compose(context, command).await,
                 ("saved_search", "pause" | "resume") => "workflow.saved.control",
                 ("saved_search", "ack") => "workflow.saved.ack",
                 _ => return Err(BrowserError::Missing),
