@@ -831,5 +831,161 @@ class NativeStudyPreflightTests(unittest.TestCase):
                     self.assertEqual(json.loads(result.stdout), expected)
 
 
+def read_frozen_fixture_pinned(path, expected):
+    raw = path.read_bytes()
+    assert digest(raw) == expected
+    return json.loads(raw)
+
+
+class FrozenPipelineDifferentialTests(unittest.TestCase):
+    def test_native_frozen_collection_and_consumer_match_python_projection(self):
+        executable = os.environ.get("SSX_FROZEN_PIPELINE_BINARY")
+        fixture = os.environ.get("SSX_FROZEN_PIPELINE_DIFFERENTIAL_DIR")
+        if not executable or not fixture:
+            self.skipTest("native sealed-collection fixture and replay executable not configured")
+        from scripts import coverage_consumer_inputs as consumer
+        from scripts import coverage_frozen_pool_inputs as frozen
+        from scripts import coverage_pipeline_inputs as pipeline
+
+        root = Path(fixture)
+        collection = root / "collection"
+        prior = json.loads((root / "pipeline.json").read_bytes())
+        manifest_pin = prior["stage_manifest_sha256"]
+        admission_pin = prior["admission_sha256"]
+        evidence_pin = prior["frozen_pool_evidence_sha256"]
+
+        def native(*arguments):
+            return subprocess.run(
+                [executable, *map(str, arguments)], capture_output=True, check=True, timeout=30
+            ).stdout
+
+        collection_args = (collection, manifest_pin, admission_pin, evidence_pin)
+        pipeline_raw = native("prepare-frozen-pipeline-inputs", *collection_args)
+        actual = json.loads(pipeline_raw)
+        assert actual == prior
+        manifest = read_frozen_fixture_pinned(collection / "acquisition-manifest.json", manifest_pin)
+        index = read_frozen_fixture_pinned(collection / "frozen-pool-index.json", actual["snapshot_index_sha256"])
+        evidence = read_frozen_fixture_pinned(collection / "frozen-pool-evidence.json", evidence_pin)
+        operations = {
+            row["operation_id"]: read_frozen_fixture_pinned(collection / row["file"], row["sha256"])
+            for row in index["operations"]
+        }
+        # The native CLI independently verifies the collection. Give the Python
+        # projection oracle those same verified snapshot bytes via its sealed view.
+        verified = frozen.VerifiedPoolSnapshotSource(
+            snapshots_directory=collection,
+            snapshot_index_sha256=actual["snapshot_index_sha256"],
+            pool_manifest_sha256=manifest_pin,
+            pool_index=index,
+            operations=operations,
+            evidence_sha256=evidence_pin,
+            availability_sha256=evidence["availability_sha256"],
+            collector_receipt_sha256=evidence["collector_receipt_sha256"],
+            execution_profile="coverage-acquisition-profile/2",
+            proof_sha256=digest(frozen._canonical({"index": index, "operations": operations})),
+            _seal=frozen._VERIFIED_SEAL,
+        )
+        projection, registration = frozen._verify_native_selector_inputs(
+            native("prepare-collected-selector-inputs", *collection_args), verified
+        )
+        oracle = pipeline.build_pipeline_inputs(
+            manifest["research_cases"],
+            snapshots_directory=collection,
+            expected_snapshot_index_sha256=actual["snapshot_index_sha256"],
+            expected_stage_manifest_sha256=manifest_pin,
+            stage_uuid=actual["stage_uuid"],
+            source_revision=manifest["source_revision"],
+            protocol_sha256=manifest["protocol_sha256"],
+            cohorts_sha256=manifest["cohorts_sha256"],
+            candidate_identity_sha256=evidence["candidate_identity_sha256"],
+            candidate_endpoint_sha256=evidence["candidate_endpoint_sha256"],
+            expected_execution_profile=verified.execution_profile,
+            verified_frozen_corpus=verified,
+            native_selector_inputs=projection,
+        )
+        assert actual["task_input_manifest_json"].encode() == registration
+        assert pipeline._canonical(actual["capture_manifest"]) == oracle.pop("capture_manifest_bytes")
+        assert {key: actual[key] for key in oracle} == oracle
+
+        pipeline_file = root / "native-pipeline.json"
+        pipeline_file.write_bytes(pipeline_raw)
+        consumer_path = root / "consumer.json"
+        consumer_raw = consumer_path.read_bytes()
+        input_doc = json.loads(consumer_raw)
+        result = json.loads(
+            native(
+                "prepare-frozen-consumer-inputs",
+                pipeline_file,
+                digest(pipeline_raw),
+                consumer_path,
+                digest(consumer_raw),
+            )
+        )
+        expected = json.loads((root / "expected.json").read_bytes())
+        assert result == {**expected, "pipeline_sha256": digest(pipeline_raw)}
+        assert result["provider_requests"] == 0
+        assert result["fresh_execution_authorized"] is False
+
+        capture = input_doc["capture"]
+        artifacts = {key: value.encode() for key, value in capture["context_artifacts"].items()}
+        for index, (task, supplied, answer_task) in enumerate(
+            zip(oracle["tasks"], input_doc["tasks"], result["answer_task_material"]["tasks"], strict=True), start=1
+        ):
+            contexts = consumer.task_capture_contexts(
+                task_id=task["task_id"],
+                stage_uuid=actual["stage_uuid"],
+                source_ids=list(task["source_id_by_card_id"].values()),
+                capture_inventory_bytes=capture["inventory_json"].encode(),
+                expected_capture_inventory_sha256=capture["inventory_sha256"],
+                context_artifacts=artifacts,
+            )
+            pair = consumer.prepare_pair(
+                task_index=index,
+                task_id=task["task_id"],
+                task_question=task["query"],
+                purpose=task["purpose"],
+                critical_checks=supplied["critical_checks"],
+                card_ids=task["native_order"],
+                source_id_by_card_id=task["source_id_by_card_id"],
+                captures=contexts,
+                expected_capture_inventory_sha256=digest(consumer._canonical(contexts)),
+                orders=supplied["orders"],
+            )
+            assert base64.b64decode(answer_task["catalog_base64"], validate=True) == pair.private_catalog_bytes
+            assert answer_task["catalog_sha256"] == pair.catalog_sha256
+            for expected_answer, answer in zip(pair.answers, answer_task["answers"], strict=True):
+                assert answer["arm"] == expected_answer.arm
+                assert base64.b64decode(answer["body_base64"], validate=True) == expected_answer.body
+                assert answer["body_sha256"] == expected_answer.body_sha256
+                assert answer["delivered_source_ids"] == list(expected_answer.delivered_source_ids)
+                assert answer["delivered_evidence_ids"] == list(expected_answer.delivered_evidence_ids)
+
+        corrupt = json.loads(consumer_raw)
+        inventory = json.loads(corrupt["capture"]["inventory_json"])
+        inventory["sources"][0], inventory["sources"][1] = inventory["sources"][1], inventory["sources"][0]
+        resealed = pipeline._canonical(inventory)
+        corrupt["capture"]["inventory_json"] = resealed.decode()
+        corrupt["capture"]["inventory_sha256"] = digest(resealed)
+        corrupt_raw = consumer._canonical(corrupt)
+        corrupt_path = root / "consumer-reordered.json"
+        corrupt_path.write_bytes(corrupt_raw)
+        refused = subprocess.run(
+            [
+                executable,
+                "prepare-frozen-consumer-inputs",
+                str(pipeline_file),
+                digest(pipeline_raw),
+                str(corrupt_path),
+                digest(corrupt_raw),
+            ],
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        assert refused.returncode != 0
+        assert not refused.stdout
+        assert b"source order or provenance mismatch" in refused.stderr
+
+
 if __name__ == "__main__":
     unittest.main()
