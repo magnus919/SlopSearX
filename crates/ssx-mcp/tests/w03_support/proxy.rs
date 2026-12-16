@@ -237,7 +237,7 @@ async fn stateful_exchange(
             .starts_with("text/event-stream")
     );
 
-    let listed = stateful_request(client, Method::POST, url, token, session)
+    let mut listed = stateful_request(client, Method::POST, url, token, session)
         .header(header::ACCEPT, "application/json, text/event-stream")
         .timeout(Duration::from_secs(4))
         .json(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}))
@@ -245,7 +245,14 @@ async fn stateful_exchange(
         .await?;
     assert_eq!(listed.status(), 200);
     assert_eq!(replica(&listed)?, owner);
-    let result: serde_json::Value = listed.json().await?;
+    assert!(
+        listed.headers()[header::CONTENT_TYPE]
+            .to_str()?
+            .starts_with("text/event-stream")
+    );
+    let (kind, payload) = super::super::legacy_event(&mut listed, &mut Vec::new()).await?;
+    assert_eq!(kind, "message");
+    let result: serde_json::Value = serde_json::from_str(&payload)?;
     assert_eq!(result["id"], 2);
     assert!(
         result["result"]["tools"]

@@ -105,7 +105,7 @@ The packaged Linux CI rehearsal runs HAProxy and two installed native MCP
 processes against disposable Valkey in a private network namespace. Two
 loopback source addresses exercise both healthy replicas. The stateful
 Streamable HTTP client initializes, opens its GET event stream, and completes
-a `tools/list` POST on the issuing replica. The legacy client opens SSE and
+a `tools/list` POST with an SSE result on the issuing replica. The legacy client opens SSE and
 uses its advertised POST URL to initialize and list tools on that same
 replica. After the issuing replica shuts down, both streams end. The surviving
 route rejects both stale session identifiers and accepts fresh sessions.
