@@ -13,7 +13,6 @@ use std::{
 use tokio::{net::TcpStream, process::Command, time};
 
 const REPLICA: &str = "x-ssx-fixture-replica";
-const CLIENT: &str = "x-ssx-fixture-client";
 const METADATA: &str = "/.well-known/oauth-protected-resource/mcp";
 
 pub(super) async fn verify(
@@ -152,19 +151,11 @@ backend native_mcp
 }
 
 fn client(host: u8) -> Result<Client> {
-    let client = Client::builder()
+    Ok(Client::builder()
         .no_proxy()
-        .connect_timeout(Duration::from_secs(2));
-    let client = if std::env::var_os("SLOPSEARX_TEST_MCP_PROXY_HEADER_AFFINITY").is_some() {
-        // An isolated loopback fixture can distinguish clients on hosts without
-        // 127.0.0.2. The hosted HAProxy rehearsal still uses source addresses.
-        let mut headers = header::HeaderMap::new();
-        headers.insert(CLIENT, host.to_string().parse()?);
-        client.default_headers(headers)
-    } else {
-        client.local_address(IpAddr::from([127, 0, 0, host]))
-    };
-    Ok(client.build()?)
+        .local_address(IpAddr::from([127, 0, 0, host]))
+        .connect_timeout(Duration::from_secs(2))
+        .build()?)
 }
 
 fn replica(response: &Response) -> Result<&str> {
