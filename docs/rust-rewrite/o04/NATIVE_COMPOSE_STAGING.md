@@ -25,6 +25,16 @@ qualification uses a fresh project, checks that a synthetic Valkey value
 survives service recreation, and removes its disposable project resources,
 including its volume, when it exits.
 
+## Search suggestions
+
+Suggestions are off by default. Set `enable_suggestions: true` in the
+SlopSearX configuration and provide `ENGINE_BRAVE_API_KEY` to enable suggestions
+in the native search runtime. For containers, mount the configuration and pass
+the key to the server's environment. Search sends eligible queries to Brave
+Suggest and uses DuckDuckGo autocomplete when Brave returns no usable
+suggestions. SlopSearX caches suggestion results in Valkey and includes them in
+JSON search responses.
+
 ## Durable research worker
 
 Preload the qualified native worker image and set `SSX_STAGING_WORKER_IMAGE`
