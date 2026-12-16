@@ -8,7 +8,7 @@ use std::{
     path::Path,
 };
 
-const MAX_INPUT_BYTES: usize = 32 * 1024 * 1024;
+pub(super) const MAX_INPUT_BYTES: usize = 32 * 1024 * 1024;
 pub(super) const MAX_ANSWER_BYTES: usize = 384_000;
 pub(super) const MAX_OUTPUT_TOKENS: usize = 8192;
 const MAX_TASKS: usize = 8;

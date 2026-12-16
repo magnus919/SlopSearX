@@ -58,7 +58,13 @@ hash, task identities, and card permutations. It emits paired answer task
 material and the input, inventory, and output digests. Failed and unsupported
 sources stay unavailable. Context requires the capture schedule's structural
 URL eligibility. A duplicate can reuse context only from its same-stage
-owner on the same eligible canonical URL. Both commands perform zero provider requests.
+owner on the same eligible canonical URL. The sibling command
+`prepare-frozen-answer-pair-input PIPELINE SHA256 INPUT SHA256` checks the
+same inputs and writes the exact canonical pair array to stdout without a
+newline. It exports the bytes behind `answer_pair_input_sha256` for the
+native answer inspector and executor. All three projections perform zero
+provider requests. See [Native answer handoff](../../O07_ANSWER_STAGE.md#native-frozen-request)
+for independent custody requirements and the #941 issuer boundary.
 
 The O07 fixture composes a native sealed 13-operation collection with Unicode
 capture contexts, cross-task aliases, ordinary failures and two answer arms.

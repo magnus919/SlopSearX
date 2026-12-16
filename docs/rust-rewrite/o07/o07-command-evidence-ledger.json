@@ -66,8 +66,8 @@
           "kind": "cli",
           "executable": "ssx-coverage-replay",
           "command": "inspect-answer-stage-handoff",
-          "argument_contract": "--config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 (Linux; read-only)",
-          "help_line": "ssx-coverage-replay inspect-answer-stage-handoff --config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 (Linux; read-only)",
+          "argument_contract": "--config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 [--native-request-sha256 SHA256 --native-executable-sha256 SHA256] (Linux; read-only)",
+          "help_line": "ssx-coverage-replay inspect-answer-stage-handoff --config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 [--native-request-sha256 SHA256 --native-executable-sha256 SHA256] (Linux; read-only)",
           "platform": "linux",
           "components": [
             {
@@ -89,8 +89,8 @@
           "kind": "cli",
           "executable": "ssx-coverage-replay",
           "command": "execute-registered-answer-stage",
-          "argument_contract": "--config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 (Linux)",
-          "help_line": "ssx-coverage-replay execute-registered-answer-stage --config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 (Linux)",
+          "argument_contract": "--config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 [--native-request-sha256 SHA256 --native-executable-sha256 SHA256] (Linux)",
+          "help_line": "ssx-coverage-replay execute-registered-answer-stage --config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 [--native-request-sha256 SHA256 --native-executable-sha256 SHA256] (Linux)",
           "platform": "linux",
           "components": [
             {
@@ -161,6 +161,12 @@
           "platform": "linux"
         },
         {
+          "name": "native_answer_handoff_requires_independent_pins_for_inspection_and_execution",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "linux"
+        },
+        {
           "name": "answer_stage::tests::native_answer_task_material_accepts_python_issuer_shape_and_binds_operation_order",
           "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_stage.rs",
@@ -211,7 +217,7 @@
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "Independent issuer and production provider qualification remain external. O08 receipts and accounting are excluded."
+        "The native inspector and executor accept a separately pinned profile-2 frozen request and native runtime, alongside the original Python request form. Native receipt issuance, issuer and provider qualification, and O08 accounting remain external."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,
@@ -373,6 +379,33 @@
           "command": "prepare-frozen-consumer-inputs",
           "argument_contract": "PIPELINE SHA256 INPUT SHA256",
           "help_line": "ssx-coverage-replay prepare-frozen-consumer-inputs PIPELINE SHA256 INPUT SHA256",
+          "platform": "any",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_pipeline.rs",
+              "symbol": "consumer_cli"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_pipeline.rs",
+              "symbol": "prepare_consumer"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_contexts.rs",
+              "symbol": "project_bound"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_schedule.rs",
+              "symbol": "eligible_source_key"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "prepare-frozen-answer-pair-input",
+          "argument_contract": "PIPELINE SHA256 INPUT SHA256",
+          "help_line": "ssx-coverage-replay prepare-frozen-answer-pair-input PIPELINE SHA256 INPUT SHA256",
           "platform": "any",
           "components": [
             {
