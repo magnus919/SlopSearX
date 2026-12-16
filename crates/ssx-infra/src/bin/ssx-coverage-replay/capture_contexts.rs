@@ -16,11 +16,17 @@ const MAX_ROWS: usize = 640;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Input {
+pub(super) struct Input {
     stage_uuid: String,
     inventory_json: String,
     inventory_sha256: String,
     context_artifacts: BTreeMap<String, String>,
+}
+
+impl Input {
+    pub(super) fn inventory_sha256(&self) -> &str {
+        &self.inventory_sha256
+    }
 }
 
 #[derive(Deserialize)]
@@ -28,6 +34,7 @@ struct Inventory {
     schema: String,
     stage_uuid: String,
     status: String,
+    source_manifest_sha256: Option<String>,
     sources: Vec<Source>,
 }
 
@@ -100,6 +107,27 @@ fn project_capture(owner: &Source, raw: &str) -> Result<Value, String> {
 }
 
 fn project(input: Input, pin: &str) -> Result<Value, String> {
+    project_inventory(input, pin, None)
+}
+
+pub(super) fn project_bound(
+    input: Input,
+    pin: &str,
+    stage: &str,
+    manifest_pin: &str,
+    sources: &[Value],
+) -> Result<Value, String> {
+    if input.stage_uuid != stage {
+        return Err("frozen capture stage binding mismatch".into());
+    }
+    project_inventory(input, pin, Some((manifest_pin, sources)))
+}
+
+fn project_inventory(
+    input: Input,
+    pin: &str,
+    binding: Option<(&str, &[Value])>,
+) -> Result<Value, String> {
     if input.inventory_json.len() > MAX_INVENTORY_BYTES
         || digest(input.inventory_json.as_bytes()) != input.inventory_sha256
     {
@@ -118,6 +146,37 @@ fn project(input: Input, pin: &str) -> Result<Value, String> {
         return Err("capture inventory stage, status, or row count".into());
     }
 
+    if let Some((manifest_pin, sources)) = binding {
+        if inventory.source_manifest_sha256.as_deref() != Some(manifest_pin) {
+            return Err("frozen capture inventory manifest pin mismatch".into());
+        }
+        let mut owners = BTreeSet::new();
+        if sources.len() != inventory.sources.len() {
+            return Err("frozen capture source order or provenance mismatch".into());
+        }
+        for (source, row) in sources.iter().zip(&inventory.sources) {
+            if source["task_id"] != row.task_id
+                || source["source_id"] != row.source_id
+                || source["url"] != json!(row.url)
+                || source["result_index"] != json!(row.result_index)
+                || source["title"] != json!(row.title)
+                || source["engine"] != json!(row.engine)
+            {
+                return Err("frozen capture source order or provenance mismatch".into());
+            }
+            let first = owners.insert(&row.source_id);
+            if row.status == "captured"
+                && (!first
+                    || !row
+                        .context_artifact_sha256
+                        .as_deref()
+                        .is_some_and(super::transport::is_digest))
+                || row.status == "duplicate_url_not_attempted" && first
+            {
+                return Err("frozen capture ownership or artifact pin mismatch".into());
+            }
+        }
+    }
     let mut captures = BTreeMap::new();
     let mut artifacts = BTreeSet::new();
     for row in &inventory.sources {

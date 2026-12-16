@@ -489,8 +489,8 @@ const O07_STUDY_TEST_SUCCESSOR: SourceSuccessor = SourceSuccessor {
     old_blob: "7b395d8cf40f2c581126e4b79f8a5b20bbd54d93",
     old_sha: "2f5f8b6c23779f8e930d91b7ae5a015a8ab1bd2b48fdae8c4341d4f8df1e1066",
     old_size: 29524,
-    new_sha: "ad7cc369a074f46aee42c014b1c6dd63a9d73a360fe39cefc56539c630303f86",
-    new_size: 37249,
+    new_sha: "4cffb7d00d933efccd0ee406673e5353ea2c24c89cf9a428a1b0cbb6ec577720",
+    new_size: 45156,
 };
 
 const O07_OPERATOR_TESTS: [SourceSuccessor; 5] = [

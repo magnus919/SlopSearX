@@ -366,6 +366,29 @@
             }
           ],
           "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "prepare-frozen-consumer-inputs",
+          "argument_contract": "PIPELINE SHA256 INPUT SHA256",
+          "help_line": "ssx-coverage-replay prepare-frozen-consumer-inputs PIPELINE SHA256 INPUT SHA256",
+          "platform": "any",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_pipeline.rs",
+              "symbol": "consumer_cli"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_pipeline.rs",
+              "symbol": "prepare_consumer"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_contexts.rs",
+              "symbol": "project_bound"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
@@ -386,11 +409,17 @@
           "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_contexts.rs",
           "platform": "any"
+        },
+        {
+          "name": "acquisition_live_stage::tests::collected_selector_inputs_preserve_order_and_require_intact_receipts",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_live_stage.rs",
+          "platform": "unix"
         }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "Individual projections only; no unified consumer-input API/orchestration."
+        "The frozen successor composes sealed capture contexts and paired answer material in native code. Saved-corpus capture import, arbitrary-input module API compatibility, and live Python workflow substitution remain open."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,
@@ -779,6 +808,25 @@
             }
           ],
           "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "prepare-frozen-pipeline-inputs",
+          "argument_contract": "COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 EVIDENCE_SHA256 (Unix)",
+          "help_line": "ssx-coverage-replay prepare-frozen-pipeline-inputs COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 EVIDENCE_SHA256 (Unix)",
+          "platform": "unix",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_collection_selector.rs",
+              "symbol": "prepare_pipeline"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_pipeline.rs",
+              "symbol": "Pipeline::finish"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
@@ -853,11 +901,17 @@
           "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_request_ledger.rs",
           "platform": "unix"
+        },
+        {
+          "name": "acquisition_live_stage::tests::collected_selector_inputs_preserve_order_and_require_intact_receipts",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_live_stage.rs",
+          "platform": "unix"
         }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "No full frozen pipeline-input orchestration/downstream gate."
+        "The offline command verifies the native collection and projects the full frozen pipeline. The registered Python runtime still wires the legacy live phase and its clock checks; this mapping confers no collection or dispatch authority."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,
@@ -1780,6 +1834,25 @@
             }
           ],
           "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "prepare-frozen-pipeline-inputs",
+          "argument_contract": "COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 EVIDENCE_SHA256 (Unix)",
+          "help_line": "ssx-coverage-replay prepare-frozen-pipeline-inputs COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 EVIDENCE_SHA256 (Unix)",
+          "platform": "unix",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_collection_selector.rs",
+              "symbol": "prepare_pipeline"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_pipeline.rs",
+              "symbol": "Pipeline::finish"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
@@ -1806,11 +1879,17 @@
           "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_contexts.rs",
           "platform": "any"
+        },
+        {
+          "name": "acquisition_live_stage::tests::collected_selector_inputs_preserve_order_and_require_intact_receipts",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_live_stage.rs",
+          "platform": "unix"
         }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "Distinct artifact preparation only; no standalone arbitrary-input equivalent."
+        "The registered native profile-2 frozen path composes capture manifest, ordered cards, and downstream bindings. The separately routed Python live-acquisition path, its profile-1 compatibility behavior, and saved-corpus import remain outside this mapping."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,
