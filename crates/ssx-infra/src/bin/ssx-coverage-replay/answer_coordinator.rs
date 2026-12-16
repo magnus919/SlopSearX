@@ -101,6 +101,7 @@ pub(super) fn source_sha256() -> Result<String, String> {
         "coverage_response.rs",
         "frozen_collection_receipts.rs",
         "frozen_collection_selector.rs",
+        "frozen_pipeline.rs",
         "frozen_pools.rs",
         "frozen_request_ledger.rs",
         "guarded_driver.rs",

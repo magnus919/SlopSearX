@@ -32,3 +32,50 @@ The `preflight-study` mapping verifies independently pinned study inputs and
 returns a non-admission summary. See [Native study preflight](NATIVE_STUDY_PREFLIGHT.md)
 for the input contract, trust boundaries, resource limits, and differential
 test instructions. It does not establish source checkout or runtime qualification.
+
+## Registered frozen pipeline and consumer inputs
+
+`prepare-frozen-pipeline-inputs COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 EVIDENCE_SHA256`
+is a read-only Unix command. Supply the collection directory and the three
+independently recorded pins. It verifies the native profile-2 terminal
+collection, preserves all eight research pools and five navigation targets in
+registered order, and returns the canonical capture manifest and its digest,
+full card and source bindings, and the registration task-input manifest.
+Repeated public URL identities across tasks keep one source ID. A repeated
+canonical URL within one pool is refused.
+
+`prepare-frozen-consumer-inputs PIPELINE SHA256 INPUT SHA256` accepts that
+pipeline receipt and a separately pinned JSON object. Its top-level keys are
+`stage_uuid`, `capture_manifest_sha256`, `capture`, and `tasks`. The `capture`
+object contains `stage_uuid`, `inventory_json`, `inventory_sha256`, and
+`context_artifacts`, with the inventory and each artifact carried as their
+original JSON text. Use the terminal inventory's independently recorded
+digest. Its `source_manifest_sha256` must match the pipeline. Each member of
+the ordered eight-task `tasks` array carries `task_id`, `critical_checks` from
+the selected reference, and complete `orders` for `w0` and `candidate`. The
+consumer requires the exact capture row order, provenance, owner artifact
+hash, task identities, and card permutations. It emits paired answer task
+material and the input, inventory, and output digests. Failed sources stay
+unavailable. A duplicate can reuse only a captured same-stage owner on the
+verified source identity. Both commands perform zero provider requests.
+
+The O07 fixture composes a native sealed 13-operation collection with Unicode
+capture contexts, cross-task aliases, ordinary failures and two answer arms.
+It rejects reordered source rows and tasks, changed artifacts and invalid
+selector membership even when the outer input is resealed. For the independent
+Python differential, set `SSX_FROZEN_PIPELINE_DIFFERENTIAL_DIR` to an empty
+task-owned directory when running the binary test
+`acquisition_live_stage::tests::collected_selector_inputs_preserve_order_and_require_intact_receipts`.
+Then set `SSX_FROZEN_PIPELINE_BINARY` to the built replay binary and run
+`python -m unittest discover -v -s tests -p test_coverage_study_core.py` with
+the same fixture directory. It runs both CLI commands and compares capture
+manifests, card bindings, catalogs, and answer-body bytes against the Python
+projection and consumer logic.
+
+Current frozen registrations use acquisition profile 2. The Python runner
+still routes `live-acquisition/1` through the general pipeline builder,
+including legacy ten-second profile 1 when the protocol omits an execution
+profile. Its `saved-corpus/1` import uses the separate saved-origin and
+saved-capture compatibility path. The live frozen-stage Python caller also
+remains in place. The two offline commands preserve the existing collection
+and answer authority boundaries and carry no Python retirement or O08 claim.
