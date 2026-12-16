@@ -976,20 +976,34 @@ async fn mutation(
         ("question".into(), question.into()),
         ("strategy".into(), strategy.into()),
     ];
+    let atomic_research = rt.workflows.atomic_research_actions()
+        && matches!(
+            audit,
+            BrowserAuditAction::ResearchCancel | BrowserAuditAction::ResearchRetry
+        );
     let digest = semantic_digest((&kind, &id, &action, revision, cursor, question, strategy));
-    let claim = match rt.identity.claim_mutation(&c, grant, idem, &digest).await {
-        Ok(BrowserAdmission::Replay) => return redirect("/workflows"),
-        Ok(BrowserAdmission::Claimed(v)) => v,
-        Err(_) => {
-            denied(
-                &rt,
-                audit,
-                BrowserAuditReason::Duplicate,
-                Some(&c),
-                Some((&kind, &id)),
-            )
-            .await;
-            return problem(409, "Action already submitted or changed");
+    let claim = if atomic_research {
+        // The research transaction owns semantic admission, including replay.
+        // These fields belong to other operations and cannot change its digest.
+        if !cursor.is_empty() || !question.is_empty() || strategy != "triangulate" {
+            return problem(403, "Request denied");
+        }
+        None
+    } else {
+        match rt.identity.claim_mutation(&c, grant, idem, &digest).await {
+            Ok(BrowserAdmission::Replay) => return redirect("/workflows"),
+            Ok(BrowserAdmission::Claimed(v)) => Some(v),
+            Err(_) => {
+                denied(
+                    &rt,
+                    audit,
+                    BrowserAuditReason::Duplicate,
+                    Some(&c),
+                    Some((&kind, &id)),
+                )
+                .await;
+                return problem(409, "Action already submitted or changed");
+            }
         }
     };
     match rt
@@ -1008,11 +1022,12 @@ async fn mutation(
         .await
     {
         Ok(()) => {
-            if rt
-                .identity
-                .finish_mutation(&c, grant, idem, &digest, &claim)
-                .await
-                .is_err()
+            if let Some(claim) = &claim
+                && rt
+                    .identity
+                    .finish_mutation(&c, grant, idem, &digest, claim)
+                    .await
+                    .is_err()
             {
                 return problem(409, "Action already submitted or changed");
             }
@@ -1031,7 +1046,16 @@ async fn mutation(
             {
                 return problem(503, "Audit temporarily unavailable");
             }
-            redirect("/workflows")
+            if atomic_research {
+                let destination = workflow_portal::location(BrowserWorkflowKind::Research, &id);
+                let mut response = redirect(&destination);
+                if machine(&headers) {
+                    *response.status_mut() = StatusCode::ACCEPTED;
+                }
+                response
+            } else {
+                redirect("/workflows")
+            }
         }
         Err(BrowserError::SavedEventConsumerCapacity) => {
             denied(
@@ -1062,10 +1086,11 @@ async fn mutation(
             problem(409, "Action already submitted or changed")
         }
         Err(BrowserError::Unavailable | BrowserError::Closed | BrowserError::CompletionUnknown)
-            if matches!(
-                audit,
-                BrowserAuditAction::SavedControl | BrowserAuditAction::SavedAck
-            ) =>
+            if atomic_research
+                || matches!(
+                    audit,
+                    BrowserAuditAction::SavedControl | BrowserAuditAction::SavedAck
+                ) =>
         {
             let _ = rt
                 .identity

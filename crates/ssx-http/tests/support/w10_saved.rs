@@ -1,6 +1,8 @@
 //! W10 first-slice protocol and browser receipts using the T09 TLS/IdP fixture.
 #[path = "w10_index.rs"]
 mod index;
+#[path = "w10_research.rs"]
+mod research;
 
 use super::{Fixture, PrivateValkey, csrf, t03_peer};
 use scraper::{Html, Selector};
@@ -160,6 +162,10 @@ pub(super) struct SavedFixtureWorkflows {
 }
 
 impl BrowserWorkflow for SavedFixtureWorkflows {
+    fn atomic_research_actions(&self) -> bool {
+        self.inner.atomic_research_actions()
+    }
+
     fn read<'a>(
         &'a self,
         context: &'a BrowserContext,
@@ -1061,7 +1067,10 @@ async fn w10_saved_installed_listener_requires_opt_in_and_direct_tls() {
         .env_clear()
         .args(["--workflow-console", "--listen", "127.0.0.1:0"])
         .env("SLOPSEARX_WORKFLOW_PORTAL_ENABLED", "1")
-        .env("SLOPSEARX_WORKFLOW_PORTAL_ACTIONS", "workflow.saved.ack")
+        .env(
+            "SLOPSEARX_WORKFLOW_PORTAL_ACTIONS",
+            "workflow.saved.ack,workflow.research.cancel,workflow.research.retry",
+        )
         .env(
             "SLOPSEARX_PORTAL_EXTERNAL_ORIGIN",
             "https://127.0.0.1:42423",

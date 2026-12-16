@@ -140,6 +140,7 @@ pub struct BrowserWorkflowItem {
 pub struct BrowserWorkflowDetail {
     pub item: BrowserWorkflowItem,
     pub evidence: Vec<BrowserEvidenceSection>,
+    pub research_control: Option<BrowserResearchControl>,
     pub saved_control: Option<BrowserSavedControl>,
     pub saved_inbox: Option<BrowserSavedInbox>,
 }
@@ -155,6 +156,13 @@ pub struct BrowserEvidenceSection {
     pub value: ssx_json::Value,
 }
 
+pub struct BrowserResearchControl {
+    pub revision: u64,
+    pub can_cancel: bool,
+    pub can_retry: bool,
+    pub cancellation_requested: bool,
+}
+
 pub struct BrowserSavedControl {
     pub revision: u64,
     pub paused: bool,
@@ -162,6 +170,11 @@ pub struct BrowserSavedControl {
 
 /// W10 implements actual workflow operations. This seam never supplies tenant grants.
 pub trait BrowserWorkflow: Send + Sync {
+    /// Research mutations can own admission alongside their authoritative writes.
+    fn atomic_research_actions(&self) -> bool {
+        false
+    }
+
     fn read<'a>(
         &'a self,
         context: &'a BrowserContext,

@@ -25,8 +25,9 @@ Composed workflows require their retained source to pass the native read-only
 source check before disclosure.
 The saved-search forms pause and resume a retained definition. A separate
 form acknowledges events through the last item on the displayed inbox page.
-Research cancel/retry, staged composition and final protected browser
-qualification remain part of #916.
+Research forms let authorized workspace members cancel outstanding work or
+queue failed and empty searches for retry. Staged composition and final
+protected browser qualification remain part of #916.
 
 ## Offline qualification
 
@@ -50,7 +51,14 @@ conflicts, duplicate submission, uniform object denials and expiry mid-form.
 A discarded completion reply exercises a committed Valkey transition that
 returns a temporary service error. The pending admission blocks immediate
 resubmission, and the durable receipt reconciles a later retry.
-An installed-process case verifies opt-in, the configured Host and direct TLS.
+The research keyboard journey submits both forms, verifies the queued and
+cancellation-requested states, and returns after a real native worker turn to
+check the final states. A deterministic worker adapter keeps the test offline.
+The protocol covers a stale revision, a live retry lease, concurrent
+cancellation, an unknown completion and matching replay across the workflow
+deadline. Completed subquestions, captured snapshots and charged attempts stay
+available through retry. An installed-process case verifies opt-in, the
+configured Host and direct TLS.
 
 ## Listener and authority
 
@@ -59,9 +67,10 @@ separate direct HTTPS origin. Existing public search invocations have their own
 listener. Loading the console requires `SLOPSEARX_WORKFLOW_PORTAL_ENABLED`, the
 T09 OIDC and membership settings, `VALKEY_URL`, and readable PEM files named by
 `SLOPSEARX_PORTAL_TLS_CERT_FILE` and `SLOPSEARX_PORTAL_TLS_KEY_FILE`.
-`SLOPSEARX_WORKFLOW_PORTAL_ACTIONS` can enable `workflow.saved.control` and
-`workflow.saved.ack` independently. Workspace membership also needs the
-corresponding grant. Acknowledgement requires current `workflow.read` access.
+`SLOPSEARX_WORKFLOW_PORTAL_ACTIONS` can enable `workflow.saved.control`,
+`workflow.saved.ack`, `workflow.research.cancel` and `workflow.research.retry`
+independently. Workspace membership also needs the corresponding grant.
+Acknowledgement and research actions require current `workflow.read` access.
 The listener projects `MCP_NATIVE_ENGINES`, the native workflow and intent
 grants, the staged operator limits, and the sensitive-engine policy from the
 console process configuration. The workflow grants are `MCP_GRANT_RESEARCH`,
@@ -82,6 +91,26 @@ Python. The response identifies the consumer limit and tells users how to
 recover. Stale definitions and cursors use the existing conflict response.
 The listener reads state without instantiating or dispatching search adapters. The mode does
 not authorize production activation.
+
+A research form carries a revision derived from the exact retained record and
+cancellation marker. The request checks current tenant membership, workflow
+and intent grants, engine credentials and any composed source. Valkey compares
+both records and records the action receipt in the same transaction as the
+retry or cancellation signal. A matching receipt confirms acceptance for 600
+seconds while the job still exists and authority is current. Replay can cross
+the job deadline, preserves existing expirations, and schedules no work. A new
+request after the deadline or against a stale revision returns a conflict.
+
+The native retry endpoint queues work for the existing research worker. The
+Python route runs a retry inline. The native console redirects a browser back
+to the research detail, where the state reflects the retained job. A machine
+client receives HTTP 202 with the detail URL in `Location`. Retry keeps the
+original deadline, history and reservation charges. A live worker lease wins
+over retry. Cancellation records a durable request, and the worker finalizes
+the job at its next authoritative turn. Completed evidence remains available.
+The worker may already have handed off an in-flight provider request when
+cancellation arrives. Provision the existing research worker for this tenant
+to execute queued work and settle requests.
 
 The protected transport resolves current tenant membership and grants and
 owns CSRF and browser admission. The saved service reapplies current retained
