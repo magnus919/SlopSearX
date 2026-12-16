@@ -1,0 +1,79 @@
+{
+  "path": "crates/ssx-http/src/browser_identity.rs",
+  "current_bytes": 40901,
+  "current_sha256": "47b6438951a435a6e508a4629584ffa49c1a6ee5be746b6adea967b439b637f1",
+  "prior_bytes": 39731,
+  "prior_sha256": "87079e12b5f9d63214beb29f153a1d6fc8ef3ce62280285db642a9902ab2277a",
+  "spans": [
+    {
+      "at": 14225,
+      "current": "fn login_location(target: &str) -> String {\n    let query = url::form_urlencoded::Serializer::new(String::new())\n        .append_pair(\"return_to\", target)\n        .finish();\n    format!(\"/auth/login?{query}\")\n}\n\n",
+      "prior": ""
+    },
+    {
+      "at": 14521,
+      "current": "    form_submission: bool,\n",
+      "prior": ""
+    },
+    {
+      "at": 15484,
+      "current": "        let location = if form_submission {\n            // A link can reach the provider under form-action 'self'. The index\n            // is a safe return target even when the original path only accepts POST.\n            format!(\"{}&recover=1\", login_location(\"/workflows\"))\n        } else {\n            login_location(&browser_return_to(Some(&target)))\n        };\n        Err(Box::new(redirect(&location)))\n",
+      "prior": "        let target = browser_return_to(Some(&target));\n        let query = url::form_urlencoded::Serializer::new(String::new())\n            .append_pair(\"return_to\", &target)\n            .finish();\n        Err(Box::new(redirect(&format!(\"/auth/login?{query}\"))))\n"
+    },
+    {
+      "at": 16316,
+      "current": "    let query = request.uri().query().unwrap_or(\"\");\n    let recover = query.split('&').any(|part| part == \"recover=1\");\n    if !recover {\n        let network = network(&request);\n        if rt.identity.rate(BrowserRate::Login, &[&network]).await != Ok(true) {\n            return problem(429, \"Sign-in temporarily unavailable\");\n        }\n",
+      "prior": "    let network = network(&request);\n    if rt.identity.rate(BrowserRate::Login, &[&network]).await != Ok(true) {\n        return problem(429, \"Sign-in temporarily unavailable\");\n"
+    },
+    {
+      "at": 16661,
+      "current": "    let pairs: Vec<_> = url::form_urlencoded::parse(query.as_bytes()).collect();\n    let target = browser_return_to(\n        pairs\n            .iter()\n            .find(|(key, _)| key == \"return_to\")\n            .map(|(_, value)| value.as_ref()),\n    );\n    if recover {\n        let link = escape(&login_location(&target));\n        return workflow_portal::message_page(\n            \"Sign in again\",\n            &format!(\n                r#\"<p>Sign in to return to your workspace.</p><p><a href=\"{link}\">Continue to sign in</a></p>\"#\n            ),\n        );\n    }\n    match rt.identity.begin(&target).await {\n",
+      "prior": "    let pairs: Vec<_> =\n        url::form_urlencoded::parse(request.uri().query().unwrap_or(\"\").as_bytes()).collect();\n    let target = pairs\n        .iter()\n        .find(|(k, _)| k == \"return_to\")\n        .map(|(_, v)| v.as_ref());\n    match rt.identity.begin(&browser_return_to(target)).await {\n"
+    },
+    {
+      "at": 19720,
+      "current": "    let mut response = workflow_portal::message_page(\n        \"Sign-in failed\",\n        r#\"<p>We could not complete sign-in.</p><p><a href=\"/auth/login\">Try again</a> · <a href=\"/\">Return to search</a></p>\"#,\n    );\n",
+      "prior": "    let mut response=axum::response::Html(r#\"<!doctype html><h1>Sign-in failed</h1><p>We could not complete sign-in.</p><p><a href=\"/auth/login\">Try again</a> · <a href=\"/\">Return to search</a></p>\"#).into_response();\n"
+    },
+    {
+      "at": 20289,
+      "current": "    let (_, s) = match auth(\n        &rt,\n        request.headers().clone(),\n        request.uri().to_string(),\n        false,\n    )\n    .await\n    {\n",
+      "prior": "    let (_, s) = match auth(&rt, request.headers().clone(), request.uri().to_string()).await {\n"
+    },
+    {
+      "at": 20598,
+      "current": "                \"<form method=\\\"post\\\" action=\\\"/auth/tenant\\\"><input type=\\\"hidden\\\" name=\\\"csrf\\\" value=\\\"{}\\\">\",\n",
+      "prior": "                \"<h1>Choose workspace</h1><form method=\\\"post\\\" action=\\\"/auth/tenant\\\"><input type=\\\"hidden\\\" name=\\\"csrf\\\" value=\\\"{}\\\">\",\n"
+    },
+    {
+      "at": 21054,
+      "current": "            workflow_portal::message_page(\"Choose workspace\", &html)\n",
+      "prior": "            axum::response::Html(html).into_response()\n"
+    },
+    {
+      "at": 22411,
+      "current": "    let (handle, s) = match auth(\n        &rt,\n        request.headers().clone(),\n        request.uri().to_string(),\n        true,\n    )\n    .await\n    {\n",
+      "prior": "    let (handle, s) = match auth(&rt, request.headers().clone(), request.uri().to_string()).await {\n"
+    },
+    {
+      "at": 24889,
+      "current": "    let (handle, s) = match auth(\n        &rt,\n        request.headers().clone(),\n        request.uri().to_string(),\n        true,\n    )\n    .await\n    {\n",
+      "prior": "    let (handle, s) = match auth(&rt, request.headers().clone(), request.uri().to_string()).await {\n"
+    },
+    {
+      "at": 27255,
+      "current": "    let mut r = workflow_portal::message_page(\n        \"Not found or unavailable\",\n        r#\"<p>The workflow is unavailable. It may be unknown, expired, revoked, or outside your current access.</p><p><a href=\"/workflows\">Return to workflows</a></p>\"#,\n    );\n",
+      "prior": "    let mut r=axum::response::Html(\"<!doctype html><h1>Not found or unavailable</h1><p>The workflow is unavailable. It may be unknown, expired, revoked, or outside your current access.</p>\").into_response();\n"
+    },
+    {
+      "at": 28168,
+      "current": "    let (_, s) = match auth(\n        &rt,\n        request.headers().clone(),\n        request.uri().to_string(),\n        false,\n    )\n    .await\n    {\n",
+      "prior": "    let (_, s) = match auth(&rt, request.headers().clone(), request.uri().to_string()).await {\n"
+    },
+    {
+      "at": 30977,
+      "current": "    let (_, s) = match auth(\n        &rt,\n        request.headers().clone(),\n        request.uri().to_string(),\n        true,\n    )\n    .await\n    {\n",
+      "prior": "    let (_, s) = match auth(&rt, request.headers().clone(), request.uri().to_string()).await {\n"
+    }
+  ]
+}

@@ -31,7 +31,7 @@ const STAGED_TITLE: &str = "Tied staged search";
 const SAVED_TITLE: &str = "Tied saved search";
 const RESULT_TITLE: &str = "Capture <img src=x> & retained text";
 
-fn job(tenant: &TenantId, id: &str, title: &str, time: f64) -> ResearchJob {
+pub(super) fn job(tenant: &TenantId, id: &str, title: &str, time: f64) -> ResearchJob {
     ResearchJob {
         job_id: id.into(),
         question: title.into(),
@@ -48,7 +48,7 @@ fn job(tenant: &TenantId, id: &str, title: &str, time: f64) -> ResearchJob {
     }
 }
 
-async fn seed(fixture: &Fixture) {
+pub(super) async fn seed(fixture: &Fixture) {
     let store = Arc::new(fixture.valkey.store());
     let tenant = TenantId::new("a").unwrap();
     let saved = SavedStore::new(store.clone(), tenant.clone());
@@ -273,7 +273,7 @@ async fn seed(fixture: &Fixture) {
     }
 }
 
-fn links(html: &str, selector: &str) -> Vec<String> {
+pub(super) fn links(html: &str, selector: &str) -> Vec<String> {
     Html::parse_document(html)
         .select(&Selector::parse(selector).unwrap())
         .map(|node| node.value().attr("href").unwrap().to_owned())

@@ -1,4 +1,6 @@
-//! W10 first-slice protocol and browser receipts using the T09 TLS/IdP fixture.
+//! W10 protocol and browser receipts using the T09 TLS/IdP fixture.
+#[path = "w10_acceptance.rs"]
+mod acceptance;
 #[path = "w10_compose.rs"]
 mod compose;
 #[path = "w10_index.rs"]
@@ -51,6 +53,7 @@ use std::{
 const FIRST: &str = "/workflows/saved_search/a%2Fsearch";
 const FOREIGN: &str = "/workflows/saved_search/b-search";
 const QUERY: &str = "Saved <script>literal</script> & text";
+const OBJECT_DENIAL_BOUND: Duration = Duration::from_secs(2);
 
 pub(super) async fn seed_and_open(
     valkey: &PrivateValkey,
@@ -334,7 +337,7 @@ async fn w10_saved_protocol_transition_and_replay() {
             let body = response.bytes().await.unwrap();
             let elapsed = start.elapsed();
             assert!(
-                elapsed < Duration::from_secs(2),
+                elapsed < OBJECT_DENIAL_BOUND,
                 "object denial exceeded bounded local fixture class"
             );
             println!(

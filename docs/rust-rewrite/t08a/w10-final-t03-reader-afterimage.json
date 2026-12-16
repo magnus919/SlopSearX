@@ -1,0 +1,34 @@
+{
+  "path": "docs/rust-rewrite/t03/source-successor-v1.rs",
+  "current_bytes": 54907,
+  "current_sha256": "3e82a96d08ab30be3d13926505c74cfe2e185c1966b5d502c623b61db831df7e",
+  "prior_bytes": 53485,
+  "prior_sha256": "41a1c7f220767a162f7e2a8d323a13b9c7cf4683ba750d0d10e6eaf5cb2cf1f1",
+  "spans": [
+    {
+      "at": 1673,
+      "current": "const W10_BROWSER_BYTES: usize = 40901;\n",
+      "prior": "const W10_BROWSER_BYTES: usize = 39731;\n"
+    },
+    {
+      "at": 2464,
+      "current": "const W10_FINAL_SOURCE_PATH: &str = \"docs/rust-rewrite/t03/w10-final-browser-afterimage.json\";\nconst W10_FINAL_SOURCE: &str = include_str!(\"w10-final-browser-afterimage.json\");\nconst W10_FINAL_SHA: &str = \"13d8b68008922f62d3a0f63ffd22a65f00c2fe40615024427ecc1c2a38e997a3\";\nconst W10_FINAL_BASE: &str = \"11afcfa70ccc6a62d3720209c87303acd2c93a34\";\n",
+      "prior": ""
+    },
+    {
+      "at": 16944,
+      "current": "    let final_frame = (path == W10_BROWSER)\n        .then(|| {\n            rmcp_source_afterimage::prior(W10_FINAL_SOURCE, W10_FINAL_SHA, path, physical, mode)\n        })\n        .transpose()?;\n    let physical = final_frame.as_deref().unwrap_or(physical);\n",
+      "prior": ""
+    },
+    {
+      "at": 46376,
+      "current": "    need(\n        regular(root, W10_FINAL_SOURCE_PATH, W10_FINAL_SOURCE.len())?\n            == W10_FINAL_SOURCE.as_bytes(),\n        \"exact physical W10 final browser source afterimage\",\n    )?;\n",
+      "prior": ""
+    },
+    {
+      "at": 46737,
+      "current": "        let final_predecessor = if path == W10_BROWSER {\n            let prior = rmcp_source_afterimage::prior(\n                W10_FINAL_SOURCE,\n                W10_FINAL_SHA,\n                path,\n                &physical,\n                0o644,\n            )?;\n            need(\n                prior == git(root, &[\"show\", &format!(\"{W10_FINAL_BASE}:{path}\")])?\n                    && w10_prior(path, &prior, 0o644).is_err(),\n                \"W10 final browser frame projects exact merged composition and rejects substitution\",\n            )?;\n            prior\n        } else {\n            physical\n        };\n        let compose_predecessor = w10_compose_prior(path, &final_predecessor, 0o644)?;\n",
+      "prior": "        let compose_predecessor = w10_compose_prior(path, &physical, 0o644)?;\n"
+    }
+  ]
+}
