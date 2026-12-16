@@ -981,11 +981,14 @@ async fn mutation(
             audit,
             BrowserAuditAction::ResearchCancel | BrowserAuditAction::ResearchRetry
         );
+    let atomic_compose =
+        rt.workflows.atomic_staged_composition() && audit == BrowserAuditAction::Compose;
     let digest = semantic_digest((&kind, &id, &action, revision, cursor, question, strategy));
-    let claim = if atomic_research {
-        // The research transaction owns semantic admission, including replay.
-        // These fields belong to other operations and cannot change its digest.
-        if !cursor.is_empty() || !question.is_empty() || strategy != "triangulate" {
+    let claim = if atomic_research || atomic_compose {
+        // The workflow transaction owns semantic admission and replay.
+        if !cursor.is_empty()
+            || (atomic_research && (!question.is_empty() || strategy != "triangulate"))
+        {
             return problem(403, "Request denied");
         }
         None
@@ -1087,6 +1090,7 @@ async fn mutation(
         }
         Err(BrowserError::Unavailable | BrowserError::Closed | BrowserError::CompletionUnknown)
             if atomic_research
+                || atomic_compose
                 || matches!(
                     audit,
                     BrowserAuditAction::SavedControl | BrowserAuditAction::SavedAck

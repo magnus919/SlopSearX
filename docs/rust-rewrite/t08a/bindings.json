@@ -366,8 +366,8 @@
     },
     {
       "path": "crates/xtask/src/w10.rs",
-      "bytes": 2883,
-      "sha256": "9caa6fd2f5ae8f1c191a50d03da6c3e5fa5a3ed79e8894b12aef65ded2e058de",
+      "bytes": 3147,
+      "sha256": "5a3d86c400070a38213943a037927f4b85ca2d488eaa7c75ef9c99704172a5b8",
       "mode": 420,
       "unix_modes": [
         420
@@ -474,8 +474,8 @@
     },
     {
       "path": "crates/xtask/src/t08a_custody.rs",
-      "bytes": 41481,
-      "sha256": "bc640951506f81df69b9097904691150fd89e84e690c913c172850489ae2987a",
+      "bytes": 42003,
+      "sha256": "eaf42cfa3197c5ae08d576583a40cae849c71b805b25cd10ce321904efecd6cb",
       "mode": 420,
       "unix_modes": [
         420
@@ -807,8 +807,8 @@
     },
     {
       "path": "docs/rust-rewrite/t03/source-successor-v1.rs",
-      "bytes": 52142,
-      "sha256": "4f1e3ce0f6702d2144d12d4cd1f8242e981e60f030d7f8a7557255b0dcf7690a",
+      "bytes": 53485,
+      "sha256": "41a1c7f220767a162f7e2a8d323a13b9c7cf4683ba750d0d10e6eaf5cb2cf1f1",
       "mode": 420,
       "unix_modes": [
         420
@@ -1338,8 +1338,8 @@
     },
     {
       "path": "docs/rust-rewrite/t08a/issue903-config-edge-successor.rs",
-      "bytes": 30535,
-      "sha256": "549c59b40c7043f3e9c8c6800f4427524adf0dc31856d317f854f9463dab2127",
+      "bytes": 31001,
+      "sha256": "198e5255ebffddaa0ca8725350202b30b0a0928f04af57254c6b498c66531986",
       "mode": 420,
       "unix_modes": [
         420
@@ -3865,6 +3865,33 @@
       ],
       "bytes": 2037,
       "sha256": "4ef767881e758abee4ac170cb0c643aa8abc472038331ec0136097b6e7396d47"
+    },
+    {
+      "path": "docs/rust-rewrite/t03/w10-compose-source-afterimages.json",
+      "bytes": 1954,
+      "sha256": "82c4e34a58006a4a6ecafbaa513aefb9ec5be37914fb1dca2513177f26c8a92f",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ]
+    },
+    {
+      "path": "docs/rust-rewrite/t08a/w10-compose-t03-reader-afterimage.json",
+      "bytes": 2660,
+      "sha256": "e8ae200e9f79a43345216efd8aa7223d950c7e0aa61e1f3ccea03913a6853122",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ]
+    },
+    {
+      "path": "docs/rust-rewrite/t08a/w10-compose-planner-afterimage.json",
+      "bytes": 7377,
+      "sha256": "44cfc41de85244698c55f2c5df8f37d5b58f949dd463aec1f429084e8b562855",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ]
     }
   ]
 }

@@ -131,6 +131,36 @@ async function researchActions(page, finished) {
   assert.equal(await cancel.count(), 0);
 }
 
+async function composition(page, finished) {
+  const question = 'Research fixture <em>literal</em>';
+  if (!finished) {
+    await readByKeyboard(page, page.getByRole('link', { name: 'Staged fixture <b>literal</b>' }));
+    assert.match(await page.locator('pre').last().innerText(), /Captured staged <script>literal<\/script>/);
+    assert.equal(await page.locator('b,script').count(), 0);
+    const input = page.getByRole('textbox', { name: 'Research question' });
+    const strategy = page.getByRole('combobox', { name: 'Strategy' });
+    const start = page.getByRole('button', { name: 'Start research from this evidence' });
+    await reachByTab(page, input);
+    assert(await input.evaluate(node => node.required && node.maxLength > 0 && node.matches(':focus-visible')));
+    await page.keyboard.type(question);
+    await page.keyboard.press('Tab');
+    assert(await strategy.evaluate(node => node === document.activeElement && node.matches(':focus-visible')));
+    assert.deepEqual(await strategy.locator('option').evaluateAll(options => options.map(option => option.value)),
+      ['triangulate', 'broad', 'fresh', 'counterevidence']);
+    await strategy.selectOption('broad');
+    assert.equal(await strategy.inputValue(), 'broad');
+    await page.keyboard.press('Tab');
+    assert(await start.evaluate(node => node === document.activeElement && node.matches(':focus-visible')));
+    const accepted = page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/compose'));
+    await start.press('Enter');
+    assert.equal((await accepted).status(), 303);
+    await page.getByRole('link', { name: question }).waitFor();
+  }
+  await openResearch(page, question);
+  assert.equal(await page.getByRole('status').innerText(), finished ? 'succeeded' : 'queued');
+  assert.match(await page.locator('main').innerText(), /derived_from|composable-staged/);
+}
+
 const { chromium } = await import(pathToFileURL(client));
 const browser = await chromium.launch({ headless: true });
 try {
@@ -155,6 +185,8 @@ try {
     await inboxJourney(page);
   } else if (journey === 'research-submit' || journey === 'research-finished') {
     await researchActions(page, journey === 'research-finished');
+  } else if (journey === 'compose-submit' || journey === 'compose-finished') {
+    await composition(page, journey === 'compose-finished');
   } else if (journey === 'inbox-ack') {
     const saved = page.getByRole('link', { name: 'Saved <script>literal</script> & text' });
     await readByKeyboard(page, saved);
@@ -188,7 +220,7 @@ try {
   }
   assert.deepEqual(errors, []);
   assert.deepEqual(unexpected, []);
-  console.log(`W10 ${journey === 'index' ? 'combined' : journey === 'inbox' ? 'inbox' : journey === 'inbox-ack' || journey?.startsWith('research-') ? journey : 'saved'} Chromium journey passed, Chromium ${browser.version()}, viewport 320x640 CSS px`);
+  console.log(`W10 ${journey === 'index' ? 'combined' : journey === 'inbox' ? 'inbox' : journey === 'inbox-ack' || journey?.startsWith('research-') || journey?.startsWith('compose-') ? journey : 'saved'} Chromium journey passed, Chromium ${browser.version()}, viewport 320x640 CSS px`);
 } finally {
   await browser.close();
 }

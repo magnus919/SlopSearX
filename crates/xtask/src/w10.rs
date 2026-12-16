@@ -1,9 +1,13 @@
-//! Verify the protected workflow reads, saved controls, and research actions.
+//! Verify the protected workflow reads and actions.
 use super::{Result, command};
 use serde_json::{Value, json};
 use std::path::Path;
 
 const CASES: &[&str] = &[
+    "w10_saved::compose::w10_staged_composition_keyboard_reaches_worker",
+    "w10_saved::compose::w10_staged_composition_rechecks_authority_and_replays",
+    "w10_saved::compose::w10_staged_composition_checks_witness_at_atomic_write",
+    "w10_saved::compose::w10_staged_composition_denies_an_empty_authorized_plan",
     "w10_saved::w10_saved_protocol_transition_and_replay",
     "w10_saved::research::w10_research_keyboard_actions_reach_worker",
     "w10_saved::research::w10_research_actions_fence_replay_and_reauthorize",
@@ -75,7 +79,9 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
             return Err(format!("W10 expected one passing execution of {name}"));
         }
     }
-    records.push(json!({"role":"w10-protected-workflow-read-saved-control-and-research-actions", "completed_cases":CASES,
-        "remaining":["staged composition","final protected browser qualification"]}));
+    records.push(
+        json!({"role":"w10-protected-workflow-reads-and-actions", "completed_cases":CASES,
+        "remaining":["final protected browser qualification"]}),
+    );
     Ok(())
 }

@@ -1,0 +1,50 @@
+[
+  {
+    "path": "crates/ssx-http/src/browser_identity.rs",
+    "current_bytes": 39731,
+    "current_sha256": "87079e12b5f9d63214beb29f153a1d6fc8ef3ce62280285db642a9902ab2277a",
+    "prior_bytes": 39609,
+    "prior_sha256": "c00422f5ddde2afe9efae4f0a937517d044fdf316cb7f3dfd62f71af5a0e25d6",
+    "spans": [
+      {
+        "at": 33680,
+        "current": "    let atomic_compose =\n        rt.workflows.atomic_staged_composition() && audit == BrowserAuditAction::Compose;\n",
+        "prior": ""
+      },
+      {
+        "at": 33890,
+        "current": "    let claim = if atomic_research || atomic_compose {\n        // The workflow transaction owns semantic admission and replay.\n        if !cursor.is_empty()\n            || (atomic_research && (!question.is_empty() || strategy != \"triangulate\"))\n        {\n",
+        "prior": "    let claim = if atomic_research {\n        // The research transaction owns semantic admission, including replay.\n        // These fields belong to other operations and cannot change its digest.\n        if !cursor.is_empty() || !question.is_empty() || strategy != \"triangulate\" {\n"
+      },
+      {
+        "at": 37435,
+        "current": "                || atomic_compose\n",
+        "prior": ""
+      }
+    ]
+  },
+  {
+    "path": "crates/ssx-http/tests/t09.rs",
+    "current_bytes": 71120,
+    "current_sha256": "fc95268665e8575b8def90bb7969f535a2ae823911c840085fdd86a58a7ee03d",
+    "prior_bytes": 70987,
+    "prior_sha256": "adc304668efdb8607ae1f2e7448fe262d6ca9ebef1b00e737f6bd99c9cd84222",
+    "spans": [
+      {
+        "at": 13283,
+        "current": "                    \"workflow.compose\",\n",
+        "prior": ""
+      },
+      {
+        "at": 13728,
+        "current": "                b.grants.remove(\"workflow.compose\");\n",
+        "prior": ""
+      },
+      {
+        "at": 15529,
+        "current": "                    \"workflow.compose\",\n",
+        "prior": ""
+      }
+    ]
+  }
+]

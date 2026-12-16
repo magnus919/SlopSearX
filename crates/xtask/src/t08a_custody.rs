@@ -232,12 +232,21 @@ pub(crate) fn dossier_admission_prior(path: &str, current: &[u8], mode: &str) ->
     let row = &data["rows"][index];
     need(row["path"] == path, "exact W09 source path")?;
     let current = if path == "crates/ssx-infra/src/research_planning.rs" {
-        let current = composed_research_prior(path, current, mode)?;
+        let current = w10_compose_planner_prior(path, current, mode)?;
+        let current = composed_research_prior(path, &current, mode)?;
         provisioned_dossier_prior(path, &current, mode)?
     } else {
         current.to_vec()
     };
     inverse(row, &current, mode, *count)
+}
+
+fn w10_compose_planner_prior(path: &str, current: &[u8], mode: &str) -> Result<Vec<u8>> {
+    const SOURCE: &str =
+        include_str!("../../../docs/rust-rewrite/t08a/w10-compose-planner-afterimage.json");
+    const SHA: &str = "44cfc41de85244698c55f2c5df8f37d5b58f949dd463aec1f429084e8b562855";
+    let mode = u32::from_str_radix(mode, 8).map_err(|error| error.to_string())?;
+    rmcp_source_afterimage::prior(SOURCE, SHA, path, current, mode)
 }
 
 fn composed_research_prior(path: &str, current: &[u8], mode: &str) -> Result<Vec<u8>> {
