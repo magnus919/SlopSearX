@@ -6,7 +6,7 @@ use a new record and link the successor.
 
 ## Index
 
-- [001 — Web portal delivery architecture](001-web-portal-architecture.md)
+- [001 — Web portal delivery architecture](001-web-portal-architecture.md) · release evidence amended by [ADR 011](011-automate-portal-release-evidence.md).
 - [002 — Browser identity and tenant isolation](002-browser-identity-and-tenant-isolation.md)
 - [003 — Rust workspace and contract boundaries](003-rust-workspace-and-contract-boundaries.md)
 - [004 — Valkey authority and Rust cutover](004-rust-valkey-authority-and-migration.md)
@@ -16,3 +16,4 @@ use a new record and link the successor.
 - [008 — Native runtime roots and server activation (proposed)](008-native-runtime-roots-and-server-activation.md)
 - [009 — rmcp security baseline amendment](009-upgrade-rmcp-security-baseline.md)
 - [010 — Apple Silicon macOS support](010-support-apple-silicon-macos.md)
+- [011 — Automated portal release evidence](011-automate-portal-release-evidence.md)

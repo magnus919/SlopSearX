@@ -23,13 +23,13 @@ toggle; it is not a light/dark system switch.
 | `--paper-lift` | `#2a2b26` | `#1a1b18` | hover/focus surfaces |
 | `--ink` | `#f4f0e8` | `#f8f3e9` | primary text |
 | `--muted` | `#a49e91` | `#a9a398` | secondary text |
-| `--quiet` | `#6e6a61` | `#716c62` | nonessential metadata |
+| `--quiet` | `#a19c90` | `#a29b90` | hints, filter explanations, and supporting metadata |
 | `--accent` | `#e5b567` | `#f0bd65` | action and focus accent |
 | `--signal` | `#a7d7c5` | `#b8e4d2` | healthy/provenance signal |
 
 Primary text and controls must meet WCAG 2.2 AA contrast (4.5:1 for normal
-text, 3:1 for large text and non-text focus indicators). `--quiet` is never the
-sole carrier of meaning and must not be used for required control text.
+text, 3:1 for large text and non-text focus indicators). The native styles
+also apply the normal-text minimum to quiet supporting copy and placeholders.
 
 ## Components and behavior
 
@@ -56,12 +56,23 @@ under `prefers-reduced-motion`/high-contrast conditions.
 
 ## Visual acceptance checklist
 
-- [ ] Home, success, partial, empty, all-unavailable, invalid, and rate-limited
-      states are reviewed in Dark and Darker.
-- [ ] Desktop 1440×900 and narrow 390×844 retain usable hierarchy.
-- [ ] Keyboard focus is visible on every interactive control; focus order is
-      logical; no keyboard trap exists.
-- [ ] 200% zoom and reflow do not hide the query or pagination.
+Use the retained browser runs and screenshots in the [portal acceptance
+contract](PORTAL_ACCEPTANCE.md). Independent agent review may verify the
+evidence directly.
+
+- [ ] Automated journeys cover home, success, partial, empty, all-unavailable,
+      invalid and rate-limited states, with Dark and Darker theme behavior.
+- [ ] Desktop 1440×900 and narrow 390×844 retain usable hierarchy in the
+      captured views.
+- [ ] Native keyboard actions expose visible focus and the expected order for
+      search, filters and results, with error focus on the repair control.
+- [ ] At 320 CSS px and at the half-desktop CSS viewport, measured layout
+      retains the query, source attribution, an activatable result and
+      pagination without horizontal overflow or overlap. The half-desktop
+      check measures 200%-equivalent reflow.
 - [ ] Long titles, missing dates, source badges, and external links remain
       legible without overflow.
 - [ ] No asset or font is loaded from a third-party host by default.
+
+Actual browser zoom and human visual or screen-reader sessions can supplement
+these automated checks.

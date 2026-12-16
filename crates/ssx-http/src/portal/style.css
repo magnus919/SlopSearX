@@ -2,7 +2,7 @@
   color-scheme: dark;
   --ink: #f4f0e8;
   --muted: #a49e91;
-  --quiet: #6e6a61;
+  --quiet: #a19c90;
   --paper: #191a18;
   --paper-raised: #22231f;
   --paper-lift: #2a2b26;
@@ -15,7 +15,7 @@
 :root[data-theme="darker"] {
   --ink: #f8f3e9;
   --muted: #a9a398;
-  --quiet: #716c62;
+  --quiet: #a29b90;
   --paper: #0b0c0b;
   --paper-raised: #121311;
   --paper-lift: #1a1b18;
@@ -57,7 +57,7 @@ a { color: inherit; }
 .search-panel { padding: .45rem; background: var(--paper-raised); border: 1px solid var(--line); box-shadow: 0 1.2rem 3rem var(--shadow); }
 .search-form { display: flex; gap: .45rem; }
 .search-input { min-width: 0; flex: 1; border: 0; color: var(--ink); background: transparent; padding: 1rem 1.1rem; font: 1rem "Avenir Next", "Segoe UI", sans-serif; }
-.search-input::placeholder { color: var(--quiet); }
+.search-input::placeholder { color: var(--quiet); opacity: 1; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .search-button { border: 0; color: #171710; background: var(--accent); cursor: pointer; padding: 0 1.35rem; font: 700 .75rem "SFMono-Regular", Consolas, monospace; text-transform: uppercase; letter-spacing: .08em; transition: background .2s, transform .2s; }
 .search-button:hover { background: var(--accent-strong); transform: translateY(-1px); }

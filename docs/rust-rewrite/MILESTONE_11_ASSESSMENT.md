@@ -8,6 +8,11 @@ the remainder cannot be completed by autonomous work under the standing
 rewrite authority, and the exact decision each open issue needs. It closes
 nothing.
 
+> **2026-12-15 portal evidence update.** This assessment preserves the rules and
+> status observed on 2026-11-05. For the current #898 evidence requirements,
+> see [ADR 011](../adr/011-automate-portal-release-evidence.md) and
+> [Portal acceptance](../PORTAL_ACCEPTANCE.md).
+
 > Correction to an earlier reading in this session: #937 (G02) was briefly
 > closed by a GitHub closing-keyword match in the merged PR #1101 body
 > (`"does not close #937"` still matched the keyword `close` against `#937`).
