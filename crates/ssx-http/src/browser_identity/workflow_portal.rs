@@ -3,19 +3,21 @@ use axum::{
     http::{HeaderMap, header},
     response::{Html, IntoResponse, Response},
 };
-use ssx_application::browser_identity::{BrowserSavedSearch, BrowserWorkflowPage};
+use ssx_application::browser_identity::{
+    BrowserEvidenceSection, BrowserWorkflowKind, BrowserWorkflowPage,
+};
 use ssx_domain::browser_identity::BrowserContext;
 use std::{collections::BTreeSet, fmt::Write};
 
 pub(super) async fn stylesheet() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
-        "body{color:#171714;background:#faf9f5;font:1rem/1.5 system-ui,sans-serif;margin:0 auto;max-width:52rem;padding:1rem;overflow-wrap:anywhere}a{color:#164c81}button{font:inherit;padding:.35rem .7rem}a:focus-visible,button:focus-visible{outline:3px solid #164c81;outline-offset:3px}article{border-top:1px solid #706d63;padding:.6rem 0}pre{white-space:pre-wrap}",
+        "body{color:#171714;background:#faf9f5;font:1rem/1.5 system-ui,sans-serif;margin:0 auto;max-width:52rem;padding:1rem;overflow-wrap:anywhere}a{color:#164c81}button{font:inherit;padding:.35rem .7rem}a:focus-visible,button:focus-visible{outline:3px solid #164c81;outline-offset:3px}article{border-top:1px solid #706d63;padding:.6rem 0}pre{white-space:break-spaces;overflow-wrap:anywhere}",
     )
 }
 
-fn location(id: &str) -> String {
-    let mut output = String::from("/workflows/saved_search/");
+fn location(kind: BrowserWorkflowKind, id: &str) -> String {
+    let mut output = format!("/workflows/{}/", kind.path());
     for byte in id.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'~') {
             output.push(char::from(byte));
@@ -26,8 +28,24 @@ fn location(id: &str) -> String {
     output
 }
 
-fn state(item: &BrowserSavedSearch) -> &'static str {
-    if item.paused { "Paused" } else { "Active" }
+fn render_json(html: &mut String, value: &ssx_json::Value, budget: usize) {
+    let Ok(value) = serde_json::to_string_pretty(value) else {
+        html.push_str("<p>Evidence unavailable.</p>");
+        return;
+    };
+    let end = value.floor_char_boundary(budget.min(value.len()));
+    let _ = write!(html, "<pre>{}</pre>", escape(&value[..end]));
+    if end < value.len() {
+        html.push_str("<p>Evidence display truncated.</p>");
+    }
+}
+
+fn evidence(html: &mut String, sections: Vec<BrowserEvidenceSection>) {
+    let budget = 32_768 / sections.len().max(1);
+    for section in sections {
+        let _ = write!(html, "<h3>{}</h3>", escape(section.title));
+        render_json(html, &section.value, budget);
+    }
 }
 
 pub(super) fn render(
@@ -43,33 +61,51 @@ pub(super) fn render(
         BrowserWorkflowPage::Summary(text) => {
             let _ = write!(html, "<pre>{}</pre>", escape(&text));
         }
-        BrowserWorkflowPage::SavedSearches(items) => {
-            html.push_str("<h2>Saved searches</h2>");
+        BrowserWorkflowPage::Index { items, next_cursor } => {
+            html.push_str("<h2>Retained workflows</h2>");
             if items.is_empty() {
-                html.push_str("<p role=\"status\">No retained saved searches are available.</p>");
+                html.push_str("<p role=\"status\">No retained workflows are available.</p>");
             }
             for item in items {
                 let _ = write!(
                     html,
-                    "<article><h3><a href=\"{}\">{}</a></h3><p>{}</p></article>",
-                    location(&item.id),
-                    escape(&item.query),
-                    state(&item),
+                    "<article><h3><a href=\"{}\">{}</a></h3><p>{} · {}</p><p>{}</p></article>",
+                    location(item.kind, &item.id),
+                    escape(&item.title),
+                    item.kind.label(),
+                    escape(&item.state),
+                    escape(&item.summary),
+                );
+            }
+            if let Some(cursor) = next_cursor {
+                let query = url::form_urlencoded::Serializer::new(String::new())
+                    .append_pair("cursor", &cursor)
+                    .finish();
+                let _ = write!(
+                    html,
+                    "<p><a href=\"/workflows?{}\">Next page</a></p>",
+                    escape(&query)
                 );
             }
         }
-        BrowserWorkflowPage::SavedSearch(item) => {
+        BrowserWorkflowPage::Detail(detail) => {
+            let item = detail.item;
             let _ = write!(
                 html,
-                "<h2>{}</h2><p role=\"status\">{}</p><p>Revision {}</p>",
-                escape(&item.query),
-                state(&item),
-                item.revision
+                "<h2>{}</h2><p>{}</p><p role=\"status\">{}</p><p>{}</p>",
+                escape(&item.title),
+                item.kind.label(),
+                escape(&item.state),
+                escape(&item.summary),
             );
-            if context.grants.contains("workflow.saved.control")
+            if let Some(control) = &detail.saved_control {
+                let _ = write!(html, "<p>Revision {}</p>", control.revision);
+            }
+            if let Some(control) = detail.saved_control
+                && context.grants.contains("workflow.saved.control")
                 && mutations.contains("workflow.saved.control")
             {
-                let (action, label) = if item.paused {
+                let (action, label) = if control.paused {
                     ("resume", "Resume saved search")
                 } else {
                     ("pause", "Pause saved search")
@@ -80,10 +116,37 @@ pub(super) fn render(
                 let _ = write!(
                     html,
                     r#"<form method="post" action="{}/{action}"><p>This changes future runs and resets the comparison baseline.</p><input type="hidden" name="csrf" value="{}"><input type="hidden" name="expected_revision" value="{}"><input type="hidden" name="idempotency_key" value="{idempotency}"><button>{label}</button></form>"#,
-                    location(&item.id),
+                    location(item.kind, &item.id),
                     escape(context.csrf.expose()),
-                    item.revision,
+                    control.revision,
                 );
+            }
+            evidence(&mut html, detail.evidence);
+            if let Some(inbox) = detail.saved_inbox {
+                html.push_str("<section aria-labelledby=\"workspace-inbox\"><h3 id=\"workspace-inbox\">Workspace event inbox</h3>");
+                if inbox.events.is_empty() {
+                    html.push_str("<p>No retained events on this page.</p>");
+                } else {
+                    html.push_str("<ol>");
+                    for event in &inbox.events {
+                        html.push_str("<li>");
+                        render_json(&mut html, event, 1_024);
+                        html.push_str("</li>");
+                    }
+                    html.push_str("</ol>");
+                }
+                if let Some(cursor) = inbox.next_cursor {
+                    let query = url::form_urlencoded::Serializer::new(String::new())
+                        .append_pair("event_cursor", &cursor)
+                        .finish();
+                    let _ = write!(
+                        html,
+                        "<p><a href=\"{}?{}\">Next event page</a></p>",
+                        location(item.kind, &item.id),
+                        escape(&query)
+                    );
+                }
+                html.push_str("</section>");
             }
             html.push_str("<p><a href=\"/workflows\">Return to workflows</a></p>");
         }

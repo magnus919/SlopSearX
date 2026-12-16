@@ -747,8 +747,39 @@ impl<'a> StagedStore<'a> {
         if !(1..=50).contains(&limit) {
             return Err(Failure::InvalidInput);
         }
+        let mut rows = self.read_recent(tenant, now, 32, false).await?;
+        if let Some((at, id)) = before {
+            rows.retain(|r| {
+                (
+                    r.value()["accepted_at"].as_f64().unwrap(),
+                    r.id().to_string(),
+                ) < (at, id.clone())
+            });
+        }
+        rows.truncate(limit);
+        Ok(rows)
+    }
+
+    pub(crate) async fn workflow_recent(
+        &self,
+        tenant: &TenantId,
+        now: WallClockTimestamp,
+    ) -> Result<Vec<Record>, Failure> {
+        self.read_recent(tenant, now, super::WORKFLOW_RECENT_LIMIT, true)
+            .await
+    }
+
+    async fn read_recent(
+        &self,
+        tenant: &TenantId,
+        now: WallClockTimestamp,
+        scan_limit: usize,
+        skip_malformed: bool,
+    ) -> Result<Vec<Record>, Failure> {
         let mut cmd = redis::cmd("ZREVRANGE");
-        cmd.arg(key("index", tenant, None)).arg(0).arg(31);
+        cmd.arg(key("index", tenant, None))
+            .arg(0)
+            .arg(scan_limit - 1);
         let ids: Vec<String> = self.command(cmd, false).await?;
         let mut rows = Vec::new();
         let prefix = format!("{}:", key("record", tenant, None));
@@ -760,9 +791,16 @@ impl<'a> StagedStore<'a> {
             if id.starts_with("mcp:staged:v1:record:") {
                 continue;
             }
-            let id = StagedSearchId::new(id).map_err(|_| Failure::Malformed)?;
-            if let RecordRead::Found(r) = self.read(tenant, &id, now).await? {
-                rows.push(r);
+            let id = match StagedSearchId::new(id) {
+                Ok(id) => id,
+                Err(_) if skip_malformed => continue,
+                Err(_) => return Err(Failure::Malformed),
+            };
+            match self.read(tenant, &id, now).await {
+                Ok(RecordRead::Found(record)) => rows.push(record),
+                Ok(_) => (),
+                Err(Failure::Malformed | Failure::InvalidInput) if skip_malformed => (),
+                Err(error) => return Err(error),
             }
         }
         rows.sort_by(|a, b| {
@@ -772,15 +810,6 @@ impl<'a> StagedStore<'a> {
                 .total_cmp(&a.value()["accepted_at"].as_f64().unwrap())
                 .then_with(|| b.id().cmp(&a.id()))
         });
-        if let Some((at, id)) = before {
-            rows.retain(|r| {
-                (
-                    r.value()["accepted_at"].as_f64().unwrap(),
-                    r.id().to_string(),
-                ) < (at, id.clone())
-            });
-        }
-        rows.truncate(limit);
         Ok(rows)
     }
 }

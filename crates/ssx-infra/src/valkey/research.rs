@@ -17,6 +17,7 @@ use std::{
         atomic::{AtomicUsize, Ordering},
     },
 };
+/// Logical research evidence horizon shared by the store and browser index.
 const RETENTION: NonZeroU64 = NonZeroU64::new(86_400).unwrap();
 /// Unlike a token-only write, CAS prevents two callers sharing one token from
 /// validating against one history and overwriting each other's evidence.
@@ -694,14 +695,7 @@ impl ResearchStore {
         if !(1..=200).contains(&limit) {
             return Err(Failure::InvalidInput.into());
         }
-        let mut cmd = redis::cmd("ZREVRANGE");
-        cmd.arg(keys::research_recent(&self.tenant))
-            .arg(0)
-            .arg(199)
-            .arg("WITHSCORES");
-        let entries: Vec<(String, f64)> =
-            redis::from_redis_value(self.store.execute(cmd, false).await?)
-                .map_err(|_| Failure::Malformed)?;
+        let entries = self.recent_ids(200).await?;
         let mut jobs = vec![];
         for (id, score) in entries {
             if before.is_some_and(|(time, name)| (score, id.as_str()) >= (time, name)) {
@@ -725,6 +719,33 @@ impl ResearchStore {
         }
         Ok(jobs)
     }
+    /// Bounded discovery without pruning or modifying retained records.
+    pub(crate) async fn workflow_recent(&self) -> Result<Vec<ResearchJob>, Error> {
+        let mut jobs = Vec::new();
+        for (id, _) in self.recent_ids(super::WORKFLOW_RECENT_LIMIT).await? {
+            let Ok(id) = JobId::new(id) else {
+                continue;
+            };
+            match self.load(&id).await {
+                JobRead::Found(job) => jobs.push(*job),
+                JobRead::Missing | JobRead::Malformed => (),
+                JobRead::Closed => return Err(Failure::Closed.into()),
+                JobRead::Unavailable => return Err(Failure::Unavailable.into()),
+            }
+        }
+        Ok(jobs)
+    }
+
+    async fn recent_ids(&self, scan_limit: usize) -> Result<Vec<(String, f64)>, Error> {
+        let mut cmd = redis::cmd("ZREVRANGE");
+        cmd.arg(keys::research_recent(&self.tenant))
+            .arg(0)
+            .arg(scan_limit - 1)
+            .arg("WITHSCORES");
+        redis::from_redis_value(self.store.execute(cmd, false).await?)
+            .map_err(|_| Failure::Malformed.into())
+    }
+
     /// Repair a bounded scan page. Persist cursor after indexing so crashes repeat
     /// rather than skip records. Ready/recent indexes remain derived discovery aids.
     pub async fn reconcile(&self) -> Result<(), Error> {

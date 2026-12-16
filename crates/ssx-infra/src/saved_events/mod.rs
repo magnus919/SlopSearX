@@ -160,6 +160,13 @@ pub struct SavedBrowserControl<'a> {
     pub paused: bool,
 }
 
+struct EventRead {
+    value: Value,
+    outcome: ReadOutcome,
+    oldest: Option<BacklogAge>,
+    continuation: Option<Cursor>,
+}
+
 #[derive(Clone)]
 pub struct EventService {
     store: SavedStore,
@@ -189,42 +196,88 @@ impl EventService {
         }
     }
     pub async fn read(&self, consumer: &str, cursor: Option<&str>, limit: usize) -> Value {
-        let result = self.read_inner(consumer, cursor, limit).await;
+        let result = async {
+            self.grant()?;
+            let consumer = ConsumerId::new(consumer).map_err(|e| error("invalid_input", e.0))?;
+            let cursor = cursor
+                .map(Cursor::new)
+                .transpose()
+                .map_err(|e| error("invalid_input", e.0))?;
+            self.read_inner(&consumer, cursor.as_ref(), limit, false)
+                .await
+        }
+        .await;
+        match self.observe_read(result) {
+            Ok((value, _)) => value,
+            Err(error) => error,
+        }
+    }
+
+    pub(crate) async fn browse(
+        &self,
+        consumer: &ConsumerId,
+        cursor: Option<&Cursor>,
+        limit: usize,
+    ) -> Result<(Value, Option<Cursor>), Value> {
+        let result = async {
+            self.grant()?;
+            self.read_inner(consumer, cursor, limit, true).await
+        }
+        .await;
+        self.observe_read(result)
+    }
+
+    fn observe_read(
+        &self,
+        result: Result<EventRead, Value>,
+    ) -> Result<(Value, Option<Cursor>), Value> {
         match result {
-            Ok((value, outcome, age)) => {
+            Ok(read) => {
                 self.publisher.observer.observe(EventObservation::Read {
-                    outcome,
-                    oldest_age_seconds: age,
+                    outcome: read.outcome,
+                    oldest_age_seconds: read.oldest,
                 });
-                value
+                Ok((read.value, read.continuation))
             }
-            Err(e) => {
+            Err(error) => {
                 self.publisher.observer.observe(EventObservation::Read {
                     outcome: ReadOutcome::Rejected,
                     oldest_age_seconds: None,
                 });
-                e
+                Err(error)
             }
         }
     }
+
     async fn read_inner(
         &self,
-        consumer: &str,
-        cursor: Option<&str>,
+        consumer: &ConsumerId,
+        cursor: Option<&Cursor>,
         limit: usize,
-    ) -> Result<(Value, ReadOutcome, Option<BacklogAge>), Value> {
+        browse: bool,
+    ) -> Result<EventRead, Value> {
+        let mut batch = if browse {
+            self.store
+                .preview_events(
+                    consumer,
+                    cursor,
+                    limit.saturating_add(1),
+                    self.publisher.limits,
+                )
+                .await
+        } else {
+            self.store
+                .read_events(consumer, cursor, limit, self.publisher.limits)
+                .await
+        }
+        .map_err(map_event_error)?;
         self.grant()?;
-        let identity = ConsumerId::new(consumer).map_err(|e| error("invalid_input", e.0))?;
-        let cursor = cursor
-            .map(Cursor::new)
-            .transpose()
-            .map_err(|e| error("invalid_input", e.0))?;
-        let batch = self
-            .store
-            .read_events(&identity, cursor.as_ref(), limit, self.publisher.limits)
-            .await
-            .map_err(map_event_error)?;
-        self.grant()?;
+        let continuation = if batch.events.len() > limit {
+            batch.events.truncate(limit);
+            batch.events.last().map(|(cursor, _)| cursor.clone())
+        } else {
+            None
+        };
         let mut events = Vec::new();
         let mut redacted_count = 0;
         for (cursor, event) in &batch.events {
@@ -261,12 +314,17 @@ impl EventService {
         let mut value = batch.metadata();
         value["contract"] = json!("slopsearx.saved_search_event_batch");
         value["contract_version"] = json!(1);
-        value["consumer_id"] = json!(consumer);
+        value["consumer_id"] = json!(consumer.as_str());
         value["returned"] = json!(events.len());
         value["redacted"] = json!(redacted_count);
         value["events"] = Value::Array(events);
         value["delivery"] = json!("at_least_once");
-        Ok((value, outcome, oldest))
+        Ok(EventRead {
+            value,
+            outcome,
+            oldest,
+            continuation,
+        })
     }
     pub async fn ack(&self, consumer: &str, cursor: &str) -> Value {
         let result = self.ack_inner(consumer, cursor).await;

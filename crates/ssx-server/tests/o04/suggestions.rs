@@ -356,6 +356,12 @@ pub(super) fn qualify(scratch: &Scratch, executable: &Path, socket: &Path) {
             let body: Value = serde_json::from_str(&body).unwrap();
             assert_eq!(body["results"], json!([]));
             assert_eq!(body["suggestions"], json!(["portal <candidate>"]));
+            let (status, html) = http_get(address, "/search?q=portal-empty&engines=npm");
+            assert_eq!(status, 200, "{html}");
+            assert!(html.contains(r#"aria-label="Suggestions""#));
+            assert!(html.contains("q=portal+%3Ccandidate%3E"));
+            assert!(html.contains(">portal &lt;candidate&gt;</a>"));
+            assert!(!html.contains("portal <candidate>"));
             assert_eq!(upstream.provider_calls(), [BRAVE, BRAVE, DUCKDUCKGO, BRAVE]);
         } else {
             search(address, "primary", json!([]));

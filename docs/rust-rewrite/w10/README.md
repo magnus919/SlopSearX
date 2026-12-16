@@ -1,12 +1,31 @@
-# W10 authenticated saved-search console
+# W10 authenticated workflow console
 
-This first slice of [#916](https://github.com/magnus919/SlopSearX/issues/916)
-mounts the existing T09 login, callback, tenant switch and sign-out routes
-alongside a bounded current-tenant saved-search index and detail page. The
-forms pause and resume a real saved definition. This slice leaves #916 open.
-The combined workflow list and cursor, expanded evidence views, research
-and dossier coverage, saved-event acknowledgement and staged composition
-remain part of W10.
+The protected console in [#916](https://github.com/magnus919/SlopSearX/issues/916)
+uses existing T09 login, tenant selection and sign-out. The current workspace
+can browse retained research jobs, dependency dossiers, saved searches and
+staged searches in one index. Pages sort newest first by the stored creation
+or acceptance time, then by identifier and workflow kind, and a signed cursor
+continues within the current workspace. The read scans at most 1,000 discovery
+hints per family and checks authoritative records. The existing write-side
+retention limits apply. Console session-key rotation invalidates older index
+links. Cursor timestamps keep the retained record’s exact precision. Research
+and dossier visibility follows the authoritative Valkey record lifetime,
+including renewals by the workflow owner.
+
+Detail pages show captured evidence under current workflow, intent and engine
+policy. Research, dossier and staged views also check the configured
+credentials for their captured scope. Evidence URLs and retained text render
+as text. Detail pages distinguish snapshots the store marks expired from
+snapshots it can no longer find.
+Research details keep captured evidence from earlier attempts visible during
+and after a retry. They reuse a snapshot within the page when multiple
+attempts reference it. The page reads at most 20 distinct research snapshots
+and shows up to five result excerpts from each.
+Composed workflows require their retained source to pass the native read-only
+source check before disclosure.
+The saved-search forms pause and resume a retained definition. Research
+cancel/retry, saved-event acknowledgement, staged composition and final
+protected browser qualification remain part of #916.
 
 ## Offline qualification
 
@@ -15,8 +34,13 @@ the task build area. Set `SLOPSEARX_W10_PLAYWRIGHT_MODULE` to that installation'
 absolute `playwright-core/index.mjs` path and make the matching Chromium binary
 available to Playwright. Run `cargo xtask check W10 --output <receipt.json>`.
 The check fails if the browser client or a named test is absent. The W10 test-only feature leaves the default T09 case inventory intact. The protocol and browser cases use the real T09 TLS and OIDC boundary against a local identity fixture,
-a disposable Valkey and deterministic retained saved definitions. The protected
-browser run navigates the saved form by keyboard at 320 CSS px. The protocol
+a disposable Valkey and deterministic retained records. Chromium keyboard
+journeys at 320 CSS px exercise the saved form, combined index, pagination
+and each workflow detail view. The tests also exercise fractional timestamp
+ties, renewed and expired jobs, records beyond the former discovery windows,
+tenant-bound cursors, and escaped evidence from a real retained snapshot.
+The inbox journey reads three pages and checks that the event stream and
+acknowledged position stay unchanged. The protocol
 run also checks public HTML and machine route cookie equivalence, revision
 conflicts, duplicate submission, uniform object denials and expiry mid-form.
 A discarded completion reply exercises a committed Valkey transition that
@@ -32,10 +56,17 @@ listener. Loading the console requires `SLOPSEARX_WORKFLOW_PORTAL_ENABLED`, the
 T09 OIDC and membership settings, `VALKEY_URL`, and readable PEM files named by
 `SLOPSEARX_PORTAL_TLS_CERT_FILE` and `SLOPSEARX_PORTAL_TLS_KEY_FILE`.
 `SLOPSEARX_WORKFLOW_PORTAL_ACTIONS` can enable `workflow.saved.control`.
-`MCP_NATIVE_ENGINES`, `MCP_GRANT_SAVED_SEARCHES`,
-`MCP_GRANT_SAVED_SEARCH_EVENTS` and the existing sensitive-engine policy inputs
-must match the native workflow authority. The saved listener projects those
-settings without instantiating or dispatching search adapters. The mode does
+The listener projects `MCP_NATIVE_ENGINES`, the native workflow and intent
+grants, the staged operator limits, and the sensitive-engine policy from the
+console process configuration. The workflow grants are `MCP_GRANT_RESEARCH`,
+`MCP_GRANT_DEPENDENCY_DOSSIER`, `MCP_GRANT_SAVED_SEARCHES` and
+`MCP_GRANT_STAGED_SEARCH`. Dossier reads also require research and security
+grants. `MCP_GRANT_SAVED_SEARCH_EVENTS` controls the saved detail inbox. It starts at
+the workspace consumer’s acknowledged position, shows up to 20 retained
+events per page, and signs continuation links for that tenant and consumer.
+Browsing filters expired stream entries in place without advancing the
+acknowledgement or trimming the stream.
+The listener reads state without instantiating or dispatching search adapters. The mode does
 not authorize production activation.
 
 The protected transport resolves current tenant membership and grants and

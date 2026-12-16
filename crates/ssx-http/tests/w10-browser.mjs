@@ -1,19 +1,94 @@
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
 
-const [origin, issuer, client] = process.argv.slice(2);
+const [origin, issuer, client, journey] = process.argv.slice(2);
 const origins = new Set([origin, issuer]);
 for (const allowed of origins) {
   const url = new URL(allowed);
   assert.equal(url.protocol, 'https:');
   assert.equal(url.hostname, '127.0.0.1');
 }
-async function reachByTab(page, target) {
-  for (let step = 0; step < 12; step++) {
+async function reachByTab(page, target, limit = 12) {
+  for (let step = 0; step < limit; step++) {
     await page.keyboard.press('Tab');
     if (await target.evaluate(node => document.activeElement === node)) return;
   }
   assert.fail('expected control was unreachable by keyboard');
+}
+
+async function readByKeyboard(page, link) {
+  await reachByTab(page, link, 25);
+  assert(await link.evaluate(node => node.matches(':focus-visible')));
+  const destination = await link.evaluate(node => node.href);
+  await link.press('Enter');
+  await page.waitForURL(destination, { waitUntil: 'load' });
+  const layout = await page.evaluate(() => ({
+    viewport: document.documentElement.clientWidth,
+    document: document.documentElement.scrollWidth,
+    evidence: Array.from(document.querySelectorAll('pre'), node => [node.clientWidth, node.scrollWidth]),
+  }));
+  assert.equal(layout.document, layout.viewport, `horizontal overflow at ${new URL(destination).pathname}: ${JSON.stringify(layout)}`);
+  assert(layout.evidence.every(([visible, total]) => visible === total), `evidence failed to reflow: ${JSON.stringify(layout)}`);
+}
+
+async function combinedIndex(page, origin) {
+  const staged = page.getByRole('link', { name: 'Tied staged search' });
+  await readByKeyboard(page, staged);
+  assert(await page.getByRole('heading', { name: 'Execution budget' }).isVisible());
+  assert(await page.getByRole('heading', { name: 'Search stages' }).isVisible());
+  assert.match(await page.locator('pre').first().innerText(), /adapter_search_invocations/);
+  await readByKeyboard(page, page.getByRole('link', { name: 'Return to workflows' }));
+
+  const saved = page.getByRole('link', { name: 'Tied saved search' });
+  await readByKeyboard(page, saved);
+  assert(await page.getByRole('heading', { name: 'Retained reports' }).isVisible());
+  assert(await page.getByRole('heading', { name: 'Workspace event inbox' }).isVisible());
+  assert.match(await page.locator('pre').nth(1).innerText(), /Saved report <b>literal<\/b>/);
+  assert.equal(await page.locator('b, script').count(), 0);
+  assert(await page.getByRole('button', { name: 'Pause saved search' }).isVisible());
+  await readByKeyboard(page, page.getByRole('link', { name: 'Return to workflows' }));
+
+  await readByKeyboard(page, page.getByRole('link', { name: 'Next page' }));
+  const cursorLocation = page.url();
+  const research = page.getByRole('link', { name: 'Tied research <em>literal</em>' });
+  await readByKeyboard(page, research);
+  assert(await page.getByRole('heading', { name: 'Tied research <em>literal</em>' }).isVisible());
+  assert(await page.getByRole('heading', { name: 'Subquestion evidence' }).isVisible());
+  assert.match(await page.locator('pre').last().innerText(), /Capture <img src=x> & retained text/);
+  assert.equal(await page.locator('img, em, script, a[href^="javascript:"]').count(), 0);
+  await page.goto(cursorLocation);
+  await readByKeyboard(page, page.getByRole('link', { name: 'Dependency dossier for pypi:fixture-package' }));
+  assert(await page.getByRole('heading', { name: 'Package and repository identity' }).isVisible());
+  assert(await page.getByRole('heading', { name: 'Advisory leads' }).isVisible());
+  assert.match(await page.locator('pre').last().innerText(), /not confirmed affected-version findings/);
+  assert.equal(await page.getByRole('button', { name: 'Pause saved search' }).count(), 0);
+
+  const change = page.getByRole('link', { name: 'Change workspace' });
+  await reachByTab(page, change);
+  await change.press('Enter');
+  const tenant = page.getByRole('button', { name: 'Tenant B' });
+  await reachByTab(page, tenant);
+  await tenant.press('Enter');
+  await page.getByRole('link', { name: 'Other workspace' }).waitFor();
+  const denied = await page.goto(cursorLocation);
+  assert.equal(denied.status(), 404);
+  assert(await page.getByRole('heading', { name: 'Not found or unavailable' }).isVisible());
+  assert.equal(new URL(page.url()).origin, origin);
+}
+
+async function inboxJourney(page) {
+  const saved = page.getByRole('link', { name: 'Saved <script>literal</script> & text' });
+  await readByKeyboard(page, saved);
+  const inbox = page.getByRole('region', { name: 'Workspace event inbox' });
+  const events = inbox.getByRole('listitem');
+  const next = inbox.getByRole('link', { name: 'Next event page' });
+  for (const [first, last] of [[2, 21], [22, 41], [42, 43]]) {
+    assert.equal(await events.count(), last - first + 1);
+    assert.match(await events.first().innerText(), new RegExp(`event-${String(first).padStart(3, '0')}`));
+    assert.match(await events.last().innerText(), new RegExp(`event-${String(last).padStart(3, '0')}`));
+    if (last < 43) await readByKeyboard(page, next);
+  }
+  assert.equal(await next.count(), 0);
 }
 
 const { chromium } = await import(pathToFileURL(client));
@@ -34,24 +109,30 @@ try {
   const tenant = page.getByRole('button', { name: 'Tenant A' });
   await reachByTab(page, tenant);
   await tenant.press('Enter');
-  const result = page.getByRole('link', { name: 'Saved <script>literal</script> & text' });
-  await reachByTab(page, result);
-  await result.press('Enter');
-  assert.equal(await page.getByRole('status').innerText(), 'Active');
-  assert.equal(await page.locator('script').count(), 0);
-  const pause = page.getByRole('button', { name: 'Pause saved search' });
-  await reachByTab(page, pause);
-  assert(await pause.evaluate(node => node.matches(':focus-visible')));
-  assert(await page.evaluate(() => document.documentElement.scrollWidth === document.documentElement.clientWidth));
-  await pause.press('Enter');
-  await result.waitFor();
-  await reachByTab(page, result);
-  await result.press('Enter');
-  assert.equal(await page.getByRole('status').innerText(), 'Paused');
-  assert(await page.getByRole('button', { name: 'Resume saved search' }).isVisible());
+  if (journey === 'index') {
+    await combinedIndex(page, origin);
+  } else if (journey === 'inbox') {
+    await inboxJourney(page);
+  } else {
+    const result = page.getByRole('link', { name: 'Saved <script>literal</script> & text' });
+    await reachByTab(page, result);
+    await result.press('Enter');
+    assert.equal(await page.getByRole('status').innerText(), 'Active');
+    assert.equal(await page.locator('script').count(), 0);
+    const pause = page.getByRole('button', { name: 'Pause saved search' });
+    await reachByTab(page, pause);
+    assert(await pause.evaluate(node => node.matches(':focus-visible')));
+    assert(await page.evaluate(() => document.documentElement.scrollWidth === document.documentElement.clientWidth));
+    await pause.press('Enter');
+    await result.waitFor();
+    await reachByTab(page, result);
+    await result.press('Enter');
+    assert.equal(await page.getByRole('status').innerText(), 'Paused');
+    assert(await page.getByRole('button', { name: 'Resume saved search' }).isVisible());
+  }
   assert.deepEqual(errors, []);
   assert.deepEqual(unexpected, []);
-  console.log(`W10 saved Chromium journey passed, Chromium ${browser.version()}, viewport 320x640 CSS px`);
+  console.log(`W10 ${journey === 'index' ? 'combined' : journey === 'inbox' ? 'inbox' : 'saved'} Chromium journey passed, Chromium ${browser.version()}, viewport 320x640 CSS px`);
 } finally {
   await browser.close();
 }

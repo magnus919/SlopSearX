@@ -57,6 +57,20 @@ const TENANT_DISCOVERY_SOURCES: &[(&str, &str, &str)] = &[
     ),
 ];
 
+// W10 adds browser discovery over the same saved and staged records. Preserve
+// the original W06 pins and the reviewed W09 staged predecessor.
+const WORKFLOW_INDEX_PARENT: &str = "89df1f2cd69dbb36f86ce61e1d37845e9b578f27";
+const WORKFLOW_INDEX_SOURCES: &[(&str, &str)] = &[
+    (
+        "crates/ssx-infra/src/valkey/saved.rs",
+        "d943f091387a746dd2b48ec95ef8dec3fded5161852cb8f12bf7ec9b4704e1d4",
+    ),
+    (
+        "crates/ssx-infra/src/valkey/staged.rs",
+        "f8d385062a4c2188bc569295583631ec54c36810d1a59efe949d951813d461ef",
+    ),
+];
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Qualification {
@@ -116,6 +130,43 @@ fn frozen(root: &Path, path: &str, expected: &str) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
+fn verify_git_source(root: &Path, revision: &str, path: &str, expected: &str) -> Result<()> {
+    let original = Command::new("git")
+        .args([
+            "--no-replace-objects",
+            "show",
+            &format!("{revision}:{path}"),
+        ])
+        .current_dir(root)
+        .output()
+        .map_err(|error| format!("W06 git source unavailable at {revision}:{path}: {error}"))?;
+    if !original.status.success() || digest(&original.stdout) != expected {
+        return Err(format!(
+            "W06 git source identity changed: {revision}:{path}"
+        ));
+    }
+    Ok(())
+}
+fn verify_tenant_discovery_parent(
+    root: &Path,
+    path: &str,
+    expected: &str,
+    prior: &str,
+) -> Result<()> {
+    if expected != prior {
+        return Err(format!(
+            "W06 tenant discovery historical pin changed: {path}"
+        ));
+    }
+    verify_git_source(root, TENANT_DISCOVERY_PARENT, path, prior)
+}
+fn tenant_discovery_binding(
+    path: &str,
+) -> Option<&'static (&'static str, &'static str, &'static str)> {
+    TENANT_DISCOVERY_SOURCES
+        .iter()
+        .find(|(source, _, _)| *source == path)
+}
 fn verify_tenant_discovery_source(
     root: &Path,
     path: &str,
@@ -124,26 +175,48 @@ fn verify_tenant_discovery_source(
     current: &str,
     records: &mut Vec<Value>,
 ) -> Result<()> {
-    let original = Command::new("git")
-        .args([
-            "--no-replace-objects",
-            "show",
-            &format!("{TENANT_DISCOVERY_PARENT}:{path}"),
-        ])
-        .current_dir(root)
-        .output()
-        .map_err(|error| format!("W06 tenant discovery source unavailable: {error}"))?;
-    if !original.status.success() || expected != prior || digest(&original.stdout) != prior {
-        return Err(format!(
-            "W06 tenant discovery parent identity changed: {path}"
-        ));
-    }
+    verify_tenant_discovery_parent(root, path, expected, prior)?;
     frozen(root, path, current)?;
     records.push(json!({
         "plan_id":"W06", "source_path":path, "historical_pin_sha256":prior,
         "parent_revision":TENANT_DISCOVERY_PARENT, "successor_sha256":current,
     }));
     Ok(())
+}
+fn verify_workflow_index_source(
+    root: &Path,
+    path: &str,
+    expected: &str,
+    current: &[u8],
+) -> Result<Value> {
+    let (_, afterimage) = WORKFLOW_INDEX_SOURCES
+        .iter()
+        .find(|(source, _)| *source == path)
+        .ok_or_else(|| {
+            format!("W06 workflow index source is outside the reviewed scope: {path}")
+        })?;
+    let w09 = tenant_discovery_binding(path);
+    let predecessor = if let Some((_, prior, successor)) = w09 {
+        verify_tenant_discovery_parent(root, path, expected, prior)?;
+        *successor
+    } else {
+        expected
+    };
+    verify_git_source(root, WORKFLOW_INDEX_PARENT, path, predecessor)?;
+    if digest(current) != *afterimage {
+        return Err(format!(
+            "W06 workflow index successor identity changed: {path}"
+        ));
+    }
+    let mut proof = json!({
+        "plan_id":"W06", "role":"W10 workflow index source successor", "source_path":path,
+        "historical_pin_sha256":expected, "parent_revision":WORKFLOW_INDEX_PARENT,
+        "parent_sha256":predecessor, "successor_sha256":afterimage,
+    });
+    if w09.is_some() {
+        proof["tenant_discovery_parent_revision"] = json!(TENANT_DISCOVERY_PARENT);
+    }
+    Ok(proof)
 }
 fn unique<'a>(
     values: impl IntoIterator<Item = &'a str>,
@@ -306,10 +379,15 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
             None,
         ) {
             result?;
-        } else if let Some((_, prior, current)) = TENANT_DISCOVERY_SOURCES
+        } else if WORKFLOW_INDEX_SOURCES
             .iter()
-            .find(|(source, _, _)| *source == path.as_str())
+            .any(|(source, _)| *source == path)
         {
+            let (current, _) = super::t08a::source_custody::bounded_read(root, path, 64 * 1024)?;
+            records.push(verify_workflow_index_source(
+                root, path, expected, &current,
+            )?);
+        } else if let Some((_, prior, current)) = tenant_discovery_binding(path) {
             verify_tenant_discovery_source(root, path, expected, prior, current, records)?;
         } else if path == "crates/ssx-application/src/lib.rs" {
             super::w06_source_amendment::verify(root, expected, records)?;
@@ -613,6 +691,56 @@ mod tests {
             json!({"cases":[{"qualification_role":"source_case"}]}),
         ] {
             assert!(case_ids(&bad, Some("source_case")).is_err());
+        }
+    }
+    #[test]
+    fn workflow_index_source_successor_preserves_exact_w06_and_w09_custody() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let qualified: Qualification = serde_json::from_slice(
+            &frozen(
+                &root,
+                "docs/rust-rewrite/w06/qualification.json",
+                COVERAGE_SHA,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let [(saved, _), (staged, _)] = WORKFLOW_INDEX_SOURCES else {
+            panic!("W06 workflow index source inventory changed");
+        };
+        for path in [*saved, *staged] {
+            let expected = &qualified.owned_sources[path];
+            let (current, _) =
+                super::super::t08a::source_custody::bounded_read(&root, path, 64 * 1024).unwrap();
+            let proof = verify_workflow_index_source(&root, path, expected, &current).unwrap();
+            assert_eq!(proof["parent_revision"], WORKFLOW_INDEX_PARENT);
+            assert_eq!(proof["historical_pin_sha256"], *expected);
+            assert_eq!(proof["successor_sha256"], digest(&current));
+            if path == *staged {
+                let (_, _, successor) = tenant_discovery_binding(path).unwrap();
+                assert_eq!(
+                    proof["tenant_discovery_parent_revision"],
+                    TENANT_DISCOVERY_PARENT
+                );
+                assert_eq!(proof["parent_sha256"], *successor);
+                assert!(verify_workflow_index_source(&root, path, successor, &current).is_err());
+            } else {
+                assert_eq!(proof["parent_sha256"], *expected);
+                assert!(proof.get("tenant_discovery_parent_revision").is_none());
+            }
+            assert!(verify_workflow_index_source(&root, path, &"0".repeat(64), &current).is_err());
+            let mut changed = current;
+            changed.push(b'\n');
+            assert!(verify_workflow_index_source(&root, path, expected, &changed).is_err());
+            assert!(
+                verify_workflow_index_source(
+                    &root,
+                    "crates/ssx-infra/tests/w06.rs",
+                    expected,
+                    &changed
+                )
+                .is_err()
+            );
         }
     }
     #[test]

@@ -180,10 +180,33 @@ impl SavedStore {
         limit: usize,
         limits: EventLimits,
     ) -> Result<Batch, EventError> {
+        self.event_batch(consumer, cursor, limit, limits, true)
+            .await
+    }
+
+    pub(crate) async fn preview_events(
+        &self,
+        consumer: &ConsumerId,
+        cursor: Option<&Cursor>,
+        limit: usize,
+        limits: EventLimits,
+    ) -> Result<Batch, EventError> {
+        self.event_batch(consumer, cursor, limit, limits, false)
+            .await
+    }
+
+    async fn event_batch(
+        &self,
+        consumer: &ConsumerId,
+        cursor: Option<&Cursor>,
+        limit: usize,
+        limits: EventLimits,
+        trim: bool,
+    ) -> Result<Batch, EventError> {
         if !(1..=100).contains(&limit) {
             return Err(DomainError("limit must be an integer between 1 and 100").into());
         }
-        let mut cmd = redis::cmd("EVAL");
+        let mut cmd = redis::cmd(if trim { "EVAL" } else { "EVAL_RO" });
         cmd.arg(READ)
             .arg(3)
             .arg(self.index("events"))
@@ -198,7 +221,8 @@ impl SavedStore {
                 } else {
                     "0"
                 },
-            );
+            )
+            .arg(if trim { "1" } else { "0" });
         type Row = (String, Vec<Vec<u8>>);
         let (status, requested, ack, first, rows, now, recovery): (
             i64,
@@ -208,7 +232,7 @@ impl SavedStore {
             Vec<Row>,
             String,
             String,
-        ) = redis::from_redis_value(self.backend.execute(cmd, true).await?)
+        ) = redis::from_redis_value(self.backend.execute(cmd, trim).await?)
             .map_err(|_| Error::Malformed)?;
         if status == -7 {
             return Err(EventError::LegacyAckAmbiguous);
