@@ -48,6 +48,35 @@ fn evidence(html: &mut String, sections: Vec<BrowserEvidenceSection>) {
     }
 }
 
+fn action_form(
+    html: &mut String,
+    context: &BrowserContext,
+    destination: &str,
+    revision: u64,
+    consequence: &str,
+    label: &str,
+    cursor: Option<&str>,
+) -> Result<(), ()> {
+    let idempotency = request_id(&HeaderMap::new()).map_err(|_| ())?;
+    let _ = write!(
+        html,
+        r#"<form method="post" action="{}"><p>{}</p><input type="hidden" name="csrf" value="{}"><input type="hidden" name="expected_revision" value="{revision}"><input type="hidden" name="idempotency_key" value="{}">"#,
+        escape(destination),
+        escape(consequence),
+        escape(context.csrf.expose()),
+        escape(&idempotency),
+    );
+    if let Some(cursor) = cursor {
+        let _ = write!(
+            html,
+            r#"<input type="hidden" name="cursor" value="{}">"#,
+            escape(cursor)
+        );
+    }
+    let _ = write!(html, "<button>{}</button></form>", escape(label));
+    Ok(())
+}
+
 pub(super) fn render(
     page: BrowserWorkflowPage,
     context: &BrowserContext,
@@ -101,7 +130,7 @@ pub(super) fn render(
             if let Some(control) = &detail.saved_control {
                 let _ = write!(html, "<p>Revision {}</p>", control.revision);
             }
-            if let Some(control) = detail.saved_control
+            if let Some(control) = &detail.saved_control
                 && context.grants.contains("workflow.saved.control")
                 && mutations.contains("workflow.saved.control")
             {
@@ -110,16 +139,19 @@ pub(super) fn render(
                 } else {
                     ("pause", "Pause saved search")
                 };
-                let Ok(idempotency) = request_id(&HeaderMap::new()) else {
-                    return problem(503, "Workflow access temporarily unavailable");
-                };
-                let _ = write!(
-                    html,
-                    r#"<form method="post" action="{}/{action}"><p>This changes future runs and resets the comparison baseline.</p><input type="hidden" name="csrf" value="{}"><input type="hidden" name="expected_revision" value="{}"><input type="hidden" name="idempotency_key" value="{idempotency}"><button>{label}</button></form>"#,
-                    location(item.kind, &item.id),
-                    escape(context.csrf.expose()),
+                if action_form(
+                    &mut html,
+                    context,
+                    &format!("{}/{action}", location(item.kind, &item.id)),
                     control.revision,
-                );
+                    "This changes future runs and resets the comparison baseline.",
+                    label,
+                    None,
+                )
+                .is_err()
+                {
+                    return problem(503, "Workflow access temporarily unavailable");
+                }
             }
             evidence(&mut html, detail.evidence);
             if let Some(inbox) = detail.saved_inbox {
@@ -134,6 +166,23 @@ pub(super) fn render(
                         html.push_str("</li>");
                     }
                     html.push_str("</ol>");
+                }
+                if let (Some(control), Some(cursor)) =
+                    (&detail.saved_control, &inbox.acknowledgement)
+                    && context.grants.contains("workflow.saved.ack")
+                    && mutations.contains("workflow.saved.ack")
+                    && action_form(
+                        &mut html,
+                        context,
+                        &format!("{}/ack", location(item.kind, &item.id)),
+                        control.revision,
+                        "Advance your workspace inbox through the last displayed event.",
+                        "Acknowledge displayed events",
+                        Some(cursor),
+                    )
+                    .is_err()
+                {
+                    return problem(503, "Workflow access temporarily unavailable");
                 }
                 if let Some(cursor) = inbox.next_cursor {
                     let query = url::form_urlencoded::Serializer::new(String::new())

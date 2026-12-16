@@ -1,16 +1,19 @@
-//! Tenant-scoped retained workflow reads and saved-search controls.
+//! Tenant-scoped retained workflow reads and saved-search actions.
 mod evidence;
 use self::evidence::Evidence;
 use super::{equals, hex, mac};
 use crate::{
     saved_events::{
-        EventPrincipal, EventPublisher, EventService, SavedBrowserControl,
+        EventPrincipal, EventPublisher, EventService, SavedBrowserAck, SavedBrowserControl,
         codec::{ConsumerId, Cursor},
     },
     valkey::{
         Failure, Valkey,
         research::{self, JobRead, ResearchStore},
-        saved::{self, SavedStore, events::SavedReportPageError},
+        saved::{
+            self, SavedStore,
+            events::{EventError, SavedReportPageError},
+        },
         staged::{RecordRead, StagedStore},
     },
 };
@@ -121,6 +124,21 @@ fn valid_id(id: &str) -> bool {
         && id.len() <= 512
         && !matches!(id, "." | "..")
         && !id.chars().any(char::is_control)
+}
+
+fn saved_consumer(context: &BrowserContext) -> Result<ConsumerId, BrowserError> {
+    let subject = digest::digest(&digest::SHA256, context.principal_id.as_bytes());
+    ConsumerId::new(format!("portal-{}", hex(&subject.as_ref()[..12])))
+        .map_err(|_| BrowserError::Missing)
+}
+
+fn saved_ack_scope(consumer: &ConsumerId, id: &SavedSearchId, revision: u64) -> String {
+    format!(
+        "saved-event-ack:{}:{}:{}:{revision}",
+        consumer.as_str(),
+        id.as_str().len(),
+        id.as_str()
+    )
 }
 
 fn research_kind(job: &ResearchJob) -> Kind {
@@ -457,8 +475,9 @@ impl BrowserWorkflows {
                 SavedReportPageError::OutputBound => BrowserError::Unavailable,
             })?
             .ok_or(BrowserError::Missing)?;
+        let revision = page.definition.revision;
         let saved_control = Some(Control {
-            revision: page.definition.revision,
+            revision,
             paused: page.definition.paused,
         });
         let definition = section(
@@ -495,9 +514,7 @@ impl BrowserWorkflows {
             let principal = EventPrincipal::new(tenant.clone(), context.principal_id.clone())
                 .map_err(|_| BrowserError::Missing)?;
             let events = EventService::new(store, &principal, self.publisher.clone());
-            let subject = digest::digest(&digest::SHA256, context.principal_id.as_bytes());
-            let consumer = ConsumerId::new(format!("portal-{}", hex(&subject.as_ref()[..12])))
-                .map_err(|_| BrowserError::Missing)?;
+            let consumer = saved_consumer(context)?;
             let scope = format!("saved-events:{}", consumer.as_str());
             let cursor = event_cursor
                 .map(|value| {
@@ -506,11 +523,11 @@ impl BrowserWorkflows {
                     Cursor::new(raw).map_err(|_| BrowserError::Missing)
                 })
                 .transpose()?;
-            let (inbox, next) = events
+            let inbox = events
                 .browse(&consumer, cursor.as_ref(), PAGE_SIZE)
                 .await
                 .map_err(|_| BrowserError::Unavailable)?;
-            let events = inbox["events"]
+            let events = inbox.value["events"]
                 .as_array()
                 .into_iter()
                 .flatten()
@@ -522,12 +539,20 @@ impl BrowserWorkflows {
                     event
                 })
                 .collect();
-            let next_cursor = next
-                .as_ref()
+            let next_cursor = inbox
+                .continuation
                 .map(|cursor| self.seal_cursor(tenant, &scope, cursor.as_str().as_bytes()));
+            let acknowledgement = inbox.acknowledgement.map(|cursor| {
+                self.seal_cursor(
+                    tenant,
+                    &saved_ack_scope(&consumer, id, revision),
+                    cursor.as_str().as_bytes(),
+                )
+            });
             Some(BrowserSavedInbox {
                 events,
                 next_cursor,
+                acknowledgement,
             })
         } else if event_cursor.is_some() {
             return Err(BrowserError::Missing);
@@ -540,6 +565,15 @@ impl BrowserWorkflows {
             saved_control,
             saved_inbox,
         }))
+    }
+}
+
+fn event_ack_error(error: EventError) -> BrowserError {
+    match error {
+        EventError::Store(error) => browser_error(error),
+        EventError::CursorExpired | EventError::FutureCursor => BrowserError::Conflict,
+        EventError::ConsumerCapacity => BrowserError::SavedEventConsumerCapacity,
+        _ => BrowserError::Missing,
     }
 }
 
@@ -614,14 +648,12 @@ impl BrowserWorkflow for BrowserWorkflows {
         command: BrowserMutation<'a>,
     ) -> PortFuture<'a, Result<(), BrowserError>> {
         Box::pin(async move {
-            let paused = match (command.kind, command.action) {
-                ("saved_search", "pause") => true,
-                ("saved_search", "resume") => false,
+            let grant = match (command.kind, command.action) {
+                ("saved_search", "pause" | "resume") => "workflow.saved.control",
+                ("saved_search", "ack") => "workflow.saved.ack",
                 _ => return Err(BrowserError::Missing),
             };
-            if !context.grants.contains("workflow.saved.control")
-                || matches!(command.id, "." | "..")
-            {
+            if !context.grants.contains(grant) || !valid_id(command.id) {
                 return Err(BrowserError::Missing);
             }
             let tenant = TenantId::new(&context.tenant_id).map_err(|_| BrowserError::Missing)?;
@@ -629,10 +661,43 @@ impl BrowserWorkflow for BrowserWorkflows {
                 .map_err(|_| BrowserError::Missing)?;
             let id = SavedSearchId::new(command.id).map_err(|_| BrowserError::Missing)?;
             let events = EventService::new(
-                SavedStore::new(self.store.clone(), tenant),
+                SavedStore::new(self.store.clone(), tenant.clone()),
                 &principal,
                 self.publisher.clone(),
             );
+            if command.action == "ack" {
+                if !context.grants.contains("workflow.read") || !self.granted("saved_search_events")
+                {
+                    return Err(BrowserError::Missing);
+                }
+                let consumer = saved_consumer(context)?;
+                let submitted = command
+                    .fields
+                    .iter()
+                    .find(|(key, _)| key == "cursor")
+                    .map(|(_, value)| value.as_str())
+                    .ok_or(BrowserError::Missing)?;
+                let raw = self.open_cursor(
+                    &tenant,
+                    &saved_ack_scope(&consumer, &id, command.revision),
+                    submitted,
+                )?;
+                let raw = String::from_utf8(raw).map_err(|_| BrowserError::Missing)?;
+                let cursor = Cursor::new(raw).map_err(|_| BrowserError::Missing)?;
+                return events
+                    .ack_from_browser(
+                        &SavedBrowserAck {
+                            id: &id,
+                            consumer: &consumer,
+                            cursor: &cursor,
+                            idempotency: command.idempotency,
+                            revision: command.revision,
+                        },
+                        &self.saved_policy(),
+                    )
+                    .await
+                    .map_err(event_ack_error);
+            }
             events
                 .control_from_browser(
                     &SavedBrowserControl {
@@ -640,7 +705,7 @@ impl BrowserWorkflow for BrowserWorkflows {
                         principal: principal.subject(),
                         idempotency: command.idempotency,
                         revision: command.revision,
-                        paused,
+                        paused: command.action == "pause",
                     },
                     &self.saved_policy(),
                 )

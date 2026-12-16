@@ -113,6 +113,20 @@ try {
     await combinedIndex(page, origin);
   } else if (journey === 'inbox') {
     await inboxJourney(page);
+  } else if (journey === 'inbox-ack') {
+    const saved = page.getByRole('link', { name: 'Saved <script>literal</script> & text' });
+    await readByKeyboard(page, saved);
+    const inbox = page.getByRole('region', { name: 'Workspace event inbox' });
+    const button = inbox.getByRole('button', { name: 'Acknowledge displayed events' });
+    assert.equal(await inbox.getByRole('listitem').count(), 1);
+    assert.equal(await inbox.getByRole('link', { name: 'Next event page' }).count(), 0);
+    await reachByTab(page, button);
+    assert(await button.evaluate(node => node.matches(':focus-visible')));
+    await button.press('Enter');
+    await saved.waitFor();
+    await readByKeyboard(page, saved);
+    assert.equal(await inbox.getByRole('listitem').count(), 0);
+    assert.equal(await button.count(), 0);
   } else {
     const result = page.getByRole('link', { name: 'Saved <script>literal</script> & text' });
     await reachByTab(page, result);
@@ -132,7 +146,7 @@ try {
   }
   assert.deepEqual(errors, []);
   assert.deepEqual(unexpected, []);
-  console.log(`W10 ${journey === 'index' ? 'combined' : journey === 'inbox' ? 'inbox' : 'saved'} Chromium journey passed, Chromium ${browser.version()}, viewport 320x640 CSS px`);
+  console.log(`W10 ${journey === 'index' ? 'combined' : journey === 'inbox' ? 'inbox' : journey === 'inbox-ack' ? 'inbox-ack' : 'saved'} Chromium journey passed, Chromium ${browser.version()}, viewport 320x640 CSS px`);
 } finally {
   await browser.close();
 }

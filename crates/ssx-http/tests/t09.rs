@@ -400,12 +400,13 @@ impl Fixture {
         if saved {
             memberships[0]
                 .grants
-                .insert("workflow.saved.control".into());
+                .extend(["workflow.saved.control", "workflow.saved.ack"].map(str::to_owned));
         }
         if multi {
             let mut b = memberships[0].clone();
             if saved {
                 b.grants.remove("workflow.saved.control");
+                b.grants.remove("workflow.saved.ack");
             }
             b.tenant_id = "b".into();
             b.display_name = "Tenant B".into();
@@ -447,7 +448,7 @@ impl Fixture {
         let (workflow, enabled): (Arc<dyn BrowserWorkflow>, &[&str]) = if saved {
             (
                 Arc::new(w10_saved::seed_and_open(&valkey, workflows.fail.clone()).await),
-                &["workflow.saved.control"],
+                &["workflow.saved.control", "workflow.saved.ack"],
             )
         } else {
             (

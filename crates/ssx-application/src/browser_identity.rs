@@ -147,6 +147,7 @@ pub struct BrowserWorkflowDetail {
 pub struct BrowserSavedInbox {
     pub events: Vec<ssx_json::Value>,
     pub next_cursor: Option<String>,
+    pub acknowledgement: Option<String>,
 }
 
 pub struct BrowserEvidenceSection {

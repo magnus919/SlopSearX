@@ -176,12 +176,16 @@ pub async fn serve(listen: SocketAddr, allow_non_loopback: bool) -> Result<()> {
     let browser = BrowserConfig::load(&env)
         .map_err(|_| "invalid workflow browser configuration")?
         .ok_or("the workflow console requires SLOPSEARX_WORKFLOW_PORTAL_ENABLED")?;
-    if browser
-        .mutations
-        .iter()
-        .any(|action| action != "workflow.saved.control")
-    {
-        return Err("this workflow console implements saved-search controls only".into());
+    if browser.mutations.iter().any(|action| {
+        !matches!(
+            action.as_str(),
+            "workflow.saved.control" | "workflow.saved.ack"
+        )
+    }) {
+        return Err(
+            "this workflow console implements saved-search controls and event acknowledgement only"
+                .into(),
+        );
     }
     let (certificates, key_file) = tls_files(&env)?;
     let tls = browser_tls_config(&certificates, &key_file)

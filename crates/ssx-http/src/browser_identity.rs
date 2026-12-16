@@ -267,9 +267,16 @@ async fn boundary_request(rt: BrowserRequest, mut request: Request, next: Next) 
     response
 }
 fn problem(status: u16, title: &str) -> Response {
+    problem_with_detail(status, title, None)
+}
+fn problem_with_detail(status: u16, title: &str, detail: Option<&str>) -> Response {
+    let mut body = serde_json::json!({"type":"about:blank","title":title,"status":status});
+    if let Some(detail) = detail {
+        body["detail"] = serde_json::Value::String(detail.to_owned());
+    }
     let mut r = (
         StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-        axum::Json(serde_json::json!({"type":"about:blank","title":title,"status":status})),
+        axum::Json(body),
     )
         .into_response();
     r.headers_mut()
@@ -1026,6 +1033,23 @@ async fn mutation(
             }
             redirect("/workflows")
         }
+        Err(BrowserError::SavedEventConsumerCapacity) => {
+            denied(
+                &rt,
+                audit,
+                BrowserAuditReason::SavedEventConsumerCapacity,
+                Some(&c),
+                Some((&kind, &id)),
+            )
+            .await;
+            problem_with_detail(
+                409,
+                "Workspace inbox consumer limit reached",
+                Some(
+                    "Wait for an inactive consumer to expire or ask an administrator to review the workspace inbox limit. Then reopen the inbox and try again.",
+                ),
+            )
+        }
         Err(BrowserError::Conflict) => {
             denied(
                 &rt,
@@ -1038,7 +1062,10 @@ async fn mutation(
             problem(409, "Action already submitted or changed")
         }
         Err(BrowserError::Unavailable | BrowserError::Closed | BrowserError::CompletionUnknown)
-            if matches!(audit, BrowserAuditAction::SavedControl) =>
+            if matches!(
+                audit,
+                BrowserAuditAction::SavedControl | BrowserAuditAction::SavedAck
+            ) =>
         {
             let _ = rt
                 .identity

@@ -376,7 +376,7 @@ async fn w10_combined_index_cursor_evidence() {
     browser_journey(&fixture, "index", "combined").await;
 }
 
-async fn browser_journey(fixture: &Fixture, mode: &str, receipt_name: &str) {
+pub(super) async fn browser_journey(fixture: &Fixture, mode: &str, receipt_name: &str) {
     let playwright = std::env::var("SLOPSEARX_W10_PLAYWRIGHT_MODULE").unwrap();
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/w10-browser.mjs");
     let output = tokio::time::timeout(
