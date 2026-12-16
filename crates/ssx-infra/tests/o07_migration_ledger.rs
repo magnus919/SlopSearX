@@ -29,9 +29,24 @@ const EXPECTED_REGRESSION_TESTS: &[&str] = &[
 ];
 const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/study_preflight.rs",
+        "cli",
+        "54142197dc0b79dfaabf0284b97a6fe8375bca83be61cca17c2e592b32df75a3",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/study_preflight.rs",
+        "selector_inventory",
+        "54142197dc0b79dfaabf0284b97a6fe8375bca83be61cca17c2e592b32df75a3",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/study_preflight.rs",
+        "verify",
+        "54142197dc0b79dfaabf0284b97a6fe8375bca83be61cca17c2e592b32df75a3",
+    ),
+    (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/main.rs",
         "inspect-answer-stage-handoff",
-        "ff9ed073780379dc8c77247e30222a82547c67f1ddc4df6a5568e82dd9fa8e98",
+        "6488b21a935f9f5d10f092a356be8031ab07944e64bbef628c6622656bf165af",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_authority.rs",
@@ -146,12 +161,12 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/main.rs",
         "GUARDED_DRIVER_USAGE",
-        "ff9ed073780379dc8c77247e30222a82547c67f1ddc4df6a5568e82dd9fa8e98",
+        "6488b21a935f9f5d10f092a356be8031ab07944e64bbef628c6622656bf165af",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/main.rs",
         "replay_command",
-        "ff9ed073780379dc8c77247e30222a82547c67f1ddc4df6a5568e82dd9fa8e98",
+        "6488b21a935f9f5d10f092a356be8031ab07944e64bbef628c6622656bf165af",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/offline_stage.rs",
@@ -211,7 +226,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_coordinator.rs",
         "execute",
-        "0e68f15d70eec0209b308ebd68654cf2a3798f0ca2f6f5a9168e57ea34d1079c",
+        "8bde4d563245551a25ac146cc7a191b905076f178684e6628b0dd6b7acfdfddb",
     ),
 ];
 
@@ -296,6 +311,7 @@ fn selected_targets(o07_source: &str) -> Result<BTreeSet<String>, String> {
         "integration:coverage_engine_replay",
         "integration:coverage_acquisition_schedule",
         "integration:coverage_operator_inputs",
+        "integration:coverage_study_preflight",
         "integration:coverage_operator_checkout",
         "integration:o07_migration_ledger",
     ];
