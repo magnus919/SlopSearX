@@ -1,12 +1,14 @@
 //! Browser resource actions, native worker turn, and exact Valkey state.
-use super::{Fixture, index, reader_policy, select_controls};
+use super::{Fixture, PrivateValkey, fixture_workflows, index, reader_policy, select_controls};
 use ssx_application::{
     NoopSink, PortFuture, SearchEngine,
+    browser_identity::{BrowserMutation, BrowserWorkflow},
     cache::RoutingIdentity,
     snapshot::{SnapshotRepository, SnapshotService, SnapshotTtl},
 };
 use ssx_domain::{
     AdapterResponse, FiniteF64, JobId, SearchRequest, SearchResult, TenantId, WallClockTimestamp,
+    browser_identity::{BrowserContext, BrowserError, BrowserSecret},
     research::{ResearchJob, ResearchQuery},
 };
 use ssx_infra::{
@@ -468,4 +470,205 @@ async fn w10_research_actions_fence_replay_and_reauthorize() {
         f.fetch(RETRY).await.to_payload().unwrap(),
         accepted.to_payload().unwrap()
     );
+}
+
+/// Pause selected EVAL requests before sending them to the real Valkey. The
+/// fixture's worker uses a separate, direct connection while the browser waits.
+struct PausedResearchValkey {
+    backend: Arc<Valkey>,
+    reached: tokio::sync::mpsc::Receiver<tokio::sync::oneshot::Sender<()>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl PausedResearchValkey {
+    async fn start(server: &PrivateValkey, pauses: usize) -> Self {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let socket = server.dir.join("s.sock");
+        let (reached_tx, reached) = tokio::sync::mpsc::channel(1);
+        let task = tokio::spawn(async move {
+            let (client, _) = listener.accept().await.unwrap();
+            let upstream = tokio::net::UnixStream::connect(socket).await.unwrap();
+            let (mut read, mut reply) = client.into_split();
+            let (mut results, mut write) = upstream.into_split();
+            let requests = async move {
+                let marker = b"\r\nEVAL\r\n";
+                let mut tail = Vec::new();
+                let mut buffer = [0; 8192];
+                let mut remaining = pauses;
+                loop {
+                    let count = read.read(&mut buffer).await.unwrap();
+                    if count == 0 {
+                        break;
+                    }
+                    tail.extend_from_slice(&buffer[..count]);
+                    if remaining > 0 && tail.windows(marker.len()).any(|part| part == marker) {
+                        let (resume, paused) = tokio::sync::oneshot::channel();
+                        reached_tx.send(resume).await.unwrap();
+                        paused.await.unwrap();
+                        remaining -= 1;
+                        tail.clear();
+                    } else if tail.len() >= marker.len() {
+                        tail.drain(..tail.len() + 1 - marker.len());
+                    }
+                    write.write_all(&buffer[..count]).await.unwrap();
+                }
+            };
+            tokio::select! {
+                _ = requests => (),
+                _ = tokio::io::copy(&mut results, &mut reply) => (),
+            }
+        });
+        Self {
+            backend: Arc::new(
+                Valkey::new(&format!("redis://{address}"), Duration::from_secs(5)).unwrap(),
+            ),
+            reached,
+            task,
+        }
+    }
+
+    fn workflows(&self) -> ssx_infra::browser_identity::BrowserWorkflows {
+        fixture_workflows(
+            self.backend.clone(),
+            reader_policy(),
+            BTreeMap::from([("wikipedia".into(), false)]),
+        )
+    }
+}
+
+impl Drop for PausedResearchValkey {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+#[tokio::test]
+#[ignore = "run the explicit W10 gate with deterministic native worker interleaving"]
+async fn w10_research_replay_rechecks_worker_drift() {
+    let f = ResearchFixture::new().await;
+    f.create(&f.job(RETRY, "partial")).await;
+    assert_eq!(f.portal.login().await.status(), 303);
+    index::choose(&f.portal, "a").await;
+    let form = f.form(RETRY, "retry").await;
+    assert_eq!(f.submit(RETRY, "retry", &form, true).await.status(), 202);
+    let receipts = f.receipt_deadlines();
+    let context = BrowserContext {
+        principal_id: "principal".into(),
+        tenant_id: f.tenant.to_string(),
+        tenant_label: "Tenant A".into(),
+        grants: [
+            "workflow.read",
+            "workflow.research.retry",
+            "workflow.research.cancel",
+        ]
+        .map(str::to_owned)
+        .into_iter()
+        .collect(),
+        principal_revision: 1,
+        membership_revision: 1,
+        generation: 1,
+        csrf: BrowserSecret::new("w10-fixture-only-csrf".into()).unwrap(),
+    };
+    let mut proxy = PausedResearchValkey::start(&f.portal.valkey, 1).await;
+    let browser = proxy.workflows();
+    let engine = Arc::new(OfflineResearch::default());
+    let runner = worker(&f, engine.clone());
+    let (_shutdown, stop) = tokio::sync::watch::channel(false);
+    let action = BrowserMutation {
+        kind: "research",
+        id: RETRY,
+        action: "retry",
+        revision: form["expected_revision"].parse().unwrap(),
+        idempotency: &form["idempotency_key"],
+        fields: &[],
+    };
+    let advance = async {
+        let resume = proxy.reached.recv().await.unwrap();
+        let finished = runner.run_once(stop).await.unwrap().unwrap();
+        assert_eq!(finished.state, "succeeded");
+        resume.send(()).unwrap();
+        finished.to_payload().unwrap()
+    };
+    let (replay, finished) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(browser.mutate(&context, action), advance)
+    })
+    .await
+    .unwrap();
+    assert_eq!(replay, Ok(()));
+    assert_eq!(f.fetch(RETRY).await.to_payload().unwrap(), finished);
+    assert_eq!(f.receipt_deadlines(), receipts);
+    assert_eq!(*engine.0.lock().unwrap(), [FAILED_QUERY]);
+    assert_eq!(
+        browser
+            .mutate(
+                &context,
+                BrowserMutation {
+                    kind: "research",
+                    id: RETRY,
+                    action: "retry",
+                    revision: form["expected_revision"].parse().unwrap(),
+                    idempotency: "different-key-for-stale-form",
+                    fields: &[],
+                }
+            )
+            .await,
+        Err(BrowserError::Conflict),
+    );
+
+    // A progressing owner can exhaust the bounded rereads. The cancel signal
+    // and receipt must remain absent when every authorized snapshot changes.
+    f.create(&f.job(CANCEL, "queued")).await;
+    let id = JobId::new(CANCEL).unwrap();
+    let claim = f
+        .jobs
+        .claim(
+            &id,
+            "w10-worker-drift",
+            NonZeroU64::new(30).unwrap(),
+            &mut index::ResearchTokens,
+            f.now,
+            || ssx_domain::AttemptId::new("w10-drift-recovery").unwrap(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let form = f.form(CANCEL, "cancel").await;
+    let mut proxy = PausedResearchValkey::start(&f.portal.valkey, 3).await;
+    let browser = proxy.workflows();
+    let ongoing = async {
+        for turn in 0..3 {
+            let resume = proxy.reached.recv().await.unwrap();
+            f.jobs
+                .mutate(&id, &claim.token, |job| {
+                    job.stop_reason = Some(format!("worker progress {turn}"));
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            resume.send(()).unwrap();
+        }
+    };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(
+            browser.mutate(
+                &context,
+                BrowserMutation {
+                    kind: "research",
+                    id: CANCEL,
+                    action: "cancel",
+                    revision: form["expected_revision"].parse().unwrap(),
+                    idempotency: &form["idempotency_key"],
+                    fields: &[],
+                }
+            ),
+            ongoing
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(result, Err(BrowserError::Unavailable));
+    assert!(!f.fetch(CANCEL).await.cancel_requested);
+    assert_eq!(f.receipt_deadlines(), receipts);
 }

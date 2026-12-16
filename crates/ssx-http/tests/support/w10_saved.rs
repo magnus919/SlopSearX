@@ -84,6 +84,17 @@ pub(super) async fn seed_and_open(
                 .unwrap()
         );
     }
+    SavedFixtureWorkflows {
+        inner: fixture_workflows(store, policy, auth),
+        lose_reply,
+    }
+}
+
+fn fixture_workflows(
+    store: Arc<ssx_infra::valkey::Valkey>,
+    policy: PolicyService,
+    auth: BTreeMap<String, bool>,
+) -> BrowserWorkflows {
     let publisher = EventPublisher {
         authority: Arc::new(StaticEventAuthority {
             search: policy.clone(),
@@ -93,23 +104,20 @@ pub(super) async fn seed_and_open(
         limits: Default::default(),
         observer: Arc::new(NoopEventObserver),
     };
-    SavedFixtureWorkflows {
-        inner: BrowserWorkflows::new(
-            store,
-            policy,
-            auth,
-            publisher,
-            ssx_application::staged::Limits {
-                granted: true,
-                ..Default::default()
-            },
-            ssx_domain::browser_identity::BrowserSecret::new(
-                "test-w10-workflow-cursor-key-with-over-32-bytes".into(),
-            )
-            .unwrap(),
-        ),
-        lose_reply,
-    }
+    BrowserWorkflows::new(
+        store,
+        policy,
+        auth,
+        publisher,
+        ssx_application::staged::Limits {
+            granted: true,
+            ..Default::default()
+        },
+        ssx_domain::browser_identity::BrowserSecret::new(
+            "test-w10-workflow-cursor-key-with-over-32-bytes".into(),
+        )
+        .unwrap(),
+    )
 }
 
 fn reader_policy() -> PolicyService {

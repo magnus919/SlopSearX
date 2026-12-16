@@ -7,6 +7,7 @@ const CASES: &[&str] = &[
     "w10_saved::w10_saved_protocol_transition_and_replay",
     "w10_saved::research::w10_research_keyboard_actions_reach_worker",
     "w10_saved::research::w10_research_actions_fence_replay_and_reauthorize",
+    "w10_saved::research::w10_research_replay_rechecks_worker_drift",
     "w10_saved::w10_saved_keyboard_browser_journey",
     "w10_saved::w10_saved_acknowledgement_fences_and_replays",
     "w10_saved::w10_saved_acknowledgement_replays_during_definition_grace",

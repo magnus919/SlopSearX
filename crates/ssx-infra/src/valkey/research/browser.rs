@@ -28,12 +28,18 @@ pub(crate) struct BrowserResearchSnapshot {
     marker: Option<Vec<u8>>,
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct BrowserResearchCommand<'a> {
     pub id: &'a JobId,
     pub action: BrowserResearchAction,
     pub revision: u64,
     pub principal: &'a str,
     pub idempotency: &'a str,
+}
+
+pub(crate) enum BrowserResearchAdmission {
+    Accepted,
+    Drifted,
 }
 
 fn hash(parts: &[&[u8]]) -> sha2::digest::Output<Sha256> {
@@ -108,7 +114,7 @@ impl ResearchStore {
         observed: &BrowserResearchSnapshot,
         command: BrowserResearchCommand<'_>,
         now: WallClockTimestamp,
-    ) -> Result<(), Error> {
+    ) -> Result<BrowserResearchAdmission, Error> {
         let revision_matches = command.revision == observed.revision();
         let mut next = String::new();
         let operation = match command.action {
@@ -166,9 +172,10 @@ impl ResearchStore {
             .arg(id)
             .arg(self.tenant.as_str());
         match self.store.execute(lua, !operation.is_empty()).await? {
-            redis::Value::Int(0 | 1) => Ok(()),
+            redis::Value::Int(0 | 1) => Ok(BrowserResearchAdmission::Accepted),
             redis::Value::Int(-1) => Err(Error::Conflict),
             redis::Value::Int(-2) => Err(Error::Missing),
+            redis::Value::Int(-4) => Ok(BrowserResearchAdmission::Drifted),
             _ => Err(Failure::Malformed.into()),
         }
     }

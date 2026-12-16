@@ -11,7 +11,7 @@ use crate::{
         Failure, Valkey,
         research::{
             self, ResearchStore,
-            browser::{BrowserResearchAction, BrowserResearchCommand},
+            browser::{BrowserResearchAction, BrowserResearchAdmission, BrowserResearchCommand},
         },
         saved::{
             self, SavedStore,
@@ -592,34 +592,38 @@ impl BrowserWorkflows {
         let tenant = TenantId::new(&context.tenant_id).map_err(|_| BrowserError::Missing)?;
         let id = JobId::new(command.id).map_err(|_| BrowserError::Missing)?;
         let store = ResearchStore::new(self.store.clone(), tenant.clone());
-        let now = SavedStore::new(self.store.clone(), tenant.clone())
-            .now()
-            .await
-            .map_err(browser_error)?;
-        let now = WallClockTimestamp::new(now).map_err(|_| BrowserError::Unavailable)?;
-        let snapshot = store.browser_snapshot(&id).await.map_err(research_error)?;
-        if research_kind(&snapshot.job) != Kind::Research {
-            return Err(BrowserError::Missing);
+        let clock = SavedStore::new(self.store.clone(), tenant.clone());
+        let command = BrowserResearchCommand {
+            id: &id,
+            action,
+            revision: command.revision,
+            principal: &context.principal_id,
+            idempotency: command.idempotency,
+        };
+        // A drift reply happens before any write. Recheck current object, policy
+        // and source before asking Valkey to match a receipt or admit the request.
+        for _ in 0..3 {
+            let now = clock.now().await.map_err(browser_error)?;
+            let now = WallClockTimestamp::new(now).map_err(|_| BrowserError::Unavailable)?;
+            let snapshot = store.browser_snapshot(&id).await.map_err(research_error)?;
+            if research_kind(&snapshot.job) != Kind::Research {
+                return Err(BrowserError::Missing);
+            }
+            let row = Retained::Research(snapshot.job.clone(), Kind::Research);
+            if !self.permitted(&row, now) {
+                return Err(BrowserError::Missing);
+            }
+            Evidence::new(self, &tenant).validate_source(&row).await?;
+            match store
+                .browser_mutate(&snapshot, command, now)
+                .await
+                .map_err(research_error)?
+            {
+                BrowserResearchAdmission::Accepted => return Ok(()),
+                BrowserResearchAdmission::Drifted => (),
+            }
         }
-        let row = Retained::Research(snapshot.job.clone(), Kind::Research);
-        if !self.permitted(&row, now) {
-            return Err(BrowserError::Missing);
-        }
-        Evidence::new(self, &tenant).validate_source(&row).await?;
-        store
-            .browser_mutate(
-                &snapshot,
-                BrowserResearchCommand {
-                    id: &id,
-                    action,
-                    revision: command.revision,
-                    principal: &context.principal_id,
-                    idempotency: command.idempotency,
-                },
-                now,
-            )
-            .await
-            .map_err(research_error)
+        Err(BrowserError::Unavailable)
     }
 }
 

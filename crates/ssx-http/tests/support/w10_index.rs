@@ -415,7 +415,7 @@ fn expire_job(fixture: &Fixture, tenant: &TenantId, id: &str) {
     );
 }
 
-struct ResearchTokens;
+pub(super) struct ResearchTokens;
 impl TokenSource<JobId> for ResearchTokens {
     fn next_token(&mut self) -> LeaseToken<JobId> {
         LeaseToken::new("renewed-workflow-fixture").unwrap()

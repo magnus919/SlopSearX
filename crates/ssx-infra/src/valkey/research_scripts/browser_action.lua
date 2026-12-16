@@ -2,7 +2,8 @@
 local raw = redis.call('GET', KEYS[1])
 if not raw then return -2 end
 local marker = redis.call('GET', KEYS[2]) or ''
-if raw ~= ARGV[1] or marker ~= ARGV[2] then return -1 end
+-- A fresh authorization must observe these bytes before a receipt can match.
+if raw ~= ARGV[1] or marker ~= ARGV[2] then return -4 end
 local receipt = redis.call('GET', KEYS[4])
 if receipt then return receipt == ARGV[3] and 0 or -1 end
 if ARGV[4] == '' then return -1 end

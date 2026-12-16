@@ -98,8 +98,11 @@ and intent grants, engine credentials and any composed source. Valkey compares
 both records and records the action receipt in the same transaction as the
 retry or cancellation signal. A matching receipt confirms acceptance for 600
 seconds while the job still exists and authority is current. Replay can cross
-the job deadline, preserves existing expirations, and schedules no work. A new
-request after the deadline or against a stale revision returns a conflict.
+the job deadline, preserves existing expirations, and schedules no work. If a
+worker changes the record or marker during submission, the console checks the
+latest state and policy up to two more times. Continued changes return a
+retryable service error. A new request after the deadline or against a stale
+revision returns a conflict.
 
 The native retry endpoint queues work for the existing research worker. The
 Python route runs a retry inline. The native console redirects a browser back
