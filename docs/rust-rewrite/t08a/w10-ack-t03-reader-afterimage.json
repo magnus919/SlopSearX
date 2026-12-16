@@ -1,0 +1,49 @@
+{
+  "path": "docs/rust-rewrite/t03/source-successor-v1.rs",
+  "current_bytes": 50801,
+  "current_sha256": "54cb994c425aad5cc30020f7ca0f12d5bc1d21cf89c3489dc5a2d5c15158afd3",
+  "prior_bytes": 49471,
+  "prior_sha256": "fcabe996c886b9fc63d451bd6fe9f3a7fb094cdebf2971fa45a94bce2266d0f0",
+  "spans": [
+    {
+      "at": 1673,
+      "current": "const W10_BROWSER_BYTES: usize = 38498;\n",
+      "prior": "const W10_BROWSER_BYTES: usize = 37531;\n"
+    },
+    {
+      "at": 1832,
+      "current": "const W10_T09_BYTES: usize = 70592;\n",
+      "prior": "const W10_T09_BYTES: usize = 70479;\n"
+    },
+    {
+      "at": 2464,
+      "current": "const W10_ACK_SOURCE_PATH: &str = \"docs/rust-rewrite/t03/w10-ack-source-afterimages.json\";\nconst W10_ACK_SOURCE: &str = include_str!(\"w10-ack-source-afterimages.json\");\nconst W10_ACK_SHA: &str = \"087b66e81dffce1b2134ce13ce231b955f32b4c2cf6c111fb88e415d21fd7994\";\nconst W10_ACK_BASE: &str = \"e04cc104263d2587e6ac2b9a885bc143885e6e7b\";\n",
+      "prior": ""
+    },
+    {
+      "at": 14940,
+      "current": "fn w10_ack_prior(path: &str, physical: &[u8], mode: u32) -> Result<Vec<u8>> {\n    rmcp_source_afterimage::runtime_prior(W10_ACK_SOURCE, W10_ACK_SHA, path, physical, mode)?\n        .ok_or_else(|| \"T03 W10 acknowledgement source row missing\".into())\n}\n\n",
+      "prior": ""
+    },
+    {
+      "at": 15265,
+      "current": "    let ack_frame = if matches!(path, W10_BROWSER | T09_RATE_PATH) {\n        Some(w10_ack_prior(path, physical, mode)?)\n    } else {\n        None\n    };\n    let physical = ack_frame.as_deref().unwrap_or(physical);\n",
+      "prior": ""
+    },
+    {
+      "at": 43689,
+      "current": "    need(\n        regular(root, W10_ACK_SOURCE_PATH, W10_ACK_SOURCE.len())? == W10_ACK_SOURCE.as_bytes(),\n        \"exact physical W10 acknowledgement source catalog\",\n    )?;\n",
+      "prior": ""
+    },
+    {
+      "at": 44031,
+      "current": "        let ack_predecessor = w10_ack_prior(path, &physical, 0o644)?;\n        need(\n            ack_predecessor == git(root, &[\"show\", &format!(\"{W10_ACK_BASE}:{path}\")])?\n                && w10_prior(path, &ack_predecessor, 0o644).is_err(),\n            \"W10 acknowledgement projects exact merged index source and rejects substitution\",\n        )?;\n",
+      "prior": ""
+    },
+    {
+      "at": 44601,
+      "current": "            &ack_predecessor,\n",
+      "prior": "            &physical,\n"
+    }
+  ]
+}

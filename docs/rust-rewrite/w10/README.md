@@ -23,9 +23,10 @@ attempts reference it. The page reads at most 20 distinct research snapshots
 and shows up to five result excerpts from each.
 Composed workflows require their retained source to pass the native read-only
 source check before disclosure.
-The saved-search forms pause and resume a retained definition. Research
-cancel/retry, saved-event acknowledgement, staged composition and final
-protected browser qualification remain part of #916.
+The saved-search forms pause and resume a retained definition. A separate
+form acknowledges events through the last item on the displayed inbox page.
+Research cancel/retry, staged composition and final protected browser
+qualification remain part of #916.
 
 ## Offline qualification
 
@@ -39,8 +40,11 @@ journeys at 320 CSS px exercise the saved form, combined index, pagination
 and each workflow detail view. The tests also exercise fractional timestamp
 ties, renewed and expired jobs, records beyond the former discovery windows,
 tenant-bound cursors, and escaped evidence from a real retained snapshot.
-The inbox journey reads three pages and checks that the event stream and
-acknowledged position stay unchanged. The protocol
+The read-only inbox journey reads three pages and checks that the event stream
+and acknowledged position stay unchanged. A keyboard journey submits the
+acknowledgement form at 320 CSS px. The protocol checks current workspace and
+CSRF, stale definition revisions, concurrent submissions, and recovery after
+a lost acknowledgement reply. The protocol
 run also checks public HTML and machine route cookie equivalence, revision
 conflicts, duplicate submission, uniform object denials and expiry mid-form.
 A discarded completion reply exercises a committed Valkey transition that
@@ -55,7 +59,9 @@ separate direct HTTPS origin. Existing public search invocations have their own
 listener. Loading the console requires `SLOPSEARX_WORKFLOW_PORTAL_ENABLED`, the
 T09 OIDC and membership settings, `VALKEY_URL`, and readable PEM files named by
 `SLOPSEARX_PORTAL_TLS_CERT_FILE` and `SLOPSEARX_PORTAL_TLS_KEY_FILE`.
-`SLOPSEARX_WORKFLOW_PORTAL_ACTIONS` can enable `workflow.saved.control`.
+`SLOPSEARX_WORKFLOW_PORTAL_ACTIONS` can enable `workflow.saved.control` and
+`workflow.saved.ack` independently. Workspace membership also needs the
+corresponding grant. Acknowledgement requires current `workflow.read` access.
 The listener projects `MCP_NATIVE_ENGINES`, the native workflow and intent
 grants, the staged operator limits, and the sensitive-engine policy from the
 console process configuration. The workflow grants are `MCP_GRANT_RESEARCH`,
@@ -64,8 +70,16 @@ console process configuration. The workflow grants are `MCP_GRANT_RESEARCH`,
 grants. `MCP_GRANT_SAVED_SEARCH_EVENTS` controls the saved detail inbox. It starts at
 the workspace consumer’s acknowledged position, shows up to 20 retained
 events per page, and signs continuation links for that tenant and consumer.
-Browsing filters expired stream entries in place without advancing the
-acknowledgement or trimming the stream.
+Browsing filters expired stream entries without advancing acknowledgement or
+trimming the stream. The acknowledgement form has a separate signed cursor
+bound to the tenant, consumer, saved definition and its revision. Valkey
+checks that definition and cursor atomically and records the request digest
+with the monotonic acknowledgement. A matching receipt can confirm success
+through the retained definition’s 300-second storage grace period after
+logical expiry. Replay leaves the inbox position and both expiries unchanged.
+The inbox retains HTTP 409 for an exhausted workspace consumer limit, as in
+Python. The response identifies the consumer limit and tells users how to
+recover. Stale definitions and cursors use the existing conflict response.
 The listener reads state without instantiating or dispatching search adapters. The mode does
 not authorize production activation.
 

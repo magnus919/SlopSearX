@@ -15,16 +15,23 @@ use ssx_application::{
     staged::Limits as StagedLimits,
 };
 use ssx_domain::{
-    SavedSearchId, TenantId,
+    FiniteF64, SavedSearchId, TenantId,
     browser_identity::{BrowserContext, BrowserError},
 };
 use ssx_infra::{
     browser_identity::BrowserWorkflows,
-    saved_events::{EventPublisher, StaticEventAuthority, observations::NoopEventObserver},
+    saved_events::{
+        EventPublisher, StaticEventAuthority,
+        codec::{ConsumerId, Cursor, Event, EventType},
+        observations::NoopEventObserver,
+    },
     valkey::{
         browser_identity::BrowserStore,
         keys,
-        saved::SavedStore,
+        saved::{
+            SavedStore,
+            events::{EventLimits, acknowledgement_key},
+        },
         search_runtime::{native_staged_limits, native_workflow_grants},
     },
 };
@@ -177,8 +184,16 @@ impl BrowserWorkflow for SavedFixtureWorkflows {
 }
 
 fn form_controls(html: &str) -> BTreeMap<String, String> {
+    select_controls(html, "form[action$='/pause'], form[action$='/resume']")
+}
+
+fn select_controls(html: &str, form: &str) -> BTreeMap<String, String> {
     let doc = Html::parse_document(html);
-    doc.select(&Selector::parse("form[action^='/workflows/'] input[type=hidden]").unwrap())
+    doc.select(&Selector::parse(form).unwrap())
+        .flat_map(|form| {
+            form.select(&Selector::parse("input[type=hidden]").unwrap())
+                .collect::<Vec<_>>()
+        })
         .map(|input| {
             (
                 input.value().attr("name").unwrap().to_owned(),
@@ -448,6 +463,505 @@ async fn w10_saved_protocol_transition_and_replay() {
     assert_eq!(events(&f), 2);
 }
 
+async fn select_tenant(fixture: &Fixture, tenant: &str) {
+    let chooser = fixture.get("/auth/tenant").await.text().await.unwrap();
+    assert_eq!(
+        fixture
+            .post(
+                "/auth/tenant",
+                &[("csrf", &csrf(&chooser)), ("tenant", tenant)],
+                &fixture.portal.url
+            )
+            .await
+            .status(),
+        303
+    );
+}
+
+async fn saved_form(fixture: &Fixture, action: &str) -> BTreeMap<String, String> {
+    let page = fixture
+        .get(FIRST)
+        .await
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    select_controls(&page, &format!("form[action$='/{action}']"))
+}
+
+async fn submit_saved(
+    fixture: &Fixture,
+    action: &str,
+    form: &BTreeMap<String, String>,
+) -> reqwest::Response {
+    fixture
+        .post(
+            &format!("{FIRST}/{action}"),
+            &form_fields(form),
+            &fixture.portal.url,
+        )
+        .await
+}
+
+fn workspace_ack_key() -> String {
+    let hashed = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, b"principal");
+    let suffix = hashed.as_ref()[..12]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    acknowledgement_key(
+        &TenantId::new("a").unwrap(),
+        &ConsumerId::new(format!("portal-{suffix}")).unwrap(),
+    )
+}
+
+fn newest_event(fixture: &Fixture) -> String {
+    let stream = keys::saved("events", &TenantId::new("a").unwrap(), None).unwrap();
+    let rows = redis::cmd("XREVRANGE")
+        .arg(stream)
+        .arg("+")
+        .arg("-")
+        .arg("COUNT")
+        .arg(1)
+        .query::<Vec<(String, Vec<Vec<u8>>)>>(&mut fixture.valkey.connection())
+        .unwrap();
+    rows.into_iter().next().unwrap().0
+}
+
+#[tokio::test]
+#[ignore = "run the explicit W10 gate with private TLS, Valkey and Chromium"]
+async fn w10_saved_acknowledgement_fences_and_replays() {
+    let f = Fixture::with_saved(true, true).await;
+    assert_eq!(f.login().await.status(), 303);
+    select_tenant(&f, "a").await;
+    assert!(saved_form(&f, "ack").await.is_empty());
+    assert_eq!(
+        submit_saved(&f, "pause", &saved_form(&f, "pause").await)
+            .await
+            .status(),
+        303
+    );
+    let first_event = newest_event(&f);
+    let ack_key = workspace_ack_key();
+    let read_ack = || {
+        redis::cmd("GET")
+            .arg(&ack_key)
+            .query::<Option<String>>(&mut f.valkey.connection())
+            .unwrap()
+    };
+    let stale = saved_form(&f, "ack").await;
+    assert_eq!(stale["expected_revision"], "2");
+    assert!(!stale["cursor"].contains(&first_event));
+    assert_eq!(
+        f.post(
+            &format!("{FIRST}/ack"),
+            &form_fields(&stale),
+            "https://foreign.invalid"
+        )
+        .await
+        .status(),
+        403
+    );
+    assert_eq!(read_ack(), None);
+    assert_eq!(
+        submit_saved(&f, "resume", &saved_form(&f, "resume").await)
+            .await
+            .status(),
+        303
+    );
+    assert_eq!(submit_saved(&f, "ack", &stale).await.status(), 409);
+    assert_eq!(read_ack(), None);
+
+    let valid = saved_form(&f, "ack").await;
+    assert_eq!(valid["expected_revision"], "3");
+    let mut revoked = valid.clone();
+    revoked.insert("idempotency_key".into(), "read-grant-removed".into());
+    f.directory.0.lock().unwrap().memberships[0]
+        .grants
+        .remove("workflow.read");
+    assert_eq!(submit_saved(&f, "ack", &revoked).await.status(), 404);
+    assert_eq!(read_ack(), None);
+    f.directory.0.lock().unwrap().memberships[0]
+        .grants
+        .insert("workflow.read".into());
+    let mut forged = valid.clone();
+    forged.insert("cursor".into(), format!("{}z", forged["cursor"]));
+    for (target, form) in [
+        (format!("{FIRST}/ack"), forged),
+        (
+            "/workflows/saved_search/nonexistent/ack".into(),
+            valid.clone(),
+        ),
+        (format!("{FOREIGN}/ack"), valid.clone()),
+    ] {
+        let mut form = form;
+        form.insert(
+            "idempotency_key".into(),
+            format!("negative-{target}-control"),
+        );
+        let response = f
+            .client
+            .post(format!("{}{target}", f.portal.url))
+            .header("origin", &f.portal.url)
+            .header("accept", "application/json")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(
+                url::form_urlencoded::Serializer::new(String::new())
+                    .extend_pairs(form.iter())
+                    .finish(),
+            )
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 404);
+        assert_eq!(
+            response.json::<serde_json::Value>().await.unwrap()["status"],
+            404
+        );
+    }
+    assert_eq!(read_ack(), None);
+    select_tenant(&f, "b").await;
+    let mut other_workspace = valid.clone();
+    other_workspace.insert(
+        "csrf".into(),
+        csrf(&f.get(FOREIGN).await.text().await.unwrap()),
+    );
+    assert_eq!(
+        f.post(
+            &format!("{FOREIGN}/ack"),
+            &form_fields(&other_workspace),
+            &f.portal.url
+        )
+        .await
+        .status(),
+        403
+    );
+    assert_eq!(read_ack(), None);
+    select_tenant(&f, "a").await;
+    let valid = saved_form(&f, "ack").await;
+    let (one, two) = tokio::join!(
+        submit_saved(&f, "ack", &valid),
+        submit_saved(&f, "ack", &valid)
+    );
+    assert!(
+        [one.status(), two.status()]
+            .iter()
+            .any(|status| status.as_u16() == 303)
+    );
+    assert!(
+        [one.status(), two.status()]
+            .iter()
+            .all(|status| matches!(status.as_u16(), 303 | 409))
+    );
+    assert_eq!(read_ack().as_deref(), Some(first_event.as_str()));
+    assert_eq!(events(&f), 1);
+    assert!(saved_form(&f, "ack").await.is_empty());
+    assert_eq!(definition(&f).await.revision, 3);
+
+    assert_eq!(
+        submit_saved(&f, "pause", &saved_form(&f, "pause").await)
+            .await
+            .status(),
+        303
+    );
+    let second_event = newest_event(&f);
+    let second = saved_form(&f, "ack").await;
+    f.workflows.fail.store(true, Ordering::SeqCst);
+    let lost = submit_saved(&f, "ack", &second).await;
+    assert_eq!(lost.status(), 503);
+    assert_eq!(
+        lost.json::<serde_json::Value>().await.unwrap()["title"],
+        "Action outcome temporarily unavailable"
+    );
+    assert_eq!(read_ack().as_deref(), Some(second_event.as_str()));
+    assert_eq!(submit_saved(&f, "ack", &second).await.status(), 409);
+    let expires = || {
+        redis::cmd("PEXPIRETIME")
+            .arg(&ack_key)
+            .query::<i64>(&mut f.valkey.connection())
+            .unwrap()
+    };
+    let after_commit = expires();
+    delete_private_keys(&f, "portal:native:v1:*:mutation:*");
+    assert_eq!(submit_saved(&f, "ack", &second).await.status(), 303);
+    assert_eq!(
+        expires(),
+        after_commit,
+        "durable replay must not rewrite the workspace acknowledgement"
+    );
+    assert_eq!(events(&f), 2);
+    assert_eq!(definition(&f).await.revision, 4);
+
+    assert_eq!(
+        submit_saved(&f, "resume", &saved_form(&f, "resume").await)
+            .await
+            .status(),
+        303
+    );
+    assert_eq!(
+        submit_saved(&f, "pause", &saved_form(&f, "pause").await)
+            .await
+            .status(),
+        303
+    );
+    let last_event = newest_event(&f);
+    let expiring = saved_form(&f, "ack").await;
+    delete_private_keys(&f, "portal:native:v1:*:session:*");
+    let denied = submit_saved(&f, "ack", &expiring).await;
+    assert_eq!(denied.status(), 303);
+    assert!(
+        denied.headers()["location"]
+            .to_str()
+            .unwrap()
+            .starts_with("/auth/login?")
+    );
+    assert_eq!(read_ack().as_deref(), Some(second_event.as_str()));
+    index::browser_journey(&f, "inbox-ack", "inbox-ack").await;
+    assert_eq!(read_ack().as_deref(), Some(last_event.as_str()));
+    assert_eq!(events(&f), 3);
+}
+
+fn acknowledgement_receipts(fixture: &Fixture) -> Vec<String> {
+    redis::cmd("KEYS")
+        .arg("portal:saved-ack:v1:*")
+        .query(&mut fixture.valkey.connection())
+        .unwrap()
+}
+
+fn saved_key_state(fixture: &Fixture, key: &str) -> (Option<String>, i64) {
+    redis::pipe()
+        .cmd("GET")
+        .arg(key)
+        .cmd("PEXPIRETIME")
+        .arg(key)
+        .query(&mut fixture.valkey.connection())
+        .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "run the explicit W10 gate with private TLS and Valkey"]
+async fn w10_saved_acknowledgement_replays_during_definition_grace() {
+    let f = Fixture::with_saved(true, true).await;
+    assert_eq!(f.login().await.status(), 303);
+    select_tenant(&f, "a").await;
+    assert_eq!(
+        submit_saved(&f, "pause", &saved_form(&f, "pause").await)
+            .await
+            .status(),
+        303
+    );
+    let tenant = TenantId::new("a").unwrap();
+    let store = SavedStore::new(Arc::new(f.valkey.store()), tenant.clone());
+    let mut definition = definition(&f).await;
+    let now = store.now().await.unwrap();
+    // Accelerate the private definition's logical expiry. Keep its real
+    // physical 300-second grace and observe the authoritative clock below.
+    let expiry = now + 5.0;
+    definition.expires_at = FiniteF64::new(expiry).unwrap();
+    let definition_key = keys::saved("definition", &tenant, Some("a/search")).unwrap();
+    redis::cmd("SET")
+        .arg(&definition_key)
+        .arg(ssx_json::to_vec(&definition.stored_payload().unwrap()).unwrap())
+        .arg("PXAT")
+        .arg(((expiry + 300.0) * 1000.0) as u64)
+        .query::<()>(&mut f.valkey.connection())
+        .unwrap();
+    let first = saved_form(&f, "ack").await;
+    let first_cursor = newest_event(&f);
+    f.workflows.fail.store(true, Ordering::SeqCst);
+    assert_eq!(submit_saved(&f, "ack", &first).await.status(), 503);
+    let [receipt]: [String; 1] = acknowledgement_receipts(&f).try_into().unwrap();
+    let ack_key = workspace_ack_key();
+    let ack_snapshot = saved_key_state(&f, &ack_key);
+    assert_eq!(ack_snapshot.0.as_deref(), Some(first_cursor.as_str()));
+    let receipt_snapshot = saved_key_state(&f, &receipt);
+    assert!(receipt_snapshot.0.is_some());
+    assert!(receipt_snapshot.1 > (expiry * 1000.0) as i64);
+
+    let next = Event::definition(
+        &definition,
+        EventType::DefinitionPaused,
+        now,
+        "event-grace-next",
+    )
+    .unwrap();
+    let stream = keys::saved("events", &tenant, None).unwrap();
+    redis::cmd("XADD")
+        .arg(&stream)
+        .arg("*")
+        .arg("payload")
+        .arg(next.bytes().unwrap())
+        .query::<String>(&mut f.valkey.connection())
+        .unwrap();
+    let second = saved_form(&f, "ack").await;
+    assert_ne!(second["cursor"], first["cursor"]);
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while store.now().await.unwrap() < expiry {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(saved_key_state(&f, &definition_key).0.is_some());
+    assert_eq!(f.get(FIRST).await.status(), 404);
+
+    let snapshot_stream = || {
+        redis::cmd("DUMP")
+            .arg(&stream)
+            .query::<Vec<u8>>(&mut f.valkey.connection())
+            .unwrap()
+    };
+    let retained_stream = snapshot_stream();
+    delete_private_keys(&f, "portal:native:v1:*:mutation:*");
+    assert_eq!(submit_saved(&f, "ack", &second).await.status(), 404);
+    delete_private_keys(&f, "portal:native:v1:*:mutation:*");
+    let mut changed = second.clone();
+    changed.insert("idempotency_key".into(), first["idempotency_key"].clone());
+    let mismatch = submit_saved(&f, "ack", &changed).await;
+    assert_eq!(mismatch.status(), 409);
+    assert_eq!(
+        mismatch.json::<serde_json::Value>().await.unwrap()["title"],
+        "Action already submitted or changed"
+    );
+    delete_private_keys(&f, "portal:native:v1:*:mutation:*");
+
+    f.directory.0.lock().unwrap().memberships[0]
+        .grants
+        .remove("workflow.read");
+    assert_eq!(submit_saved(&f, "ack", &first).await.status(), 404);
+    f.directory.0.lock().unwrap().memberships[0]
+        .grants
+        .insert("workflow.read".into());
+    delete_private_keys(&f, "portal:native:v1:*:mutation:*");
+    let replay = submit_saved(&f, "ack", &first).await;
+    assert_eq!(replay.status(), 303);
+    assert_eq!(replay.headers()["location"], "/workflows");
+    assert_eq!(saved_key_state(&f, &ack_key), ack_snapshot);
+    assert_eq!(saved_key_state(&f, &receipt), receipt_snapshot);
+    assert_eq!(acknowledgement_receipts(&f), [receipt]);
+    assert_eq!(snapshot_stream(), retained_stream);
+}
+
+#[tokio::test]
+#[ignore = "run the explicit W10 gate with private TLS and Valkey"]
+async fn w10_saved_acknowledgement_distinguishes_consumer_capacity() {
+    let f = Fixture::with_saved(true, true).await;
+    assert_eq!(f.login().await.status(), 303);
+    select_tenant(&f, "a").await;
+    assert_eq!(
+        submit_saved(&f, "pause", &saved_form(&f, "pause").await)
+            .await
+            .status(),
+        303
+    );
+    let tenant = TenantId::new("a").unwrap();
+    let store = SavedStore::new(Arc::new(f.valkey.store()), tenant.clone());
+    let event = Cursor::new(newest_event(&f)).unwrap();
+    let occupants = (0..100)
+        .map(|n| ConsumerId::new(format!("capacity-fixture-{n}")).unwrap())
+        .collect::<Vec<_>>();
+    for consumer in &occupants {
+        let ack = store
+            .acknowledge_event(consumer, &event, EventLimits::default())
+            .await
+            .unwrap();
+        assert_eq!(ack.cursor, event);
+    }
+    let consumers = keys::saved("event-consumers", &tenant, None).unwrap();
+    let mut conn = f.valkey.connection();
+    assert_eq!(
+        redis::cmd("ZCARD")
+            .arg(&consumers)
+            .query::<usize>(&mut conn)
+            .unwrap(),
+        occupants.len()
+    );
+    let form = saved_form(&f, "ack").await;
+    let capacity = submit_saved(&f, "ack", &form).await;
+    assert_eq!(capacity.status(), 409);
+    let capacity_id = capacity.headers()["x-request-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let problem = capacity.json::<serde_json::Value>().await.unwrap();
+    assert_eq!(problem["title"], "Workspace inbox consumer limit reached");
+    assert!(
+        problem["detail"]
+            .as_str()
+            .unwrap()
+            .contains("ask an administrator")
+    );
+    assert!(acknowledgement_receipts(&f).is_empty());
+    let ack_key = workspace_ack_key();
+    assert_eq!(saved_key_state(&f, &ack_key), (None, -2));
+
+    assert_eq!(
+        submit_saved(&f, "resume", &saved_form(&f, "resume").await)
+            .await
+            .status(),
+        303
+    );
+    let mut stale = form;
+    stale.insert("idempotency_key".into(), "stale-under-capacity".into());
+    let stale = submit_saved(&f, "ack", &stale).await;
+    assert_eq!(stale.status(), 409);
+    let problem = stale.json::<serde_json::Value>().await.unwrap();
+    assert_eq!(problem["title"], "Action already submitted or changed");
+    assert!(problem.get("detail").is_none());
+    assert_eq!(saved_key_state(&f, &ack_key), (None, -2));
+    assert!(acknowledgement_receipts(&f).is_empty());
+
+    let audit_keys: Vec<String> = redis::cmd("KEYS")
+        .arg("portal:native:v1:*:audit:*")
+        .query(&mut conn)
+        .unwrap();
+    let reasons = audit_keys
+        .into_iter()
+        .flat_map(|key| {
+            let rows = redis::cmd("XRANGE")
+                .arg(key)
+                .arg("-")
+                .arg("+")
+                .query::<redis::streams::StreamRangeReply>(&mut conn)
+                .unwrap();
+            rows.ids.into_iter()
+        })
+        .filter_map(|row| {
+            let raw = redis::from_redis_value::<String>(row.map.get("event")?.clone()).unwrap();
+            let event = serde_json::from_str::<serde_json::Value>(&raw).unwrap();
+            (event["request_id"] == capacity_id && event["action"] == "workflow.saved.ack")
+                .then(|| event["reason"].as_str().unwrap().to_owned())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(reasons, ["saved_event_consumer_capacity"]);
+
+    // An expired consumer frees a slot through the shared native maintenance.
+    redis::cmd("ZADD")
+        .arg(&consumers)
+        .arg(0)
+        .arg(occupants[0].as_str())
+        .query::<()>(&mut conn)
+        .unwrap();
+    redis::cmd("PEXPIREAT")
+        .arg(acknowledgement_key(&tenant, &occupants[0]))
+        .arg(1)
+        .query::<()>(&mut conn)
+        .unwrap();
+    assert_eq!(
+        submit_saved(&f, "ack", &saved_form(&f, "ack").await)
+            .await
+            .status(),
+        303
+    );
+    assert_eq!(
+        saved_key_state(&f, &ack_key).0.as_deref(),
+        Some(event.as_str())
+    );
+    assert_eq!(acknowledgement_receipts(&f).len(), 1);
+    assert_eq!(events(&f), 1);
+}
+
 #[tokio::test]
 #[ignore = "run the explicit W10 gate with the locked Chromium harness"]
 async fn w10_saved_keyboard_browser_journey() {
@@ -547,6 +1061,7 @@ async fn w10_saved_installed_listener_requires_opt_in_and_direct_tls() {
         .env_clear()
         .args(["--workflow-console", "--listen", "127.0.0.1:0"])
         .env("SLOPSEARX_WORKFLOW_PORTAL_ENABLED", "1")
+        .env("SLOPSEARX_WORKFLOW_PORTAL_ACTIONS", "workflow.saved.ack")
         .env(
             "SLOPSEARX_PORTAL_EXTERNAL_ORIGIN",
             "https://127.0.0.1:42423",
