@@ -7,6 +7,7 @@ const CASES: &[&str] = &[
     "w10_saved::w10_saved_protocol_transition_and_replay",
     "w10_saved::w10_saved_keyboard_browser_journey",
     "w10_saved::index::w10_combined_index_cursor_evidence",
+    "w10_saved::index::w10_research_retry_keeps_authorized_attempt_snapshots",
     "w10_saved::index::w10_fractional_cursors_and_renewed_research_ttl",
     "w10_saved::index::w10_event_inbox_continuation_is_readonly",
     "w10_saved::w10_saved_installed_listener_requires_opt_in_and_direct_tls",

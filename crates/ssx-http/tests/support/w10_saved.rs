@@ -523,6 +523,10 @@ async fn w10_saved_installed_listener_requires_opt_in_and_direct_tls() {
         .env("SLOPSEARX_PORTAL_MEMBERSHIPS_FILE", members)
         .env("SLOPSEARX_PORTAL_TLS_CERT_FILE", cert)
         .env("SLOPSEARX_PORTAL_TLS_KEY_FILE", key)
+        .env(
+            "MCP_STAGED_MAX_ENGINE_CALLS",
+            "ignored-when-staged-search-is-off",
+        )
         .env("VALKEY_URL", &valkey.url)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

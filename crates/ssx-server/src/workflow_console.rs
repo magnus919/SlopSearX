@@ -15,7 +15,13 @@ use ssx_infra::{
         StaticBrowserDirectory,
     },
     saved_events::{EventPublisher, StaticEventAuthority, observations::NoopEventObserver},
-    valkey::{Valkey, browser_identity::BrowserStore, search_runtime::CONFIGURED_SEARCH_ENGINES},
+    valkey::{
+        Valkey,
+        browser_identity::BrowserStore,
+        search_runtime::{
+            CONFIGURED_SEARCH_ENGINES, native_staged_limits, native_workflow_grants, workflow_flag,
+        },
+    },
 };
 use ssx_registry::Registry;
 use std::{
@@ -23,7 +29,6 @@ use std::{
     fs::File,
     io::Read as _,
     net::SocketAddr,
-    num::NonZeroU64,
     path::Path,
     sync::Arc,
     time::Duration,
@@ -61,15 +66,6 @@ fn tls_files(env: &BTreeMap<String, String>) -> Result<(Vec<u8>, Vec<u8>)> {
         262_144,
     )?;
     Ok((cert_bytes, key_bytes))
-}
-
-fn enabled(env: &BTreeMap<String, String>, name: &str) -> bool {
-    env.get(name).is_some_and(|value| {
-        matches!(
-            value.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "yes"
-        )
-    })
 }
 
 fn workflow_service(
@@ -116,26 +112,23 @@ fn workflow_service(
         WallClockTimestamp::new(0.0)?,
         60.0,
     )?;
-    let saved_granted = enabled(env, "MCP_GRANT_SAVED_SEARCHES");
-    let mut policy = SearchPolicy::default();
-    for (name, grant) in [
-        ("MCP_GRANT_RESEARCH", "research"),
-        ("MCP_GRANT_DEPENDENCY_DOSSIER", "dependency_dossier"),
-        ("MCP_GRANT_SAVED_SEARCHES", "saved_searches"),
-        ("MCP_GRANT_SAVED_SEARCH_EVENTS", "saved_search_events"),
-        ("MCP_GRANT_STAGED_SEARCH", "staged_search"),
-        ("MCP_GRANT_RETRIEVAL_RECEIPTS", "retrieval_receipts"),
-        ("MCP_GRANT_SECURITY", "security"),
-        ("MCP_GRANT_JOBS", "jobs"),
-        ("MCP_GRANT_SCIENCE", "science"),
-    ] {
-        if enabled(env, name) {
-            policy.grants.insert(grant.into());
+    let mut grants = native_workflow_grants(env);
+    for (name, grant) in [("MCP_GRANT_JOBS", "jobs"), ("MCP_GRANT_SCIENCE", "science")] {
+        if workflow_flag(env, name) {
+            grants.insert(grant.to_owned());
         }
     }
-    let staged_limits = staged_limits(env, policy.grants.contains("staged_search"))?;
-    // Browser membership never provides the separate operator engine grant.
-    policy.sensitive_allowed = enabled(env, "MCP_TARGETED_SENSITIVE_ALLOWED");
+    let staged_limits = if grants.contains("staged_search") {
+        native_staged_limits(env, true)?
+    } else {
+        StagedLimits::default()
+    };
+    let policy = SearchPolicy {
+        grants,
+        // Browser membership never provides the separate operator engine grant.
+        sensitive_allowed: workflow_flag(env, "MCP_TARGETED_SENSITIVE_ALLOWED"),
+        ..SearchPolicy::default()
+    };
     let resolver = ssx_server::project_resolver(&config, env)?;
     let policy = PolicyService {
         policy,
@@ -159,8 +152,8 @@ fn workflow_service(
     let publisher = EventPublisher {
         authority: Arc::new(StaticEventAuthority {
             search: policy.clone(),
-            saved_granted,
-            events_granted: enabled(env, "MCP_GRANT_SAVED_SEARCH_EVENTS"),
+            saved_granted: policy.policy.grants.contains("saved_searches"),
+            events_granted: policy.policy.grants.contains("saved_search_events"),
         }),
         limits: Default::default(),
         observer: Arc::new(NoopEventObserver),
@@ -173,28 +166,6 @@ fn workflow_service(
         staged_limits,
         cursor_key,
     ))
-}
-
-fn staged_limits(env: &BTreeMap<String, String>, granted: bool) -> Result<StagedLimits> {
-    let defaults = StagedLimits::default();
-    let bound = |name, default| -> Result<u64> {
-        match env.get(name) {
-            None => Ok(default),
-            Some(value) => value
-                .trim()
-                .parse::<NonZeroU64>()
-                .map(NonZeroU64::get)
-                .map_err(|_| format!("{name} must be a positive integer").into()),
-        }
-    };
-    if !granted {
-        return Ok(defaults);
-    }
-    Ok(StagedLimits {
-        granted,
-        deadline_ms: bound("MCP_STAGED_MAX_DEADLINE_MS", defaults.deadline_ms)?,
-        engine_calls: bound("MCP_STAGED_MAX_ENGINE_CALLS", defaults.engine_calls)?,
-    })
 }
 
 pub async fn serve(listen: SocketAddr, allow_non_loopback: bool) -> Result<()> {

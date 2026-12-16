@@ -17,6 +17,10 @@ policy. Research, dossier and staged views also check the configured
 credentials for their captured scope. Evidence URLs and retained text render
 as text. Detail pages distinguish snapshots the store marks expired from
 snapshots it can no longer find.
+Research details keep captured evidence from earlier attempts visible during
+and after a retry. They reuse a snapshot within the page when multiple
+attempts reference it. The page reads at most 20 distinct research snapshots
+and shows up to five result excerpts from each.
 Composed workflows require their retained source to pass the native read-only
 source check before disclosure.
 The saved-search forms pause and resume a retained definition. Research

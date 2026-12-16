@@ -11,7 +11,7 @@ use ssx_domain::{
     AttemptId, EngineOutcome, FiniteF64, JobId, LeaseToken, QueryId, SavedSearchId, ScopeDecision,
     SearchResponse, SearchResult, SearchSnapshot, SnapshotId, StagedSearchId, TenantId,
     WallClockExpiry, WallClockTimestamp,
-    research::{ResearchJob, ResearchQuery},
+    research::{LeadId, ResearchCeilings, ResearchJob, ResearchQuery},
 };
 use ssx_infra::{
     saved_events::codec::{ConsumerId, Event, EventType},
@@ -714,4 +714,242 @@ async fn w10_event_inbox_continuation_is_readonly() {
             .unwrap(),
         acknowledged
     );
+}
+
+fn attempt_snapshot(
+    tenant: &TenantId,
+    id: &str,
+    query_id: &str,
+    now: WallClockTimestamp,
+    engine: &str,
+    title: &str,
+) -> SearchSnapshot {
+    SearchSnapshot::new(
+        SnapshotId::new(id).unwrap(),
+        "Fixture evidence".into(),
+        QueryId::new(query_id).unwrap(),
+        vec![SearchResult {
+            title: title.into(),
+            url: "https://example.invalid/research-attempt".into(),
+            engine: engine.into(),
+            ..Default::default()
+        }],
+        ScopeDecision {
+            selected_engines: vec![engine.into()],
+            ..Default::default()
+        },
+        tenant.clone(),
+        now,
+        Some(WallClockExpiry::new(now.seconds() + 180.0).unwrap()),
+    )
+    .unwrap()
+}
+
+async fn read_attempt_evidence(
+    f: &Fixture,
+    id: &JobId,
+) -> (ssx_json::Value, ssx_json::Value, String) {
+    let html = f
+        .get(&format!("/workflows/research/{id}"))
+        .await
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let dom = Html::parse_document(&html);
+    let headings = dom
+        .select(&Selector::parse("h3").unwrap())
+        .map(|heading| heading.text().collect::<String>())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        headings,
+        [
+            "Research progress",
+            "Subquestion evidence",
+            "Captured snapshots"
+        ]
+    );
+    let sections = dom
+        .select(&Selector::parse("h3 + pre").unwrap())
+        .skip(1)
+        .map(|section| ssx_json::from_str(&section.text().collect::<String>()).unwrap())
+        .collect::<Vec<ssx_json::Value>>();
+    assert_eq!(sections.len(), 2);
+    (sections[0][0].clone(), sections[1].clone(), html)
+}
+
+#[tokio::test]
+#[ignore = "run the explicit W10 gate with private TLS and Valkey fixtures"]
+async fn w10_research_retry_keeps_authorized_attempt_snapshots() {
+    let fixture = Fixture::with_saved(true, true).await;
+    let backend = Arc::new(fixture.valkey.store());
+    let tenant = TenantId::new("a").unwrap();
+    let now = WallClockTimestamp::new(
+        SavedStore::new(backend.clone(), tenant.clone())
+            .now()
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let store = ResearchStore::new(backend.clone(), tenant.clone());
+    let snapshots = ValkeySnapshots::new(backend.clone());
+    let id = JobId::new("retained-retry").unwrap();
+    let first = AttemptId::new("attempt-before-retry").unwrap();
+    let second = AttemptId::new("attempt-after-retry").unwrap();
+    let previous = attempt_snapshot(
+        &tenant,
+        "retry-prior-snapshot",
+        "retry-prior-query",
+        now,
+        "wikipedia",
+        "First evidence <b>literal</b>",
+    );
+    let latest = attempt_snapshot(
+        &tenant,
+        "retry-latest-snapshot",
+        "retry-latest-query",
+        now,
+        "wikipedia",
+        "New evidence after retry",
+    );
+    let ttl = NonZeroU64::new(180).unwrap();
+    snapshots.create(&previous, ttl).await.unwrap();
+    snapshots.create(&latest, ttl).await.unwrap();
+    let mut retained = job(&tenant, id.as_str(), "Retained retry", now.seconds());
+    retained
+        .initialize_budget(ResearchCeilings {
+            queries: 3,
+            engines_per_query: 1,
+            results: 8,
+        })
+        .unwrap();
+    assert!(store.create(&retained).await.unwrap().1);
+    let claim = store
+        .claim(
+            &id,
+            "private-retry-fixture",
+            NonZeroU64::new(60).unwrap(),
+            &mut ResearchTokens,
+            now,
+            || AttemptId::new("retry-recovery-fixture").unwrap(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let token = &claim.token;
+    store
+        .mutate(&id, token, |job| {
+            assert!(job.reserve_attempt(0, first.clone(), now)?);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    store
+        .mutate(&id, token, |job| {
+            let query = &mut job.queries[0];
+            query.state = "failed".into();
+            query.cursor = Some(previous.id().to_string());
+            query.query_id = Some(previous.query_id().to_string());
+            query.result_count = 1;
+            job.finish_attempt(
+                0,
+                &first,
+                Some(&[LeadId::new(format!("lead-v1-{}", "a".repeat(64)))?]),
+                now,
+            )
+        })
+        .await
+        .unwrap();
+    store
+        .mutate(&id, token, |job| {
+            job.reset_retryable_queries();
+            Ok(())
+        })
+        .await
+        .unwrap();
+    store
+        .mutate(&id, token, |job| {
+            assert!(job.reserve_attempt(0, second.clone(), now)?);
+            assert!(job.queries[0].cursor.is_none());
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(fixture.login().await.status(), 303);
+    choose(&fixture, "a").await;
+    let (query, pages, html) = read_attempt_evidence(&fixture, &id).await;
+    assert_eq!(query["state"], "running");
+    assert_eq!(query["evidence"]["status"], "not_available");
+    assert_eq!(query["attempts"][0]["attempt"], 2);
+    assert_eq!(query["attempts"][0]["state"], "running");
+    assert_eq!(query["attempts"][1]["attempt"], 1);
+    assert_eq!(
+        query["attempts"][1]["evidence"]["snapshot"],
+        pages[0]["snapshot"]
+    );
+    assert_eq!(pages.as_array().unwrap().len(), 1);
+    assert!(html.contains("First evidence &lt;b&gt;literal&lt;/b&gt;"));
+
+    store
+        .mutate(&id, token, |job| {
+            let query = &mut job.queries[0];
+            query.state = "done".into();
+            query.cursor = Some(latest.id().to_string());
+            query.query_id = Some(latest.query_id().to_string());
+            query.result_count = 1;
+            job.finish_attempt(
+                0,
+                &second,
+                Some(&[LeadId::new(format!("lead-v1-{}", "b".repeat(64)))?]),
+                now,
+            )?;
+            job.state = "succeeded".into();
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (query, pages, html) = read_attempt_evidence(&fixture, &id).await;
+    assert_eq!(
+        query["evidence"]["snapshot"],
+        query["attempts"][0]["evidence"]["snapshot"]
+    );
+    assert_ne!(
+        query["evidence"]["snapshot"],
+        query["attempts"][1]["evidence"]["snapshot"]
+    );
+    assert_eq!(pages.as_array().unwrap().len(), 2);
+    assert_eq!(
+        html.matches("First evidence &lt;b&gt;literal&lt;/b&gt;")
+            .count(),
+        1
+    );
+    assert_eq!(html.matches("New evidence after retry").count(), 1);
+
+    // Model a bad legacy attempt reference only in the disposable store. The
+    // replacement keeps the old query identity but uses an unplanned engine.
+    let old_key = keys::snapshot(&tenant, previous.id().as_str());
+    assert_eq!(
+        redis::cmd("PEXPIREAT")
+            .arg(old_key)
+            .arg(1)
+            .query::<u64>(&mut fixture.valkey.connection())
+            .unwrap(),
+        1
+    );
+    let unpermitted = attempt_snapshot(
+        &tenant,
+        previous.id().as_str(),
+        previous.query_id().as_str(),
+        now,
+        "nvd",
+        "Unpermitted prior result",
+    );
+    snapshots.create(&unpermitted, ttl).await.unwrap();
+    let (query, pages, html) = read_attempt_evidence(&fixture, &id).await;
+    assert_eq!(query["attempts"][1]["evidence"]["status"], "not_available");
+    assert_eq!(pages.as_array().unwrap().len(), 1);
+    assert!(html.contains("New evidence after retry"));
+    assert!(!html.contains("Unpermitted prior result"));
 }

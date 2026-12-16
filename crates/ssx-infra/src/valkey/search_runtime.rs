@@ -22,12 +22,14 @@ use ssx_application::{
     policy::{PolicyService, SearchPolicy},
     rate::RateLimiter,
     scope::{CatalogSnapshot, EngineCapability, ScopeResolver},
+    staged::Limits as StagedLimits,
 };
 use ssx_config::Config;
 use ssx_domain::rate::QuotaConfig;
 use ssx_registry::{AuthClass, Registry};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    num::NonZeroU64,
     sync::Arc,
     time::Duration,
 };
@@ -59,6 +61,53 @@ pub const DEFAULT_SEARCH_ENGINES: [&str; 8] = [
     "nvd",
     "github",
 ];
+
+/// Interpret an operator flag using the native workflow runtime's accepted values.
+pub fn workflow_flag(env: &BTreeMap<String, String>, variable: &str) -> bool {
+    env.get(variable).is_some_and(|value| {
+        matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "true" | "1" | "yes"
+        )
+    })
+}
+
+/// Project the grants shared by the machine workflow runtime and the browser console.
+pub fn native_workflow_grants(env: &BTreeMap<String, String>) -> BTreeSet<String> {
+    [
+        ("MCP_GRANT_RESEARCH", "research"),
+        ("MCP_GRANT_SECURITY", "security"),
+        ("MCP_GRANT_DEPENDENCY_DOSSIER", "dependency_dossier"),
+        ("MCP_GRANT_SAVED_SEARCHES", "saved_searches"),
+        ("MCP_GRANT_SAVED_SEARCH_EVENTS", "saved_search_events"),
+        ("MCP_GRANT_RETRIEVAL_RECEIPTS", "retrieval_receipts"),
+        ("MCP_GRANT_STAGED_SEARCH", "staged_search"),
+    ]
+    .into_iter()
+    .filter(|(variable, _)| workflow_flag(env, variable))
+    .map(|(_, grant)| grant.to_owned())
+    .collect()
+}
+
+/// Read staged operator limits. Callers decide when their entry point validates them.
+pub fn native_staged_limits(env: &BTreeMap<String, String>, granted: bool) -> Result<StagedLimits> {
+    let defaults = StagedLimits::default();
+    let bound = |name, default| -> Result<u64> {
+        match env.get(name) {
+            None => Ok(default),
+            Some(value) => value
+                .trim()
+                .parse::<NonZeroU64>()
+                .map(NonZeroU64::get)
+                .map_err(|_| format!("{name} must be a positive integer").into()),
+        }
+    };
+    Ok(StagedLimits {
+        granted,
+        deadline_ms: bound("MCP_STAGED_MAX_DEADLINE_MS", defaults.deadline_ms)?,
+        engine_calls: bound("MCP_STAGED_MAX_ENGINE_CALLS", defaults.engine_calls)?,
+    })
+}
 
 /// Shared search service and the exact catalog/configuration it was assembled with.
 pub struct SearchRuntime {
@@ -557,4 +606,40 @@ fn github(config: &Config) -> Result<GitHubConfig> {
             .transpose()?;
     }
     Ok(GitHubConfig(engine))
+}
+
+#[cfg(test)]
+mod workflow_policy_tests {
+    use super::*;
+
+    #[test]
+    fn native_workflow_policy_preserves_operator_flag_and_limit_grammar() {
+        let mut env = BTreeMap::from([
+            ("MCP_GRANT_STAGED_SEARCH".into(), " YES ".into()),
+            ("MCP_GRANT_SAVED_SEARCHES".into(), "TrUe".into()),
+            ("MCP_GRANT_SAVED_SEARCH_EVENTS".into(), "on".into()),
+            ("MCP_GRANT_RESEARCH".into(), "1".into()),
+            ("MCP_GRANT_JOBS".into(), "1".into()),
+            ("MCP_STAGED_MAX_DEADLINE_MS".into(), " 11 ".into()),
+        ]);
+        let grants = native_workflow_grants(&env);
+        assert_eq!(
+            grants,
+            BTreeSet::from([
+                "research".into(),
+                "saved_searches".into(),
+                "staged_search".into()
+            ])
+        );
+        let limits = native_staged_limits(&env, grants.contains("staged_search")).unwrap();
+        assert!(limits.granted);
+        assert_eq!(limits.deadline_ms, 11);
+        assert_eq!(limits.engine_calls, StagedLimits::default().engine_calls);
+        env.insert("MCP_STAGED_MAX_ENGINE_CALLS".into(), "0".into());
+        let error = native_staged_limits(&env, false).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "MCP_STAGED_MAX_ENGINE_CALLS must be a positive integer"
+        );
+    }
 }

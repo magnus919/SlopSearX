@@ -22,9 +22,20 @@ use ssx_domain::{
     research::ResearchJob, staged::Record,
 };
 use ssx_json::{Value, json};
-use std::sync::Arc;
+use std::{
+    collections::{BTreeMap, btree_map::Entry},
+    sync::Arc,
+};
 
 const RESULT_LIMIT: usize = 5;
+// Native research admits at most 20 attempts. Older records can exceed this budget.
+const RESEARCH_EVIDENCE_LIMIT: usize = 20;
+
+#[derive(Default)]
+struct ResearchSnapshots<'a> {
+    lookup: BTreeMap<&'a str, (SnapshotLookup, Option<usize>)>,
+    rendered: Vec<Value>,
+}
 
 pub(super) struct Evidence<'a> {
     owner: &'a BrowserWorkflows,
@@ -230,19 +241,53 @@ impl<'a> Evidence<'a> {
         &self,
         job: &ResearchJob,
     ) -> Result<Vec<BrowserEvidenceSection>, BrowserError> {
-        let mut queries = Vec::with_capacity(job.queries.len());
+        let mut snapshots = ResearchSnapshots::default();
+        // Preserve current evidence across all queries before considering older history.
+        let mut current = Vec::with_capacity(job.queries.len());
         for query in &job.queries {
-            let snapshot = self
-                .snapshot(
+            current.push(
+                self.research_snapshot(
+                    &mut snapshots,
                     query.cursor.as_deref(),
                     query.query_id.as_deref(),
                     &query.engines,
                 )
-                .await?;
+                .await?,
+            );
+        }
+        let mut queries = Vec::with_capacity(job.queries.len());
+        for (query, current) in job.queries.iter().zip(current) {
+            let mut attempts = Vec::new();
+            for (index, attempt) in query
+                .attempts
+                .iter()
+                .enumerate()
+                .rev()
+                .take(RESEARCH_EVIDENCE_LIMIT)
+            {
+                let evidence = match self
+                    .research_snapshot(
+                        &mut snapshots,
+                        attempt.cursor.as_deref(),
+                        attempt.query_id.as_deref(),
+                        &query.engines,
+                    )
+                    .await
+                {
+                    Ok(evidence) => evidence,
+                    Err(BrowserError::Missing) => json!({"status":"not_available"}),
+                    Err(error) => return Err(error),
+                };
+                attempts.push(json!({
+                    "attempt":index + 1, "state":attempt.state,
+                    "captured_result_count":attempt.result_count, "evidence":evidence,
+                }));
+            }
             queries.push(json!({
                 "query":query.query, "state":query.state, "intent":query.intent, "engines":query.engines,
                 "captured_result_count":query.result_count, "attempt_count":query.attempts.len(),
-                "evidence":snapshot,
+                "evidence":current, "attempts":attempts,
+                "attempts_omitted":query.attempts.len().saturating_sub(attempts.len()),
             }));
         }
         let mut summary = json!({
@@ -252,10 +297,54 @@ impl<'a> Evidence<'a> {
         if let Some(composition) = job.workflow.get("composition") {
             summary["source_status"] = composition["source"]["status"].clone();
         }
-        Ok(vec![
+        let mut evidence = vec![
             section("Research progress", summary),
             section("Subquestion evidence", json!(queries)),
-        ])
+        ];
+        if !snapshots.rendered.is_empty() {
+            evidence.push(section("Captured snapshots", json!(snapshots.rendered)));
+        }
+        Ok(evidence)
+    }
+
+    async fn research_snapshot<'attempt>(
+        &self,
+        snapshots: &mut ResearchSnapshots<'attempt>,
+        cursor: Option<&'attempt str>,
+        query_id: Option<&str>,
+        engines: &[String],
+    ) -> Result<Value, BrowserError> {
+        let Some(cursor) = cursor else {
+            return Ok(json!({"status":"not_available"}));
+        };
+        if !snapshots.lookup.contains_key(cursor)
+            && snapshots.lookup.len() >= RESEARCH_EVIDENCE_LIMIT
+        {
+            return Ok(json!({"status":"display_limit"}));
+        }
+        let (lookup, reference) = match snapshots.lookup.entry(cursor) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                let id = SnapshotId::new(cursor).map_err(|_| BrowserError::Missing)?;
+                entry.insert((self.sources.snapshots.read(&id).await, None))
+            }
+        };
+        match lookup {
+            SnapshotLookup::Found(snapshot) => {
+                self.authorize_snapshot(snapshot, query_id, engines)?;
+                let number = *reference.get_or_insert_with(|| {
+                    let number = snapshots.rendered.len() + 1;
+                    let mut page = snapshot_page(snapshot);
+                    page["snapshot"] = json!(number);
+                    snapshots.rendered.push(page);
+                    number
+                });
+                Ok(json!({"status":"available","snapshot":number}))
+            }
+            SnapshotLookup::Expired { .. } => Ok(json!({"status":"expired"})),
+            SnapshotLookup::Missing => Ok(json!({"status":"not_available"})),
+            SnapshotLookup::Unavailable => Err(BrowserError::Unavailable),
+        }
     }
 
     async fn staged(&self, record: &Record) -> Result<Vec<BrowserEvidenceSection>, BrowserError> {
@@ -321,29 +410,42 @@ impl<'a> Evidence<'a> {
         let id = SnapshotId::new(cursor).map_err(|_| BrowserError::Missing)?;
         match self.sources.snapshots.read(&id).await {
             SnapshotLookup::Found(snapshot) => {
-                let observed = &snapshot.scope().selected_engines;
-                if query_id != Some(snapshot.query_id().as_str())
-                    || observed.is_empty()
-                    || !observed.iter().all(|engine| engines.contains(engine))
-                    || self
-                        .owner
-                        .search_policy
-                        .retained_engine_rejection(observed, "engines")
-                        .is_err()
-                {
-                    return Err(BrowserError::Missing);
-                }
-                Ok(json!({
-                    "status":"available",
-                    "total":snapshot.total(),
-                    "results":snapshot.results().iter().take(RESULT_LIMIT).map(card).collect::<Vec<_>>(),
-                }))
+                self.authorize_snapshot(&snapshot, query_id, engines)?;
+                Ok(snapshot_page(&snapshot))
             }
             SnapshotLookup::Expired { .. } => Ok(json!({"status":"expired"})),
             SnapshotLookup::Missing => Ok(json!({"status":"not_available"})),
             SnapshotLookup::Unavailable => Err(BrowserError::Unavailable),
         }
     }
+    fn authorize_snapshot(
+        &self,
+        snapshot: &SearchSnapshot,
+        query_id: Option<&str>,
+        engines: &[String],
+    ) -> Result<(), BrowserError> {
+        let observed = &snapshot.scope().selected_engines;
+        if query_id != Some(snapshot.query_id().as_str())
+            || observed.is_empty()
+            || !observed.iter().all(|engine| engines.contains(engine))
+            || self
+                .owner
+                .search_policy
+                .retained_engine_rejection(observed, "engines")
+                .is_err()
+        {
+            return Err(BrowserError::Missing);
+        }
+        Ok(())
+    }
+}
+
+fn snapshot_page(snapshot: &SearchSnapshot) -> Value {
+    json!({
+        "status":"available",
+        "total":snapshot.total(),
+        "results":snapshot.results().iter().take(RESULT_LIMIT).map(card).collect::<Vec<_>>(),
+    })
 }
 
 fn dossier_section(value: &Value) -> Value {
