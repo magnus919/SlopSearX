@@ -95,6 +95,7 @@ const REQUIRED_TESTS: &[&str] = &[
     "selector_wire::tests::selector_wire_admission_streams_once_over_loopback_with_bound_frames",
     #[cfg(unix)]
     "selector_wire::tests::selector_wire_streams_encoded_response_without_following_redirect",
+    "capture_contexts::tests::native_bound_capture_contexts_require_eligible_sources_and_exact_alias_identity",
     "capture_contexts::tests::native_capture_contexts_resolve_aliases_and_preserve_unavailable_sources",
     "capture_contexts::tests::native_capture_contexts_reject_stale_stage_pins_and_duplicate_rows",
     "answer_pairs::tests::native_answer_pairs_match_python_bytes_for_unicode_aliases_and_failures",

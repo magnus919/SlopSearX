@@ -1,5 +1,8 @@
 //! Project sealed capture artifacts into per-task source contexts without network access.
-use super::{answer_pairs::identifier, read_bounded, transport::digest};
+use super::{
+    answer_pairs::identifier, capture_schedule::eligible_source_key, read_bounded,
+    transport::digest,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -164,7 +167,7 @@ fn project_inventory(
         if inventory.source_manifest_sha256.as_deref() != Some(manifest_pin) {
             return Err("frozen capture inventory manifest pin mismatch".into());
         }
-        let mut owners = BTreeSet::new();
+        let mut owners = BTreeMap::new();
         if sources.len() != inventory.sources.len() {
             return Err("frozen capture source order or provenance mismatch".into());
         }
@@ -178,17 +181,29 @@ fn project_inventory(
             {
                 return Err("frozen capture source order or provenance mismatch".into());
             }
-            let first = owners.insert(&row.source_id);
+            // Preserve unavailable rows, including unsupported URLs. Only an
+            // eligible source or an eligible alias of its first owner may
+            // supply context to the paired answer material.
+            let key = row.url.as_deref().and_then(eligible_source_key);
+            if matches!(
+                row.status.as_str(),
+                "captured" | "duplicate_url_not_attempted"
+            ) && key.is_none()
+            {
+                return Err("frozen capture context URL is ineligible".into());
+            }
+            let owner = owners.get(&row.source_id);
             if row.status == "captured"
-                && (!first
+                && (owner.is_some()
                     || !row
                         .context_artifact_sha256
                         .as_deref()
                         .is_some_and(super::transport::is_digest))
-                || row.status == "duplicate_url_not_attempted" && first
+                || row.status == "duplicate_url_not_attempted" && owner != Some(&key)
             {
                 return Err("frozen capture ownership or artifact pin mismatch".into());
             }
+            owners.entry(&row.source_id).or_insert(key);
         }
     }
     let mut captures = BTreeMap::new();
@@ -317,6 +332,87 @@ mod tests {
         );
         assert_eq!(tasks["two"]["failed"]["state"], "source_response_failure");
         assert!(tasks["two"]["failed"]["context"].is_null());
+    }
+
+    #[test]
+    fn native_bound_capture_contexts_require_eligible_sources_and_exact_alias_identity() {
+        let (mut inventory, artifact) = sample();
+        let rows = inventory["sources"].as_array_mut().unwrap();
+        rows.swap(0, 1);
+        rows.pop();
+        rows[1]["url"] = json!("https://example.test/?utm_source=fixture");
+        rows[2]["url"] = json!("https://127.0.0.1/");
+        rows.push(json!({
+            "task_id": "one", "source_id": "ineligible",
+            "status": "unsupported_url_not_attempted", "url": "https://[::1]/",
+        }));
+
+        // Match each mutated manifest and inventory fully, including every
+        // source field, exact bytes and artifact digest.
+        let run = |mut inventory: Value, artifact: &Value| {
+            let sources = inventory["sources"].as_array().unwrap().clone();
+            let manifest_pin = digest(serde_json::to_vec(&sources).unwrap().as_slice());
+            inventory["source_manifest_sha256"] = json!(manifest_pin);
+            let input = input(&inventory, artifact);
+            let raw = serde_json::to_vec(&json!({
+                "stage_uuid":input.stage_uuid, "inventory_json":input.inventory_json,
+                "inventory_sha256":input.inventory_sha256, "context_artifacts":input.context_artifacts,
+            })).unwrap();
+            let input_pin = digest(&raw);
+            let typed = serde_json::from_slice(&raw).unwrap();
+            let result = project_bound(typed, &input_pin, "stage", &manifest_pin, &sources);
+            assert_eq!(
+                result,
+                project_bound_raw(&raw, &input_pin, "stage", &manifest_pin, &sources)
+            );
+            result
+        };
+        let valid = run(inventory.clone(), &artifact).unwrap();
+        assert_eq!(
+            valid["tasks"]["one"]["shared"]["context"],
+            artifact["context"]
+        );
+        assert_eq!(
+            valid["tasks"]["two"]["shared"],
+            valid["tasks"]["one"]["shared"]
+        );
+        assert_eq!(
+            valid["tasks"]["two"]["failed"]["state"],
+            "source_response_failure"
+        );
+        assert!(valid["tasks"]["two"]["failed"]["context"].is_null());
+        assert_eq!(
+            valid["tasks"]["one"]["ineligible"]["state"],
+            "unsupported_url_not_attempted"
+        );
+        assert!(valid["tasks"]["one"]["ineligible"]["context"].is_null());
+
+        for url in ["https://127.0.0.1/", "https://10.2.3.4/", "https://[::1]/"] {
+            let mut invalid = inventory.clone();
+            let mut matching_artifact = artifact.clone();
+            invalid["sources"][0]["url"] = json!(url);
+            matching_artifact["source_url"] = json!(url);
+            invalid["sources"][0]["context_artifact_sha256"] =
+                json!(digest(matching_artifact.to_string().as_bytes()));
+            assert_eq!(
+                run(invalid, &matching_artifact).unwrap_err(),
+                "frozen capture context URL is ineligible"
+            );
+        }
+        for (url, reason) in [
+            (
+                "https://127.0.0.1/",
+                "frozen capture context URL is ineligible",
+            ),
+            (
+                "https://example.org/",
+                "frozen capture ownership or artifact pin mismatch",
+            ),
+        ] {
+            let mut invalid = inventory.clone();
+            invalid["sources"][1]["url"] = json!(url);
+            assert_eq!(run(invalid, &artifact).unwrap_err(), reason);
+        }
     }
 
     #[test]

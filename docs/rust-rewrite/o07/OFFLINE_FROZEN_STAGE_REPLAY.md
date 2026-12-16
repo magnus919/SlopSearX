@@ -22,8 +22,11 @@ ssx-coverage-replay run-registered-stage \
 This entry executes the profile-2 workflow offline. It reads the registered
 source checkout with Git, derives the capture manifest from verified pools in
 registered order, replays the selector observations, verifies captured context
-ownership and digests, then derives the paired answer material from the
-registered questions, critical checks, and verified selector orders. Every
+ownership, digests, and the same structural retrieval eligibility used by the
+capture schedule. An alias can reuse context only from the first owner of the
+same eligible canonical URL. Failed and unsupported sources remain unavailable.
+The operator derives the paired answer material from the registered questions,
+critical checks, and verified selector orders. Every
 archived answer is replayed against its recompiled request digest. There is no
 Python runtime dependency or fallback, live dispatch, credential loading, or
 receipt issuance.

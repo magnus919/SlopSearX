@@ -29,9 +29,14 @@ const EXPECTED_REGRESSION_TESTS: &[&str] = &[
 ];
 const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_schedule.rs",
+        "eligible_source_key",
+        "9e0590e0270b03ea006e481ab11f77f7bc891ae3c153dcf6732f7941186959ac",
+    ),
+    (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_contexts.rs",
         "project_bound_raw",
-        "207ff3a46282e446a4164d253e8f53845b40c0b16c8b60b8c61be75ee7cbf891",
+        "b52554404446a4a4b83f5e5b72a97f5ee8810b8641ac61e77b740cdfb07dde3f",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_collection_selector.rs",
@@ -91,7 +96,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_contexts.rs",
         "project_bound",
-        "207ff3a46282e446a4164d253e8f53845b40c0b16c8b60b8c61be75ee7cbf891",
+        "b52554404446a4a4b83f5e5b72a97f5ee8810b8641ac61e77b740cdfb07dde3f",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/study_preflight.rs",
@@ -171,7 +176,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_contexts.rs",
         "cli",
-        "207ff3a46282e446a4164d253e8f53845b40c0b16c8b60b8c61be75ee7cbf891",
+        "b52554404446a4a4b83f5e5b72a97f5ee8810b8641ac61e77b740cdfb07dde3f",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_execution.rs",
@@ -186,7 +191,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_schedule.rs",
         "cli",
-        "c80c3602e248120898066f6e871ee080e3eee7ed4906b3cdf7e54fd364290939",
+        "9e0590e0270b03ea006e481ab11f77f7bc891ae3c153dcf6732f7941186959ac",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/coverage_request.rs",

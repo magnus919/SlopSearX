@@ -386,6 +386,10 @@
             {
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_contexts.rs",
               "symbol": "project_bound"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_schedule.rs",
+              "symbol": "eligible_source_key"
             }
           ],
           "probe": "missing-arguments-refusal"
@@ -409,6 +413,10 @@
             {
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_pipeline.rs",
               "symbol": "compose_pair_input"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_schedule.rs",
+              "symbol": "eligible_source_key"
             }
           ],
           "probe": "missing-arguments-refusal"
@@ -444,6 +452,12 @@
           "target": "integration:coverage_operator_inputs",
           "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
           "platform": "unix"
+        },
+        {
+          "name": "capture_contexts::tests::native_bound_capture_contexts_require_eligible_sources_and_exact_alias_identity",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_contexts.rs",
+          "platform": "any"
         }
       ],
       "parity_boundary": "tested-subset-only",
@@ -2441,6 +2455,10 @@
             {
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/registered_stage.rs",
               "symbol": "publish_phases"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_schedule.rs",
+              "symbol": "eligible_source_key"
             }
           ],
           "probe": "missing-arguments-refusal"
@@ -2482,6 +2500,12 @@
           "target": "integration:coverage_operator_inputs",
           "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
           "platform": "unix"
+        },
+        {
+          "name": "capture_contexts::tests::native_bound_capture_contexts_require_eligible_sources_and_exact_alias_identity",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_contexts.rs",
+          "platform": "any"
         }
       ],
       "parity_boundary": "tested-subset-only",
