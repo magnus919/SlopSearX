@@ -28,23 +28,23 @@ fn location(kind: BrowserWorkflowKind, id: &str) -> String {
     output
 }
 
+fn render_json(html: &mut String, value: &ssx_json::Value, budget: usize) {
+    let Ok(value) = serde_json::to_string_pretty(value) else {
+        html.push_str("<p>Evidence unavailable.</p>");
+        return;
+    };
+    let end = value.floor_char_boundary(budget.min(value.len()));
+    let _ = write!(html, "<pre>{}</pre>", escape(&value[..end]));
+    if end < value.len() {
+        html.push_str("<p>Evidence display truncated.</p>");
+    }
+}
+
 fn evidence(html: &mut String, sections: Vec<BrowserEvidenceSection>) {
     let budget = 32_768 / sections.len().max(1);
     for section in sections {
-        let Ok(value) = serde_json::to_string_pretty(&section.value) else {
-            html.push_str("<p>Evidence unavailable.</p>");
-            continue;
-        };
-        let end = value.floor_char_boundary(budget.min(value.len()));
-        let _ = write!(
-            html,
-            "<h3>{}</h3><pre>{}</pre>",
-            escape(section.title),
-            escape(&value[..end])
-        );
-        if end < value.len() {
-            html.push_str("<p>Evidence display truncated.</p>");
-        }
+        let _ = write!(html, "<h3>{}</h3>", escape(section.title));
+        render_json(html, &section.value, budget);
     }
 }
 
@@ -122,6 +122,32 @@ pub(super) fn render(
                 );
             }
             evidence(&mut html, detail.evidence);
+            if let Some(inbox) = detail.saved_inbox {
+                html.push_str("<section aria-labelledby=\"workspace-inbox\"><h3 id=\"workspace-inbox\">Workspace event inbox</h3>");
+                if inbox.events.is_empty() {
+                    html.push_str("<p>No retained events on this page.</p>");
+                } else {
+                    html.push_str("<ol>");
+                    for event in &inbox.events {
+                        html.push_str("<li>");
+                        render_json(&mut html, event, 1_024);
+                        html.push_str("</li>");
+                    }
+                    html.push_str("</ol>");
+                }
+                if let Some(cursor) = inbox.next_cursor {
+                    let query = url::form_urlencoded::Serializer::new(String::new())
+                        .append_pair("event_cursor", &cursor)
+                        .finish();
+                    let _ = write!(
+                        html,
+                        "<p><a href=\"{}?{}\">Next event page</a></p>",
+                        location(item.kind, &item.id),
+                        escape(&query)
+                    );
+                }
+                html.push_str("</section>");
+            }
             html.push_str("<p><a href=\"/workflows\">Return to workflows</a></p>");
         }
     }

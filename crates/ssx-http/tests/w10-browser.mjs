@@ -76,6 +76,21 @@ async function combinedIndex(page, origin) {
   assert.equal(new URL(page.url()).origin, origin);
 }
 
+async function inboxJourney(page) {
+  const saved = page.getByRole('link', { name: 'Saved <script>literal</script> & text' });
+  await readByKeyboard(page, saved);
+  const inbox = page.getByRole('region', { name: 'Workspace event inbox' });
+  const events = inbox.getByRole('listitem');
+  const next = inbox.getByRole('link', { name: 'Next event page' });
+  for (const [first, last] of [[2, 21], [22, 41], [42, 43]]) {
+    assert.equal(await events.count(), last - first + 1);
+    assert.match(await events.first().innerText(), new RegExp(`event-${String(first).padStart(3, '0')}`));
+    assert.match(await events.last().innerText(), new RegExp(`event-${String(last).padStart(3, '0')}`));
+    if (last < 43) await readByKeyboard(page, next);
+  }
+  assert.equal(await next.count(), 0);
+}
+
 const { chromium } = await import(pathToFileURL(client));
 const browser = await chromium.launch({ headless: true });
 try {
@@ -96,6 +111,8 @@ try {
   await tenant.press('Enter');
   if (journey === 'index') {
     await combinedIndex(page, origin);
+  } else if (journey === 'inbox') {
+    await inboxJourney(page);
   } else {
     const result = page.getByRole('link', { name: 'Saved <script>literal</script> & text' });
     await reachByTab(page, result);
@@ -115,7 +132,7 @@ try {
   }
   assert.deepEqual(errors, []);
   assert.deepEqual(unexpected, []);
-  console.log(`W10 ${journey === 'index' ? 'combined' : 'saved'} Chromium journey passed, Chromium ${browser.version()}, viewport 320x640 CSS px`);
+  console.log(`W10 ${journey === 'index' ? 'combined' : journey === 'inbox' ? 'inbox' : 'saved'} Chromium journey passed, Chromium ${browser.version()}, viewport 320x640 CSS px`);
 } finally {
   await browser.close();
 }

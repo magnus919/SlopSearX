@@ -116,6 +116,7 @@ pub enum BrowserWorkflowRead<'a> {
     Detail {
         kind: BrowserWorkflowKind,
         id: &'a str,
+        event_cursor: Option<&'a str>,
     },
 }
 
@@ -140,6 +141,12 @@ pub struct BrowserWorkflowDetail {
     pub item: BrowserWorkflowItem,
     pub evidence: Vec<BrowserEvidenceSection>,
     pub saved_control: Option<BrowserSavedControl>,
+    pub saved_inbox: Option<BrowserSavedInbox>,
+}
+
+pub struct BrowserSavedInbox {
+    pub events: Vec<ssx_json::Value>,
+    pub next_cursor: Option<String>,
 }
 
 pub struct BrowserEvidenceSection {

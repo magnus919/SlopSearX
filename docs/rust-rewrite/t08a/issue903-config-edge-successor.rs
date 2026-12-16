@@ -80,7 +80,7 @@ const T07_TEXT_EDGE: usize = 70373;
 const T03_READER_PATH: &str = "docs/rust-rewrite/t03/source-successor-v1.rs";
 const W10_INDEX_T03_READER_SOURCE: &str = include_str!("w10-index-t03-reader-afterimage.json");
 const W10_INDEX_T03_READER_SHA: &str =
-    "cc1c17e7c2c54e4fd20e71b4d36566700cebb873b06f90d2cbfda26403c0e35b";
+    "30834bb87e2c2ead1bcbf54a57c1c1e5b05aa15c001437be75f3f5dc1a41ba4e";
 const W10_T03_READER_SOURCE: &str = include_str!("w10-t03-reader-afterimage.json");
 const W10_T03_READER_SHA: &str = "54c295a0276f41f36fce676afc2c1b9da0f25a44107f4f9daa09b4ffe7ae33c2";
 const T09_T03_READER_SOURCE: &str = include_str!("t09-t03-reader-afterimage.json");

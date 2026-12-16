@@ -3,7 +3,10 @@ mod evidence;
 use self::evidence::Evidence;
 use super::{equals, hex, mac};
 use crate::{
-    saved_events::{EventPrincipal, EventPublisher, EventService, SavedBrowserControl},
+    saved_events::{
+        EventPrincipal, EventPublisher, EventService, SavedBrowserControl,
+        codec::{ConsumerId, Cursor},
+    },
     valkey::{
         Failure, Valkey,
         research::{self, JobRead, ResearchStore},
@@ -16,8 +19,8 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ssx_application::{
     PortFuture,
     browser_identity::{
-        BrowserEvidenceSection, BrowserMutation, BrowserSavedControl as Control, BrowserWorkflow,
-        BrowserWorkflowDetail, BrowserWorkflowItem, BrowserWorkflowKind as Kind,
+        BrowserEvidenceSection, BrowserMutation, BrowserSavedControl as Control, BrowserSavedInbox,
+        BrowserWorkflow, BrowserWorkflowDetail, BrowserWorkflowItem, BrowserWorkflowKind as Kind,
         BrowserWorkflowPage, BrowserWorkflowRead,
     },
     policy::{PolicyService, ScopeProposal},
@@ -185,8 +188,7 @@ impl BrowserWorkflows {
         }
         match row {
             Retained::Research(job, _) => {
-                job.created_at.get() + research::RETENTION.get() as f64 > now.seconds()
-                    && self.search_policy.validate_research_workflow(job).is_ok()
+                self.search_policy.validate_research_workflow(job).is_ok()
                     && job.queries.iter().all(|query| {
                         self.search_policy
                             .authorize(ScopeProposal::from_research_query(query))
@@ -236,11 +238,39 @@ impl BrowserWorkflows {
             .is_some_and(|capability| capability.auth_ready)
     }
 
-    fn cursor_tag(&self, tenant: &TenantId, payload: &str) -> String {
+    fn cursor_tag(&self, tenant: &TenantId, scope: &str, payload: &str) -> String {
         mac(
             &self.cursor_key,
-            format!("{}:{}:{payload}", tenant.as_str().len(), tenant.as_str()).as_bytes(),
+            format!(
+                "{}:{}:{scope}:{payload}",
+                tenant.as_str().len(),
+                tenant.as_str()
+            )
+            .as_bytes(),
         )
+    }
+
+    fn seal_cursor(&self, tenant: &TenantId, scope: &str, bytes: &[u8]) -> String {
+        let payload = URL_SAFE_NO_PAD.encode(bytes);
+        format!("{payload}.{}", self.cursor_tag(tenant, scope, &payload))
+    }
+
+    fn open_cursor(
+        &self,
+        tenant: &TenantId,
+        scope: &str,
+        value: &str,
+    ) -> Result<Vec<u8>, BrowserError> {
+        let (payload, tag) = value.split_once('.').ok_or(BrowserError::Missing)?;
+        if value.len() > CURSOR_BYTES
+            || tag.len() != 64
+            || !equals(&self.cursor_tag(tenant, scope, payload), tag)
+        {
+            return Err(BrowserError::Missing);
+        }
+        URL_SAFE_NO_PAD
+            .decode(payload)
+            .map_err(|_| BrowserError::Missing)
     }
 
     fn encode_cursor(
@@ -248,26 +278,17 @@ impl BrowserWorkflows {
         tenant: &TenantId,
         position: &Position,
     ) -> Result<String, BrowserError> {
-        let payload = URL_SAFE_NO_PAD.encode(
-            ssx_json::to_vec(&(position.0, &position.1, position.2.path()))
-                .map_err(|_| BrowserError::Unavailable)?,
-        );
-        Ok(format!("{payload}.{}", self.cursor_tag(tenant, &payload)))
+        // Carry the same timestamp the record comparison used, without decimal re-parsing.
+        let bytes = ssx_json::to_vec(&(position.0.to_bits(), &position.1, position.2.path()))
+            .map_err(|_| BrowserError::Unavailable)?;
+        Ok(self.seal_cursor(tenant, "index", &bytes))
     }
 
     fn decode_cursor(&self, tenant: &TenantId, value: &str) -> Result<Position, BrowserError> {
-        let (payload, tag) = value.split_once('.').ok_or(BrowserError::Missing)?;
-        if value.len() > CURSOR_BYTES
-            || tag.len() != 64
-            || !equals(&self.cursor_tag(tenant, payload), tag)
-        {
-            return Err(BrowserError::Missing);
-        }
-        let bytes = URL_SAFE_NO_PAD
-            .decode(payload)
-            .map_err(|_| BrowserError::Missing)?;
-        let (time, id, kind): (f64, String, String) =
+        let bytes = self.open_cursor(tenant, "index", value)?;
+        let (bits, id, kind): (u64, String, String) =
             ssx_json::from_slice(&bytes).map_err(|_| BrowserError::Missing)?;
+        let time = f64::from_bits(bits);
         if !time.is_finite() || !valid_id(&id) {
             return Err(BrowserError::Missing);
         }
@@ -363,6 +384,7 @@ impl BrowserWorkflows {
         now: WallClockTimestamp,
         kind: Kind,
         id: &str,
+        event_cursor: Option<&str>,
     ) -> Result<BrowserWorkflowPage, BrowserError> {
         if !valid_id(id) || !self.kind_granted(kind) {
             return Err(BrowserError::Missing);
@@ -385,7 +407,9 @@ impl BrowserWorkflows {
             }
             Kind::SavedSearch => {
                 let id = SavedSearchId::new(id).map_err(|_| BrowserError::Missing)?;
-                return self.saved_detail(context, tenant, now, &id).await;
+                return self
+                    .saved_detail(context, tenant, now, &id, event_cursor)
+                    .await;
             }
             Kind::StagedSearch => {
                 let id = StagedSearchId::new(id).map_err(|_| BrowserError::Missing)?;
@@ -409,6 +433,7 @@ impl BrowserWorkflows {
             item: row.item(),
             evidence: sections,
             saved_control: None,
+            saved_inbox: None,
         }))
     }
 
@@ -418,6 +443,7 @@ impl BrowserWorkflows {
         tenant: &TenantId,
         now: WallClockTimestamp,
         id: &SavedSearchId,
+        event_cursor: Option<&str>,
     ) -> Result<BrowserWorkflowPage, BrowserError> {
         let store = SavedStore::new(self.store.clone(), tenant.clone());
         let page = store
@@ -464,36 +490,55 @@ impl BrowserWorkflows {
                 })
             })
             .collect::<Vec<_>>();
-        let mut evidence = vec![definition, section("Retained reports", json!(reports))];
-        if self.granted("saved_search_events") {
+        let evidence = vec![definition, section("Retained reports", json!(reports))];
+        let saved_inbox = if self.granted("saved_search_events") {
             let principal = EventPrincipal::new(tenant.clone(), context.principal_id.clone())
                 .map_err(|_| BrowserError::Missing)?;
             let events = EventService::new(store, &principal, self.publisher.clone());
             let subject = digest::digest(&digest::SHA256, context.principal_id.as_bytes());
-            let consumer = format!("portal-{}", hex(&subject.as_ref()[..12]));
-            let inbox = events.read(&consumer, None, 20).await;
-            if inbox.get("error").is_some() {
-                return Err(BrowserError::Unavailable);
-            }
-            evidence.push(section(
-                "Workspace event inbox",
-                json!({
-                    "events": inbox["events"].as_array().into_iter().flatten().map(|event| {
-                        let mut event = event.clone();
-                        if let Some(object) = event.as_object_mut() {
-                            object.shift_remove("cursor");
-                        }
-                        event
-                    }).collect::<Vec<_>>(),
-                    "returned": inbox["returned"],
-                    "redacted": inbox["redacted"],
-                }),
-            ));
-        }
+            let consumer = ConsumerId::new(format!("portal-{}", hex(&subject.as_ref()[..12])))
+                .map_err(|_| BrowserError::Missing)?;
+            let scope = format!("saved-events:{}", consumer.as_str());
+            let cursor = event_cursor
+                .map(|value| {
+                    let bytes = self.open_cursor(tenant, &scope, value)?;
+                    let raw = String::from_utf8(bytes).map_err(|_| BrowserError::Missing)?;
+                    Cursor::new(raw).map_err(|_| BrowserError::Missing)
+                })
+                .transpose()?;
+            let (inbox, next) = events
+                .browse(&consumer, cursor.as_ref(), PAGE_SIZE)
+                .await
+                .map_err(|_| BrowserError::Unavailable)?;
+            let events = inbox["events"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|event| {
+                    let mut event = event.clone();
+                    if let Some(object) = event.as_object_mut() {
+                        object.shift_remove("cursor");
+                    }
+                    event
+                })
+                .collect();
+            let next_cursor = next
+                .as_ref()
+                .map(|cursor| self.seal_cursor(tenant, &scope, cursor.as_str().as_bytes()));
+            Some(BrowserSavedInbox {
+                events,
+                next_cursor,
+            })
+        } else if event_cursor.is_some() {
+            return Err(BrowserError::Missing);
+        } else {
+            None
+        };
         Ok(BrowserWorkflowPage::Detail(BrowserWorkflowDetail {
             item: row.item(),
             evidence,
             saved_control,
+            saved_inbox,
         }))
     }
 }
@@ -551,8 +596,13 @@ impl BrowserWorkflow for BrowserWorkflows {
                         .transpose()?;
                     self.index(&tenant, now, cursor).await
                 }
-                BrowserWorkflowRead::Detail { kind, id } => {
-                    self.detail(context, &tenant, now, kind, id).await
+                BrowserWorkflowRead::Detail {
+                    kind,
+                    id,
+                    event_cursor,
+                } => {
+                    self.detail(context, &tenant, now, kind, id, event_cursor)
+                        .await
                 }
             }
         })

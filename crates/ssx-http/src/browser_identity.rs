@@ -758,14 +758,14 @@ fn unavailable(machine_request: bool) -> Response {
     *r.status_mut() = StatusCode::NOT_FOUND;
     r
 }
-fn index_cursor(query: Option<&str>) -> Result<Option<String>, ()> {
+fn workflow_cursor(query: Option<&str>, parameter: &str) -> Result<Option<String>, ()> {
     let query = query.unwrap_or_default();
     if query.len() > 4096 {
         return Err(());
     }
     let mut cursor = None;
     for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
-        if key == "cursor" {
+        if key == parameter {
             if value.is_empty() || cursor.is_some() {
                 return Err(());
             }
@@ -803,15 +803,24 @@ async fn read(rt: BrowserRequest, request: Request, object: Option<(String, Stri
         .await;
         return problem(403, "Access unavailable");
     }
-    let cursor = index_cursor(request.uri().query());
+    let parameter = if object.is_some() {
+        "event_cursor"
+    } else {
+        "cursor"
+    };
+    let cursor = workflow_cursor(request.uri().query(), parameter);
     let read_request = match (&object, &cursor) {
-        (Some((kind, id)), _) => {
-            BrowserWorkflowKind::parse(kind).map(|kind| BrowserWorkflowRead::Detail { kind, id })
-        }
+        (Some((kind, id)), Ok(cursor)) => BrowserWorkflowKind::parse(kind)
+            .filter(|kind| *kind == BrowserWorkflowKind::SavedSearch || cursor.is_none())
+            .map(|kind| BrowserWorkflowRead::Detail {
+                kind,
+                id,
+                event_cursor: cursor.as_deref(),
+            }),
         (None, Ok(cursor)) => Some(BrowserWorkflowRead::Index {
             cursor: cursor.as_deref(),
         }),
-        (None, Err(())) => None,
+        (_, Err(())) => None,
     };
     let result = match read_request {
         Some(read_request) => rt.workflows.read(&c, read_request).await,

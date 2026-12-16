@@ -8,13 +8,15 @@ or acceptance time, then by identifier and workflow kind, and a signed cursor
 continues within the current workspace. The read scans at most 1,000 discovery
 hints per family and checks authoritative records. The existing write-side
 retention limits apply. Console session-key rotation invalidates older index
-links.
+links. Cursor timestamps keep the retained record’s exact precision. Research
+and dossier visibility follows the authoritative Valkey record lifetime,
+including renewals by the workflow owner.
 
 Detail pages show captured evidence under current workflow, intent and engine
 policy. Research, dossier and staged views also check the configured
 credentials for their captured scope. Evidence URLs and retained text render
-as text. Expired
-snapshots retain their status when the surrounding workflow is still available.
+as text. Detail pages distinguish snapshots the store marks expired from
+snapshots it can no longer find.
 Composed workflows require their retained source to pass the native read-only
 source check before disclosure.
 The saved-search forms pause and resume a retained definition. Research
@@ -30,9 +32,11 @@ available to Playwright. Run `cargo xtask check W10 --output <receipt.json>`.
 The check fails if the browser client or a named test is absent. The W10 test-only feature leaves the default T09 case inventory intact. The protocol and browser cases use the real T09 TLS and OIDC boundary against a local identity fixture,
 a disposable Valkey and deterministic retained records. Chromium keyboard
 journeys at 320 CSS px exercise the saved form, combined index, pagination
-and each workflow detail view. The combined test also exercises tie ordering,
-records beyond the former discovery windows, tenant-bound cursors and escaped
-evidence from a real retained snapshot. The protocol
+and each workflow detail view. The tests also exercise fractional timestamp
+ties, renewed and expired jobs, records beyond the former discovery windows,
+tenant-bound cursors, and escaped evidence from a real retained snapshot.
+The inbox journey reads three pages and checks that the event stream and
+acknowledged position stay unchanged. The protocol
 run also checks public HTML and machine route cookie equivalence, revision
 conflicts, duplicate submission, uniform object denials and expiry mid-form.
 A discarded completion reply exercises a committed Valkey transition that
@@ -53,7 +57,11 @@ grants, the staged operator limits, and the sensitive-engine policy from the
 console process configuration. The workflow grants are `MCP_GRANT_RESEARCH`,
 `MCP_GRANT_DEPENDENCY_DOSSIER`, `MCP_GRANT_SAVED_SEARCHES` and
 `MCP_GRANT_STAGED_SEARCH`. Dossier reads also require research and security
-grants. `MCP_GRANT_SAVED_SEARCH_EVENTS` controls the saved detail inbox.
+grants. `MCP_GRANT_SAVED_SEARCH_EVENTS` controls the saved detail inbox. It starts at
+the workspace consumer’s acknowledged position, shows up to 20 retained
+events per page, and signs continuation links for that tenant and consumer.
+Browsing filters expired stream entries in place without advancing the
+acknowledgement or trimming the stream.
 The listener reads state without instantiating or dispatching search adapters. The mode does
 not authorize production activation.
 

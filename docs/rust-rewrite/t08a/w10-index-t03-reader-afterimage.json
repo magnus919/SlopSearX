@@ -1,13 +1,13 @@
 {
   "path": "docs/rust-rewrite/t03/source-successor-v1.rs",
   "current_bytes": 49471,
-  "current_sha256": "97824794a114cd3fae4329ca4c98a9d9610c44d55a71c11c3c890d35f2a31f2d",
+  "current_sha256": "fcabe996c886b9fc63d451bd6fe9f3a7fb094cdebf2971fa45a94bce2266d0f0",
   "prior_bytes": 47839,
   "prior_sha256": "eb39c878df18b18c44af2fc5fc55fb31549e9edba7e7918bf64030cf9c1f3e40",
   "spans": [
     {
       "at": 1673,
-      "current": "const W10_BROWSER_BYTES: usize = 37214;\n",
+      "current": "const W10_BROWSER_BYTES: usize = 37531;\n",
       "prior": "const W10_BROWSER_BYTES: usize = 36320;\n"
     },
     {
@@ -17,7 +17,7 @@
     },
     {
       "at": 2118,
-      "current": "const W10_INDEX_SOURCE_PATH: &str = \"docs/rust-rewrite/t03/w10-index-source-afterimages.json\";\nconst W10_INDEX_SOURCE: &str = include_str!(\"w10-index-source-afterimages.json\");\nconst W10_INDEX_SHA: &str = \"e53039065ea0541ec84a47993e812401c235ea48a1670b9fb2daa95bc5f55339\";\nconst W10_INDEX_BASE: &str = \"76534965e01b1f2b086a013c9200751ec7f2f091\";\n",
+      "current": "const W10_INDEX_SOURCE_PATH: &str = \"docs/rust-rewrite/t03/w10-index-source-afterimages.json\";\nconst W10_INDEX_SOURCE: &str = include_str!(\"w10-index-source-afterimages.json\");\nconst W10_INDEX_SHA: &str = \"5d6dcbbc502f294b0a4795e1498a6f775bbf9a3783f80340b6b264a801803058\";\nconst W10_INDEX_BASE: &str = \"76534965e01b1f2b086a013c9200751ec7f2f091\";\n",
       "prior": ""
     },
     {

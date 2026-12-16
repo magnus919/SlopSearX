@@ -1,4 +1,5 @@
-use super::{Fixture, csrf, reader_policy};
+use super::{FIRST, Fixture, csrf, reader_policy};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use scraper::{Html, Selector};
 use ssx_application::{
     dependency_dossier as dossier,
@@ -7,13 +8,20 @@ use ssx_application::{
     staged,
 };
 use ssx_domain::{
-    EngineOutcome, FiniteF64, QueryId, SavedSearchId, ScopeDecision, SearchResponse, SearchResult,
-    SearchSnapshot, SnapshotId, StagedSearchId, TenantId, WallClockExpiry, WallClockTimestamp,
+    AttemptId, EngineOutcome, FiniteF64, JobId, LeaseToken, QueryId, SavedSearchId, ScopeDecision,
+    SearchResponse, SearchResult, SearchSnapshot, SnapshotId, StagedSearchId, TenantId,
+    WallClockExpiry, WallClockTimestamp,
     research::{ResearchJob, ResearchQuery},
 };
-use ssx_infra::valkey::{
-    keys, research::ResearchStore, saved::SavedStore, snapshot::ValkeySnapshots,
-    staged::StagedStore,
+use ssx_infra::{
+    saved_events::codec::{ConsumerId, Event, EventType},
+    valkey::{
+        TokenSource, keys,
+        research::ResearchStore,
+        saved::{SavedStore, events::acknowledgement_key},
+        snapshot::ValkeySnapshots,
+        staged::StagedStore,
+    },
 };
 use ssx_json::json;
 use std::{collections::BTreeMap, num::NonZeroU64, sync::Arc, time::Duration};
@@ -111,6 +119,8 @@ async fn seed(fixture: &Fixture) {
     let mut expired = job(&tenant, "expired", "Hidden after expiry", now - 100_000.0);
     expired.deadline = FiniteF64::new(now + 120.0).unwrap();
     assert!(jobs.create(&expired).await.unwrap().1);
+    expire_job(fixture, &tenant, "expired");
+
     let private = "Browser test private idempotency";
     let mut dossier = dossier::plan(
         dossier::Identity::new("pypi", "fixture-package", Some("2.0.0"), None, None).unwrap(),
@@ -363,6 +373,10 @@ async fn w10_combined_index_cursor_evidence() {
         ["/workflows/saved_search/b-search"]
     );
 
+    browser_journey(&fixture, "index", "combined").await;
+}
+
+async fn browser_journey(fixture: &Fixture, mode: &str, receipt_name: &str) {
     let playwright = std::env::var("SLOPSEARX_W10_PLAYWRIGHT_MODULE").unwrap();
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/w10-browser.mjs");
     let output = tokio::time::timeout(
@@ -372,7 +386,7 @@ async fn w10_combined_index_cursor_evidence() {
             .arg(&fixture.portal.url)
             .arg(&fixture.idp.issuer)
             .arg(playwright)
-            .arg("index")
+            .arg(mode)
             .kill_on_drop(true)
             .output(),
     )
@@ -385,6 +399,319 @@ async fn w10_combined_index_cursor_evidence() {
         String::from_utf8_lossy(&output.stderr)
     );
     let receipt = String::from_utf8_lossy(&output.stdout);
-    assert!(receipt.contains("W10 combined Chromium journey passed"));
+    assert!(receipt.contains(&format!("W10 {receipt_name} Chromium journey passed")));
     print!("{receipt}");
+}
+
+fn expire_job(fixture: &Fixture, tenant: &TenantId, id: &str) {
+    let key = keys::research("job", tenant, id).unwrap();
+    assert_eq!(
+        redis::cmd("PEXPIREAT")
+            .arg(&key)
+            .arg(1)
+            .query::<u64>(&mut fixture.valkey.connection())
+            .unwrap(),
+        1
+    );
+}
+
+struct ResearchTokens;
+impl TokenSource<JobId> for ResearchTokens {
+    fn next_token(&mut self) -> LeaseToken<JobId> {
+        LeaseToken::new("renewed-workflow-fixture").unwrap()
+    }
+}
+
+#[tokio::test]
+#[ignore = "run the explicit W10 gate with private TLS and Valkey fixtures"]
+async fn w10_fractional_cursors_and_renewed_research_ttl() {
+    const HIGH: f64 = 1_797_466_992.000_006_7;
+    const LOW: f64 = 1_797_466_992.000_002_1;
+    let f = Fixture::with_saved(true, true).await;
+    let store = Arc::new(f.valkey.store());
+    let tenant = TenantId::new("a").unwrap();
+    let now = SavedStore::new(store.clone(), tenant.clone())
+        .now()
+        .await
+        .unwrap();
+    let jobs = ResearchStore::new(store.clone(), tenant.clone());
+    // Keep the two page anchors independent of the fixture's wall-clock saved row.
+    let saved_key = keys::saved("definition", &tenant, Some("a/search")).unwrap();
+    assert_eq!(
+        redis::cmd("DEL")
+            .arg(saved_key)
+            .query::<u64>(&mut f.valkey.connection())
+            .unwrap(),
+        1
+    );
+    let mut expected = Vec::new();
+    for (family, at, count) in [("high", HIGH, 21), ("low", LOW, 20)] {
+        for index in (0..count).rev() {
+            let id = format!("{family}-{index:02}");
+            assert!(jobs.create(&job(&tenant, &id, &id, at)).await.unwrap().1);
+            expected.push(format!("/workflows/research/{id}"));
+        }
+    }
+    let old = (now - 86_401.0).min(LOW - 86_401.0);
+    let id = JobId::new("renewed-research").unwrap();
+    let mut research = job(&tenant, id.as_str(), "Renewed research", old);
+    research.deadline = FiniteF64::new(now + 120.0).unwrap();
+    let dossier = dossier::plan(
+        dossier::Identity::new("pypi", "renewed-package", None, None, None).unwrap(),
+        &tenant,
+        "renewed-dossier",
+        WallClockTimestamp::new(old).unwrap(),
+        WallClockTimestamp::new(now + 120.0).unwrap(),
+        None,
+        None,
+        &dossier::Limits {
+            queries: 20,
+            results: 500,
+            max_results: 5,
+        },
+    )
+    .unwrap();
+    for job in [&research, &dossier] {
+        let id = JobId::new(&job.job_id).unwrap();
+        let key = keys::research("job", &tenant, id.as_str()).unwrap();
+        assert!(jobs.create(job).await.unwrap().1);
+        assert_eq!(
+            redis::cmd("PEXPIRE")
+                .arg(&key)
+                .arg(30_000)
+                .query::<u64>(&mut f.valkey.connection())
+                .unwrap(),
+            1
+        );
+        assert!(
+            jobs.claim(
+                &id,
+                "private-renewal-fixture",
+                NonZeroU64::new(60).unwrap(),
+                &mut ResearchTokens,
+                WallClockTimestamp::new(now).unwrap(),
+                || AttemptId::new("private-renewal-attempt").unwrap(),
+            )
+            .await
+            .unwrap()
+            .is_some()
+        );
+        let ttl = redis::cmd("PTTL")
+            .arg(key)
+            .query::<u64>(&mut f.valkey.connection())
+            .unwrap();
+        assert!(
+            ttl > 86_000_000,
+            "the owned CAS must renew the authoritative lifetime"
+        );
+    }
+    expected.extend([
+        "/workflows/research/renewed-research".into(),
+        "/workflows/dependency_dossier/renewed-dossier".into(),
+    ]);
+    assert_eq!(f.login().await.status(), 303);
+    choose(&f, "a").await;
+    let mut next = "/workflows".to_owned();
+    for (page_number, expected_page) in expected.chunks(20).enumerate() {
+        let body = f
+            .get(&next)
+            .await
+            .error_for_status()
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert_eq!(links(&body, "article h3 a"), expected_page);
+        let continuation = links(&body, "a[href^='/workflows?cursor=']");
+        if page_number < 2 {
+            assert_eq!(continuation.len(), 1);
+            next = continuation[0].clone();
+        } else {
+            assert!(continuation.is_empty());
+        }
+    }
+    for kind in ["research", "dependency_dossier"] {
+        let id = if kind == "research" {
+            "renewed-research"
+        } else {
+            "renewed-dossier"
+        };
+        let path = format!("/workflows/{kind}/{id}");
+        assert_eq!(f.get(&path).await.status(), 200);
+        expire_job(&f, &tenant, id);
+        assert_eq!(f.get(&path).await.status(), 404);
+    }
+    let body = f
+        .get(&next)
+        .await
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert_eq!(links(&body, "article h3 a"), ["/workflows/research/low-00"]);
+}
+
+fn inbox_event_ids(html: &str) -> Vec<String> {
+    Html::parse_document(html)
+        .select(&Selector::parse("section[aria-labelledby=workspace-inbox] li pre").unwrap())
+        .map(|node| {
+            let value: ssx_json::Value =
+                ssx_json::from_str(&node.text().collect::<String>()).unwrap();
+            value["event_id"].as_str().unwrap().into()
+        })
+        .collect()
+}
+
+#[tokio::test]
+#[ignore = "run the explicit W10 gate with private TLS, Valkey and Chromium"]
+async fn w10_event_inbox_continuation_is_readonly() {
+    let f = Fixture::with_saved(true, true).await;
+    let tenant = TenantId::new("a").unwrap();
+    let stream = keys::saved("events", &tenant, None).unwrap();
+    let store = Arc::new(f.valkey.store());
+    let now = SavedStore::new(store, tenant.clone()).now().await.unwrap();
+    let start_ms = ((now - 60.0) * 1000.0) as u64;
+    let old_ms = ((now - 604_900.0) * 1000.0) as u64;
+    let definition = super::definition(&f).await;
+    let mut connection = f.valkey.connection();
+    for i in 0..=43 {
+        let expired = i == 0;
+        let row = Event::definition(
+            &definition,
+            EventType::DefinitionPaused,
+            if expired { now - 604_900.0 } else { now - 60.0 },
+            &format!("event-{i:03}"),
+        )
+        .unwrap();
+        let cursor = format!("{}-{}", if expired { old_ms } else { start_ms }, i);
+        assert_eq!(
+            redis::cmd("XADD")
+                .arg(&stream)
+                .arg(&cursor)
+                .arg("payload")
+                .arg(row.bytes().unwrap())
+                .query::<String>(&mut connection)
+                .unwrap(),
+            cursor
+        );
+    }
+    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, b"principal");
+    let consumer = format!(
+        "portal-{}",
+        digest.as_ref()[..12]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    );
+    let ack = acknowledgement_key(&tenant, &ConsumerId::new(consumer).unwrap());
+    // Preserve a valid pre-existing cursor from the interoperable native key.
+    let acknowledged = format!("{start_ms}-1");
+    redis::cmd("SET")
+        .arg(&ack)
+        .arg(&acknowledged)
+        .query::<()>(&mut connection)
+        .unwrap();
+    let before: Vec<u8> = redis::cmd("DUMP")
+        .arg(&stream)
+        .query(&mut connection)
+        .unwrap();
+    assert_eq!(f.login().await.status(), 303);
+    choose(&f, "a").await;
+    let mut path = FIRST.to_owned();
+    let mut first_continuation = None;
+    let expected = (2..=43)
+        .map(|n| format!("event-{n:03}"))
+        .collect::<Vec<_>>();
+    for (number, expected_page) in expected.chunks(20).enumerate() {
+        let body = f
+            .get(&path)
+            .await
+            .error_for_status()
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert_eq!(inbox_event_ids(&body), expected_page);
+        let next = links(&body, "section[aria-labelledby=workspace-inbox] a");
+        if number == 2 {
+            assert!(next.is_empty());
+            break;
+        }
+        assert_eq!(next.len(), 1);
+        path = next[0].clone();
+        let token = path.split("event_cursor=").nth(1).unwrap();
+        let payload = token.split_once('.').unwrap().0;
+        let last_visible = 21 + number * 20;
+        assert_eq!(
+            URL_SAFE_NO_PAD.decode(payload).unwrap(),
+            format!("{start_ms}-{last_visible}").as_bytes()
+        );
+        if number == 0 {
+            first_continuation = Some(path.clone());
+        }
+    }
+    let first = first_continuation.unwrap();
+    let token = first.split("event_cursor=").nth(1).unwrap();
+    let denied = f.get("/workflows/saved_search/missing").await;
+    assert_eq!(denied.status(), 404);
+    let denied = denied.text().await.unwrap();
+    for target in [
+        format!("{first}a"),
+        format!("{first}&event_cursor=duplicate"),
+        format!("/workflows?cursor={token}"),
+    ] {
+        let reply = f.get(&target).await;
+        assert_eq!(reply.status(), 404);
+        assert_eq!(reply.text().await.unwrap(), denied);
+    }
+    choose(&f, "b").await;
+    let foreign = f
+        .get(&format!(
+            "/workflows/saved_search/b-search?event_cursor={token}"
+        ))
+        .await;
+    assert_eq!(foreign.status(), 404);
+    assert_eq!(foreign.text().await.unwrap(), denied);
+    {
+        f.directory.0.lock().unwrap().principal_id = "second-principal".into();
+    }
+    assert_eq!(f.login().await.status(), 303);
+    choose(&f, "a").await;
+    let foreign = f.get(&first).await;
+    assert_eq!(foreign.status(), 404);
+    assert_eq!(foreign.text().await.unwrap(), denied);
+    let unacknowledged = f
+        .get(FIRST)
+        .await
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert_eq!(
+        inbox_event_ids(&unacknowledged),
+        (1..=20)
+            .map(|n| format!("event-{n:03}"))
+            .collect::<Vec<_>>()
+    );
+    {
+        f.directory.0.lock().unwrap().principal_id = "principal".into();
+    }
+    browser_journey(&f, "inbox", "inbox").await;
+    let after: Vec<u8> = redis::cmd("DUMP")
+        .arg(&stream)
+        .query(&mut connection)
+        .unwrap();
+    assert_eq!(
+        after, before,
+        "GET must leave both fresh and expired physical stream entries intact"
+    );
+    assert_eq!(
+        redis::cmd("GET")
+            .arg(&ack)
+            .query::<String>(&mut connection)
+            .unwrap(),
+        acknowledged
+    );
 }

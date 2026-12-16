@@ -18,7 +18,7 @@ use std::{
     },
 };
 /// Logical research evidence horizon shared by the store and browser index.
-pub(crate) const RETENTION: NonZeroU64 = NonZeroU64::new(86_400).unwrap();
+const RETENTION: NonZeroU64 = NonZeroU64::new(86_400).unwrap();
 /// Unlike a token-only write, CAS prevents two callers sharing one token from
 /// validating against one history and overwriting each other's evidence.
 const OWNED_CAS: &str = "if redis.call('GET',KEYS[1]) ~= ARGV[1] then return 0 end\nif redis.call('GET',KEYS[2]) ~= ARGV[2] then return -1 end\nlocal cancel = redis.call('GET',KEYS[3])\nif (ARGV[5] == '0' and cancel) or (ARGV[5] == '1' and cancel ~= ARGV[6]) then return -1 end\nredis.call('SETEX',KEYS[2],ARGV[3],ARGV[4])\nreturn 1";
