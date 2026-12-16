@@ -27,3 +27,8 @@ those source identities. Its callback therefore cannot validate a rotated
 fallback identity; the native stage's source-identity check does not repair that
 Python caller or establish full parity. Neither row accepts Python retirement,
 live provider behavior, runtime qualification, or study-quality results.
+
+The `preflight-study` mapping verifies independently pinned study inputs and
+returns a non-admission summary. See [Native study preflight](NATIVE_STUDY_PREFLIGHT.md)
+for the input contract, trust boundaries, resource limits, and differential
+test instructions. It does not establish source checkout or runtime qualification.
