@@ -215,12 +215,12 @@ struct ConsumerInput {
     tasks: Vec<TaskInput>,
 }
 
-pub(super) fn prepare_consumer(
+fn prepare_consumer(
     pipeline_raw: &[u8],
     pipeline_pin: &str,
     input_raw: &[u8],
     input_pin: &str,
-) -> Result<Value, String> {
+) -> Result<(Value, Vec<u8>), String> {
     if digest(pipeline_raw) != pipeline_pin || digest(input_raw) != input_pin {
         return Err("frozen consumer external input pin mismatch".into());
     }
@@ -308,7 +308,7 @@ pub(super) fn prepare_consumer(
     let material = answer_pairs::prepare_material(&pair_input, &input.stage_uuid)?;
     let answer_material: Value =
         serde_json::from_slice(&material).map_err(|_| "invalid frozen answer material")?;
-    Ok(json!({
+    let report = json!({
         "schema":"slopsearx-coverage-frozen-consumer-inputs/1","stage_uuid":input.stage_uuid,
         "pipeline_sha256":pipeline_pin,"input_sha256":input_pin,
         "capture_manifest_sha256":input.capture_manifest_sha256,
@@ -316,7 +316,8 @@ pub(super) fn prepare_consumer(
         "answer_pair_input_sha256":digest(&pair_input),
         "answer_task_material_sha256":digest(&material),"answer_task_material":answer_material,
         "provider_requests":0,"fresh_execution_authorized":false,"quality_credit":false,
-    }))
+    });
+    Ok((report, pair_input))
 }
 
 pub(super) fn compose_pair_input(
@@ -352,13 +353,24 @@ pub(super) fn consumer_cli(
     pipeline_pin: &str,
     input: &Path,
     input_pin: &str,
+    export_pair_input: bool,
 ) -> Result<(), String> {
-    write_output(&prepare_consumer(
+    let (report, pair_input) = prepare_consumer(
         &read_bounded(pipeline, MAX_PIPELINE_BYTES)?,
         pipeline_pin,
         &read_bounded(input, MAX_CONSUMER_BYTES)?,
         input_pin,
-    )?)
+    )?;
+    if export_pair_input {
+        if pair_input.len() > answer_pairs::MAX_INPUT_BYTES {
+            return Err("frozen answer pair input exceeds its byte bound".into());
+        }
+        return std::io::stdout()
+            .lock()
+            .write_all(&pair_input)
+            .map_err(|error| error.to_string());
+    }
+    write_output(&report)
 }
 
 #[cfg(all(test, unix))]
@@ -432,7 +444,13 @@ pub(super) mod tests {
         assert!(
             pipeline["card_count"].as_u64().unwrap() > pipeline["source_count"].as_u64().unwrap()
         );
-        let result = run(input.clone(), &inventory).unwrap();
+        let (result, pair_input) = run(input.clone(), &inventory).unwrap();
+        assert_eq!(result["answer_pair_input_sha256"], digest(&pair_input));
+        assert_eq!(
+            answer_pairs::prepare_material(&pair_input, pipeline["stage_uuid"].as_str().unwrap())
+                .unwrap(),
+            canonical(&result["answer_task_material"]).unwrap(),
+        );
         assert_eq!(result["fresh_execution_authorized"], false);
         assert_eq!(result["provider_requests"], 0);
         let tasks = result["answer_task_material"]["tasks"].as_array().unwrap();

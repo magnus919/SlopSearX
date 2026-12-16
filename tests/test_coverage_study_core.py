@@ -926,6 +926,19 @@ class FrozenPipelineDifferentialTests(unittest.TestCase):
         assert result["provider_requests"] == 0
         assert result["fresh_execution_authorized"] is False
 
+        pair_bytes = native(
+            "prepare-frozen-answer-pair-input",
+            pipeline_file,
+            digest(pipeline_raw),
+            consumer_path,
+            digest(consumer_raw),
+        )
+        assert digest(pair_bytes) == result["answer_pair_input_sha256"]
+        pair_file = root / "native-answer-pair-input.json"
+        pair_file.write_bytes(pair_bytes)
+        rebuilt_material = native("prepare-answer-material", pair_file, digest(pair_bytes), actual["stage_uuid"])
+        assert json.loads(rebuilt_material) == result["answer_task_material"]
+
         capture = input_doc["capture"]
         artifacts = {key: value.encode() for key, value in capture["context_artifacts"].items()}
         for index, (task, supplied, answer_task) in enumerate(
@@ -969,22 +982,23 @@ class FrozenPipelineDifferentialTests(unittest.TestCase):
         corrupt_raw = consumer._canonical(corrupt)
         corrupt_path = root / "consumer-reordered.json"
         corrupt_path.write_bytes(corrupt_raw)
-        refused = subprocess.run(
-            [
-                executable,
-                "prepare-frozen-consumer-inputs",
-                str(pipeline_file),
-                digest(pipeline_raw),
-                str(corrupt_path),
-                digest(corrupt_raw),
-            ],
-            capture_output=True,
-            check=False,
-            timeout=30,
-        )
-        assert refused.returncode != 0
-        assert not refused.stdout
-        assert b"source order or provenance mismatch" in refused.stderr
+        for command in ("prepare-frozen-consumer-inputs", "prepare-frozen-answer-pair-input"):
+            refused = subprocess.run(
+                [
+                    executable,
+                    command,
+                    str(pipeline_file),
+                    digest(pipeline_raw),
+                    str(corrupt_path),
+                    digest(corrupt_raw),
+                ],
+                capture_output=True,
+                check=False,
+                timeout=30,
+            )
+            assert refused.returncode != 0
+            assert not refused.stdout
+            assert b"source order or provenance mismatch" in refused.stderr
 
 
 if __name__ == "__main__":

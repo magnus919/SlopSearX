@@ -1,45 +1,78 @@
-# Native answer handoff inspection
+# Native answer handoff inspection and execution
 
-The Python operator runner's `OperatorRunner._answer_authority` creates the
-`answer-execution` request through `OperatorReceiptHandoff.request_async` and
-waits for the external `coverage_external_issuer.py` process to write
-`responses/permit.receipt` plus the independent `pins/permit.sha256` sidecar.
-The native command is:
+The Linux commands share one handoff verifier and take the same arguments.
+The inspector reads evidence and reports the verification result. The executor
+consumes a verified, independently issued permit and writes the answer execution
+evidence under the registered private roots.
 
 ```text
 ssx-coverage-replay inspect-answer-stage-handoff --config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256
 ```
 
-It reads the registered configuration and checkout, verifies the #1407 request
-envelope and canonical request/manifest digests, checks every private artifact
-against the manifest and registered input bytes, validates the stage clock and
-the independent issuer receipt pin, and verifies that the permit binds the
-registered stage, protocol, cohorts, operation manifest, endpoint, destination,
-mode, operation IDs, and evidence limits. The command returns a
-`VerifiedAnswerHandoff` report whose `dispatch` field states that this command
-did not dispatch.
+Both commands read the registered configuration and checkout, verify the
+canonical request and artifact manifest digests, match private artifacts
+against the registered inputs, and validate the active stage clock and the
+independent issuer receipt pin. The permit binds the stage, protocol, cohorts,
+operation manifest, endpoint, destination, mode, ordered operation IDs and
+evidence limits. Both commands recompile every wire request from the frozen
+prompt and pinned material and match its byte length and SHA-256 digest.
 
-The Linux integration fixture invokes the actual CLI against a temporary
-registered source checkout and private handoff tree. It supplies all registered
-static inputs, a stage clock, the complete 8-task/18-operation task and request
-manifests, a canonical #1407 request and artifact manifest, and an independently
-pinned issuer-shaped receipt. It checks the inspector report and then changes
-the receipt pin and checks that the real command refuses it. All values are
-synthetic and the test never contacts the issuer or provider. Parser and
-receipt unit tests add duplicate-key, extra-field, digest, scope, ordering,
-task, arm, and binding refusal controls. This exercises the production file
-loader and verifier composition, but does not prove interoperability with a
-running Python issuer or a real stage's active environment.
+The inspector emits a read-only report and leaves the lease, response archive
+and result directories untouched. The executor consumes one-shot claims and
+records terminal outcomes within the verified stage clock. Independent issuer
+identity and provider qualification are outside the evidence of the inspector
+and the fixture.
 
-This command does not invoke the provider, consume a stage or operation lease,
-archive responses, replay model output, calculate a gate, or issue authority.
-The receipt digest is trusted only because it is independently recorded in
-the private handoff pin sidecar. The command does not cryptographically
-authenticate who produced that receipt and does not replace Python's full
-operator preflight or external issuer checks. Live answer execution remains
-outside this native command.
+Linux integration tests drive both CLI paths from synthetic registered
+checkouts with independently pinned issuer-shaped receipts. The native fixture
+clears the caller environment, removes Python from the command path, and
+checks both inspection and an 18-operation execution against loopback. It
+also checks handoff, runtime, pair and receipt pin refusals before network or
+lease activity. The legacy fixture keeps its original environment schema.
+Parser tests cover duplicate and extra fields, digest and scope drift, exact
+operation order, and task and arm bindings.
 
-The inspector recompiles each wire request from the frozen prompt and pinned task material, then verifies the ordered operation IDs, byte lengths and SHA-256 hashes against the approved manifest.
+## Native frozen request
+
+Invoke either command with both `--native-request-sha256 SHA256` and
+`--native-executable-sha256 SHA256` for a registered profile-2 frozen stage.
+Obtain the first digest from an independently verified copy of the exact
+canonical request bytes and the second from the qualified executable record.
+The verifier compares the executable pin with the running binary. Supply both
+pins through trusted custody outside the handoff tree. A digest calculated
+from the handoff file at invocation does not establish independent custody.
+
+The native request lives at
+`operator_handoff/<stage_uuid>/answer-execution/requests/permit.json` and
+uses the `coverage-native-answer-phase-handoff/1` schema. Its canonical
+envelope keeps the stage UUID, `answer-execution` scope, `permit` request ID,
+binding digest and phase artifact manifest of the original format. The
+bindings keep the source closure, stage, revision, protocol, cohorts, operation
+manifest, endpoint, resolved destination, security mode and ordered operation
+IDs. Confirmation still requires the original development receipt bindings.
+The native bindings include the independently supplied
+`answer_pair_input_sha256` and a `native_runtime` object with exactly four
+fields.
+
+- `schema` is `coverage-native-answer-runtime/1`.
+- `executable_sha256` matches the independently qualified running executable.
+- `source_revision` matches the verified checkout.
+- `source_closure_sha256` matches the registered closure bytes.
+
+The original `coverage-operator-phase-handoff/1` request continues to use
+`active_python_environment` and its digest with neither native flag. Mixed
+binding sets, a single native flag and a mismatched request schema are refused.
+The native inspector report includes `native_request_sha256`, the digest of the
+complete envelope.
+
+Both request forms require the independent issuer's `responses/permit.receipt`
+and `pins/permit.sha256` files. The `coverage-operator-authority-receipt/1`
+permit binds the approved operation manifest, endpoint and stage identities.
+The independent native request and input pins bind the additional bytes. The
+permit itself carries no claim about the native runtime, complete request or
+pair-input pin. #941 owns native issuance and qualification. The existing
+Python issuer accepts the historical request form. Offline tests use
+issuer-shaped synthetic receipts and a loopback answer endpoint.
 
 ## Independent material input
 
@@ -51,7 +84,25 @@ independently obtained SHA-256 pin. The file must have mode 0600 in an owned
 artifact bytes with the handoff, including catalogs and delivered IDs. It also
 recompiles and checks the approved request manifest.
 
-To reproduce the producer input, use the registered-source reconstruction in
+For the native route, produce the canonical array before answer execution from
+an independently verified profile-2 pipeline receipt, the retained capture
+inventory and context artifacts, and the verified registered critical checks
+and selector replay orders. The input object and its pin are the same as for
+[the frozen consumer command](rust-rewrite/o07/O07_COMMAND_EVIDENCE_LEDGER.md#registered-frozen-pipeline-and-consumer-inputs).
+Save the exact stdout bytes without appending a newline.
+
+```text
+ssx-coverage-replay prepare-frozen-answer-pair-input PIPELINE SHA256 INPUT SHA256
+```
+
+Run the projection under independent custody and record the stage, source
+revision and digest with the private file. The command verifies the supplied
+bindings and capture eligibility. Its caller must verify the provenance of
+the checks and selector orders. The offline `run-registered-stage` command
+also publishes `answer-pairs-input.json` for retained and synthetic replay,
+along with its digest. Synthetic provenance remains synthetic.
+
+For the legacy route, use the registered-source reconstruction in
 `PhaseArtifactReceiptIssuer._rebuild_frozen_answer_tasks`. It verifies the
 registration, capture inventory, selector receipts and archived responses,
 then reconstructs orders and calls
@@ -72,6 +123,10 @@ authenticate that channel or independently reproduce the Python source
 verification and selector replay. An operator who supplies an attacker-chosen
 input and pin grants that input trust. The issuer receipt does not itself bind
 the new independent input pin.
+
+To roll back only the native frozen request variant, remove its two CLI
+options and binding branch, the `prepare-frozen-answer-pair-input` entry,
+and their O07 registrations. Keep the legacy request verification path.
 
 To roll back native answer inspection and coordination, remove the
 `answer_stage`, `answer_authority`, and `answer_coordinator` module registrations
