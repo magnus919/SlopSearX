@@ -57,6 +57,7 @@ mod w06_source_amendment;
 mod w07;
 mod w08;
 mod w09;
+mod w10;
 mod w11;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -594,6 +595,7 @@ fn execute(root: &Path, id: &str, records: &mut Vec<Value>) -> Result<()> {
         "W07" => w07::check(root, records),
         "W08" => w08::check(root, records),
         "W09" => w09::check(root, records),
+        "W10" => w10::check(root, records),
         "W11" => w11::check(root, records),
         "F08" => f08::check(root, records),
         "F09" => f09::check(root, records),
@@ -835,6 +837,8 @@ fn main() {
         "staged planning, owned canonical search/snapshot execution and fenced recovery with private Valkey/loopback; source qualification required; no production cutover or exactly-once remote dispatch claim"
     } else if id == "W08" {
         "native bounded dossiers and read-only composition with actual research worker/private Valkey/loopback; final workflow transports W09 and protected portal W10 remain separate"
+    } else if id == "W10" {
+        "first W10 saved-search slice only: T09 direct TLS identity, real tenant-bound Valkey control and replay, locked Chromium keyboard journey; other workflow families and final W10 acceptance remain open"
     } else if id == "W09" {
         w09::scope()
     } else if id == "W07" {
