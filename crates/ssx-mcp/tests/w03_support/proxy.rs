@@ -2,7 +2,7 @@ use super::{
     Result, initialize_stateful, installed_initialize, start_installed, stop_installed,
     verify_legacy_tool_catalog,
 };
-use reqwest::{Client, Response};
+use reqwest::{Client, Method, RequestBuilder, Response, header};
 use serde_json::json;
 use std::{
     ffi::OsStr,
@@ -13,6 +13,7 @@ use std::{
 use tokio::{net::TcpStream, process::Command, time};
 
 const REPLICA: &str = "x-ssx-fixture-replica";
+const CLIENT: &str = "x-ssx-fixture-client";
 const METADATA: &str = "/.well-known/oauth-protected-resource/mcp";
 
 pub(super) async fn verify(
@@ -92,10 +93,14 @@ backend native_mcp
     let response = notify(&http, &stateful_url, owner_token, &session).await?;
     assert_eq!(response.status(), 202);
     assert_eq!(replica(&response)?, owner);
+    let mut stateful_stream =
+        stateful_exchange(&http, &stateful_url, owner_token, &session, &owner).await?;
 
     stop_installed(issuer.0, issuer.1).await?;
     time::timeout(Duration::from_secs(6), async {
-        while stream.chunk().await?.is_some() {}
+        for stream in [&mut stream, &mut stateful_stream] {
+            while stream.chunk().await?.is_some() {}
+        }
         Ok::<(), reqwest::Error>(())
     })
     .await??;
@@ -118,6 +123,14 @@ backend native_mcp
     let response = notify(&http, &stateful_url, owner_token, &replacement).await?;
     assert_eq!(response.status(), 202);
     assert_eq!(replica(&response)?, survivor_name);
+    let _replacement_stream = stateful_exchange(
+        &http,
+        &stateful_url,
+        owner_token,
+        &replacement,
+        survivor_name,
+    )
+    .await?;
     let (mut stream, mut pending, replacement_path) =
         open_legacy(&http, &base, owner_token).await?;
     assert_eq!(replica(&stream)?, survivor_name);
@@ -133,16 +146,25 @@ backend native_mcp
 
     stop_installed(survivor.0, survivor.1).await?;
     proxy.kill().await?;
+    println!("W09_INSTALLED_MCP_PROXY_STATEFUL_EXCHANGE_COMPLETE");
     println!("W09_INSTALLED_MCP_PROXY_AFFINITY_COMPLETE");
     Ok(())
 }
 
 fn client(host: u8) -> Result<Client> {
-    Ok(Client::builder()
+    let client = Client::builder()
         .no_proxy()
-        .local_address(IpAddr::from([127, 0, 0, host]))
-        .connect_timeout(Duration::from_secs(2))
-        .build()?)
+        .connect_timeout(Duration::from_secs(2));
+    let client = if std::env::var_os("SLOPSEARX_TEST_MCP_PROXY_HEADER_AFFINITY").is_some() {
+        // An isolated loopback fixture can distinguish clients on hosts without
+        // 127.0.0.2. The hosted HAProxy rehearsal still uses source addresses.
+        let mut headers = header::HeaderMap::new();
+        headers.insert(CLIENT, host.to_string().parse()?);
+        client.default_headers(headers)
+    } else {
+        client.local_address(IpAddr::from([127, 0, 0, host]))
+    };
+    Ok(client.build()?)
 }
 
 fn replica(response: &Response) -> Result<&str> {
@@ -171,16 +193,66 @@ async fn open_legacy(
     Ok((stream, pending, path))
 }
 
-async fn notify(client: &Client, url: &str, token: &str, session: &str) -> Result<Response> {
-    Ok(client
-        .post(url)
+fn stateful_request(
+    client: &Client,
+    method: Method,
+    url: &str,
+    token: &str,
+    session: &str,
+) -> RequestBuilder {
+    client
+        .request(method, url)
         .bearer_auth(token)
-        .header("accept", "application/json, text/event-stream")
         .header("mcp-session-id", session)
         .header("mcp-protocol-version", "2025-11-25")
+}
+
+async fn notify(client: &Client, url: &str, token: &str, session: &str) -> Result<Response> {
+    Ok(stateful_request(client, Method::POST, url, token, session)
+        .header("accept", "application/json, text/event-stream")
         .json(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
         .send()
         .await?)
+}
+
+async fn stateful_exchange(
+    client: &Client,
+    url: &str,
+    token: &str,
+    session: &str,
+    owner: &str,
+) -> Result<Response> {
+    let stream = time::timeout(
+        Duration::from_secs(4),
+        stateful_request(client, Method::GET, url, token, session)
+            .header(header::ACCEPT, "text/event-stream")
+            .send(),
+    )
+    .await??;
+    assert_eq!(stream.status(), 200);
+    assert_eq!(replica(&stream)?, owner);
+    assert!(
+        stream.headers()[header::CONTENT_TYPE]
+            .to_str()?
+            .starts_with("text/event-stream")
+    );
+
+    let listed = stateful_request(client, Method::POST, url, token, session)
+        .header(header::ACCEPT, "application/json, text/event-stream")
+        .timeout(Duration::from_secs(4))
+        .json(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}))
+        .send()
+        .await?;
+    assert_eq!(listed.status(), 200);
+    assert_eq!(replica(&listed)?, owner);
+    let result: serde_json::Value = listed.json().await?;
+    assert_eq!(result["id"], 2);
+    assert!(
+        result["result"]["tools"]
+            .as_array()
+            .is_some_and(|tools| !tools.is_empty())
+    );
+    Ok(stream)
 }
 
 async fn wait_for_survivor(
