@@ -366,8 +366,8 @@
     },
     {
       "path": "crates/xtask/src/w10.rs",
-      "bytes": 2317,
-      "sha256": "3baa013097866e40ceeaff30fa8c24af97067487af4c9eaa264cff6bf7e3b79f",
+      "bytes": 2404,
+      "sha256": "fcf9a4c77d0e55616aac316bc69ecb1905616618eaffa561cf47417a8d6211d3",
       "mode": 420,
       "unix_modes": [
         420

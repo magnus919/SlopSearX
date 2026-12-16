@@ -10,6 +10,7 @@ const CASES: &[&str] = &[
     "w10_saved::index::w10_research_retry_keeps_authorized_attempt_snapshots",
     "w10_saved::index::w10_fractional_cursors_and_renewed_research_ttl",
     "w10_saved::index::w10_event_inbox_continuation_is_readonly",
+    "w10_saved::w10_native_workflow_policy_preserves_operator_flag_and_limit_grammar",
     "w10_saved::w10_saved_installed_listener_requires_opt_in_and_direct_tls",
 ];
 

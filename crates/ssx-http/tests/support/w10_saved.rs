@@ -12,6 +12,7 @@ use ssx_application::{
     policy::{PolicyService, SearchPolicy},
     saved::{SavedLimits, SavedPolicy, prepare_create},
     scope::{CatalogSnapshot, EngineCapability, ScopeResolver},
+    staged::Limits as StagedLimits,
 };
 use ssx_domain::{
     SavedSearchId, TenantId,
@@ -20,10 +21,15 @@ use ssx_domain::{
 use ssx_infra::{
     browser_identity::BrowserWorkflows,
     saved_events::{EventPublisher, StaticEventAuthority, observations::NoopEventObserver},
-    valkey::{browser_identity::BrowserStore, keys, saved::SavedStore},
+    valkey::{
+        browser_identity::BrowserStore,
+        keys,
+        saved::SavedStore,
+        search_runtime::{native_staged_limits, native_workflow_grants},
+    },
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -470,6 +476,38 @@ async fn w10_saved_keyboard_browser_journey() {
     assert_eq!(definition(&fixture).await.revision, 2);
     assert!(definition(&fixture).await.paused);
     assert_eq!(events(&fixture), 1);
+}
+
+#[test]
+#[ignore = "run the explicit W10 gate for native workflow policy"]
+fn w10_native_workflow_policy_preserves_operator_flag_and_limit_grammar() {
+    let mut env = BTreeMap::from([
+        ("MCP_GRANT_STAGED_SEARCH".into(), " YES ".into()),
+        ("MCP_GRANT_SAVED_SEARCHES".into(), "TrUe".into()),
+        ("MCP_GRANT_SAVED_SEARCH_EVENTS".into(), "on".into()),
+        ("MCP_GRANT_RESEARCH".into(), "1".into()),
+        ("MCP_GRANT_JOBS".into(), "1".into()),
+        ("MCP_STAGED_MAX_DEADLINE_MS".into(), " 11 ".into()),
+    ]);
+    let grants = native_workflow_grants(&env);
+    assert_eq!(
+        grants,
+        BTreeSet::from([
+            "research".into(),
+            "saved_searches".into(),
+            "staged_search".into()
+        ])
+    );
+    let limits = native_staged_limits(&env, grants.contains("staged_search")).unwrap();
+    assert!(limits.granted);
+    assert_eq!(limits.deadline_ms, 11);
+    assert_eq!(limits.engine_calls, StagedLimits::default().engine_calls);
+    env.insert("MCP_STAGED_MAX_ENGINE_CALLS".into(), "0".into());
+    let error = native_staged_limits(&env, false).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "MCP_STAGED_MAX_ENGINE_CALLS must be a positive integer"
+    );
 }
 
 #[tokio::test]

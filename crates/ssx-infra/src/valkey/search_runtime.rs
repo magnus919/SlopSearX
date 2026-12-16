@@ -607,39 +607,3 @@ fn github(config: &Config) -> Result<GitHubConfig> {
     }
     Ok(GitHubConfig(engine))
 }
-
-#[cfg(test)]
-mod workflow_policy_tests {
-    use super::*;
-
-    #[test]
-    fn native_workflow_policy_preserves_operator_flag_and_limit_grammar() {
-        let mut env = BTreeMap::from([
-            ("MCP_GRANT_STAGED_SEARCH".into(), " YES ".into()),
-            ("MCP_GRANT_SAVED_SEARCHES".into(), "TrUe".into()),
-            ("MCP_GRANT_SAVED_SEARCH_EVENTS".into(), "on".into()),
-            ("MCP_GRANT_RESEARCH".into(), "1".into()),
-            ("MCP_GRANT_JOBS".into(), "1".into()),
-            ("MCP_STAGED_MAX_DEADLINE_MS".into(), " 11 ".into()),
-        ]);
-        let grants = native_workflow_grants(&env);
-        assert_eq!(
-            grants,
-            BTreeSet::from([
-                "research".into(),
-                "saved_searches".into(),
-                "staged_search".into()
-            ])
-        );
-        let limits = native_staged_limits(&env, grants.contains("staged_search")).unwrap();
-        assert!(limits.granted);
-        assert_eq!(limits.deadline_ms, 11);
-        assert_eq!(limits.engine_calls, StagedLimits::default().engine_calls);
-        env.insert("MCP_STAGED_MAX_ENGINE_CALLS".into(), "0".into());
-        let error = native_staged_limits(&env, false).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "MCP_STAGED_MAX_ENGINE_CALLS must be a positive integer"
-        );
-    }
-}
