@@ -1,0 +1,60 @@
+[
+  {
+    "path": "crates/ssx-http/src/browser_identity.rs",
+    "current_bytes": 39609,
+    "current_sha256": "c00422f5ddde2afe9efae4f0a937517d044fdf316cb7f3dfd62f71af5a0e25d6",
+    "prior_bytes": 38498,
+    "prior_sha256": "30ed43bbeac94f9e8b303ff530e2b1613738dbd348f1d7f0a16161397debad3c",
+    "spans": [
+      {
+        "at": 33481,
+        "current": "    let atomic_research = rt.workflows.atomic_research_actions()\n        && matches!(\n            audit,\n            BrowserAuditAction::ResearchCancel | BrowserAuditAction::ResearchRetry\n        );\n",
+        "prior": ""
+      },
+      {
+        "at": 33775,
+        "current": "    let claim = if atomic_research {\n        // The research transaction owns semantic admission, including replay.\n        // These fields belong to other operations and cannot change its digest.\n        if !cursor.is_empty() || !question.is_empty() || strategy != \"triangulate\" {\n            return problem(403, \"Request denied\");\n        }\n        None\n    } else {\n        match rt.identity.claim_mutation(&c, grant, idem, &digest).await {\n            Ok(BrowserAdmission::Replay) => return redirect(\"/workflows\"),\n            Ok(BrowserAdmission::Claimed(v)) => Some(v),\n            Err(_) => {\n                denied(\n                    &rt,\n                    audit,\n                    BrowserAuditReason::Duplicate,\n                    Some(&c),\n                    Some((&kind, &id)),\n                )\n                .await;\n                return problem(409, \"Action already submitted or changed\");\n            }\n",
+        "prior": "    let claim = match rt.identity.claim_mutation(&c, grant, idem, &digest).await {\n        Ok(BrowserAdmission::Replay) => return redirect(\"/workflows\"),\n        Ok(BrowserAdmission::Claimed(v)) => v,\n        Err(_) => {\n            denied(\n                &rt,\n                audit,\n                BrowserAuditReason::Duplicate,\n                Some(&c),\n                Some((&kind, &id)),\n            )\n            .await;\n            return problem(409, \"Action already submitted or changed\");\n"
+      },
+      {
+        "at": 35063,
+        "current": "            if let Some(claim) = &claim\n                && rt\n                    .identity\n                    .finish_mutation(&c, grant, idem, &digest, claim)\n                    .await\n                    .is_err()\n",
+        "prior": "            if rt\n                .identity\n                .finish_mutation(&c, grant, idem, &digest, &claim)\n                .await\n                .is_err()\n"
+      },
+      {
+        "at": 35848,
+        "current": "            if atomic_research {\n                let destination = workflow_portal::location(BrowserWorkflowKind::Research, &id);\n                let mut response = redirect(&destination);\n                if machine(&headers) {\n                    *response.status_mut() = StatusCode::ACCEPTED;\n                }\n                response\n            } else {\n                redirect(\"/workflows\")\n            }\n",
+        "prior": "            redirect(\"/workflows\")\n"
+      },
+      {
+        "at": 37316,
+        "current": "            if atomic_research\n                || matches!(\n                    audit,\n                    BrowserAuditAction::SavedControl | BrowserAuditAction::SavedAck\n                ) =>\n",
+        "prior": "            if matches!(\n                audit,\n                BrowserAuditAction::SavedControl | BrowserAuditAction::SavedAck\n            ) =>\n"
+      }
+    ]
+  },
+  {
+    "path": "crates/ssx-http/tests/t09.rs",
+    "current_bytes": 70987,
+    "current_sha256": "adc304668efdb8607ae1f2e7448fe262d6ca9ebef1b00e737f6bd99c9cd84222",
+    "prior_bytes": 70592,
+    "prior_sha256": "018575ed20f172ffba18edf87ecae2a264d24f72d8937a1d36d09f522e278892",
+    "spans": [
+      {
+        "at": 13088,
+        "current": "            memberships[0].grants.extend(\n                [\n                    \"workflow.saved.control\",\n                    \"workflow.saved.ack\",\n                    \"workflow.research.retry\",\n                ]\n                .map(str::to_owned),\n            );\n",
+        "prior": "            memberships[0]\n                .grants\n                .extend([\"workflow.saved.control\", \"workflow.saved.ack\"].map(str::to_owned));\n"
+      },
+      {
+        "at": 13567,
+        "current": "                b.grants.remove(\"workflow.research.cancel\");\n                b.grants.remove(\"workflow.research.retry\");\n",
+        "prior": ""
+      },
+      {
+        "at": 15234,
+        "current": "                &[\n                    \"workflow.saved.control\",\n                    \"workflow.saved.ack\",\n                    \"workflow.research.cancel\",\n                    \"workflow.research.retry\",\n                ],\n",
+        "prior": "                &[\"workflow.saved.control\", \"workflow.saved.ack\"],\n"
+      }
+    ]
+  }
+]

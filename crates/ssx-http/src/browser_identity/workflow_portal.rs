@@ -16,7 +16,7 @@ pub(super) async fn stylesheet() -> impl IntoResponse {
     )
 }
 
-fn location(kind: BrowserWorkflowKind, id: &str) -> String {
+pub(super) fn location(kind: BrowserWorkflowKind, id: &str) -> String {
     let mut output = format!("/workflows/{}/", kind.path());
     for byte in id.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'~') {
@@ -127,6 +127,44 @@ pub(super) fn render(
                 escape(&item.state),
                 escape(&item.summary),
             );
+            if let Some(control) = &detail.research_control {
+                if control.cancellation_requested {
+                    html.push_str("<p role=\"status\">Cancellation requested. The worker will stop outstanding work and keep completed evidence.</p>");
+                }
+                for (eligible, action, grant, consequence, label) in [
+                    (
+                        control.can_cancel,
+                        "cancel",
+                        "workflow.research.cancel",
+                        "Ask the worker to stop outstanding work and keep completed evidence.",
+                        "Cancel research",
+                    ),
+                    (
+                        control.can_retry,
+                        "retry",
+                        "workflow.research.retry",
+                        "Queue failed or empty searches for the worker using the remaining budget.",
+                        "Retry research",
+                    ),
+                ] {
+                    if eligible
+                        && context.grants.contains(grant)
+                        && mutations.contains(grant)
+                        && action_form(
+                            &mut html,
+                            context,
+                            &format!("{}/{action}", location(item.kind, &item.id)),
+                            control.revision,
+                            consequence,
+                            label,
+                            None,
+                        )
+                        .is_err()
+                    {
+                        return problem(503, "Workflow access temporarily unavailable");
+                    }
+                }
+            }
             if let Some(control) = &detail.saved_control {
                 let _ = write!(html, "<p>Revision {}</p>", control.revision);
             }

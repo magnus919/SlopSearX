@@ -179,13 +179,13 @@ pub async fn serve(listen: SocketAddr, allow_non_loopback: bool) -> Result<()> {
     if browser.mutations.iter().any(|action| {
         !matches!(
             action.as_str(),
-            "workflow.saved.control" | "workflow.saved.ack"
+            "workflow.saved.control"
+                | "workflow.saved.ack"
+                | "workflow.research.cancel"
+                | "workflow.research.retry"
         )
     }) {
-        return Err(
-            "this workflow console implements saved-search controls and event acknowledgement only"
-                .into(),
-        );
+        return Err("unsupported workflow console action".into());
     }
     let (certificates, key_file) = tls_files(&env)?;
     let tls = browser_tls_config(&certificates, &key_file)
