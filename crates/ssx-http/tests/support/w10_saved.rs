@@ -2,11 +2,16 @@
 use super::{Fixture, PrivateValkey, csrf, t03_peer};
 use scraper::{Html, Selector};
 use ssx_application::{
+    PortFuture,
+    browser_identity::{BrowserMutation, BrowserWorkflow, BrowserWorkflowPage},
     policy::{PolicyService, SearchPolicy},
     saved::{SavedLimits, SavedPolicy, prepare_create},
     scope::{CatalogSnapshot, EngineCapability, ScopeResolver},
 };
-use ssx_domain::{SavedSearchId, TenantId};
+use ssx_domain::{
+    SavedSearchId, TenantId,
+    browser_identity::{BrowserContext, BrowserError},
+};
 use ssx_infra::{
     browser_identity::SavedBrowserWorkflows,
     saved_events::{EventPublisher, StaticEventAuthority, observations::NoopEventObserver},
@@ -14,7 +19,10 @@ use ssx_infra::{
 };
 use std::{
     collections::BTreeMap,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -22,7 +30,10 @@ const FIRST: &str = "/workflows/saved_search/a%2Fsearch";
 const FOREIGN: &str = "/workflows/saved_search/b-search";
 const QUERY: &str = "Saved <script>literal</script> & text";
 
-pub(super) async fn seed_and_open(valkey: &PrivateValkey) -> SavedBrowserWorkflows {
+pub(super) async fn seed_and_open(
+    valkey: &PrivateValkey,
+    lose_reply: Arc<AtomicBool>,
+) -> SavedFixtureWorkflows {
     let store = Arc::new(valkey.store());
     let now = BrowserStore::new(store.clone()).now().await.unwrap() as f64 / 1_000.0;
     let mut policy = SearchPolicy::default();
@@ -82,7 +93,40 @@ pub(super) async fn seed_and_open(valkey: &PrivateValkey) -> SavedBrowserWorkflo
         limits: Default::default(),
         observer: Arc::new(NoopEventObserver),
     };
-    SavedBrowserWorkflows::new(store, policy, auth, publisher)
+    SavedFixtureWorkflows {
+        inner: SavedBrowserWorkflows::new(store, policy, auth, publisher),
+        lose_reply,
+    }
+}
+
+pub(super) struct SavedFixtureWorkflows {
+    inner: SavedBrowserWorkflows,
+    lose_reply: Arc<AtomicBool>,
+}
+
+impl BrowserWorkflow for SavedFixtureWorkflows {
+    fn read<'a>(
+        &'a self,
+        context: &'a BrowserContext,
+        kind: Option<&'a str>,
+        id: Option<&'a str>,
+    ) -> PortFuture<'a, Result<BrowserWorkflowPage, BrowserError>> {
+        self.inner.read(context, kind, id)
+    }
+
+    fn mutate<'a>(
+        &'a self,
+        context: &'a BrowserContext,
+        command: BrowserMutation<'a>,
+    ) -> PortFuture<'a, Result<(), BrowserError>> {
+        Box::pin(async move {
+            self.inner.mutate(context, command).await?;
+            if self.lose_reply.swap(false, Ordering::SeqCst) {
+                return Err(BrowserError::CompletionUnknown);
+            }
+            Ok(())
+        })
+    }
 }
 
 fn form_controls(html: &str) -> BTreeMap<String, String> {
@@ -291,6 +335,25 @@ async fn w10_saved_protocol_transition_and_replay() {
     assert_eq!(definition(&f).await.revision, 3);
     assert_eq!(events(&f), 1);
 
+    // Discard the test workflow's reply after the actual Valkey transition commits.
+    let pausing = form_controls(&f.get(FIRST).await.text().await.unwrap());
+    let fields = form_fields(&pausing);
+    f.workflows.fail.store(true, Ordering::SeqCst);
+    let lost = f.post(&pause, &fields, &f.portal.url).await;
+    assert_eq!(lost.status(), 503);
+    let problem = lost.json::<serde_json::Value>().await.unwrap();
+    assert_eq!(problem["title"], "Action outcome temporarily unavailable");
+    assert_eq!(problem["status"], 503);
+    assert!(definition(&f).await.paused);
+    assert_eq!(definition(&f).await.revision, 4);
+    assert_eq!(events(&f), 2);
+    assert_eq!(f.post(&pause, &fields, &f.portal.url).await.status(), 409);
+    delete_private_keys(&f, "portal:native:v1:*:mutation:*");
+    assert_eq!(f.post(&pause, &fields, &f.portal.url).await.status(), 303);
+    assert_eq!(definition(&f).await.revision, 4);
+    assert_eq!(events(&f), 2);
+    println!("W10 lost reply: service failure after commit, guarded retry, durable replay");
+
     let old_form = form_controls(&f.get(FIRST).await.text().await.unwrap());
     let chooser = f.get("/auth/tenant").await.text().await.unwrap();
     assert_eq!(
@@ -334,8 +397,8 @@ async fn w10_saved_protocol_transition_and_replay() {
             .unwrap()
             .starts_with("/auth/login?")
     );
-    assert_eq!(definition(&f).await.revision, 3);
-    assert_eq!(events(&f), 1);
+    assert_eq!(definition(&f).await.revision, 4);
+    assert_eq!(events(&f), 2);
 }
 
 #[tokio::test]

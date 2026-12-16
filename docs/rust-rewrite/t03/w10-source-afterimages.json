@@ -1,0 +1,119 @@
+[
+  {
+    "path": "crates/ssx-http/Cargo.toml",
+    "current_bytes": 973,
+    "current_sha256": "c9229cbc77e60d44f72358bc003e0a190e55a1228d61b497690bc5555d10da6c",
+    "prior_bytes": 947,
+    "prior_sha256": "6d30d07cc7414c35cab1993ad39dd9f029082bbe8e6d817546f165bcca3b69f6",
+    "spans": [
+      {
+        "at": 184,
+        "current": "\n[features]\nw10-test = []\n",
+        "prior": ""
+      }
+    ]
+  },
+  {
+    "path": "crates/ssx-http/src/browser_identity.rs",
+    "current_bytes": 36320,
+    "current_sha256": "19c58cb7f8c4bed5838c93eb37ecac7600f2f60c63fa6e5d35821d79d4bc81e6",
+    "prior_bytes": 33871,
+    "prior_sha256": "fce48ab9dc88ac96f91e8a0dd5ea5e6f33063c77750b677ff72b744d341adf06",
+    "spans": [
+      {
+        "at": 417,
+        "current": "mod workflow_portal;\n",
+        "prior": ""
+      },
+      {
+        "at": 5914,
+        "current": "pub fn browser_tls_config(\n    certificates: &[u8],\n    key: &[u8],\n) -> Result<Arc<rustls::ServerConfig>, BrowserError> {\n    use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};\n    let certificates = CertificateDer::pem_slice_iter(certificates)\n        .collect::<Result<Vec<_>, _>>()\n        .map_err(|_| BrowserError::InvalidInput)?;\n    let key = PrivateKeyDer::from_pem_slice(key).map_err(|_| BrowserError::InvalidInput)?;\n    let config = rustls::ServerConfig::builder_with_provider(\n        rustls::crypto::aws_lc_rs::default_provider().into(),\n    )\n    .with_safe_default_protocol_versions()\n    .map_err(|_| BrowserError::InvalidInput)?\n    .with_no_client_auth()\n    .with_single_cert(certificates, key)\n    .map_err(|_| BrowserError::InvalidInput)?;\n    Ok(Arc::new(config))\n}\n\n/// Standalone T09 listener. The public search listener has its own routing and peer identity.\npub async fn serve_workflow_console(\n    listener: tokio::net::TcpListener,\n    tls: Arc<rustls::ServerConfig>,\n    runtime: BrowserRuntime,\n    shutdown: impl std::future::Future<Output = ()> + Send + 'static,\n) -> std::io::Result<()> {\n    let router = browser_router(runtime).route(\"/\", get(|| async {\n        axum::response::Html(r#\"<!doctype html><html lang=\"en\"><title>Workflow console</title><h1>Workflow console</h1><a href=\"/workflows\">Open workflows</a>\"#)\n    }));\n    axum::serve(\n        BrowserTlsListener::new(listener, tls),\n        router.into_make_service_with_connect_info::<BrowserTlsPeer>(),\n    )\n    .with_graceful_shutdown(shutdown)\n    .await\n}\n\n",
+        "prior": ""
+      },
+      {
+        "at": 8048,
+        "current": "        .route(\"/workflows/console.css\", get(workflow_portal::stylesheet))\n",
+        "prior": ""
+      },
+      {
+        "at": 25788,
+        "current": "fn unavailable(machine_request: bool) -> Response {\n    if machine_request {\n        return problem(404, \"Not found or unavailable\");\n    }\n",
+        "prior": "fn unavailable() -> Response {\n"
+      },
+      {
+        "at": 27851,
+        "current": "    match result {\n        Ok(page) => workflow_portal::render(page, &c, &rt.mutations),\n        Err(BrowserError::Unavailable | BrowserError::Closed | BrowserError::CompletionUnknown) => {\n            problem(503, \"Workflow access temporarily unavailable\")\n        }\n        Err(_) => unavailable(machine(request.headers())),\n    }\n",
+        "prior": "    match result{Ok(body)=>axum::response::Html(format!(\"<h1>Workflows</h1><pre>{}</pre><form method=\\\"post\\\" action=\\\"/auth/logout\\\"><input type=\\\"hidden\\\" name=\\\"csrf\\\" value=\\\"{}\\\"><button>Sign out</button></form>\",escape(&body),c.csrf.expose())).into_response(),Err(_)=>unavailable()}\n"
+      },
+      {
+        "at": 34055,
+        "current": "        Err(BrowserError::Unavailable | BrowserError::Closed | BrowserError::CompletionUnknown)\n            if matches!(audit, BrowserAuditAction::SavedControl) =>\n        {\n            let _ = rt\n                .identity\n                .audit(\n                    &rt.request_id,\n                    audit,\n                    BrowserAuditOutcome::Failed,\n                    BrowserAuditReason::StoreUnavailable,\n                    Some(&c),\n                    Some((&kind, &id)),\n                )\n                .await;\n            problem(503, \"Action outcome temporarily unavailable\")\n        }\n",
+        "prior": ""
+      },
+      {
+        "at": 34896,
+        "current": "            unavailable(machine(&headers))\n",
+        "prior": "            unavailable()\n"
+      }
+    ]
+  },
+  {
+    "path": "crates/ssx-http/tests/t09.rs",
+    "current_bytes": 70465,
+    "current_sha256": "e4879e757293e715f7bb67383c7641893e659d1dfcece36d3344d2f30af90178",
+    "prior_bytes": 69377,
+    "prior_sha256": "0b403e6d07f323ead67133c2193e8cb27b0115249abb1d5a0d8d08483d13211f",
+    "spans": [
+      {
+        "at": 132,
+        "current": "#[cfg(feature = \"w10-test\")]\n#[path = \"support/w10_saved.rs\"]\nmod w10_saved;\n",
+        "prior": ""
+      },
+      {
+        "at": 4547,
+        "current": "    fail: Arc<std::sync::atomic::AtomicBool>,\n",
+        "prior": "    fail: std::sync::atomic::AtomicBool,\n"
+      },
+      {
+        "at": 4758,
+        "current": "    ) -> PortFuture<'a, Result<BrowserWorkflowPage, BrowserError>> {\n",
+        "prior": "    ) -> PortFuture<'a, Result<String, BrowserError>> {\n"
+      },
+      {
+        "at": 5162,
+        "current": "            Ok(BrowserWorkflowPage::Summary(format!(\n                \"{}:{}\",\n                c.tenant_label, c.tenant_id\n            )))\n",
+        "prior": "            Ok(format!(\"{}:{}\", c.tenant_label, c.tenant_id))\n"
+      },
+      {
+        "at": 11504,
+        "current": "        Self::with_saved(multi, false).await\n    }\n    async fn with_saved(multi: bool, saved: bool) -> Self {\n",
+        "prior": ""
+      },
+      {
+        "at": 13055,
+        "current": "        if saved {\n            memberships[0]\n                .grants\n                .insert(\"workflow.saved.control\".into());\n        }\n",
+        "prior": ""
+      },
+      {
+        "at": 13260,
+        "current": "            if saved {\n                b.grants.remove(\"workflow.saved.control\");\n            }\n",
+        "prior": ""
+      },
+      {
+        "at": 14664,
+        "current": "        #[cfg(feature = \"w10-test\")]\n        let (workflow, enabled): (Arc<dyn BrowserWorkflow>, &[&str]) = if saved {\n            (\n                Arc::new(w10_saved::seed_and_open(&valkey, workflows.fail.clone()).await),\n                &[\"workflow.saved.control\"],\n            )\n        } else {\n            (\n                workflows.clone(),\n                &[\"workflow.research.cancel\", \"workflow.compose\"],\n            )\n        };\n        #[cfg(not(feature = \"w10-test\"))]\n        let (workflow, enabled): (Arc<dyn BrowserWorkflow>, &[&str]) = (\n            workflows.clone(),\n            &[\"workflow.research.cancel\", \"workflow.compose\"],\n        );\n",
+        "prior": ""
+      },
+      {
+        "at": 15399,
+        "current": "            workflow,\n",
+        "prior": "            workflows.clone(),\n"
+      },
+      {
+        "at": 15472,
+        "current": "            enabled.iter().map(|action| (*action).to_owned()).collect(),\n",
+        "prior": "            [\"workflow.research.cancel\", \"workflow.compose\"]\n                .into_iter()\n                .map(String::from)\n                .collect(),\n"
+      }
+    ]
+  }
+]

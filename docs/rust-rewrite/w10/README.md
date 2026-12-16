@@ -19,6 +19,9 @@ a disposable Valkey and deterministic retained saved definitions. The protected
 browser run navigates the saved form by keyboard at 320 CSS px. The protocol
 run also checks public HTML and machine route cookie equivalence, revision
 conflicts, duplicate submission, uniform object denials and expiry mid-form.
+A discarded completion reply exercises a committed Valkey transition that
+returns a temporary service error. The pending admission blocks immediate
+resubmission, and the durable receipt reconciles a later retry.
 An installed-process case verifies opt-in, the configured Host and direct TLS.
 
 ## Listener and authority

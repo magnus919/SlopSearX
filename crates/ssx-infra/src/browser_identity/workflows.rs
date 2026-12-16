@@ -2,7 +2,7 @@
 use crate::{
     saved_events::{EventPrincipal, EventPublisher, EventService, SavedBrowserControl},
     valkey::{
-        Valkey,
+        Failure, Valkey,
         saved::{Error, SavedStore},
     },
 };
@@ -70,6 +70,9 @@ fn browser_error(error: Error) -> BrowserError {
     match error {
         Error::Missing => BrowserError::Missing,
         Error::Conflict => BrowserError::Conflict,
+        Error::Store(Failure::CompletionUnknown | Failure::ScriptErrorMayHaveWritten) => {
+            BrowserError::CompletionUnknown
+        }
         Error::Invalid(_) | Error::Malformed => BrowserError::Missing,
         _ => BrowserError::Unavailable,
     }

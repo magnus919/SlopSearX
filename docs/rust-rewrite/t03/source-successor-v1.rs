@@ -34,6 +34,15 @@ const RMCP_SEARCH_PATH: &str = "crates/ssx-infra/src/search.rs";
 const RMCP_SEARCH_BYTES: usize = 91653;
 const RMCP_SEARCH_SOURCE: &str = include_str!("../t08a/rmcp-search-clock-afterimage.json");
 const RMCP_SEARCH_SHA: &str = "41ac09394815a14b008e9590299317e6a73ba552a1b927bea27190e0886c894a";
+const W10_HTTP_MANIFEST: &str = "crates/ssx-http/Cargo.toml";
+const W10_BROWSER: &str = "crates/ssx-http/src/browser_identity.rs";
+const W10_BROWSER_BYTES: usize = 36320;
+const W10_BROWSER_BASE: &str = "e1bc597070a5ddc96e2c20b2ccdb1d55e5788474";
+const W10_HTTP_MANIFEST_BYTES: usize = 973;
+const W10_T09_BYTES: usize = 70465;
+const W10_SOURCE_PATH: &str = "docs/rust-rewrite/t03/w10-source-afterimages.json";
+const W10_SOURCE: &str = include_str!("w10-source-afterimages.json");
+const W10_SOURCE_SHA: &str = "08386cd16c1f227628f9ae939b5b335da909093be4f5977728b3c56b2aa03867";
 const T09_RATE_PATH: &str = "crates/ssx-http/tests/t09.rs";
 const T09_RATE_BYTES: usize = 69377;
 const T09_RATE_SOURCE: &str = include_str!("t09-login-rate-afterimage.json");
@@ -101,6 +110,9 @@ fn digest(raw: &[u8]) -> String {
         .collect()
 }
 pub(crate) fn owns(path: &str) -> bool {
+    if path == W10_BROWSER {
+        return true;
+    }
     decode(CAPSULE)
         .map(|doc| {
             doc["rows"]
@@ -340,28 +352,47 @@ fn inverse(pin: &Pin<'_>, row: &Value, actual: &[u8], mode: u32) -> Result<Vec<u
 }
 /// Pure exact-byte inverse/forward check. This does not claim filesystem or Git custody.
 pub(crate) fn frame(path: &str, physical: &[u8], mode: u32) -> Result<Vec<u8>> {
+    if path == W10_BROWSER {
+        return w10_prior(path, physical, mode);
+    }
     let doc = decode(CAPSULE)?;
     let pin = pin(&doc, path)?;
     let projected = logical_material(path, physical, mode)?;
     inverse(&pin, row(&doc, path)?, projected.as_ref(), mode)
 }
+fn w10_prior(path: &str, physical: &[u8], mode: u32) -> Result<Vec<u8>> {
+    rmcp_source_afterimage::runtime_prior(W10_SOURCE, W10_SOURCE_SHA, path, physical, mode)?
+        .ok_or_else(|| "T03 W10 source row missing".into())
+}
+
 fn logical_material<'a>(
     path: &str,
     physical: &'a [u8],
     mode: u32,
 ) -> Result<std::borrow::Cow<'a, [u8]>> {
-    let (record, sha) = match path {
-        RMCP_SEARCH_PATH => (RMCP_SEARCH_SOURCE, RMCP_SEARCH_SHA),
-        T09_RATE_PATH => (T09_RATE_SOURCE, T09_RATE_SHA),
+    let prior = match path {
+        RMCP_SEARCH_PATH => rmcp_source_afterimage::prior(
+            RMCP_SEARCH_SOURCE,
+            RMCP_SEARCH_SHA,
+            path,
+            physical,
+            mode,
+        )?,
+        W10_HTTP_MANIFEST => w10_prior(path, physical, mode)?,
+        T09_RATE_PATH => {
+            let rate_frame = w10_prior(path, physical, mode)?;
+            need(rate_frame.len() == T09_RATE_BYTES, "exact pre-W10 T09 size")?;
+            rmcp_source_afterimage::prior(T09_RATE_SOURCE, T09_RATE_SHA, path, &rate_frame, mode)?
+        }
         _ => return Ok(std::borrow::Cow::Borrowed(physical)),
     };
-    let prior = rmcp_source_afterimage::prior(record, sha, path, physical, mode)?;
     Ok(std::borrow::Cow::Owned(prior))
 }
 fn current_source_size(pin: &Pin<'_>) -> usize {
     match pin.path {
         RMCP_SEARCH_PATH => RMCP_SEARCH_BYTES,
-        T09_RATE_PATH => T09_RATE_BYTES,
+        T09_RATE_PATH => W10_T09_BYTES,
+        W10_HTTP_MANIFEST => W10_HTTP_MANIFEST_BYTES,
         _ => pin.current_bytes,
     }
 }
@@ -985,6 +1016,17 @@ fn w07_main_controls(root: &Path) -> Result<()> {
 /// Full custody: authenticate current physical source and capsule before exposing its parent.
 /// A sealed historical buffer supplied as current is rejected even if its hash is known.
 pub(crate) fn prior(root: &Path, path: &str, supplied: &[u8]) -> Result<Vec<u8>> {
+    if path == W10_BROWSER {
+        // T02 binds this handler directly to the pre-W10 browser source.
+        let physical = regular(root, path, W10_BROWSER_BYTES)?;
+        need(physical == supplied, "supplied bytes are physical current")?;
+        let previous = w10_prior(path, &physical, 0o644)?;
+        need(
+            previous == git(root, &["show", &format!("{W10_BROWSER_BASE}:{path}")])?,
+            "exact pre-W10 browser handler Git bytes",
+        )?;
+        return Ok(previous);
+    }
     if path == W07_SOURCE {
         let capsule = regular(root, CAPSULE_PATH, CAPSULE.len())?;
         let doc = decode(&capsule)?;
@@ -1023,6 +1065,24 @@ pub(crate) fn controls(root: &Path) -> Result<()> {
     w07_controls(root)?;
     w07_main_controls(root)?;
     w07_outer_controls(root)?;
+    need(
+        regular(root, W10_SOURCE_PATH, W10_SOURCE.len())? == W10_SOURCE.as_bytes(),
+        "exact physical W10 source catalog",
+    )?;
+    let browser = regular(root, W10_BROWSER, W10_BROWSER_BYTES)?;
+    let browser_prior = prior(root, W10_BROWSER, &browser)?;
+    need(
+        frame(W10_BROWSER, &browser, 0o644)? == browser_prior
+            && prior(root, W10_BROWSER, &browser_prior).is_err()
+            && frame(W10_BROWSER, &browser, 0o755).is_err(),
+        "W10 browser handler rejects historical bytes and incorrect mode",
+    )?;
+    let mut changed_browser = browser;
+    changed_browser[0] ^= 1;
+    need(
+        frame(W10_BROWSER, &changed_browser, 0o644).is_err(),
+        "W10 browser handler rejects changed physical bytes",
+    )?;
     let mut capsule_mutant = CAPSULE.to_vec();
     capsule_mutant.push(b' ');
     need(decode(&capsule_mutant).is_err(), "changed capsule rejected")?;
@@ -1052,7 +1112,10 @@ pub(crate) fn controls(root: &Path) -> Result<()> {
         need(
             frame(
                 pin.path,
-                if matches!(pin.path, RMCP_SEARCH_PATH | T09_RATE_PATH) {
+                if matches!(
+                    pin.path,
+                    RMCP_SEARCH_PATH | T09_RATE_PATH | W10_HTTP_MANIFEST
+                ) {
                     &physical
                 } else {
                     &logical
@@ -1066,12 +1129,32 @@ pub(crate) fn controls(root: &Path) -> Result<()> {
                 && frame(pin.path, &prior_bytes, 0o644).is_err(),
             "stale parent is not current",
         )?;
-        if matches!(pin.path, RMCP_SEARCH_PATH | T09_RATE_PATH) {
+        if matches!(
+            pin.path,
+            RMCP_SEARCH_PATH | T09_RATE_PATH | W10_HTTP_MANIFEST
+        ) {
             need(
                 frame(pin.path, &logical, 0o644).is_err()
                     && prior(root, pin.path, &logical).is_err(),
                 "predecessor bytes rejected as physical current",
             )?;
+        }
+        if matches!(pin.path, T09_RATE_PATH | W10_HTTP_MANIFEST) {
+            let mut changed = physical.clone();
+            changed[0] ^= 1;
+            need(
+                w10_prior(pin.path, &changed, 0o644).is_err()
+                    && w10_prior(pin.path, &physical, 0o755).is_err(),
+                "W10 source rejects changed physical bytes and mode",
+            )?;
+            if pin.path == T09_RATE_PATH {
+                let prior_rate = w10_prior(pin.path, &physical, 0o644)?;
+                need(
+                    w10_prior(pin.path, &prior_rate, 0o644).is_err()
+                        && frame(pin.path, &prior_rate, 0o644).is_err(),
+                    "pre-W10 T09 rate frame cannot substitute for current",
+                )?;
+            }
         }
         if pin.path == W07_SOURCE {
             need(

@@ -158,7 +158,7 @@ struct Workflows {
     calls: AtomicUsize,
     received: Mutex<Vec<Vec<(String, String)>>>,
     debug: Mutex<Vec<String>>,
-    fail: std::sync::atomic::AtomicBool,
+    fail: Arc<std::sync::atomic::AtomicBool>,
 }
 impl BrowserWorkflow for Workflows {
     fn read<'a>(
@@ -447,7 +447,7 @@ impl Fixture {
         #[cfg(feature = "w10-test")]
         let (workflow, enabled): (Arc<dyn BrowserWorkflow>, &[&str]) = if saved {
             (
-                Arc::new(w10_saved::seed_and_open(&valkey).await),
+                Arc::new(w10_saved::seed_and_open(&valkey, workflows.fail.clone()).await),
                 &["workflow.saved.control"],
             )
         } else {

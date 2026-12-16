@@ -1003,6 +1003,22 @@ async fn mutation(
             .await;
             problem(409, "Action already submitted or changed")
         }
+        Err(BrowserError::Unavailable | BrowserError::Closed | BrowserError::CompletionUnknown)
+            if matches!(audit, BrowserAuditAction::SavedControl) =>
+        {
+            let _ = rt
+                .identity
+                .audit(
+                    &rt.request_id,
+                    audit,
+                    BrowserAuditOutcome::Failed,
+                    BrowserAuditReason::StoreUnavailable,
+                    Some(&c),
+                    Some((&kind, &id)),
+                )
+                .await;
+            problem(503, "Action outcome temporarily unavailable")
+        }
         Err(_) => {
             denied(
                 &rt,
