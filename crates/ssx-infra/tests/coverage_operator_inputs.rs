@@ -3077,6 +3077,24 @@ fn offline_stage_process_stops_at_inconclusive_acquisition() {
     assert!(!output.join("selector-archive-index.json").exists());
     assert!(!output.join("capture-schedule.json").exists());
     assert!(!output.join("answer-pairs.json").exists());
+
+    let fixture_root = fixture_path.parent().unwrap();
+    let fixture: Value = serde_json::from_slice(&fs::read(&fixture_path).unwrap()).unwrap();
+    let input = registered_stage_synthetic_input(&fixture, fixture_root);
+    let path = fixture_root.join("registered-inconclusive-stage.json");
+    let pin = write_json_document(&path, &input);
+    let native_output = scratch.0.join("native-inconclusive-acquisition");
+    let native =
+        run_native_registered_stage(&config, &config_pin, &checkout, &path, &pin, &native_output);
+    assert!(!native.status.success());
+    let summary: Value = serde_json::from_slice(&native.stdout).unwrap();
+    assert_eq!(summary["status"], "offline-replay-inconclusive");
+    let phases = summary["phases"].as_array().unwrap();
+    assert_eq!(phases[0]["state"], "evidence-retained");
+    assert_eq!(phases[1]["state"], "not-run-after-inconclusive-acquisition");
+    assert_eq!(phases[8]["state"], "not-run");
+    assert!(!native_output.join("capture-manifest.json").exists());
+    assert!(!native_output.join("answer-pairs-input.json").exists());
 }
 
 #[cfg(unix)]
@@ -3537,6 +3555,203 @@ fn offline_stage_process_completes_synthetic_registered_replay_and_rejects_resea
 }
 
 #[cfg(unix)]
+fn registered_stage_synthetic_input(fixture: &Value, root: &Path) -> Value {
+    let capture_path = root.join(fixture["capture"]["manifest"]["path"].as_str().unwrap());
+    let capture: Value = serde_json::from_slice(&fs::read(capture_path).unwrap()).unwrap();
+    let mut input = fixture.clone();
+    input["schema"] = json!("slopsearx-coverage-registered-stage-offline-input/1");
+    input["capture"].as_object_mut().unwrap().remove("manifest");
+    input["capture"]["synthetic_candidate_endpoint_sha256"] =
+        capture["candidate_endpoint_sha256"].clone();
+    let answers = input["answers"].as_object_mut().unwrap();
+    answers.remove("pairs_input");
+    answers.remove("pairs_input_sha256");
+    input
+}
+
+#[cfg(unix)]
+fn run_native_registered_stage(
+    config: &Path,
+    config_pin: &str,
+    checkout: &Path,
+    input: &Path,
+    pin: &str,
+    output: &Path,
+) -> Output {
+    // Checkout verification uses the trusted system Git executable internally.
+    // Strip caller PATH and Python environment from the normal operator process.
+    Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        .env_clear()
+        .env("PATH", "/no-python-no-user-tools")
+        .args(["run-registered-stage", "--config"])
+        .arg(config)
+        .args(["--config-sha256", config_pin, "--checkout"])
+        .arg(checkout)
+        .arg("--offline-input")
+        .arg(input)
+        .args(["--offline-input-sha256", pin, "--output-directory"])
+        .arg(output)
+        .output()
+        .unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn native_registered_stage_derives_pairs_and_publishes_bound_handoff_without_python() {
+    let scratch = Scratch::new();
+    let (config, _, artifacts) = registered_frozen_v4_config(&scratch, "development");
+    let (checkout, config_pin) = synthetic_frozen_checkout(&config, &artifacts, &scratch);
+    let (fixture, _, root) = offline_success_fixture(&scratch, &config, &artifacts);
+    let fixture: Value = serde_json::from_slice(&fs::read(&fixture).unwrap()).unwrap();
+    let mut input = registered_stage_synthetic_input(&fixture, &root);
+    let path = root.join("registered-stage-input.json");
+    let pin = write_json_document(&path, &input);
+    let dest = scratch.0.join("native-stage-evidence");
+
+    let result = run_native_registered_stage(&config, &config_pin, &checkout, &path, &pin, &dest);
+    assert!(
+        result.status.success(),
+        "native registered stage: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let summary: Value = serde_json::from_slice(&result.stdout).unwrap();
+    let persisted: Value =
+        serde_json::from_slice(&fs::read(dest.join("registered-stage-execution.json")).unwrap())
+            .unwrap();
+    assert_eq!(persisted, summary);
+    assert_eq!(
+        summary["schema"],
+        "slopsearx-coverage-registered-stage-execution/1"
+    );
+    assert_eq!(
+        summary["status"],
+        "offline-replay-complete-awaiting-native-gate-calculation"
+    );
+    assert_eq!(summary["provider_requests"], 0);
+    assert_eq!(summary["fixture_provenance"], "synthetic-offline-test");
+    assert_eq!(summary["fixture_sha256"], pin);
+    assert_eq!(summary["config_sha256"], config_pin);
+    assert_eq!(
+        summary["producer_executable_sha256"],
+        sha256(&fs::read(env!("CARGO_BIN_EXE_ssx-coverage-replay")).unwrap())
+    );
+    assert_eq!(
+        summary["terminal_handoff"]["terminal_gate"],
+        "not-calculated"
+    );
+    assert_eq!(summary["terminal_handoff"]["authority_created"], false);
+    assert_eq!(
+        summary["terminal_handoff"]["answer_quality_grades"],
+        "not-provided"
+    );
+    assert_eq!(summary["admission_created"], false);
+    assert_eq!(
+        fs::read(dest.join("capture-manifest.json")).unwrap(),
+        fs::read(root.join("capture-manifest.json")).unwrap()
+    );
+    assert_eq!(
+        fs::read(dest.join("answer-pairs-input.json")).unwrap(),
+        fs::read(root.join("answer-pairs-input.json")).unwrap()
+    );
+
+    let inventory = fs::read(dest.join("artifact-inventory.json")).unwrap();
+    assert_eq!(summary["artifact_inventory"]["sha256"], sha256(&inventory));
+    let inventory: Value = serde_json::from_slice(&inventory).unwrap();
+    let phases = summary["phases"].as_array().unwrap();
+    assert_eq!(
+        phases
+            .iter()
+            .map(|phase| phase["name"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "acquisition",
+            "selector_inputs",
+            "selector_replay",
+            "capture_schedule",
+            "capture_replay",
+            "capture_contexts",
+            "answer_pairs",
+            "answer_requests",
+            "answer_replays",
+        ]
+    );
+    for phase in phases {
+        assert_eq!(phase["state"], "evidence-retained");
+        let file = phase["evidence"]["path"].as_str().unwrap();
+        let bytes = fs::read(dest.join(file)).unwrap();
+        assert_eq!(phase["evidence"]["sha256"], sha256(&bytes));
+        assert_eq!(inventory["files"][file], phase["evidence"]["sha256"]);
+    }
+    let read_phase =
+        |file| -> Value { serde_json::from_slice(&fs::read(dest.join(file)).unwrap()).unwrap() };
+    assert_eq!(
+        read_phase("phase-selector-inputs.json")["receipt"]["operations"]
+            .as_array()
+            .unwrap()
+            .len(),
+        13
+    );
+    assert_eq!(
+        read_phase("phase-answer-replays.json")
+            .as_array()
+            .unwrap()
+            .len(),
+        18
+    );
+
+    let before = fs::read(dest.join("registered-stage-execution.json")).unwrap();
+    let repeated = run_native_registered_stage(&config, &config_pin, &checkout, &path, &pin, &dest);
+    assert!(!repeated.status.success());
+    assert!(String::from_utf8_lossy(&repeated.stderr).contains("directory must be fresh"));
+    assert_eq!(
+        fs::read(dest.join("registered-stage-execution.json")).unwrap(),
+        before
+    );
+
+    // Fully resealing the top-level input cannot replace observations bound
+    // to the actual registered capture and paired request material.
+    input["capture"]["synthetic_candidate_endpoint_sha256"] = json!("f".repeat(64));
+    let changed = write_json_document(&path, &input);
+    let tampered_dest = scratch.0.join("native-stage-resealed");
+    let result = run_native_registered_stage(
+        &config,
+        &config_pin,
+        &checkout,
+        &path,
+        &changed,
+        &tampered_dest,
+    );
+    assert!(!result.status.success());
+    assert!(
+        !tampered_dest
+            .join("registered-stage-execution.json")
+            .exists()
+    );
+    assert!(!tampered_dest.join("answer-pairs-input.json").exists());
+
+    // A synthetic replay archive is not a retained native collection.
+    input["provenance"] = json!("retained-native-collection");
+    input["acquisition"] = json!({
+        "collection":"answer-archive", "admission_sha256":"a".repeat(64), "evidence_sha256":"b".repeat(64),
+    });
+    input["capture"] =
+        json!({"retained_contexts":{"path":"capture-contexts-input.json","sha256":"c".repeat(64)}});
+    let fake_pin = write_json_document(&path, &input);
+    let fake_dest = scratch.0.join("native-stage-invalid-collection");
+    let result = run_native_registered_stage(
+        &config,
+        &config_pin,
+        &checkout,
+        &path,
+        &fake_pin,
+        &fake_dest,
+    );
+    assert!(!result.status.success());
+    assert!(result.stdout.is_empty());
+    assert!(!fake_dest.join("registered-stage-execution.json").exists());
+}
+
+#[cfg(unix)]
 #[test]
 fn offline_stage_process_verifies_confirmation_receipt_and_rejects_resealed_mismatch() {
     for material_set in [
@@ -3616,6 +3831,28 @@ fn verify_confirmation_receipt_process_for_material_set(material_set: &str) {
     );
     assert!(accepted.stdout.is_empty());
     assert!(!accepted_output.exists());
+
+    let source: Value = serde_json::from_slice(&fs::read(&fixture_path).unwrap()).unwrap();
+    let fixture_root = fixture_path.parent().unwrap();
+    let input = registered_stage_synthetic_input(&source, fixture_root);
+    let path = fixture_root.join("registered-confirmation-input.json");
+    let pin = write_json_document(&path, &input);
+    let native_output = scratch.0.join("confirmation-native-registered-stage");
+    let native = run_native_registered_stage(
+        &config_path,
+        &config_pin,
+        &checkout,
+        &path,
+        &pin,
+        &native_output,
+    );
+    assert!(!native.status.success());
+    assert!(
+        String::from_utf8_lossy(&native.stderr)
+            .contains("offline verified cohort critical check count invalid")
+    );
+    assert!(native.stdout.is_empty());
+    assert!(!native_output.exists());
 
     let mut mismatched_receipt = receipt;
     mismatched_receipt["protocol_sha256"] = json!("f".repeat(64));

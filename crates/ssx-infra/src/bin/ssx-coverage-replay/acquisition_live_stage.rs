@@ -1105,6 +1105,38 @@ mod tests {
         );
         assert_eq!(pipeline["frozen_pool_evidence_sha256"], evidence_pin);
         assert_eq!(pipeline["admission_sha256"], output.admission_sha256);
+        let registered = frozen_collection_selector::prepare_registered_stage(
+            &root.0,
+            manifest_pin,
+            &output.admission_sha256,
+            &evidence_pin,
+        )
+        .unwrap();
+        assert_eq!(registered["pipeline"], pipeline);
+        let receipt = read(&dir, "collector-receipt.json", 65_536).unwrap();
+        assert_eq!(
+            registered["retained_collection_receipt_json"]
+                .as_str()
+                .unwrap()
+                .as_bytes(),
+            receipt
+        );
+        assert_eq!(
+            registered["retained_collection_evidence_json"]
+                .as_str()
+                .unwrap()
+                .as_bytes(),
+            evidence
+        );
+        assert!(
+            frozen_collection_selector::prepare_registered_stage(
+                &root.0,
+                manifest_pin,
+                &"0".repeat(64),
+                &evidence_pin,
+            )
+            .is_err()
+        );
         super::super::frozen_pipeline::tests::assert_complete_collection_flows_to_paired_material(
             &pipeline,
         );

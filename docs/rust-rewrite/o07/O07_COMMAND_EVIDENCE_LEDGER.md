@@ -55,9 +55,10 @@ the ordered eight-task `tasks` array carries `task_id`, `critical_checks` from
 the selected reference, and complete `orders` for `w0` and `candidate`. The
 consumer requires the exact capture row order, provenance, owner artifact
 hash, task identities, and card permutations. It emits paired answer task
-material and the input, inventory, and output digests. Failed sources stay
-unavailable. A duplicate can reuse only a captured same-stage owner on the
-verified source identity. Both commands perform zero provider requests.
+material and the input, inventory, and output digests. Failed and unsupported
+sources stay unavailable. Context requires the capture schedule's structural
+URL eligibility. A duplicate can reuse context only from its same-stage
+owner on the same eligible canonical URL. Both commands perform zero provider requests.
 
 The O07 fixture composes a native sealed 13-operation collection with Unicode
 capture contexts, cross-task aliases, ordinary failures and two answer arms.
@@ -79,3 +80,13 @@ profile. Its `saved-corpus/1` import uses the separate saved-origin and
 saved-capture compatibility path. The live frozen-stage Python caller also
 remains in place. The two offline commands preserve the existing collection
 and answer authority boundaries and carry no Python retirement or O08 claim.
+
+The native `run-registered-stage` entry composes the verified profile-2
+acquisition, selector, capture and answer phases and publishes digest-bound
+pre-gate evidence for #941. It accepts separately typed synthetic fixtures
+and verified retained native collections. See
+[Offline registered frozen-stage replay](OFFLINE_FROZEN_STAGE_REPLAY.md#native-registered-operator)
+for the command, proof boundaries and required retained artifacts. Synthetic
+end-to-end success and the retained collection contract do not qualify live
+providers or establish authority, Python retirement, or terminal gate
+acceptance. The profile-1, saved-corpus and live caller boundaries remain open.
