@@ -25,7 +25,7 @@ use ssx_application::{
     staged::Limits as StagedLimits,
 };
 use ssx_config::{Config, load_config_with};
-use ssx_domain::{TenantId, research::ResearchCeilings};
+use ssx_domain::TenantId;
 use ssx_infra::{
     dependency_dossier::{DossierService, RandomJobIds, saved_reports::NativeSavedReports},
     research_planning::AdaptiveResearch,
@@ -40,7 +40,7 @@ use ssx_infra::{
     staged_service::{SavedReportSources, Service as StagedService},
     valkey::{
         Valkey,
-        research::ResearchStore,
+        research::{NATIVE_RESEARCH_CEILINGS, ResearchStore},
         retrieval::lineage::NativeRecords,
         saved::{SavedStore, events::EventLimits},
         search_runtime::{
@@ -210,11 +210,7 @@ fn workflows(
         lease_seconds: NonZeroU64::new(30).unwrap(),
         poll_interval: Duration::from_secs(1),
         workers: NonZeroU64::new(2).unwrap(),
-        ceilings: ResearchCeilings {
-            queries: 20,
-            engines_per_query: 10,
-            results: 500,
-        },
+        ceilings: NATIVE_RESEARCH_CEILINGS,
     };
     let dossier_granted = policy.policy.grants.contains("dependency_dossier");
     let dossier_available = dossier_granted

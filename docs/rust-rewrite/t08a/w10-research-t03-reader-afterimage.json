@@ -1,0 +1,44 @@
+{
+  "path": "docs/rust-rewrite/t03/source-successor-v1.rs",
+  "current_bytes": 52142,
+  "current_sha256": "4f1e3ce0f6702d2144d12d4cd1f8242e981e60f030d7f8a7557255b0dcf7690a",
+  "prior_bytes": 50801,
+  "prior_sha256": "54cb994c425aad5cc30020f7ca0f12d5bc1d21cf89c3489dc5a2d5c15158afd3",
+  "spans": [
+    {
+      "at": 1673,
+      "current": "const W10_BROWSER_BYTES: usize = 39609;\n",
+      "prior": "const W10_BROWSER_BYTES: usize = 38498;\n"
+    },
+    {
+      "at": 1832,
+      "current": "const W10_T09_BYTES: usize = 70987;\n",
+      "prior": "const W10_T09_BYTES: usize = 70592;\n"
+    },
+    {
+      "at": 2464,
+      "current": "const W10_RESEARCH_SOURCE_PATH: &str = \"docs/rust-rewrite/t03/w10-research-source-afterimages.json\";\nconst W10_RESEARCH_SOURCE: &str = include_str!(\"w10-research-source-afterimages.json\");\nconst W10_RESEARCH_SHA: &str = \"2c44896b87c71ea75fd0d0a213caddd07e8e080255b9e810bc9a410d449ae0a5\";\nconst W10_RESEARCH_BASE: &str = \"188e01104ebf84222f01a3e270e08c5e9a2a40bc\";\n",
+      "prior": ""
+    },
+    {
+      "at": 15555,
+      "current": "fn w10_research_prior(path: &str, physical: &[u8], mode: u32) -> Result<Vec<u8>> {\n    rmcp_source_afterimage::runtime_prior(\n        W10_RESEARCH_SOURCE,\n        W10_RESEARCH_SHA,\n        path,\n        physical,\n        mode,\n    )?\n    .ok_or_else(|| \"T03 W10 research source row missing\".into())\n}\n\n",
+      "prior": ""
+    },
+    {
+      "at": 16000,
+      "current": "        let research_predecessor = w10_research_prior(path, physical, mode)?;\n        Some(w10_ack_prior(path, &research_predecessor, mode)?)\n",
+      "prior": "        Some(w10_ack_prior(path, physical, mode)?)\n"
+    },
+    {
+      "at": 44621,
+      "current": "    need(\n        regular(root, W10_RESEARCH_SOURCE_PATH, W10_RESEARCH_SOURCE.len())?\n            == W10_RESEARCH_SOURCE.as_bytes(),\n        \"exact physical W10 research source catalog\",\n    )?;\n",
+      "prior": ""
+    },
+    {
+      "at": 44983,
+      "current": "        let research_predecessor = w10_research_prior(path, &physical, 0o644)?;\n        need(\n            research_predecessor == git(root, &[\"show\", &format!(\"{W10_RESEARCH_BASE}:{path}\")])?\n                && w10_prior(path, &research_predecessor, 0o644).is_err(),\n            \"W10 research projects exact merged acknowledgement source and rejects substitution\",\n        )?;\n        let ack_predecessor = w10_ack_prior(path, &research_predecessor, 0o644)?;\n",
+      "prior": "        let ack_predecessor = w10_ack_prior(path, &physical, 0o644)?;\n"
+    }
+  ]
+}

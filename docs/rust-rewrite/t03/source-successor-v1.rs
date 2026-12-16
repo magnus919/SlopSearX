@@ -36,10 +36,10 @@ const RMCP_SEARCH_SOURCE: &str = include_str!("../t08a/rmcp-search-clock-afterim
 const RMCP_SEARCH_SHA: &str = "41ac09394815a14b008e9590299317e6a73ba552a1b927bea27190e0886c894a";
 const W10_HTTP_MANIFEST: &str = "crates/ssx-http/Cargo.toml";
 const W10_BROWSER: &str = "crates/ssx-http/src/browser_identity.rs";
-const W10_BROWSER_BYTES: usize = 38498;
+const W10_BROWSER_BYTES: usize = 39609;
 const W10_BROWSER_BASE: &str = "e1bc597070a5ddc96e2c20b2ccdb1d55e5788474";
 const W10_HTTP_MANIFEST_BYTES: usize = 973;
-const W10_T09_BYTES: usize = 70592;
+const W10_T09_BYTES: usize = 70987;
 const W10_SOURCE_PATH: &str = "docs/rust-rewrite/t03/w10-source-afterimages.json";
 const W10_SOURCE: &str = include_str!("w10-source-afterimages.json");
 const W10_SOURCE_SHA: &str = "08386cd16c1f227628f9ae939b5b335da909093be4f5977728b3c56b2aa03867";
@@ -47,6 +47,10 @@ const W10_INDEX_SOURCE_PATH: &str = "docs/rust-rewrite/t03/w10-index-source-afte
 const W10_INDEX_SOURCE: &str = include_str!("w10-index-source-afterimages.json");
 const W10_INDEX_SHA: &str = "5d6dcbbc502f294b0a4795e1498a6f775bbf9a3783f80340b6b264a801803058";
 const W10_INDEX_BASE: &str = "76534965e01b1f2b086a013c9200751ec7f2f091";
+const W10_RESEARCH_SOURCE_PATH: &str = "docs/rust-rewrite/t03/w10-research-source-afterimages.json";
+const W10_RESEARCH_SOURCE: &str = include_str!("w10-research-source-afterimages.json");
+const W10_RESEARCH_SHA: &str = "2c44896b87c71ea75fd0d0a213caddd07e8e080255b9e810bc9a410d449ae0a5";
+const W10_RESEARCH_BASE: &str = "188e01104ebf84222f01a3e270e08c5e9a2a40bc";
 const W10_ACK_SOURCE_PATH: &str = "docs/rust-rewrite/t03/w10-ack-source-afterimages.json";
 const W10_ACK_SOURCE: &str = include_str!("w10-ack-source-afterimages.json");
 const W10_ACK_SHA: &str = "087b66e81dffce1b2134ce13ce231b955f32b4c2cf6c111fb88e415d21fd7994";
@@ -373,9 +377,21 @@ fn w10_ack_prior(path: &str, physical: &[u8], mode: u32) -> Result<Vec<u8>> {
         .ok_or_else(|| "T03 W10 acknowledgement source row missing".into())
 }
 
+fn w10_research_prior(path: &str, physical: &[u8], mode: u32) -> Result<Vec<u8>> {
+    rmcp_source_afterimage::runtime_prior(
+        W10_RESEARCH_SOURCE,
+        W10_RESEARCH_SHA,
+        path,
+        physical,
+        mode,
+    )?
+    .ok_or_else(|| "T03 W10 research source row missing".into())
+}
+
 fn w10_prior(path: &str, physical: &[u8], mode: u32) -> Result<Vec<u8>> {
     let ack_frame = if matches!(path, W10_BROWSER | T09_RATE_PATH) {
-        Some(w10_ack_prior(path, physical, mode)?)
+        let research_predecessor = w10_research_prior(path, physical, mode)?;
+        Some(w10_ack_prior(path, &research_predecessor, mode)?)
     } else {
         None
     };
@@ -1110,12 +1126,23 @@ pub(crate) fn controls(root: &Path) -> Result<()> {
         regular(root, W10_ACK_SOURCE_PATH, W10_ACK_SOURCE.len())? == W10_ACK_SOURCE.as_bytes(),
         "exact physical W10 acknowledgement source catalog",
     )?;
+    need(
+        regular(root, W10_RESEARCH_SOURCE_PATH, W10_RESEARCH_SOURCE.len())?
+            == W10_RESEARCH_SOURCE.as_bytes(),
+        "exact physical W10 research source catalog",
+    )?;
     for (path, size) in [
         (W10_BROWSER, W10_BROWSER_BYTES),
         (T09_RATE_PATH, W10_T09_BYTES),
     ] {
         let physical = regular(root, path, size)?;
-        let ack_predecessor = w10_ack_prior(path, &physical, 0o644)?;
+        let research_predecessor = w10_research_prior(path, &physical, 0o644)?;
+        need(
+            research_predecessor == git(root, &["show", &format!("{W10_RESEARCH_BASE}:{path}")])?
+                && w10_prior(path, &research_predecessor, 0o644).is_err(),
+            "W10 research projects exact merged acknowledgement source and rejects substitution",
+        )?;
+        let ack_predecessor = w10_ack_prior(path, &research_predecessor, 0o644)?;
         need(
             ack_predecessor == git(root, &["show", &format!("{W10_ACK_BASE}:{path}")])?
                 && w10_prior(path, &ack_predecessor, 0o644).is_err(),
