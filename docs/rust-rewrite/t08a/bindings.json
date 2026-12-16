@@ -366,8 +366,8 @@
     },
     {
       "path": "crates/xtask/src/w10.rs",
-      "bytes": 2081,
-      "sha256": "5d884b7e9617c07a1e436b42799e8c52e0602d144f57aa1242354cf645124d4b",
+      "bytes": 2404,
+      "sha256": "fcf9a4c77d0e55616aac316bc69ecb1905616618eaffa561cf47417a8d6211d3",
       "mode": 420,
       "unix_modes": [
         420
@@ -519,8 +519,8 @@
     },
     {
       "path": "crates/xtask/src/w06.rs",
-      "bytes": 23634,
-      "sha256": "20f96ff1126548257b3d498ce884b001312448c6ad0bd0752dad16606da4f71e",
+      "bytes": 28622,
+      "sha256": "41d45ee489770be0180e9070c9f8c28eb5ba8d81b49cb273e17c92967b6499a9",
       "mode": 420,
       "unix_modes": [
         420
@@ -807,8 +807,8 @@
     },
     {
       "path": "docs/rust-rewrite/t03/source-successor-v1.rs",
-      "bytes": 47839,
-      "sha256": "eb39c878df18b18c44af2fc5fc55fb31549e9edba7e7918bf64030cf9c1f3e40",
+      "bytes": 49471,
+      "sha256": "fcabe996c886b9fc63d451bd6fe9f3a7fb094cdebf2971fa45a94bce2266d0f0",
       "mode": 420,
       "unix_modes": [
         420
@@ -845,6 +845,15 @@
       "path": "docs/rust-rewrite/t03/w10-source-afterimages.json",
       "bytes": 7500,
       "sha256": "08386cd16c1f227628f9ae939b5b335da909093be4f5977728b3c56b2aa03867",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ]
+    },
+    {
+      "path": "docs/rust-rewrite/t03/w10-index-source-afterimages.json",
+      "bytes": 3389,
+      "sha256": "5d6dcbbc502f294b0a4795e1498a6f775bbf9a3783f80340b6b264a801803058",
       "mode": 420,
       "unix_modes": [
         420
@@ -1311,8 +1320,8 @@
     },
     {
       "path": "docs/rust-rewrite/t08a/issue903-config-edge-successor.rs",
-      "bytes": 29180,
-      "sha256": "0bc55de61b4e49690e5b12e352cee9638eb8c23825147e852bdd73b0162c3077",
+      "bytes": 29630,
+      "sha256": "09a9cca1c56262525537b2a08bf74ea7c9ad5db39131708eb1538df00332d18c",
       "mode": 420,
       "unix_modes": [
         420
@@ -1944,6 +1953,15 @@
       "path": "docs/rust-rewrite/t08a/w10-t03-reader-afterimage.json",
       "bytes": 5632,
       "sha256": "54c295a0276f41f36fce676afc2c1b9da0f25a44107f4f9daa09b4ffe7ae33c2",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ]
+    },
+    {
+      "path": "docs/rust-rewrite/t08a/w10-index-t03-reader-afterimage.json",
+      "bytes": 2501,
+      "sha256": "30834bb87e2c2ead1bcbf54a57c1c1e5b05aa15c001437be75f3f5dc1a41ba4e",
       "mode": 420,
       "unix_modes": [
         420

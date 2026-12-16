@@ -39,6 +39,10 @@ impl BrowserKeys {
         BrowserSecret::new(mac(&self.current, b"portal-audit"))
     }
 
+    pub fn workflow_cursor_key(&self) -> Result<BrowserSecret, BrowserError> {
+        BrowserSecret::new(mac(&self.current, b"portal-workflow-cursor-v1"))
+    }
+
     fn candidates(&self, prefix: &str, handle: &BrowserSecret, now: u64) -> Vec<String> {
         let mut keys = vec![format!(
             "{prefix}:{}",

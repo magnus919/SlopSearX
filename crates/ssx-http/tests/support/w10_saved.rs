@@ -1,24 +1,35 @@
 //! W10 first-slice protocol and browser receipts using the T09 TLS/IdP fixture.
+#[path = "w10_index.rs"]
+mod index;
+
 use super::{Fixture, PrivateValkey, csrf, t03_peer};
 use scraper::{Html, Selector};
 use ssx_application::{
     PortFuture,
-    browser_identity::{BrowserMutation, BrowserWorkflow, BrowserWorkflowPage},
+    browser_identity::{
+        BrowserMutation, BrowserWorkflow, BrowserWorkflowPage, BrowserWorkflowRead,
+    },
     policy::{PolicyService, SearchPolicy},
     saved::{SavedLimits, SavedPolicy, prepare_create},
     scope::{CatalogSnapshot, EngineCapability, ScopeResolver},
+    staged::Limits as StagedLimits,
 };
 use ssx_domain::{
     SavedSearchId, TenantId,
     browser_identity::{BrowserContext, BrowserError},
 };
 use ssx_infra::{
-    browser_identity::SavedBrowserWorkflows,
+    browser_identity::BrowserWorkflows,
     saved_events::{EventPublisher, StaticEventAuthority, observations::NoopEventObserver},
-    valkey::{browser_identity::BrowserStore, keys, saved::SavedStore},
+    valkey::{
+        browser_identity::BrowserStore,
+        keys,
+        saved::SavedStore,
+        search_runtime::{native_staged_limits, native_workflow_grants},
+    },
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -36,27 +47,7 @@ pub(super) async fn seed_and_open(
 ) -> SavedFixtureWorkflows {
     let store = Arc::new(valkey.store());
     let now = BrowserStore::new(store.clone()).now().await.unwrap() as f64 / 1_000.0;
-    let mut policy = SearchPolicy::default();
-    policy.grants.insert("saved_searches".into());
-    let policy = PolicyService {
-        policy,
-        catalog: CatalogSnapshot::new(vec![EngineCapability {
-            name: "wikipedia".into(),
-            categories: vec!["general".into()],
-            active: true,
-            enabled: true,
-            available: true,
-            auth_ready: true,
-            circuit_open: false,
-            cost_class: "free".into(),
-            health_status: "unknown".into(),
-            health_stale: true,
-            media_types: vec![],
-            enforced_filters: BTreeMap::new(),
-        }])
-        .unwrap(),
-        resolver: ScopeResolver::default(),
-    };
+    let policy = reader_policy();
     let auth = BTreeMap::from([("wikipedia".into(), false)]);
     let limits = SavedLimits::default();
     let saved_policy = SavedPolicy {
@@ -94,13 +85,70 @@ pub(super) async fn seed_and_open(
         observer: Arc::new(NoopEventObserver),
     };
     SavedFixtureWorkflows {
-        inner: SavedBrowserWorkflows::new(store, policy, auth, publisher),
+        inner: BrowserWorkflows::new(
+            store,
+            policy,
+            auth,
+            publisher,
+            ssx_application::staged::Limits {
+                granted: true,
+                ..Default::default()
+            },
+            ssx_domain::browser_identity::BrowserSecret::new(
+                "test-w10-workflow-cursor-key-with-over-32-bytes".into(),
+            )
+            .unwrap(),
+        ),
         lose_reply,
     }
 }
 
+fn reader_policy() -> PolicyService {
+    let mut policy = SearchPolicy::default();
+    policy.grants.extend(
+        [
+            "saved_searches",
+            "saved_search_events",
+            "research",
+            "staged_search",
+            "dependency_dossier",
+            "security",
+        ]
+        .map(str::to_owned),
+    );
+    PolicyService {
+        policy,
+        catalog: CatalogSnapshot::new(
+            [
+                ("wikipedia", "general"),
+                ("pypi", "packages"),
+                ("nvd", "security"),
+                ("brave", "general"),
+            ]
+            .into_iter()
+            .map(|(name, category)| EngineCapability {
+                name: name.into(),
+                categories: vec![category.into()],
+                active: true,
+                enabled: true,
+                available: true,
+                auth_ready: name != "brave",
+                circuit_open: false,
+                cost_class: "free".into(),
+                health_status: "unknown".into(),
+                health_stale: true,
+                media_types: vec![],
+                enforced_filters: BTreeMap::new(),
+            })
+            .collect(),
+        )
+        .unwrap(),
+        resolver: ScopeResolver::default(),
+    }
+}
+
 pub(super) struct SavedFixtureWorkflows {
-    inner: SavedBrowserWorkflows,
+    inner: BrowserWorkflows,
     lose_reply: Arc<AtomicBool>,
 }
 
@@ -108,10 +156,9 @@ impl BrowserWorkflow for SavedFixtureWorkflows {
     fn read<'a>(
         &'a self,
         context: &'a BrowserContext,
-        kind: Option<&'a str>,
-        id: Option<&'a str>,
+        request: BrowserWorkflowRead<'a>,
     ) -> PortFuture<'a, Result<BrowserWorkflowPage, BrowserError>> {
-        self.inner.read(context, kind, id)
+        self.inner.read(context, request)
     }
 
     fn mutate<'a>(
@@ -431,6 +478,38 @@ async fn w10_saved_keyboard_browser_journey() {
     assert_eq!(events(&fixture), 1);
 }
 
+#[test]
+#[ignore = "run the explicit W10 gate for native workflow policy"]
+fn w10_native_workflow_policy_preserves_operator_flag_and_limit_grammar() {
+    let mut env = BTreeMap::from([
+        ("MCP_GRANT_STAGED_SEARCH".into(), " YES ".into()),
+        ("MCP_GRANT_SAVED_SEARCHES".into(), "TrUe".into()),
+        ("MCP_GRANT_SAVED_SEARCH_EVENTS".into(), "on".into()),
+        ("MCP_GRANT_RESEARCH".into(), "1".into()),
+        ("MCP_GRANT_JOBS".into(), "1".into()),
+        ("MCP_STAGED_MAX_DEADLINE_MS".into(), " 11 ".into()),
+    ]);
+    let grants = native_workflow_grants(&env);
+    assert_eq!(
+        grants,
+        BTreeSet::from([
+            "research".into(),
+            "saved_searches".into(),
+            "staged_search".into()
+        ])
+    );
+    let limits = native_staged_limits(&env, grants.contains("staged_search")).unwrap();
+    assert!(limits.granted);
+    assert_eq!(limits.deadline_ms, 11);
+    assert_eq!(limits.engine_calls, StagedLimits::default().engine_calls);
+    env.insert("MCP_STAGED_MAX_ENGINE_CALLS".into(), "0".into());
+    let error = native_staged_limits(&env, false).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "MCP_STAGED_MAX_ENGINE_CALLS must be a positive integer"
+    );
+}
+
 #[tokio::test]
 #[ignore = "run the explicit W10 gate with the native server binary"]
 async fn w10_saved_installed_listener_requires_opt_in_and_direct_tls() {
@@ -482,6 +561,10 @@ async fn w10_saved_installed_listener_requires_opt_in_and_direct_tls() {
         .env("SLOPSEARX_PORTAL_MEMBERSHIPS_FILE", members)
         .env("SLOPSEARX_PORTAL_TLS_CERT_FILE", cert)
         .env("SLOPSEARX_PORTAL_TLS_KEY_FILE", key)
+        .env(
+            "MCP_STAGED_MAX_ENGINE_CALLS",
+            "ignored-when-staged-search-is-off",
+        )
         .env("VALKEY_URL", &valkey.url)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

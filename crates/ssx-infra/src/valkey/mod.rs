@@ -9,6 +9,8 @@ use std::{
     time::Duration,
 };
 use tokio::sync::Mutex;
+/// The browser explorer examines at most this many recent hints per family.
+pub(crate) const WORKFLOW_RECENT_LIMIT: usize = 1_000;
 pub mod keys;
 pub mod scripts;
 pub mod staged_census;

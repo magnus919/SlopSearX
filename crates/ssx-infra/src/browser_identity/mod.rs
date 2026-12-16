@@ -104,4 +104,4 @@ pub(crate) fn strict_json(bytes: &[u8]) -> Result<Value, BrowserError> {
     Ok(v)
 }
 mod workflows;
-pub use workflows::SavedBrowserWorkflows;
+pub use workflows::BrowserWorkflows;
