@@ -33,7 +33,8 @@ in the native search runtime. For containers, mount the configuration and pass
 the key to the server's environment. Search sends eligible queries to Brave
 Suggest and uses DuckDuckGo autocomplete when Brave returns no usable
 suggestions. SlopSearX caches suggestion results in Valkey and includes them in
-JSON search responses.
+JSON search responses. The public portal displays them as scoped search links
+when the original search returns no results.
 
 ## Durable research worker
 
@@ -107,3 +108,15 @@ MCP qualification job for that architecture.
 Exported image bundles are available for two days. Use the
 `o04-native-topology-<architecture>-<revision>` evidence artifact to review
 the combined smoke and the component run IDs it consumed.
+
+## Native public portal
+
+The packaged `ssx-server` serves the public portal at `GET /` and HTML results
+at `GET /search?q=...`. The portal and API use the same configured engines,
+search policy, and Valkey-backed search service. Scoped JSON and YAML links
+keep the search parameters when opening a machine-readable view.
+
+The initial theme defaults to dark. Set `SLOPSEARX_PORTAL_DEFAULT_THEME=darker`
+in the server process environment for a darker initial page. Follow the
+[portal deployment runbook](../../PORTAL_DEPLOYMENT.md) for browser and proxy
+checks.

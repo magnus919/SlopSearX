@@ -1,6 +1,9 @@
 //! Packaged HTTP process with owned Valkey and loopback upstream fixtures.
 #![cfg(unix)]
 
+#[path = "o04/portal.rs"]
+mod portal;
+
 use serde_json::Value;
 use ssx_infra::valkey::search_runtime::{CONFIGURED_SEARCH_ENGINES, DEFAULT_SEARCH_ENGINES};
 use std::{
@@ -98,7 +101,7 @@ fn mediawiki_fixture() -> (SocketAddr, thread::JoinHandle<Vec<String>>) {
     let worker = thread::spawn(move || {
         let responses = [
             r#"["fixture article",["Fixture article"],[],[]]"#,
-            r#"{"query":{"pages":{"1":{"title":"Fixture article","extract":"O04 private upstream content"}}}}"#,
+            r#"{"query":{"pages":{"1":{"title":"Fixture article","extract":"O04 private upstream content <fixture-data> & text"}}}}"#,
         ];
         let mut requests = Vec::new();
         let deadline = Instant::now() + PROCESS_TIMEOUT;
@@ -268,6 +271,11 @@ fn google_fixture() -> (SocketAddr, thread::JoinHandle<String>) {
 }
 
 fn http_get(address: SocketAddr, path: &str) -> (u16, String) {
+    let (status, _, body) = http_get_with_content_type(address, path);
+    (status, body)
+}
+
+fn http_get_with_content_type(address: SocketAddr, path: &str) -> (u16, String, String) {
     let mut stream = TcpStream::connect_timeout(&address, IO_TIMEOUT).unwrap();
     stream.set_read_timeout(Some(IO_TIMEOUT)).unwrap();
     stream.set_write_timeout(Some(IO_TIMEOUT)).unwrap();
@@ -280,7 +288,14 @@ fn http_get(address: SocketAddr, path: &str) -> (u16, String) {
     stream.read_to_string(&mut reply).unwrap();
     let (headers, body) = reply.split_once("\r\n\r\n").expect("HTTP response");
     let status = headers.split_whitespace().nth(1).unwrap().parse().unwrap();
-    (status, body.to_owned())
+    let content_type = headers
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+        .expect("HTTP Content-Type")
+        .1
+        .trim();
+    (status, content_type.to_owned(), body.to_owned())
 }
 
 fn bounded_output(command: &mut Command) -> std::process::Output {
@@ -473,6 +488,7 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
     reader.join().unwrap();
     let startup: Value = serde_json::from_str(&line).expect("default server startup record");
     let default_address: SocketAddr = startup["address"].as_str().unwrap().parse().unwrap();
+    assert_eq!(http_get(default_address, "/healthz"), (200, "OK".into()));
     let (status, body) = http_get(default_address, "/config");
     assert_eq!(status, 200);
     let default_config: Value = serde_json::from_str(&body).unwrap();
@@ -487,6 +503,7 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
         std::collections::BTreeSet::from(["dockerhub", "rubygems", "wikipedia"]),
         "default selection remains the existing configured subset and omits OpenAlex"
     );
+    portal::assert_landing(default_address, "dark", "Use darker mode", active.len());
     assert!(
         Command::new("/bin/kill")
             .args(["-TERM", &default_server.0.id().to_string()])
@@ -525,6 +542,7 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
             .env_clear()
             .env("VALKEY_URL", format!("unix://{}", socket.display()))
             .env("SLOPSEARX_CONFIG", &config)
+            .env("SLOPSEARX_PORTAL_DEFAULT_THEME", " DaRkEr ")
             .env(
                 "ENGINE_DUCKDUCKGO_FALLBACK_BASE_URL",
                 format!("http://{duckduckgo_upstream}/fallback"),
@@ -580,6 +598,8 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
             "wikipedia",
         ])
     );
+    portal::assert_landing(address, "darker", "Use dark mode", active.len());
+    portal::assert_errors(address);
     assert_eq!(http_get(address, "/search?format=json").0, 400);
     let (status, _) = http_get(
         address,
@@ -590,21 +610,12 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
         "mixed sensitive scope should fail before dispatch"
     );
 
-    let path = "/search?q=fixture%20article&engines=wikipedia&format=json";
-    for _ in 0..2 {
-        let (status, body) = http_get(address, path);
-        assert_eq!(status, 200, "{body}");
-        let response: Value = serde_json::from_str(&body).unwrap();
-        let results = response["results"].as_array().unwrap();
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0]["title"], "Fixture article");
-        assert_eq!(results[0]["content"], "O04 private upstream content");
-    }
+    portal::assert_search_views(address);
     let requests = fixture.join().unwrap();
     assert_eq!(
         requests.len(),
         2,
-        "second search should consume the cached result"
+        "JSON and YAML views should use the same cached capture as HTML"
     );
     assert!(
         requests[0].starts_with("GET /w/api.php?") && requests[0].contains("action=opensearch")
