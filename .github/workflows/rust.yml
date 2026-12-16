@@ -772,7 +772,11 @@ jobs:
           server_bin=$(executable ssx-server bin)
           printf '%s  %s\n' "$SLOPSEARX_TEST_VALKEY_SERVER_SHA256" "$SLOPSEARX_TEST_VALKEY_SERVER" | sha256sum --check
           test_root=$(mktemp -d "$RUNNER_TEMP/o04.XXXXXX")
-          trap 'rmdir "$test_root" 2>/dev/null || true' EXIT
+          cleanup() {
+            rm -f -- "$test_root/jev-hosts"
+            rmdir "$test_root" 2>/dev/null || true
+          }
+          trap cleanup EXIT
           /usr/bin/bwrap --unshare-user --unshare-net --unshare-pid --disable-userns \
             --cap-drop ALL --new-session --die-with-parent --ro-bind / / \
             --proc /proc --dev /dev --bind "$test_root" "$test_root" --chdir "$PWD" \
@@ -780,14 +784,30 @@ jobs:
             --setenv SLOPSEARX_TEST_TEMP_ROOT "$test_root" -- \
             "$test_bin" --exact "$test_name" --test-threads=1 | tee "$evidence/O04-process.log"
           test "$(grep -Fxc "test $test_name ... ok" "$evidence/O04-process.log")" = 1
+          jev_test=jev::packaged_jev_routes_reranks_and_drains_with_private_tls
+          printf '127.0.0.1 localhost api.typesafe.ai\n' > "$test_root/jev-hosts"
+          # The exact production authority resolves to the fixture only inside
+          # this loopback namespace. Port 443 is privileged only in its user namespace.
+          /usr/bin/bwrap --unshare-user --unshare-net --unshare-pid --disable-userns \
+            --uid 0 --gid 0 --cap-drop ALL --cap-add CAP_NET_BIND_SERVICE \
+            --new-session --die-with-parent --ro-bind / / \
+            --proc /proc --dev /dev --bind "$test_root" "$test_root" \
+            --ro-bind "$test_root/jev-hosts" /etc/hosts --chdir "$PWD" \
+            --unsetenv SSL_CERT_FILE --unsetenv SSL_CERT_DIR --unsetenv TYPESAFE_API_KEY \
+            --setenv SLOPSEARX_TEST_TEMP_ROOT "$test_root" \
+            --setenv SLOPSEARX_TEST_JEV_NODE "$(command -v node)" -- \
+            "$test_bin" --exact "$jev_test" --ignored --test-threads=1 --show-output |
+            tee "$evidence/O04-jev-process.log"
+          test "$(grep -Fxc "test $jev_test ... ok" "$evidence/O04-jev-process.log")" = 1
+          test "$(grep -Fxc O04_INSTALLED_JEV_ROUTING_RERANKING_COMPLETE "$evidence/O04-jev-process.log")" = 1
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           jq -n --arg source "$GITHUB_SHA" --arg arch "$RUNNER_ARCH" \
             --arg server_sha256 "$(sha256sum "$server_bin" | cut -d ' ' -f 1)" \
             --arg test_sha256 "$(sha256sum "$test_bin" | cut -d ' ' -f 1)" \
             --arg valkey_sha256 "$SLOPSEARX_TEST_VALKEY_SERVER_SHA256" \
-            --arg test_name "$test_name" \
+            --arg test_name "$test_name" --arg jev_test "$jev_test" \
             '{source:$source,arch:$arch,server_sha256:$server_sha256,test_sha256:$test_sha256,
-              valkey_sha256:$valkey_sha256,test:$test_name,status:"passed"}' > "$evidence/O04-process.json"
+              valkey_sha256:$valkey_sha256,test:$test_name,jev_test:$jev_test,status:"passed"}' > "$evidence/O04-process.json"
 
       - name: Typed records and stable serialization evidence
         env:

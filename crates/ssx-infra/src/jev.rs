@@ -198,6 +198,7 @@ pub struct JevRouter {
     http: std::sync::Arc<AdapterHttp>,
     registry: Registry,
     endpoint: String,
+    cache: Option<std::sync::Arc<Valkey>>,
 }
 impl JevRouter {
     pub fn new(config: JevConfig, registry: Registry) -> Self {
@@ -206,6 +207,7 @@ impl JevRouter {
             http: std::sync::Arc::new(AdapterHttp::default()),
             registry,
             endpoint: ENDPOINT.into(),
+            cache: None,
         }
     }
     /// Initialize the ordinary F08 profile before publishing this production
@@ -224,6 +226,7 @@ impl JevRouter {
                 http,
                 registry,
                 endpoint: ENDPOINT.into(),
+                cache: None,
             },
             preparation,
         ))
@@ -235,7 +238,13 @@ impl JevRouter {
             http: std::sync::Arc::new(AdapterHttp::default()),
             registry,
             endpoint,
+            cache: None,
         }
+    }
+    /// Share the packaged runtime's Valkey owner for routing decisions.
+    pub(crate) fn with_routing_cache(mut self, cache: std::sync::Arc<Valkey>) -> Self {
+        self.cache = Some(cache);
+        self
     }
     pub fn config(&self) -> &JevConfig {
         &self.config
@@ -311,6 +320,7 @@ impl JevRouter {
                 latency_ms: 0.0,
             });
         }
+        let cache = cache.or(self.cache.as_deref());
         let key = self.config.cache_key(&proposal.request.query, &names);
         if let Some(store) = cache
             && let Read::Found(v) = store.get_object(&key).await

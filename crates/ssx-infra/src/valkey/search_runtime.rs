@@ -8,9 +8,11 @@ use crate::{
         register_pilots, scholarly_runtime::ScholarlySettings,
     },
     http::{AdapterHttp, Cancellation},
+    jev::{JevConfig, JevRouter},
+    rerank::{self, HostReranker, JevReranker, NoopUsage},
     search::{
-        DistributedClientAdmission, EngineBinding, SearchDependencies, SearchService,
-        SearchSettings, Suggestions, SystemSearchClock,
+        DistributedClientAdmission, EngineBinding, RerankStage, SearchDependencies, SearchError,
+        SearchService, SearchSettings, Suggestions, SystemSearchClock,
     },
     suggest::SuggestionService,
     valkey::{Valkey, cache::ValkeyCache, rate::DistributedQuota},
@@ -109,6 +111,26 @@ pub fn native_staged_limits(env: &BTreeMap<String, String>, granted: bool) -> Re
     })
 }
 
+/// Startup settings for the shared packaged search runtime.
+pub struct RuntimeSearchSettings {
+    search: SearchSettings,
+    jev_routing: Option<JevConfig>,
+    jev_reranking: Option<rerank::JevConfig>,
+}
+
+impl RuntimeSearchSettings {
+    pub fn from_environment(
+        env: &BTreeMap<String, String>,
+        ranking_strategy: &str,
+    ) -> std::result::Result<Self, SearchError> {
+        Ok(Self {
+            search: SearchSettings::from_environment(env, ranking_strategy)?,
+            jev_routing: JevConfig::from_environment(env),
+            jev_reranking: rerank::JevConfig::from_environment(env),
+        })
+    }
+}
+
 /// Shared search service and the exact catalog/configuration it was assembled with.
 pub struct SearchRuntime {
     pub search: SearchService,
@@ -119,6 +141,7 @@ pub struct SearchRuntime {
     pub policy: PolicyService,
     pub clock: Arc<SystemSearchClock>,
     pub metrics: Arc<NoopSink>,
+    pub jev_routing_enabled: bool,
 }
 
 impl SearchRuntime {
@@ -156,7 +179,7 @@ pub async fn assemble_search(
     store: Arc<Valkey>,
     config: Config,
     engine_names: &BTreeSet<String>,
-    search_config: SearchSettings,
+    settings: RuntimeSearchSettings,
     policy: SearchPolicy,
     resolver: ScopeResolver,
     cache_ttls: CacheTtls,
@@ -401,12 +424,30 @@ pub async fn assemble_search(
                 Arc::new(SuggestionService::new(key.to_owned(), Some(store.clone())));
             provider
         });
+    let jev = if let Some(routing) = settings.jev_routing {
+        let (router, _) = JevRouter::new_ready(
+            routing,
+            registry.clone(),
+            tokio::time::Instant::now() + budget,
+            Cancellation::default(),
+        )
+        .await
+        .map_err(|_| "could not prepare optional Jev routing HTTP")?;
+        Some(Arc::new(router.with_routing_cache(store.clone())))
+    } else {
+        None
+    };
+    let jev_routing_enabled = jev.is_some();
+    let reranker = settings.jev_reranking.map(|reranking| {
+        let provider = Arc::new(JevReranker::new(reranking, Arc::new(NoopUsage)));
+        Arc::new(HostReranker::new(provider)) as Arc<dyn RerankStage>
+    });
     // A shared canonical cache must distinguish replies generated with suggestions enabled.
     let routing_extension = suggestions
         .as_ref()
         .map(|_| "suggestions:brave-ddg:v1".into());
     let search = SearchService::new(
-        search_config.execution,
+        settings.search.execution,
         SearchDependencies {
             policy: policy.clone(),
             engines: engine_bindings,
@@ -432,12 +473,12 @@ pub async fn assemble_search(
             client_admission: Some(Arc::new(DistributedClientAdmission {
                 quota: Arc::new(DistributedQuota::new(
                     store.clone(),
-                    search_config.client_quota,
+                    settings.search.client_quota,
                 )),
                 fail_closed: true,
             })),
             suggestions,
-            jev: None,
+            jev,
             routing_cache: None,
             metrics: metrics.clone(),
             supervisor: Arc::new(NoopSink),
@@ -446,7 +487,7 @@ pub async fn assemble_search(
             owned_http: vec![http],
             owned_stores: vec![store.clone()],
             clock: clock.clone(),
-            reranker: None,
+            reranker,
         },
     )
     .map_err(|_| "invalid native search settings")?;
@@ -460,6 +501,7 @@ pub async fn assemble_search(
         policy,
         clock,
         metrics,
+        jev_routing_enabled,
     })
 }
 
