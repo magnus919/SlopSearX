@@ -571,9 +571,8 @@ impl BrowserWorkflows {
 fn event_ack_error(error: EventError) -> BrowserError {
     match error {
         EventError::Store(error) => browser_error(error),
-        EventError::CursorExpired | EventError::FutureCursor | EventError::ConsumerCapacity => {
-            BrowserError::Conflict
-        }
+        EventError::CursorExpired | EventError::FutureCursor => BrowserError::Conflict,
+        EventError::ConsumerCapacity => BrowserError::SavedEventConsumerCapacity,
         _ => BrowserError::Missing,
     }
 }

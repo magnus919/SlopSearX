@@ -1,13 +1,28 @@
 [
   {
     "path": "crates/ssx-http/src/browser_identity.rs",
-    "current_bytes": 37608,
-    "current_sha256": "e04ed533e7d696508e0235ce707ace6a6c4c13de63ce6139cfddbac03066abf9",
+    "current_bytes": 38498,
+    "current_sha256": "30ed43bbeac94f9e8b303ff530e2b1613738dbd348f1d7f0a16161397debad3c",
     "prior_bytes": 37531,
     "prior_sha256": "47a69c98c1a909340c0b59a5aaa2b7e4f5bb2d0245332511bc664872ff1223f6",
     "spans": [
       {
-        "at": 35362,
+        "at": 9962,
+        "current": "    problem_with_detail(status, title, None)\n}\nfn problem_with_detail(status: u16, title: &str, detail: Option<&str>) -> Response {\n    let mut body = serde_json::json!({\"type\":\"about:blank\",\"title\":title,\"status\":status});\n    if let Some(detail) = detail {\n        body[\"detail\"] = serde_json::Value::String(detail.to_owned());\n    }\n",
+        "prior": ""
+      },
+      {
+        "at": 10399,
+        "current": "        axum::Json(body),\n",
+        "prior": "        axum::Json(serde_json::json!({\"type\":\"about:blank\",\"title\":title,\"status\":status})),\n"
+      },
+      {
+        "at": 35206,
+        "current": "        Err(BrowserError::SavedEventConsumerCapacity) => {\n            denied(\n                &rt,\n                audit,\n                BrowserAuditReason::SavedEventConsumerCapacity,\n                Some(&c),\n                Some((&kind, &id)),\n            )\n            .await;\n            problem_with_detail(\n                409,\n                \"Workspace inbox consumer limit reached\",\n                Some(\n                    \"Wait for an inactive consumer to expire or ask an administrator to review the workspace inbox limit. Then reopen the inbox and try again.\",\n                ),\n            )\n        }\n",
+        "prior": ""
+      },
+      {
+        "at": 36252,
         "current": "            if matches!(\n                audit,\n                BrowserAuditAction::SavedControl | BrowserAuditAction::SavedAck\n            ) =>\n",
         "prior": "            if matches!(audit, BrowserAuditAction::SavedControl) =>\n"
       }

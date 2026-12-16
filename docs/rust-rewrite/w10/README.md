@@ -74,8 +74,12 @@ Browsing filters expired stream entries without advancing acknowledgement or
 trimming the stream. The acknowledgement form has a separate signed cursor
 bound to the tenant, consumer, saved definition and its revision. Valkey
 checks that definition and cursor atomically and records the request digest
-with the monotonic acknowledgement. The receipt lasts through the definition’s
-remaining retention, including its storage grace period.
+with the monotonic acknowledgement. A matching receipt can confirm success
+through the retained definition’s 300-second storage grace period after
+logical expiry. Replay leaves the inbox position and both expiries unchanged.
+The inbox retains HTTP 409 for an exhausted workspace consumer limit, as in
+Python. The response identifies the consumer limit and tells users how to
+recover. Stale definitions and cursors use the existing conflict response.
 The listener reads state without instantiating or dispatching search adapters. The mode does
 not authorize production activation.
 
