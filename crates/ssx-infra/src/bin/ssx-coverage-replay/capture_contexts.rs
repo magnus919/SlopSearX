@@ -123,6 +123,20 @@ pub(super) fn project_bound(
     project_inventory(input, pin, Some((manifest_pin, sources)))
 }
 
+pub(super) fn project_bound_raw(
+    raw: &[u8],
+    pin: &str,
+    stage: &str,
+    manifest_pin: &str,
+    sources: &[Value],
+) -> Result<Value, String> {
+    if raw.len() > MAX_INPUT_BYTES || digest(raw) != pin {
+        return Err("capture context input bound or pin mismatch".into());
+    }
+    let input = serde_json::from_slice(raw).map_err(|_| "invalid capture context input")?;
+    project_bound(input, pin, stage, manifest_pin, sources)
+}
+
 fn project_inventory(
     input: Input,
     pin: &str,

@@ -79,3 +79,13 @@ profile. Its `saved-corpus/1` import uses the separate saved-origin and
 saved-capture compatibility path. The live frozen-stage Python caller also
 remains in place. The two offline commands preserve the existing collection
 and answer authority boundaries and carry no Python retirement or O08 claim.
+
+The native `run-registered-stage` entry composes the verified profile-2
+acquisition, selector, capture and answer phases and publishes digest-bound
+pre-gate evidence for #941. It accepts separately typed synthetic fixtures
+and verified retained native collections. See
+[Offline registered frozen-stage replay](OFFLINE_FROZEN_STAGE_REPLAY.md#native-registered-operator)
+for the command, proof boundaries and required retained artifacts. Synthetic
+end-to-end success and the retained collection contract do not qualify live
+providers or establish authority, Python retirement, or terminal gate
+acceptance. The profile-1, saved-corpus and live caller boundaries remain open.

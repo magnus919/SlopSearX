@@ -65,6 +65,7 @@ mod operator_frozen_data;
 mod operator_inputs;
 #[cfg(any(target_os = "linux", test))]
 mod owned_wire;
+mod registered_stage;
 mod response_archive;
 #[cfg(unix)]
 mod saved_package;
@@ -114,6 +115,7 @@ const OFFLINE_STAGE_USAGE: &str = concat!(
     "ssx-coverage-replay replay-registered-frozen-stage --config PATH --config-sha256 SHA256 ",
     "--checkout PATH --fixture PATH --fixture-sha256 SHA256 --output-directory PATH"
 );
+const REGISTERED_STAGE_USAGE: &str = "ssx-coverage-replay run-registered-stage --config PATH --config-sha256 SHA256 --checkout PATH --offline-input PATH --offline-input-sha256 SHA256 --output-directory PATH";
 const ANSWER_EXECUTION_USAGE: &str = "ssx-coverage-replay execute-registered-answer-stage --config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 (Linux)";
 const ANSWER_STAGE_USAGE: &str = "ssx-coverage-replay inspect-answer-stage-handoff --config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 (Linux; read-only)";
 const MAX_DISPATCHES: usize = 32;
@@ -452,14 +454,19 @@ async fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() == 1 && args[0] == OsStr::new("--help") {
         println!(
-            "{USAGE}\n       {OFFLINE_STAGE_USAGE}\n       {ANSWER_STAGE_USAGE}\n       {ANSWER_EXECUTION_USAGE}\n       {GUARDED_DRIVER_USAGE}\n       {SAVED_ORIGIN_USAGE}\n       ssx-coverage-replay preflight-study INPUT SHA256"
+            "{USAGE}\n       {OFFLINE_STAGE_USAGE}\n       {REGISTERED_STAGE_USAGE}\n       {ANSWER_STAGE_USAGE}\n       {ANSWER_EXECUTION_USAGE}\n       {GUARDED_DRIVER_USAGE}\n       {SAVED_ORIGIN_USAGE}\n       ssx-coverage-replay preflight-study INPUT SHA256"
         );
         return Ok(());
     }
     if let [command, options @ ..] = args.as_slice()
+        && command == OsStr::new("run-registered-stage")
+    {
+        return offline_stage::registered_cli(options).await;
+    }
+    if let [command, options @ ..] = args.as_slice()
         && command == OsStr::new("replay-registered-frozen-stage")
     {
-        return offline_stage::cli(options);
+        return offline_stage::cli(options).await;
     }
     if let [command, options @ ..] = args.as_slice()
         && command == OsStr::new("preflight-study")

@@ -247,6 +247,8 @@ const REQUIRED_TESTS: &[&str] = &[
     #[cfg(unix)]
     "offline_stage_process_completes_synthetic_registered_replay_and_rejects_resealed_task_tamper",
     #[cfg(unix)]
+    "native_registered_stage_derives_pairs_and_publishes_bound_handoff_without_python",
+    #[cfg(unix)]
     "offline_stage_process_verifies_confirmation_receipt_and_rejects_resealed_mismatch",
     #[cfg(unix)]
     "guarded_driver_inspection_emits_registered_untrusted_facts",
