@@ -116,6 +116,7 @@ fn mediawiki_fixture() -> (SocketAddr, thread::JoinHandle<Vec<String>>) {
                     Err(error) => panic!("MediaWiki fixture accept: {error}"),
                 }
             };
+            stream.set_nonblocking(false).unwrap();
             stream.set_read_timeout(Some(IO_TIMEOUT)).unwrap();
             stream.set_write_timeout(Some(IO_TIMEOUT)).unwrap();
             let mut reader = BufReader::new(&stream);
@@ -162,6 +163,7 @@ fn single_upstream_fixture(
                 Err(error) => panic!("single upstream fixture accept: {error}"),
             }
         };
+        stream.set_nonblocking(false).unwrap();
         stream.set_read_timeout(Some(IO_TIMEOUT)).unwrap();
         stream.set_write_timeout(Some(IO_TIMEOUT)).unwrap();
         let mut reader = BufReader::new(&stream);
@@ -205,6 +207,7 @@ fn duckduckgo_fixture() -> (SocketAddr, thread::JoinHandle<Vec<(String, String)>
                     Err(error) => panic!("DuckDuckGo fixture accept: {error}"),
                 }
             };
+            stream.set_nonblocking(false).unwrap();
             stream.set_read_timeout(Some(IO_TIMEOUT)).unwrap();
             stream.set_write_timeout(Some(IO_TIMEOUT)).unwrap();
             let mut reader = BufReader::new(&stream);
