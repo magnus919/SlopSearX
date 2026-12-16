@@ -91,6 +91,46 @@ async function inboxJourney(page) {
   assert.equal(await next.count(), 0);
 }
 
+async function openResearch(page, name) {
+  await readByKeyboard(page, page.getByRole('link', { name, exact: true }));
+  assert(await page.getByRole('heading', { name, exact: true }).isVisible());
+  assert.equal(await page.locator('em, b, script').count(), 0);
+}
+
+async function researchActions(page, finished) {
+  await openResearch(page, 'Retry fixture <em>literal</em>');
+  assert.match(await page.locator('pre').last().innerText(), /Prior retry <b>literal<\/b>/);
+  if (finished) {
+    assert.equal(await page.getByRole('status').innerText(), 'succeeded');
+    assert.match(await page.locator('pre').last().innerText(), /Fresh retry <script>literal<\/script>/);
+    assert.equal(await page.getByRole('button', { name: 'Retry research' }).count(), 0);
+  } else {
+    const retry = page.getByRole('button', { name: 'Retry research' });
+    await reachByTab(page, retry);
+    assert(await retry.evaluate(node => node.matches(':focus-visible')));
+    const accepted = page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/retry'));
+    await retry.press('Enter');
+    assert.equal((await accepted).status(), 303);
+    await page.getByRole('status').filter({ hasText: /^queued$/ }).waitFor();
+    assert.match(await page.locator('pre').last().innerText(), /Prior retry <b>literal<\/b>/);
+  }
+  await readByKeyboard(page, page.getByRole('link', { name: 'Return to workflows' }));
+  await openResearch(page, 'Cancel fixture');
+  const cancel = page.getByRole('button', { name: 'Cancel research' });
+  if (finished) {
+    assert.equal(await page.getByRole('status').innerText(), 'cancelled');
+  } else {
+    await reachByTab(page, cancel);
+    assert(await cancel.evaluate(node => node.matches(':focus-visible')));
+    const accepted = page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/cancel'));
+    await cancel.press('Enter');
+    assert.equal((await accepted).status(), 303);
+    await page.getByRole('status').filter({ hasText: /^Cancellation requested\./ }).waitFor();
+    assert(await page.getByRole('status').filter({ hasText: /^queued$/ }).isVisible());
+  }
+  assert.equal(await cancel.count(), 0);
+}
+
 const { chromium } = await import(pathToFileURL(client));
 const browser = await chromium.launch({ headless: true });
 try {
@@ -113,6 +153,8 @@ try {
     await combinedIndex(page, origin);
   } else if (journey === 'inbox') {
     await inboxJourney(page);
+  } else if (journey === 'research-submit' || journey === 'research-finished') {
+    await researchActions(page, journey === 'research-finished');
   } else if (journey === 'inbox-ack') {
     const saved = page.getByRole('link', { name: 'Saved <script>literal</script> & text' });
     await readByKeyboard(page, saved);
@@ -146,7 +188,7 @@ try {
   }
   assert.deepEqual(errors, []);
   assert.deepEqual(unexpected, []);
-  console.log(`W10 ${journey === 'index' ? 'combined' : journey === 'inbox' ? 'inbox' : journey === 'inbox-ack' ? 'inbox-ack' : 'saved'} Chromium journey passed, Chromium ${browser.version()}, viewport 320x640 CSS px`);
+  console.log(`W10 ${journey === 'index' ? 'combined' : journey === 'inbox' ? 'inbox' : journey === 'inbox-ack' || journey?.startsWith('research-') ? journey : 'saved'} Chromium journey passed, Chromium ${browser.version()}, viewport 320x640 CSS px`);
 } finally {
   await browser.close();
 }

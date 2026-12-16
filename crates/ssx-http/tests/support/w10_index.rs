@@ -280,7 +280,7 @@ fn links(html: &str, selector: &str) -> Vec<String> {
         .collect()
 }
 
-async fn choose(fixture: &Fixture, tenant: &str) {
+pub(super) async fn choose(fixture: &Fixture, tenant: &str) {
     let chooser = fixture.get("/auth/tenant").await.text().await.unwrap();
     assert_eq!(
         fixture
@@ -415,7 +415,7 @@ fn expire_job(fixture: &Fixture, tenant: &TenantId, id: &str) {
     );
 }
 
-struct ResearchTokens;
+pub(super) struct ResearchTokens;
 impl TokenSource<JobId> for ResearchTokens {
     fn next_token(&mut self) -> LeaseToken<JobId> {
         LeaseToken::new("renewed-workflow-fixture").unwrap()
@@ -716,7 +716,7 @@ async fn w10_event_inbox_continuation_is_readonly() {
     );
 }
 
-fn attempt_snapshot(
+pub(super) fn attempt_snapshot(
     tenant: &TenantId,
     id: &str,
     query_id: &str,

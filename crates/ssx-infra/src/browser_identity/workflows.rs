@@ -1,4 +1,4 @@
-//! Tenant-scoped retained workflow reads and saved-search actions.
+//! Tenant-scoped retained workflow reads and actions.
 mod evidence;
 use self::evidence::Evidence;
 use super::{equals, hex, mac};
@@ -9,7 +9,10 @@ use crate::{
     },
     valkey::{
         Failure, Valkey,
-        research::{self, JobRead, ResearchStore},
+        research::{
+            self, ResearchStore,
+            browser::{BrowserResearchAction, BrowserResearchAdmission, BrowserResearchCommand},
+        },
         saved::{
             self, SavedStore,
             events::{EventError, SavedReportPageError},
@@ -22,9 +25,9 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ssx_application::{
     PortFuture,
     browser_identity::{
-        BrowserEvidenceSection, BrowserMutation, BrowserSavedControl as Control, BrowserSavedInbox,
-        BrowserWorkflow, BrowserWorkflowDetail, BrowserWorkflowItem, BrowserWorkflowKind as Kind,
-        BrowserWorkflowPage, BrowserWorkflowRead,
+        BrowserEvidenceSection, BrowserMutation, BrowserResearchControl,
+        BrowserSavedControl as Control, BrowserSavedInbox, BrowserWorkflow, BrowserWorkflowDetail,
+        BrowserWorkflowItem, BrowserWorkflowKind as Kind, BrowserWorkflowPage, BrowserWorkflowRead,
     },
     policy::{PolicyService, ScopeProposal},
     saved::{SavedLimits, SavedPolicy},
@@ -407,21 +410,25 @@ impl BrowserWorkflows {
         if !valid_id(id) || !self.kind_granted(kind) {
             return Err(BrowserError::Missing);
         }
-        let row = match kind {
+        let (row, mut research_control) = match kind {
             Kind::Research | Kind::DependencyDossier => {
                 let id = JobId::new(id).map_err(|_| BrowserError::Missing)?;
-                match ResearchStore::new(self.store.clone(), tenant.clone())
-                    .load(&id)
+                let snapshot = ResearchStore::new(self.store.clone(), tenant.clone())
+                    .browser_snapshot(&id)
                     .await
-                {
-                    JobRead::Found(job) if research_kind(&job) == kind => {
-                        Retained::Research(job, kind)
-                    }
-                    JobRead::Unavailable | JobRead::Closed => {
-                        return Err(BrowserError::Unavailable);
-                    }
-                    _ => return Err(BrowserError::Missing),
+                    .map_err(research_error)?;
+                if research_kind(&snapshot.job) != kind {
+                    return Err(BrowserError::Missing);
                 }
+                let control = (kind == Kind::Research).then(|| BrowserResearchControl {
+                    revision: snapshot.revision(),
+                    can_cancel: snapshot.can_cancel(now),
+                    can_retry: context.grants.contains("workflow.research.retry")
+                        && snapshot.can_retry(now),
+                    cancellation_requested: snapshot.job.cancel_requested
+                        && matches!(snapshot.job.state.as_str(), "queued" | "running"),
+                });
+                (Retained::Research(snapshot.job, kind), control)
             }
             Kind::SavedSearch => {
                 let id = SavedSearchId::new(id).map_err(|_| BrowserError::Missing)?;
@@ -436,7 +443,7 @@ impl BrowserWorkflows {
                     .await
                     .map_err(store_error)?
                 {
-                    RecordRead::Found(row) => Retained::Staged(row),
+                    RecordRead::Found(row) => (Retained::Staged(row), None),
                     _ => return Err(BrowserError::Missing),
                 }
             }
@@ -447,9 +454,18 @@ impl BrowserWorkflows {
         let evidence = Evidence::new(self, tenant);
         evidence.validate_source(&row).await?;
         let sections = evidence.sections(&row).await?;
+        if let Some(control) = &mut research_control
+            && control.can_retry
+        {
+            let id = JobId::new(id).map_err(|_| BrowserError::Missing)?;
+            control.can_retry = ResearchStore::new(self.store.clone(), tenant.clone())
+                .browser_retry_unleased(&id)
+                .await;
+        }
         Ok(BrowserWorkflowPage::Detail(BrowserWorkflowDetail {
             item: row.item(),
             evidence: sections,
+            research_control,
             saved_control: None,
             saved_inbox: None,
         }))
@@ -562,9 +578,61 @@ impl BrowserWorkflows {
         Ok(BrowserWorkflowPage::Detail(BrowserWorkflowDetail {
             item: row.item(),
             evidence,
+            research_control: None,
             saved_control,
             saved_inbox,
         }))
+    }
+
+    async fn research_mutation(
+        &self,
+        context: &BrowserContext,
+        command: BrowserMutation<'_>,
+        action: BrowserResearchAction,
+        grant: &str,
+    ) -> Result<(), BrowserError> {
+        if !context.grants.contains("workflow.read")
+            || !context.grants.contains(grant)
+            || !self.kind_granted(Kind::Research)
+            || !valid_id(command.id)
+        {
+            return Err(BrowserError::Missing);
+        }
+        let tenant = TenantId::new(&context.tenant_id).map_err(|_| BrowserError::Missing)?;
+        let id = JobId::new(command.id).map_err(|_| BrowserError::Missing)?;
+        let store = ResearchStore::new(self.store.clone(), tenant.clone());
+        let clock = SavedStore::new(self.store.clone(), tenant.clone());
+        let command = BrowserResearchCommand {
+            id: &id,
+            action,
+            revision: command.revision,
+            principal: &context.principal_id,
+            idempotency: command.idempotency,
+        };
+        // A drift reply happens before any write. Recheck current object, policy
+        // and source before asking Valkey to match a receipt or admit the request.
+        for _ in 0..3 {
+            let now = clock.now().await.map_err(browser_error)?;
+            let now = WallClockTimestamp::new(now).map_err(|_| BrowserError::Unavailable)?;
+            let snapshot = store.browser_snapshot(&id).await.map_err(research_error)?;
+            if research_kind(&snapshot.job) != Kind::Research {
+                return Err(BrowserError::Missing);
+            }
+            let row = Retained::Research(snapshot.job.clone(), Kind::Research);
+            if !self.permitted(&row, now) {
+                return Err(BrowserError::Missing);
+            }
+            Evidence::new(self, &tenant).validate_source(&row).await?;
+            match store
+                .browser_mutate(&snapshot, command, now)
+                .await
+                .map_err(research_error)?
+            {
+                BrowserResearchAdmission::Accepted => return Ok(()),
+                BrowserResearchAdmission::Drifted => (),
+            }
+        }
+        Err(BrowserError::Unavailable)
     }
 }
 
@@ -598,6 +666,10 @@ fn research_error(error: research::Error) -> BrowserError {
         research::Error::Invalid(_) | research::Error::Missing | research::Error::Expired => {
             BrowserError::Missing
         }
+        research::Error::Conflict => BrowserError::Conflict,
+        research::Error::Store(Failure::CompletionUnknown | Failure::ScriptErrorMayHaveWritten) => {
+            BrowserError::CompletionUnknown
+        }
         research::Error::Store(error) => store_error(error),
         _ => BrowserError::Unavailable,
     }
@@ -611,6 +683,10 @@ fn store_error(error: Failure) -> BrowserError {
 }
 
 impl BrowserWorkflow for BrowserWorkflows {
+    fn atomic_research_actions(&self) -> bool {
+        true
+    }
+
     fn read<'a>(
         &'a self,
         context: &'a BrowserContext,
@@ -649,6 +725,26 @@ impl BrowserWorkflow for BrowserWorkflows {
     ) -> PortFuture<'a, Result<(), BrowserError>> {
         Box::pin(async move {
             let grant = match (command.kind, command.action) {
+                ("research", "cancel") => {
+                    return self
+                        .research_mutation(
+                            context,
+                            command,
+                            BrowserResearchAction::Cancel,
+                            "workflow.research.cancel",
+                        )
+                        .await;
+                }
+                ("research", "retry") => {
+                    return self
+                        .research_mutation(
+                            context,
+                            command,
+                            BrowserResearchAction::Retry,
+                            "workflow.research.retry",
+                        )
+                        .await;
+                }
                 ("saved_search", "pause" | "resume") => "workflow.saved.control",
                 ("saved_search", "ack") => "workflow.saved.ack",
                 _ => return Err(BrowserError::Missing),

@@ -1,4 +1,5 @@
 //! Tenant-scoped research authority built on F07. No worker loop or provider calls.
+pub(crate) mod browser;
 pub mod census;
 use super::{
     Failure, Ownership, Read, TokenSource, Valkey, keys,
@@ -7,7 +8,7 @@ use super::{
 use sha2::{Digest, Sha256};
 use ssx_domain::{
     AttemptId, DomainError, FiniteF64, JobId, LeaseToken, TenantId, WallClockTimestamp,
-    research::ResearchJob,
+    research::{ResearchCeilings, ResearchJob},
 };
 use std::{
     collections::BTreeSet,
@@ -17,6 +18,13 @@ use std::{
         atomic::{AtomicUsize, Ordering},
     },
 };
+/// The native worker and browser admission use the same research ceilings.
+pub const NATIVE_RESEARCH_CEILINGS: ResearchCeilings = ResearchCeilings {
+    queries: 20,
+    engines_per_query: 10,
+    results: 500,
+};
+
 /// Logical research evidence horizon shared by the store and browser index.
 const RETENTION: NonZeroU64 = NonZeroU64::new(86_400).unwrap();
 /// Unlike a token-only write, CAS prevents two callers sharing one token from
