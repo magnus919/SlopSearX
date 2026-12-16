@@ -1,7 +1,7 @@
 //! Project selector inputs from the operator's pinned native collection.
 use super::{
     acquisition, coverage_request, coverage_response, frozen_collection_receipts,
-    frozen_pipeline::Pipeline,
+    frozen_pipeline::{Pipeline, capture_url},
     frozen_pools::{availability_document, availability_row},
     frozen_request_ledger::{canonical_body, read},
     selector_inputs::{project_cards, project_research},
@@ -10,7 +10,7 @@ use super::{
 };
 use nix::dir::Dir;
 use serde_json::{Value, json};
-use ssx_application::{normalise_url, parsed_url};
+use ssx_application::normalise_url;
 use ssx_json::{JsonProfile, canonical_json_text};
 use std::{collections::BTreeSet, io::Write, path::Path};
 
@@ -142,29 +142,6 @@ fn project(pool: &Value, row: &Value, scheduled: &Value) -> Result<Value, String
         _ => return Err("invalid frozen collection operation kind".into()),
     }
     Ok(input)
-}
-
-fn capture_url(raw: &str) -> Option<String> {
-    if raw.is_empty() || raw.len() > 4_096 {
-        return None;
-    }
-    let [scheme, authority, ..]: [String; 6] = parsed_url(raw)?.try_into().ok()?;
-    if !matches!(scheme.as_str(), "http" | "https") || authority.contains('@') {
-        return None;
-    }
-    let (host, port) = if let Some(bracketed) = authority.strip_prefix('[') {
-        let (host, suffix) = bracketed.split_once(']')?;
-        (host, suffix.strip_prefix(':').unwrap_or_default())
-    } else {
-        authority.split_once(':').unwrap_or((&authority, ""))
-    };
-    if host.is_empty()
-        || !port.is_empty()
-            && (!port.bytes().all(|byte| byte.is_ascii_digit()) || port.parse::<u16>().is_err())
-    {
-        return None;
-    }
-    Some(normalise_url(raw))
 }
 
 fn capture_bindings(pool: &Value) -> Result<Vec<Value>, String> {
@@ -300,6 +277,22 @@ pub(super) fn prepare_pipeline(
     Ok(projected["pipeline"].take())
 }
 
+pub(super) fn prepare_registered_stage(
+    root: &Path,
+    manifest_pin: &str,
+    admission_pin: &str,
+    evidence_pin: &str,
+) -> Result<Value, String> {
+    prepare_collection_output(
+        root,
+        manifest_pin,
+        admission_pin,
+        evidence_pin,
+        true,
+        Some(Pipeline::default()),
+    )
+}
+
 fn prepare_collection_output(
     root: &Path,
     manifest_pin: &str,
@@ -413,6 +406,31 @@ fn prepare_collection_output(
     }
     if let Some(pipeline) = pipeline {
         output["pipeline"] = pipeline.finish(&manifest, admission_pin, &output, &evidence)?;
+        for (field, filename, pin) in [
+            (
+                "retained_collection_evidence_json",
+                "frozen-pool-evidence.json",
+                evidence_pin,
+            ),
+            (
+                "retained_collection_receipt_json",
+                "collector-receipt.json",
+                evidence["collector_receipt_sha256"]
+                    .as_str()
+                    .ok_or("collector receipt pin missing")?,
+            ),
+        ] {
+            let bytes = read(&dir, filename, LIMIT)?;
+            if digest(&bytes) != pin {
+                return Err(
+                    "retained collection terminal artifact changed during projection".into(),
+                );
+            }
+            output[field] = json!(
+                String::from_utf8(bytes)
+                    .map_err(|_| "retained collection artifact is not UTF-8")?
+            );
+        }
     }
     Ok(output)
 }

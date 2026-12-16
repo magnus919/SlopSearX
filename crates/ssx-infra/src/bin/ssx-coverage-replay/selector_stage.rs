@@ -372,8 +372,37 @@ pub(super) async fn cli(
     index_pin: &str,
 ) -> Result<(), String> {
     let (inputs, manifest) = selector_inputs::prepare_with_manifest(snapshots, snapshot_pin)?;
+    let result = replay_verified(
+        &inputs,
+        &manifest,
+        snapshot_pin,
+        (registration, registration_pin),
+        archive,
+        (index, index_pin),
+    )
+    .await?;
+    let mut stdout = std::io::stdout().lock();
+    serde_json::to_writer(&mut stdout, &result).map_err(|error| error.to_string())?;
+    stdout.write_all(b"\n").map_err(|error| error.to_string())?;
+    if result["status"] == "complete" {
+        Ok(())
+    } else {
+        Err("selector stage replay inconclusive".into())
+    }
+}
+
+pub(super) async fn replay_verified(
+    inputs: &Value,
+    manifest: &Value,
+    snapshot_pin: &str,
+    registration: (&Path, &str),
+    archive: &Path,
+    index: (&Path, &str),
+) -> Result<Value, String> {
+    let (registration, registration_pin) = registration;
+    let (index, index_pin) = index;
     let registration: Registration = read_pinned(registration, registration_pin)?;
-    let operations = schedule(&inputs, &manifest, &registration)?;
+    let operations = schedule(inputs, manifest, &registration)?;
     let index: ArchiveIndex = read_pinned(index, index_pin)?;
     if index.schema != "slopsearx-coverage-selector-archive-index/1"
         || index.stage_uuid != registration.stage_uuid
@@ -428,7 +457,7 @@ pub(super) async fn cli(
                 ));
             }
             let (result, w0_full_order) =
-                replay_operation(&inputs, snapshot_pin, op, id, archive, receipt_pin)
+                replay_operation(inputs, snapshot_pin, op, id, archive, receipt_pin)
                     .await
                     .map_err(|error| format!("selector operation {}: {error}", op.id))?;
             if let (Some(native_full_order), Some(row)) = (w0_full_order.as_ref(), op.acquisition) {
@@ -488,14 +517,7 @@ pub(super) async fn cli(
         fresh_execution_authorized: false,
         quality_credit: false,
     };
-    let mut stdout = std::io::stdout().lock();
-    serde_json::to_writer(&mut stdout, &result).map_err(|error| error.to_string())?;
-    stdout.write_all(b"\n").map_err(|error| error.to_string())?;
-    if complete {
-        Ok(())
-    } else {
-        Err("selector stage replay inconclusive".into())
-    }
+    serde_json::to_value(result).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

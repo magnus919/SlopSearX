@@ -15,6 +15,29 @@ pub(super) fn canonical_line(value: &Value) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+pub(super) fn capture_url(raw: &str) -> Option<String> {
+    if raw.is_empty() || raw.len() > 4_096 {
+        return None;
+    }
+    let [scheme, authority, ..]: [String; 6] = ssx_application::parsed_url(raw)?.try_into().ok()?;
+    if !matches!(scheme.as_str(), "http" | "https") || authority.contains('@') {
+        return None;
+    }
+    let (host, port) = if let Some(bracketed) = authority.strip_prefix('[') {
+        let (host, suffix) = bracketed.split_once(']')?;
+        (host, suffix.strip_prefix(':').unwrap_or_default())
+    } else {
+        authority.split_once(':').unwrap_or((&authority, ""))
+    };
+    if host.is_empty()
+        || !port.is_empty()
+            && (!port.bytes().all(|byte| byte.is_ascii_digit()) || port.parse::<u16>().is_err())
+    {
+        return None;
+    }
+    Some(ssx_application::normalise_url(raw))
+}
+
 #[cfg(unix)]
 #[derive(Default)]
 pub(super) struct Pipeline {
@@ -273,13 +296,13 @@ pub(super) fn prepare_consumer(
         {
             return Err("frozen consumer card source order mismatch".into());
         }
-        requests.push(json!({
-            "task_index":index + 1,"task_id":supplied.task_id,"task_question":task["query"],
-            "purpose":task["purpose"],"critical_checks":supplied.critical_checks,"card_ids":order,
-            "source_id_by_card_id":sources,"captures":captures,
-            "expected_capture_inventory_sha256":digest(&canonical(captures)?),
-            "orders":supplied.orders,
-        }));
+        requests.push(compose_pair_input(
+            index,
+            task,
+            &supplied.critical_checks,
+            &supplied.orders,
+            captures,
+        )?);
     }
     let pair_input = serde_json::to_vec(&json!(requests)).map_err(|error| error.to_string())?;
     let material = answer_pairs::prepare_material(&pair_input, &input.stage_uuid)?;
@@ -293,6 +316,22 @@ pub(super) fn prepare_consumer(
         "answer_pair_input_sha256":digest(&pair_input),
         "answer_task_material_sha256":digest(&material),"answer_task_material":answer_material,
         "provider_requests":0,"fresh_execution_authorized":false,"quality_credit":false,
+    }))
+}
+
+pub(super) fn compose_pair_input(
+    index: usize,
+    task: &Value,
+    critical_checks: &Value,
+    orders: &Value,
+    captures: &Value,
+) -> Result<Value, String> {
+    Ok(json!({
+        "task_index":index + 1, "task_id":task["task_id"], "task_question":task["query"],
+        "purpose":task["purpose"], "critical_checks":critical_checks, "card_ids":task["native_order"],
+        "source_id_by_card_id":task["source_id_by_card_id"], "captures":captures,
+        "expected_capture_inventory_sha256":digest(&canonical(captures)?),
+        "orders":orders,
     }))
 }
 

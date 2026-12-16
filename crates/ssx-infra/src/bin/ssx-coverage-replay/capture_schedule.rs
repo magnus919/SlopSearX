@@ -172,8 +172,11 @@ fn valid_id(value: &str, limit: usize, punctuation: &[u8]) -> bool {
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || punctuation.contains(&byte))
 }
 
-fn source_key(source: &Source) -> Option<String> {
-    let url = source.url.as_deref()?;
+/// Return the canonical identity only when the original URL is eligible for capture.
+pub(super) fn eligible_source_key(url: &str) -> Option<String> {
+    if url.len() > MAX_URL_BYTES {
+        return None;
+    }
     let decision = classify_retrieval_url(url);
     (decision.status == "ok"
         && matches!(decision.scheme.as_deref(), Some("http" | "https"))
@@ -203,7 +206,7 @@ fn operations(manifest: &Manifest) -> Result<(Vec<Value>, usize), String> {
         {
             return Err("invalid or duplicate capture source row".into());
         }
-        let key = source_key(source);
+        let key = source.url.as_deref().and_then(eligible_source_key);
         let identity = (key.is_some(), key.as_deref().or(source.url.as_deref()));
         if identities
             .insert(
