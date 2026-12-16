@@ -294,3 +294,29 @@ The `results-normal` journey records whether the browser saw a visible
 `complementary` landmark named `Search summary`, the predicate in frozen browser
 assertion B:L96. The T03 validator requires `search_summary_visible: true` in
 each contract browser receipt and a null value for other scenarios.
+
+## Contrast and public view parity
+
+The browser gate records contrast for the empty search placeholder, search and
+footer hints, result path, filter help, and enforcement text in Dark and
+Darker. Paired captures with text hidden locate rendered glyph pixels. The gate
+checks 4.5:1 using the computed text color against the matching background at
+the three lowest-contrast glyph pixels. For search and result focus, it checks
+3:1 at three points on each exterior outline edge against the same pixels with
+the outline hidden. An obscured result outline must fail in both themes while the
+link remains keyboard-focused. The gate retains painted and hidden PNGs and the sampled coordinates and
+colors for each measurement. Text also has black and white calibration PNGs at
+the same crop. The Rust gate decodes the images and checks the recorded RGB
+values at those coordinates. The three highest-coverage glyph pixels must
+agree with the claimed effective foreground and reach 4.5:1 after accounting
+for antialiasing. Rust also recomputes the glyph count, lowest text contrast
+samples, and focus ratios.
+
+The public view parity journey renders a bounded OpenAlex result and reads the
+JSON and YAML URLs from the browser. One fixture acquisition supplies all three
+views. Retained receipts compare the query, result count, title, URL, snippet,
+source attribution, publication date, source outcome, and publication-date
+proof. HTML also explains unsupported language and SafeSearch. The machine
+formats retain their established metadata fields. Strict SafeSearch and
+restricted-source denials agree on HTTP status, message and field in all three
+formats, with zero fixture acquisition. JSON and YAML retain the same error codes.

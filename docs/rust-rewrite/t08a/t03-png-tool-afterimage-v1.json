@@ -1,0 +1,58 @@
+{
+  "schema": "T03_PNG_TOOL_AFTERIMAGE_V1",
+  "baseline_commit": "2f4db5c235ff043aa525c6ada28a2a4ccd73c6c9",
+  "rows": [
+    {
+      "path": "Cargo.lock",
+      "prior": {
+        "bytes": 101640,
+        "sha256": "e9ce038493984cc7609a537138848a96bd234dad236cfa92c24d3c0540123493",
+        "mode": "0644",
+        "git_blob": "f529a567b9088a4781a62b055a78a165662ba672"
+      },
+      "current": {
+        "bytes": 102150,
+        "sha256": "aed62f7ae54f874e6b272ccd15bc7032bf36f97916a4794d9af799fd6079c292",
+        "mode": "0644"
+      },
+      "edits": [
+        {
+          "offset": 21123,
+          "remove_utf8": "",
+          "insert_utf8": "[[package]]\nname = \"fdeflate\"\nversion = \"0.3.5\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"d8090f921a24b04994d9929e204f50b498a33ea6ba559ffaa05e04f7ee7fb5ab\"\ndependencies = [\n \"simd-adler32\",\n]\n\n"
+        },
+        {
+          "offset": 49636,
+          "remove_utf8": "",
+          "insert_utf8": "[[package]]\nname = \"png\"\nversion = \"0.18.1\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"60769b8b31b2a9f263dae2776c37b1b28ae246943cf719eb6946a1db05128a61\"\ndependencies = [\n \"bitflags\",\n \"crc32fast\",\n \"fdeflate\",\n \"flate2\",\n \"miniz_oxide\",\n]\n\n"
+        },
+        {
+          "offset": 98303,
+          "remove_utf8": "",
+          "insert_utf8": " \"png\",\n"
+        }
+      ]
+    },
+    {
+      "path": "crates/xtask/Cargo.toml",
+      "prior": {
+        "bytes": 1024,
+        "sha256": "c13d53e4f1d97ec68d120dbc5efd907ce0e35e126aca8ab5bf591c10cc22b481",
+        "mode": "0644",
+        "git_blob": "ebc9b18a70b8756074e0aca2dcb8e0cd186c3eed"
+      },
+      "current": {
+        "bytes": 1040,
+        "sha256": "25ffd15a7cb96f93a5c9537236b6a6e86af52b0424f47ae5b4406b12a04e53ac",
+        "mode": "0644"
+      },
+      "edits": [
+        {
+          "offset": 525,
+          "remove_utf8": "",
+          "insert_utf8": "png = \"=0.18.1\"\n"
+        }
+      ]
+    }
+  ]
+}

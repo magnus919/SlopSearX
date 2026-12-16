@@ -102,6 +102,8 @@ const requiredByScenario = {
     'viewport-narrow',
     'viewport-320css',
     'reduced-motion',
+    'browser-machine-parity',
+    'contrast',
   ],
   'cached-error': ['cached-error'],
   'rate-limited': ['rate-limited'],
@@ -136,6 +138,8 @@ let baseUrl = '';
 let scenario = '';
 let dateRoundtripEvidence = null;
 let searchSummaryVisible = null;
+const publicViewParity = { success: null, denials: [] };
+let contrastEvidence = null;
 
 function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
@@ -593,6 +597,297 @@ async function collectContractBudgets(landingMetric, resultsMetric, page) {
   }
 }
 
+async function machineViews(page, urls, status) {
+  const observations = {};
+  for (const [format, url] of Object.entries(urls)) {
+    assert.equal(url.origin, new URL(baseUrl).origin);
+    assert.equal(url.pathname, '/search');
+    assert.equal(url.searchParams.get('format'), format);
+    const response = await page.request.get(url.href, { maxRedirects: 0 });
+    assert.equal(response.status(), status);
+    assert.equal(response.url(), url.href);
+    const contentType = response.headers()['content-type'];
+    assert.equal(contentType.split(';', 1)[0], format === 'json' ? 'application/json' : 'text/vnd.yaml+markdown');
+    observations[format] = { url: response.url(), status, content_type: contentType, body: await response.text() };
+  }
+  return observations;
+}
+
+async function recordDenial(page, response, field) {
+  const urls = {};
+  for (const format of ['json', 'yaml']) {
+    const url = new URL(response.url());
+    url.searchParams.set('format', format);
+    urls[format] = url;
+  }
+  const alert = page.getByRole('alert');
+  assert(await alert.isVisible());
+  assert.equal(await alert.locator('p').innerText(), `Field: ${field}`);
+  publicViewParity.denials.push({
+    url: response.url(),
+    status: response.status(),
+    field: await page.locator('body').getAttribute('data-invalid-field'),
+    alert_message: await alert.locator('strong').innerText(),
+    machine: await machineViews(page, urls, response.status()),
+  });
+}
+
+async function recordViewParity(page) {
+  const query = 't03-view-parity';
+  const response = await searchByQuery(page, query, {
+    engines: 'openalex', language: 'fr', safesearch: '1', pageno: '1',
+    date_from: '2024-02-29', date_to: '2024-02-29',
+  });
+  assert.equal(response.status(), 200);
+  const card = page.locator('article[data-result-card]');
+  assert.equal(await card.count(), 1);
+  const link = card.locator('.result-link');
+  assert(await link.isVisible());
+  const urls = {};
+  for (const [format, label] of [['json', 'Open JSON view ↗'], ['yaml', 'Open YAML view ↗']]) {
+    const view = page.getByRole('link', { name: label, exact: true });
+    assert(await view.isVisible());
+    urls[format] = new URL(await view.getAttribute('href'), response.url());
+  }
+  publicViewParity.success = {
+    url: response.url(),
+    status: response.status(),
+    query: await page.getByRole('heading', { level: 1 }).innerText(),
+    result: {
+      title: await link.innerText(),
+      url: await link.getAttribute('href'),
+      content: await card.locator('.result-content').innerHTML(),
+      engines: await card.locator('.result-meta .result-pill').allTextContents(),
+      published: await card.locator('time').getAttribute('datetime'),
+    },
+    responsive: await page.locator('.results-top .summary').innerText(),
+    enforcement: await page.locator('p.enforcement[data-filter]').evaluateAll(elements =>
+      Object.fromEntries(elements.map(node => [node.dataset.filter, node.dataset.status]))),
+    date_proof: await page.locator('[data-publication-date-proof]').evaluate(element => {
+      const text = selector => element.querySelector(selector).textContent;
+      const bounds = attribute => Object.fromEntries(['date_from', 'date_to'].map(name => [
+        name, text(`[data-date-bound="${name}"] [data-date-${attribute}]`),
+      ]));
+      return {
+        status: text('[data-date-status]'),
+        engines: [text('[data-date-engine]')],
+        enforced_by: [text('[data-date-provenance]')],
+        requested: bounds('requested'),
+        applied: bounds('applied'),
+      };
+    }),
+    machine: await machineViews(page, urls, 200),
+  };
+}
+
+const outlineSides = ['top', 'right', 'bottom', 'left'];
+
+async function measureContrast(page, theme, id, selector, { pseudo = null, focus = false, obscured = false } = {}) {
+  const target = page.locator(selector).first();
+  await target.scrollIntoViewIfNeeded();
+  assert(await target.isVisible(), id);
+  const computed = await target.evaluate((element, { pseudo, focus }) => {
+    const style = getComputedStyle(element, pseudo);
+    const bounds = element.getBoundingClientRect().toJSON();
+    const textBounds = [];
+    if (!focus && !pseudo) {
+      // Use the element's own copy, even when it includes a differently colored label.
+      for (const node of element.childNodes) {
+        if (node.nodeType !== Node.TEXT_NODE || !node.textContent.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        textBounds.push(...Array.from(range.getClientRects(), rect => rect.toJSON()));
+      }
+    }
+    if (pseudo) {
+      if (element.value || !element.placeholder) throw Error('empty placeholder required');
+      textBounds.push(bounds);
+    }
+    return {
+      color: focus ? style.outlineColor : style.color,
+      opacity: Number(style.opacity),
+      focusVisible: element.matches(':focus-visible'),
+      outlineStyle: style.outlineStyle,
+      outlineWidth: parseFloat(style.outlineWidth),
+      outlineOffset: parseFloat(style.outlineOffset),
+      bounds, textBounds,
+      viewport: { width: innerWidth, height: innerHeight },
+    };
+  }, { pseudo, focus });
+
+  if (focus) {
+    assert(computed.focusVisible && computed.outlineStyle === 'solid' && computed.outlineWidth > 0 &&
+      computed.outlineOffset >= 0, id);
+  }
+  const { bounds, textBounds, viewport } = computed;
+  const pad = focus ? Math.ceil(computed.outlineWidth + computed.outlineOffset) + 2 : 0;
+  const x = Math.max(0, Math.floor(bounds.left) - pad);
+  const y = Math.max(0, Math.floor(bounds.top) - pad);
+  const clip = {
+    x, y,
+    width: Math.min(viewport.width, Math.ceil(bounds.right) + pad) - x,
+    height: Math.min(viewport.height, Math.ceil(bounds.bottom) + pad) - y,
+  };
+  const shot = { clip, animations: 'disabled', scale: 'css', caret: 'hide' };
+  const control = obscured ? `html::after {
+    content: '';
+    position: fixed;
+    top: ${clip.y}px;
+    left: ${clip.x}px;
+    width: ${clip.width}px;
+    height: ${clip.height}px;
+    box-sizing: border-box;
+    border: ${pad}px solid #333;
+    z-index: 2147483647;
+    pointer-events: none;
+  }` : '';
+  const textSelector = pseudo ? `${selector}${pseudo}` : selector;
+  const hidden = focus ? `${selector} { outline-color: transparent !important; }`
+    : `${textSelector} { color: transparent !important; text-shadow: none !important; }`;
+  const captures = {
+    painted: await page.screenshot({ ...shot, style: control }),
+    background: await page.screenshot({ ...shot, style: control + hidden }),
+  };
+  if (!focus) {
+    // Keep the crop and glyph geometry fixed while measuring the text's coverage.
+    for (const [state, color] of [['ink-black', '#000'], ['ink-white', '#fff']]) {
+      captures[state] = await page.screenshot({
+        ...shot,
+        style: `${textSelector} { color: ${color} !important; opacity: 1 !important; text-shadow: none !important; }`,
+      });
+    }
+  }
+  const minimum = focus ? 3 : 4.5;
+  const result = await page.evaluate(async ({ pngs, clip, computed, focus, sides, minimum }) => {
+    const decode = async png => {
+      const image = new Image();
+      image.src = 'data:image/png;base64,' + png;
+      await image.decode();
+      if (image.naturalWidth !== clip.width || image.naturalHeight !== clip.height) {
+        throw Error('contrast capture size differs from viewport coordinates');
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = clip.width;
+      canvas.height = clip.height;
+      const context = canvas.getContext('2d');
+      context.drawImage(image, 0, 0);
+      return context.getImageData(0, 0, clip.width, clip.height).data;
+    };
+    const [paintedPixels, backgroundPixels] = await Promise.all(pngs.map(decode));
+    const components = computed.color.match(/[0-9.]+/g).map(Number);
+    const opacity = (components[3] ?? 1) * computed.opacity;
+    const foreground = components.slice(0, 3);
+    const luminance = rgb => rgb.reduce((sum, byte, i) => {
+      const c = byte / 255;
+      return sum + [0.2126, 0.7152, 0.0722][i] * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+    }, 0);
+    const compare = (x, y, side) => {
+      if (x < clip.x || x >= clip.x + clip.width || y < clip.y || y >= clip.y + clip.height) {
+        throw Error(`contrast coordinate outside viewport capture: ${side} ${x},${y}`);
+      }
+      const offset = ((y - clip.y) * clip.width + x - clip.x) * 4;
+      const painted = [...paintedPixels.slice(offset, offset + 3)];
+      const background = [...backgroundPixels.slice(offset, offset + 3)];
+      const delta = Math.max(...painted.map((channel, i) => Math.abs(channel - background[i])));
+      const measured = focus ? painted
+        : foreground.map((channel, i) => channel * opacity + background[i] * (1 - opacity));
+      const a = luminance(measured) + 0.05;
+      const b = luminance(background) + 0.05;
+      return { x, y, side, painted, background, delta, ratio: Math.max(a, b) / Math.min(a, b) };
+    };
+
+    const { bounds, textBounds, outlineWidth, outlineOffset } = computed;
+    if (focus) {
+      const center = outlineOffset + outlineWidth / 2;
+      const samples = sides.flatMap(side => [0.25, 0.5, 0.75].map(position => {
+        const points = {
+          top: [bounds.left + bounds.width * position, bounds.top - center],
+          right: [bounds.right + center, bounds.top + bounds.height * position],
+          bottom: [bounds.left + bounds.width * position, bounds.bottom + center],
+          left: [bounds.left - center, bounds.top + bounds.height * position],
+        };
+        return compare(...points[side].map(Math.floor), side);
+      }));
+      return { foreground, opacity, samples, glyph_pixels: null,
+        passes: samples.every(sample => sample.delta > 0 && sample.ratio >= minimum) };
+    }
+
+    // The paired text-hidden image preserves layout. Score only pixels to which
+    // visible glyphs contributed, using the CSS foreground for WCAG contrast.
+    const samples = [];
+    let glyphPixels = 0;
+    for (let y = clip.y; y < clip.y + clip.height; y++) {
+      for (let x = clip.x; x < clip.x + clip.width; x++) {
+        if (!textBounds.some(rect => x + 0.5 >= rect.left && x + 0.5 < rect.right &&
+          y + 0.5 >= rect.top && y + 0.5 < rect.bottom)) continue;
+        const sample = compare(x, y, null);
+        if (sample.delta === 0) continue;
+        glyphPixels++;
+        samples.push(sample);
+      }
+    }
+    const worst = samples.sort((a, b) => a.ratio - b.ratio).slice(0, 3);
+    return { foreground, opacity, samples: worst, glyph_pixels: glyphPixels,
+      passes: worst.length === 3 && worst[0].ratio >= minimum };
+  }, {
+    pngs: [captures.painted, captures.background].map(capture => capture.toString('base64')),
+    clip, computed, focus, sides: outlineSides, minimum,
+  });
+  const images = {};
+  for (const [state, bytes] of Object.entries(captures)) {
+    const filename = `contrast-${theme}-${id}-${state}.png`;
+    const path = pathFor(filename);
+    writeFileSync(path, bytes, { flag: 'wx' });
+    artifacts.push({
+      path, sha256: sha256(bytes), bytes: bytes.byteLength, kind: 'contrast-capture',
+      width: clip.width, height: clip.height,
+    });
+    images[state] = filename;
+  }
+  assert.equal(result.passes, !obscured, `${theme}/${id}: ${JSON.stringify(result)}`);
+  if (obscured) assert(result.samples.every(sample => sample.delta === 0), id);
+  return {
+    id, minimum, focus_visible: focus ? computed.focusVisible : null,
+    outline: focus ? { width: computed.outlineWidth, offset: computed.outlineOffset } : null,
+    clip, bounds, text_bounds: textBounds, images, ...result,
+  };
+}
+
+async function recordContrast() {
+  const context = await newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  try {
+    const page = await context.newPage();
+    attachPageEvidence(page);
+    const themes = [];
+    for (const theme of ['dark', 'darker']) {
+      await navigate(page, '/');
+      if (theme === 'darker') await page.getByRole('button', { name: 'Use darker mode', exact: true }).click();
+      assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
+      const samples = [];
+      samples.push(await measureContrast(page, theme, 'search-placeholder', '#portal-query', { pseudo: '::placeholder' }));
+      samples.push(await measureContrast(page, theme, 'search-hint', '.search-hint > span'));
+      samples.push(await measureContrast(page, theme, 'footer-hint', '.portal-footer > span'));
+      await page.locator('[data-theme-toggle]').focus();
+      await page.keyboard.press('Tab');
+      samples.push(await measureContrast(page, theme, 'search-focus', '#portal-query', { focus: true }));
+      await searchByQuery(page, 'valkey', { categories: 'general', language: 'fr' });
+      assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
+      samples.push(await measureContrast(page, theme, 'source-path', '.result-path'));
+      samples.push(await measureContrast(page, theme, 'scope-help', '#strict-safesearch-note'));
+      samples.push(await measureContrast(page, theme, 'enforcement', 'p.enforcement[data-filter="language"]'));
+      await page.locator('a.brand').focus();
+      await page.keyboard.press('j');
+      samples.push(await measureContrast(page, theme, 'result-focus', '.result-link', { focus: true }));
+      const obscured = await measureContrast(page, theme, 'obscured-result-focus', '.result-link',
+        { focus: true, obscured: true });
+      themes.push({ theme, samples, obscured });
+    }
+    return themes;
+  } finally {
+    await context.close();
+  }
+}
+
 async function runContract() {
   interactionControls = await timingControls(browser);
   const context = await newContext({ viewport: { width: 1440, height: 900 } });
@@ -943,10 +1238,12 @@ async function runContract() {
     assert.deepEqual((await safeSearch.getAttribute('aria-describedby')).match(/\S+/g), [
       'portal-error', 'strict-safesearch-note',
     ]);
+    await recordDenial(page, strict, 'safesearch');
     const sensitive = await searchByQuery(page, 'restricted', { engines: 'hibp' });
     assert.equal(sensitive.status(), 403);
     assert.equal(await page.locator('select[name="engines"]').count(), 0);
     assert.equal(await page.locator('body').getAttribute('data-invalid-field'), 'engines');
+    await recordDenial(page, sensitive, 'engines');
   });
 
   await check('malicious-content', async () => {
@@ -1186,6 +1483,8 @@ async function runContract() {
   assert(resultsMetric, 'results budget sample was not captured');
   if (throttled) await collectContractBudgets(landingMetric, resultsMetric, page);
 
+  await check('browser-machine-parity', () => recordViewParity(page));
+  await check('contrast', async () => { contrastEvidence = await recordContrast(); });
   await context.close();
   contractBudgetProfileRequired = false;
 }
@@ -1318,7 +1617,14 @@ async function writeRuntimeEvidence() {
 }
 
 async function writeDateRoundtripEvidence() {
-  if (scenario !== 'contract' || !dateRoundtripEvidence) return;
+  if (scenario !== 'contract') return;
+  for (const [kind, data] of [['public-view-parity', publicViewParity], ['contrast', contrastEvidence]]) {
+    const path = pathFor(`${scenario}.${kind}.json`);
+    const bytes = Buffer.from(JSON.stringify(data, null, 2) + '\n');
+    writeFileSync(path, bytes, { flag: 'wx' });
+    artifacts.push({ path, sha256: sha256(bytes), bytes: bytes.byteLength, kind, width: null, height: null });
+  }
+  if (!dateRoundtripEvidence) return;
   const path = pathFor(scenario + '.browser-date-roundtrip.json');
   const bytes = Buffer.from(JSON.stringify(dateRoundtripEvidence, null, 2) + '\n');
   writeFileSync(path, bytes, { flag: 'wx' });
