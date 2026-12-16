@@ -15,6 +15,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "o04/suggestions.rs"]
+mod suggestions;
+
 const SERVER: &str = env!("CARGO_BIN_EXE_ssx-server");
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(15);
@@ -113,6 +116,7 @@ fn mediawiki_fixture() -> (SocketAddr, thread::JoinHandle<Vec<String>>) {
                     Err(error) => panic!("MediaWiki fixture accept: {error}"),
                 }
             };
+            stream.set_nonblocking(false).unwrap();
             stream.set_read_timeout(Some(IO_TIMEOUT)).unwrap();
             stream.set_write_timeout(Some(IO_TIMEOUT)).unwrap();
             let mut reader = BufReader::new(&stream);
@@ -159,6 +163,7 @@ fn single_upstream_fixture(
                 Err(error) => panic!("single upstream fixture accept: {error}"),
             }
         };
+        stream.set_nonblocking(false).unwrap();
         stream.set_read_timeout(Some(IO_TIMEOUT)).unwrap();
         stream.set_write_timeout(Some(IO_TIMEOUT)).unwrap();
         let mut reader = BufReader::new(&stream);
@@ -202,6 +207,7 @@ fn duckduckgo_fixture() -> (SocketAddr, thread::JoinHandle<Vec<(String, String)>
                     Err(error) => panic!("DuckDuckGo fixture accept: {error}"),
                 }
             };
+            stream.set_nonblocking(false).unwrap();
             stream.set_read_timeout(Some(IO_TIMEOUT)).unwrap();
             stream.set_write_timeout(Some(IO_TIMEOUT)).unwrap();
             let mut reader = BufReader::new(&stream);
@@ -683,6 +689,11 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
         "{request}"
     );
 
+    stop_server(&mut server, address);
+    suggestions::qualify(&scratch, &isolated_server, &socket);
+}
+
+fn stop_server(server: &mut Process, address: SocketAddr) {
     assert!(
         Command::new("/bin/kill")
             .args(["-TERM", &server.0.id().to_string()])

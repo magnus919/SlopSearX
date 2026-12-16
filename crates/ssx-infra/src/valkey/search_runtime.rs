@@ -10,8 +10,9 @@ use crate::{
     http::{AdapterHttp, Cancellation},
     search::{
         DistributedClientAdmission, EngineBinding, SearchDependencies, SearchService,
-        SearchSettings, SystemSearchClock,
+        SearchSettings, Suggestions, SystemSearchClock,
     },
+    suggest::SuggestionService,
     valkey::{Valkey, cache::ValkeyCache, rate::DistributedQuota},
 };
 use sha2::{Digest, Sha256};
@@ -340,6 +341,21 @@ pub async fn assemble_search(
     ));
     let clock = Arc::new(SystemSearchClock);
     let metrics = Arc::new(NoopSink);
+    let suggestions: Option<Arc<dyn Suggestions>> = config
+        .engines
+        .get("brave")
+        .filter(|_| config.enable_suggestions)
+        .and_then(|entry| entry.api_key.expose())
+        .filter(|key| !key.is_empty())
+        .map(|key| {
+            let provider: Arc<dyn Suggestions> =
+                Arc::new(SuggestionService::new(key.to_owned(), Some(store.clone())));
+            provider
+        });
+    // A shared canonical cache must distinguish replies generated with suggestions enabled.
+    let routing_extension = suggestions
+        .as_ref()
+        .map(|_| "suggestions:brave-ddg:v1".into());
     let search = SearchService::new(
         search_config.execution,
         SearchDependencies {
@@ -361,7 +377,7 @@ pub async fn assemble_search(
                 ranking_strategy: config.ranking.strategy.clone(),
                 work_group_version: "scholarly-work-v3".into(),
                 rerank_identity: None,
-                routing_extension: None,
+                routing_extension,
             },
             cache: Some(cache),
             client_admission: Some(Arc::new(DistributedClientAdmission {
@@ -371,7 +387,7 @@ pub async fn assemble_search(
                 )),
                 fail_closed: true,
             })),
-            suggestions: None,
+            suggestions,
             jev: None,
             routing_cache: None,
             metrics: metrics.clone(),
