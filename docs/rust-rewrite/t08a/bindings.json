@@ -357,8 +357,17 @@
     },
     {
       "path": "crates/xtask/src/main.rs",
-      "bytes": 48542,
-      "sha256": "d6e6bf437e89b9c42bc716435b7b9e76fd3fd977077be992d8a6e41172297270",
+      "bytes": 48833,
+      "sha256": "9a06b2d344a7482710ef1853761e5906e7867aa8113d832f7116fd2374d5d40c",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ]
+    },
+    {
+      "path": "crates/xtask/src/w10.rs",
+      "bytes": 2081,
+      "sha256": "5d884b7e9617c07a1e436b42799e8c52e0602d144f57aa1242354cf645124d4b",
       "mode": 420,
       "unix_modes": [
         420
@@ -726,8 +735,8 @@
     },
     {
       "path": "docs/rust-rewrite/o02/upstream-contracts-source-successor-v1.rs",
-      "bytes": 49685,
-      "sha256": "1f0c2d99636977df89ebc913614a96da70d0fd937a40bef514699ca7e208e906",
+      "bytes": 52207,
+      "sha256": "783871870eda502b10601b289f79e088706601653ef415f4c8a7b46a3820dfda",
       "mode": 420,
       "unix_modes": [
         420
@@ -798,8 +807,8 @@
     },
     {
       "path": "docs/rust-rewrite/t03/source-successor-v1.rs",
-      "bytes": 44342,
-      "sha256": "31c36b1e569575bacd640d567c516357b553ec4af720a06571db4afe55e771f5",
+      "bytes": 47839,
+      "sha256": "eb39c878df18b18c44af2fc5fc55fb31549e9edba7e7918bf64030cf9c1f3e40",
       "mode": 420,
       "unix_modes": [
         420
@@ -827,6 +836,15 @@
       "path": "docs/rust-rewrite/t03/w07-lock-custody-successor-v2.json",
       "bytes": 10839,
       "sha256": "5b8575ef5b9c6148c80aae54dfd04c9e3503a42f5243633e00f762d193d536c5",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ]
+    },
+    {
+      "path": "docs/rust-rewrite/t03/w10-source-afterimages.json",
+      "bytes": 7500,
+      "sha256": "08386cd16c1f227628f9ae939b5b335da909093be4f5977728b3c56b2aa03867",
       "mode": 420,
       "unix_modes": [
         420
@@ -1293,12 +1311,12 @@
     },
     {
       "path": "docs/rust-rewrite/t08a/issue903-config-edge-successor.rs",
+      "bytes": 29180,
+      "sha256": "0bc55de61b4e49690e5b12e352cee9638eb8c23825147e852bdd73b0162c3077",
       "mode": 420,
       "unix_modes": [
         420
-      ],
-      "bytes": 28737,
-      "sha256": "dea2223a144517efbf4e38c59e1df4625d59e5304665d244e3aab9f8dbaef4e2"
+      ]
     },
     {
       "path": "docs/rust-rewrite/t08a/o07-collection-lease-infra-afterimage.json",
@@ -1917,6 +1935,15 @@
       "path": "docs/rust-rewrite/t08a/w07-test-dependency-source-successor-v1.rs",
       "bytes": 9109,
       "sha256": "169a759a449d4cdb1aefca39b454c6be1bac0a55537d3b2f90436d44753b9169",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ]
+    },
+    {
+      "path": "docs/rust-rewrite/t08a/w10-t03-reader-afterimage.json",
+      "bytes": 5632,
+      "sha256": "54c295a0276f41f36fce676afc2c1b9da0f25a44107f4f9daa09b4ffe7ae33c2",
       "mode": 420,
       "unix_modes": [
         420

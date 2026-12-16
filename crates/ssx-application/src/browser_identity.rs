@@ -71,6 +71,19 @@ pub trait BrowserIdentity: Send + Sync {
         object: Option<(&'a str, &'a str)>,
     ) -> PortFuture<'a, Result<(), BrowserError>>;
 }
+pub enum BrowserWorkflowPage {
+    Summary(String),
+    SavedSearches(Vec<BrowserSavedSearch>),
+    SavedSearch(BrowserSavedSearch),
+}
+
+pub struct BrowserSavedSearch {
+    pub id: String,
+    pub query: String,
+    pub revision: u64,
+    pub paused: bool,
+}
+
 /// W10 implements actual workflow operations. This seam never supplies tenant grants.
 pub trait BrowserWorkflow: Send + Sync {
     fn read<'a>(
@@ -78,7 +91,7 @@ pub trait BrowserWorkflow: Send + Sync {
         context: &'a BrowserContext,
         kind: Option<&'a str>,
         id: Option<&'a str>,
-    ) -> PortFuture<'a, Result<String, BrowserError>>;
+    ) -> PortFuture<'a, Result<BrowserWorkflowPage, BrowserError>>;
     fn mutate<'a>(
         &'a self,
         context: &'a BrowserContext,

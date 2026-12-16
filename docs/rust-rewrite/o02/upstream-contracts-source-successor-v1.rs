@@ -312,6 +312,49 @@ const SNAPSHOT_BATCH_SPANS: [(&str, &str); 2] = [
     ),
 ];
 
+const W10_MAIN_BYTES: usize = 48833;
+const W10_MAIN_SHA: &str = "9a06b2d344a7482710ef1853761e5906e7867aa8113d832f7116fd2374d5d40c";
+const W10_MAIN_SPANS: [(&str, &str); 3] = [
+    ("mod w09;\nmod w11;\n", "mod w09;\nmod w10;\nmod w11;\n"),
+    (
+        "        \"W09\" => w09::check(root, records),\n        \"W11\" => w11::check(root, records),\n",
+        "        \"W09\" => w09::check(root, records),\n        \"W10\" => w10::check(root, records),\n        \"W11\" => w11::check(root, records),\n",
+    ),
+    (
+        "    } else if id == \"W09\" {\n        w09::scope()\n",
+        "    } else if id == \"W10\" {\n        \"first W10 saved-search slice only: T09 direct TLS identity, real tenant-bound Valkey control and replay, locked Chromium keyboard journey; other workflow families and final W10 acceptance remain open\"\n    } else if id == \"W09\" {\n        w09::scope()\n",
+    ),
+];
+fn w10_main_prior(current: &[u8], mode: u32) -> Result<Vec<u8>> {
+    need(
+        mode == 0o644 && current.len() == W10_MAIN_BYTES && digest(current) == W10_MAIN_SHA,
+        "exact W10 registration main bytes/hash/mode",
+    )?;
+    let text = std::str::from_utf8(current).map_err(|error| error.to_string())?;
+    let mut prior = text.to_owned();
+    for (before, after) in W10_MAIN_SPANS {
+        need(prior.matches(after).count() == 1, "exact W10 main span")?;
+        prior = prior.replacen(after, before, 1);
+    }
+    need(
+        prior.len() == O04_MAIN_PHYSICAL_BYTES && digest(prior.as_bytes()) == O04_MAIN_PHYSICAL_SHA,
+        "W10 registration reconstructs the exact O04 readiness main",
+    )?;
+    let mut forward = prior.clone();
+    for (before, after) in W10_MAIN_SPANS {
+        need(
+            forward.matches(before).count() == 1,
+            "exact W10 predecessor span",
+        )?;
+        forward = forward.replacen(before, after, 1);
+    }
+    need(
+        forward.as_bytes() == current,
+        "complete W10 registration reconstruction",
+    )?;
+    Ok(prior.into_bytes())
+}
+
 const W09_MAIN_BYTES: usize = 48282;
 const W09_MAIN_SHA: &str = "a10badc17af803c073c22ff14d45ee5419f525e7cbc24857e18201cef9be5c20";
 
@@ -467,7 +510,8 @@ fn qualification_prior(current: &[u8], mode: u32) -> Result<Vec<u8>> {
 
 pub(crate) fn frame(path: &str, current: &[u8], mode: u32) -> Result<Vec<u8>> {
     if path == "crates/xtask/src/main.rs" {
-        let t07 = w09_main_prior(&readiness_main_prior(current, mode)?, mode)?;
+        let readiness = w10_main_prior(current, mode)?;
+        let t07 = w09_main_prior(&readiness_main_prior(&readiness, mode)?, mode)?;
         let predecessor = snapshot_batch_prior(&t07_main_prior(&t07, mode)?, mode)?;
         return historical_frame(path, &qualification_prior(&predecessor, mode)?, mode);
     }
@@ -641,7 +685,16 @@ pub(crate) fn controls(root: &Path, admitted_lock: &[u8]) -> Result<()> {
         let actual = if pin.path == "Cargo.lock" {
             admitted_lock.to_vec()
         } else {
-            let opened = physical(root, pin.path, O04_MAIN_PHYSICAL_BYTES)?;
+            let current = physical(root, pin.path, W10_MAIN_BYTES)?;
+            let opened = w10_main_prior(&current, 0o644)?;
+            let mut changed_w10 = current.clone();
+            changed_w10[0] ^= 1;
+            need(
+                w10_main_prior(&changed_w10, 0o644).is_err()
+                    && w10_main_prior(&opened, 0o644).is_err()
+                    && w10_main_prior(&current, 0o755).is_err(),
+                "W10 registration rejects altered, historical and executable main material",
+            )?;
             let w09 = readiness_main_prior(&opened, 0o644)?;
             let mut changed_readiness = opened.clone();
             changed_readiness[0] ^= 1;
