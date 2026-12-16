@@ -69,6 +69,7 @@ pub(super) fn assert_search_views(address: SocketAddr) {
     assert_eq!(status, 200);
     assert_eq!(media, "application/json");
     let json: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["meta"]["cached"], true);
     let results = json["results"].as_array().unwrap();
     assert_eq!(results.len(), 1);
     assert_eq!(results[0]["title"], TITLE);

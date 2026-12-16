@@ -33,7 +33,8 @@ in the native search runtime. For containers, mount the configuration and pass
 the key to the server's environment. Search sends eligible queries to Brave
 Suggest and uses DuckDuckGo autocomplete when Brave returns no usable
 suggestions. SlopSearX caches suggestion results in Valkey and includes them in
-JSON search responses.
+JSON search responses. The public portal displays them as scoped search links
+when the original search returns no results.
 
 ## Durable research worker
 
