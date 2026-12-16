@@ -56,6 +56,7 @@ const SAVED_ORIGIN_SCOPE: &str = "historical saved-origin package-tree integrity
 
 const REQUIRED_TESTS: &[&str] = &[
     "study_preflight::tests::bounded_json_scanner_rejects_ambiguous_and_deep_values",
+    "study_preflight::tests::preflight_size_limits_count_every_decoded_field",
     "native_study_preflight_checks_pinned_python_fixture_and_resealed_mutations",
     #[cfg(unix)]
     "answer_stage::coordinator_tests::registered_coordinator_runs_only_bound_requests_and_refuses_reuse",

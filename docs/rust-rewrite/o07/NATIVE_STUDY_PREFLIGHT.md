@@ -40,8 +40,12 @@ verify that a revision label identifies the code actually running.
 
 ## Bounds and compatibility
 
-Each decoded byte field is limited to 64,000,000 bytes and the envelope to
-1,200,000,000 bytes. Protocol objects have a maximum nesting depth of 100 and
+The raw envelope is limited to 192,000,000 bytes. Its file size is checked
+before allocation, and the raw buffer is released before material decoding.
+Every Base64 field is limited to 64,000,000 decoded bytes. All decoded fields
+together are limited to 128,000,000 bytes, including the separately supplied
+plans and any companion or development receipt. The aggregate is checked
+before the first decode. Protocol objects have a maximum nesting depth of 100 and
 integer literals are limited to 4,300 digits. JSON parsing also applies the
 underlying parser's recursion and number limits. A structural scan checks each
 input before owned containers are built. Structured JSON is limited to depth

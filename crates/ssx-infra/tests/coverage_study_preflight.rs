@@ -93,6 +93,24 @@ fn native_study_preflight_checks_pinned_python_fixture_and_resealed_mutations() 
     assert_eq!(prepared["operation_ids"].as_array().unwrap().len(), 39);
     assert!(!run(FIXTURE, &"0".repeat(64)).status.success());
 
+    #[cfg(unix)]
+    {
+        // A sparse file checks the raw bound without producing a large body.
+        let oversized = scratch.0.join("oversized-envelope.json");
+        fs::File::create(&oversized)
+            .unwrap()
+            .set_len(192_000_001)
+            .unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+            .arg("preflight-study")
+            .arg(&oversized)
+            .arg(FIXTURE_SHA)
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("preflight-envelope-size"));
+    }
+
     for (material, field, replacement) in [
         (
             "task_input_manifest",
@@ -218,19 +236,32 @@ fn native_study_preflight_checks_pinned_python_fixture_and_resealed_mutations() 
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
-    for field in [
-        "expected_source_pins",
-        "band_companion_base64",
-        "development_receipt_base64",
-        "expected_stage_uuid",
+    for (field, expected) in [
+        ("expected_stage_uuid", "preflight-envelope-schema"),
+        (
+            "expected_development_stage_uuid",
+            "development-stage-uuid-invalid",
+        ),
+        (
+            "expected_source_pins",
+            "qualified-source-code-pins-required",
+        ),
+        (
+            "band_companion_base64",
+            "band-companion-binding-incomplete-or-mismatch",
+        ),
+        (
+            "development_receipt_base64",
+            "confirmation-needs-sealed-development-pass",
+        ),
     ] {
         let mut invalid = confirmation.clone();
         invalid.as_object_mut().unwrap().remove(field);
         let raw = serde_json::to_vec(&invalid).unwrap();
-        assert!(
-            !run(&raw, &sha256(&raw)).status.success(),
-            "missing {field}"
-        );
+        let result = run(&raw, &sha256(&raw));
+        assert!(!result.status.success(), "missing {field}");
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(stderr.contains(expected), "missing {field}: {stderr}");
     }
     let mut invalid = confirmation.clone();
     invalid["expected_source_pins"]["example"] = json!("c".repeat(64));

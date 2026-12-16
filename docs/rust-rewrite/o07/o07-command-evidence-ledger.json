@@ -2600,6 +2600,12 @@
           "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/study_preflight.rs",
           "platform": "any"
+        },
+        {
+          "name": "study_preflight::tests::preflight_size_limits_count_every_decoded_field",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/study_preflight.rs",
+          "platform": "any"
         }
       ],
       "parity_boundary": "tested-subset-only",

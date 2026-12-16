@@ -11,10 +11,16 @@ use super::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use serde_json::{Value, json, value::RawValue};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::File,
+    io::Read,
+    path::Path,
+};
 
-const MAX_BYTES: usize = 64_000_000;
-pub(super) const MAX_ENVELOPE_BYTES: usize = 1_200_000_000;
+const MAX_FIELD_BYTES: usize = 64_000_000;
+const MAX_DECODED_BYTES: usize = 128_000_000;
+const MAX_ENVELOPE_BYTES: usize = 192_000_000;
 const PINS: [&str; 11] = [
     "protocol",
     "qualified_source_closure",
@@ -52,15 +58,89 @@ struct Input {
     expected_source_pins: Option<BTreeMap<String, String>>,
 }
 
-fn decode(raw: &str) -> Result<Vec<u8>, String> {
-    if raw.len() > MAX_BYTES.div_ceil(3) * 4 {
+fn decoded_size(raw: &str, limit: usize) -> Result<usize, String> {
+    if !raw.len().is_multiple_of(4) {
+        return Err("input-base64".into());
+    }
+    // For canonical padded Base64 only the final quantum can have padding.
+    // The decoder still verifies the alphabet, padding, and unused bits.
+    let padding = usize::from(raw.ends_with('=')) + usize::from(raw.ends_with("=="));
+    let bytes = raw.len() / 4 * 3 - padding;
+    if bytes > limit {
         return Err("input-size".into());
     }
-    let bytes = STANDARD.decode(raw).map_err(|_| "input-base64")?;
-    if bytes.len() > MAX_BYTES || STANDARD.encode(&bytes) != raw {
+    Ok(bytes)
+}
+
+fn check_decode_budget(input: &Input, limit: usize) -> Result<(), String> {
+    let envelope_fields = [
+        Some(input.registration_base64.as_str()),
+        Some(input.acquisition_plan_base64.as_str()),
+        Some(input.capture_plan_base64.as_str()),
+        input.development_receipt_base64.as_deref(),
+        input.band_companion_base64.as_deref(),
+    ];
+    let mut total = 0usize;
+    for field in envelope_fields
+        .into_iter()
+        .flatten()
+        .chain(input.materials_base64.values().map(String::as_str))
+    {
+        total = total
+            .checked_add(decoded_size(field, MAX_FIELD_BYTES)?)
+            .filter(|total| *total <= limit)
+            .ok_or("preflight-decoded-size")?;
+    }
+    Ok(())
+}
+
+fn decode(raw: &str) -> Result<Vec<u8>, String> {
+    // Allocate only the already-budgeted decoded length. STANDARD checks
+    // canonical padding and unused bits without a second encoding pass.
+    let len = decoded_size(raw, MAX_FIELD_BYTES)?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(len)
+        .map_err(|_| "preflight-material-allocation")?;
+    bytes.resize(len, 0);
+    let written = STANDARD
+        .decode_slice(raw, &mut bytes)
+        .map_err(|_| "input-base64")?;
+    if written != len {
         return Err("input-base64".into());
     }
     Ok(bytes)
+}
+
+fn envelope_size(bytes: u64) -> Result<usize, String> {
+    usize::try_from(bytes)
+        .ok()
+        .filter(|size| *size <= MAX_ENVELOPE_BYTES)
+        .ok_or_else(|| "preflight-envelope-size".into())
+}
+
+fn read_envelope(path: &Path) -> Result<Vec<u8>, String> {
+    let metadata = path.metadata().map_err(|error| error.to_string())?;
+    if !metadata.is_file() {
+        return Err("preflight-envelope-regular-file".into());
+    }
+    envelope_size(metadata.len())?;
+    let mut file = File::open(path).map_err(|error| error.to_string())?;
+    let metadata = file.metadata().map_err(|error| error.to_string())?;
+    if !metadata.is_file() {
+        return Err("preflight-envelope-regular-file".into());
+    }
+    let len = envelope_size(metadata.len())?;
+    let mut raw = Vec::new();
+    raw.try_reserve_exact(len)
+        .map_err(|_| "preflight-envelope-allocation")?;
+    raw.resize(len, 0);
+    file.read_exact(&mut raw)
+        .map_err(|error| error.to_string())?;
+    if file.read(&mut [0]).map_err(|error| error.to_string())? != 0 {
+        return Err("preflight-envelope-size-changed".into());
+    }
+    Ok(raw)
 }
 
 // Scan structure once before serde constructs any owned containers. Strings
@@ -70,7 +150,7 @@ const MAX_JSON_DEPTH: usize = 100;
 const MAX_JSON_NODES: usize = 1_000_000;
 const MAX_JSON_KEY_BYTES: usize = 1_024;
 const MAX_JSON_KEY_TOTAL: usize = 4_000_000;
-const MAX_JSON_STRING_BYTES: usize = MAX_BYTES.div_ceil(3) * 4 + 2;
+const MAX_JSON_STRING_BYTES: usize = MAX_FIELD_BYTES.div_ceil(3) * 4 + 2;
 const MAX_JSON_NUMBER_BYTES: usize = 4_301;
 
 struct JsonScanner<'a> {
@@ -253,7 +333,7 @@ fn validate_json(raw: &[u8], protocol: bool) -> Result<(), String> {
 }
 
 fn parse(raw: &[u8]) -> Result<Value, String> {
-    if raw.len() > MAX_BYTES {
+    if raw.len() > MAX_FIELD_BYTES {
         return Err("json-size".into());
     }
     validate_json(raw, false)?;
@@ -551,8 +631,9 @@ fn protocol_map_schema(raw: &[u8]) -> Result<Option<String>, String> {
     Ok(Some(schema))
 }
 
-fn verify(input: Input) -> Result<Value, String> {
-    let registration_raw = decode(&input.registration_base64)?;
+fn verify(mut input: Input) -> Result<Value, String> {
+    check_decode_budget(&input, MAX_DECODED_BYTES)?;
+    let registration_raw = decode(&std::mem::take(&mut input.registration_base64))?;
     if !is_digest(&input.expected_registration_sha256)
         || digest(&registration_raw) != input.expected_registration_sha256
     {
@@ -639,12 +720,11 @@ fn verify(input: Input) -> Result<Value, String> {
     // Decode and hash each material once. Retain only the JSON documents needed below.
     let mut documents = BTreeMap::new();
     for name in PINS {
-        let raw = decode(
-            input
-                .materials_base64
-                .get(name)
-                .ok_or("material-inventory-shape")?,
-        )?;
+        let encoded = input
+            .materials_base64
+            .remove(name)
+            .ok_or("material-inventory-shape")?;
+        let raw = decode(&encoded)?;
         let pin = input
             .expected_pins
             .get(name)
@@ -655,7 +735,11 @@ fn verify(input: Input) -> Result<Value, String> {
         }
         if !matches!(
             name,
-            "coverage_source" | "production_rerank_source" | "dependency_lock"
+            "coverage_source"
+                | "production_rerank_source"
+                | "dependency_lock"
+                | "acquisition_plan"
+                | "capture_plan"
         ) {
             documents.insert(name, raw);
         }
@@ -767,12 +851,13 @@ pub(super) fn cli(args: &[std::ffi::OsString]) -> Result<(), String> {
         .to_str()
         .filter(|p| is_digest(p))
         .ok_or("preflight-envelope-pin-invalid")?;
-    let raw = super::read_bounded(std::path::Path::new(path), MAX_ENVELOPE_BYTES)?;
+    let raw = read_envelope(Path::new(path))?;
     if digest(&raw) != pin {
         return Err("preflight-envelope-digest-mismatch".into());
     }
     validate_json(&raw, false)?;
     let input = serde_json::from_slice(&raw).map_err(|_| "preflight-envelope-schema")?;
+    drop(raw);
     let result = verify(input)?;
     println!(
         "{}",
@@ -783,7 +868,56 @@ pub(super) fn cli(args: &[std::ffi::OsString]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::validate_json;
+    use super::{
+        Input, MAX_ENVELOPE_BYTES, check_decode_budget, decode, decoded_size, envelope_size,
+        validate_json,
+    };
+
+    #[test]
+    fn preflight_size_limits_count_every_decoded_field() {
+        let mut input: Input = serde_json::from_slice(include_bytes!(
+            "../../../tests/fixtures/study-preflight-development.json"
+        ))
+        .unwrap();
+        for field in input.materials_base64.values_mut() {
+            *field = "YQ==".into();
+        }
+        input.registration_base64 = "YQ==".into();
+        input.acquisition_plan_base64 = "YWI=".into();
+        input.capture_plan_base64 = "YWJj".into();
+        input.development_receipt_base64 = Some("YWI=".into());
+        input.band_companion_base64 = Some("YQ==".into());
+
+        // Eleven material bytes and all five envelope fields (1 + 2 + 3 + 2 + 1).
+        assert!(check_decode_budget(&input, 20).is_ok());
+        assert_eq!(
+            check_decode_budget(&input, 19).unwrap_err(),
+            "preflight-decoded-size"
+        );
+        input.development_receipt_base64 = None;
+        input.band_companion_base64 = None;
+        assert!(check_decode_budget(&input, 17).is_ok());
+        assert!(check_decode_budget(&input, 16).is_err());
+
+        for (encoded, bytes) in [("", 0), ("YQ==", 1), ("YWI=", 2), ("YWJj", 3)] {
+            assert_eq!(decoded_size(encoded, bytes).unwrap(), bytes);
+            assert_eq!(decode(encoded).unwrap().len(), bytes);
+            if bytes > 0 {
+                assert_eq!(decoded_size(encoded, bytes - 1).unwrap_err(), "input-size");
+            }
+        }
+        assert!(decoded_size("YQ", 3).is_err());
+        assert!(decode("YR==").is_err()); // Nonzero unused bits.
+        assert!(decode("YQ=").is_err());
+        assert!(decode("Y=Q=").is_err());
+
+        let limit = MAX_ENVELOPE_BYTES as u64;
+        assert_eq!(envelope_size(limit).unwrap(), MAX_ENVELOPE_BYTES);
+        assert_eq!(
+            envelope_size(limit + 1).unwrap_err(),
+            "preflight-envelope-size"
+        );
+    }
 
     #[test]
     fn bounded_json_scanner_rejects_ambiguous_and_deep_values() {
