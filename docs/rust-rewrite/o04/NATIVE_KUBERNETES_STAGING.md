@@ -101,13 +101,39 @@ down that replica, verify the client detects the loss and initializes on a
 ready replica. Run the proxy check alongside the component fixture to verify
 affinity and recovery through the deployed route.
 
-The packaged Linux CI rehearsal deploys HAProxy and both installed native
-MCP processes in a disposable loopback network namespace. Two loopback source
-addresses exercise both healthy replicas. The proxy keeps a client's SSE GET
-and POST and stateful HTTP requests on the same replica. After the issuing
-replica shuts down, the fixture verifies that the surviving route rejects
-both stale session IDs and accepts fresh sessions for both transports.
+The packaged Linux CI rehearsal runs HAProxy and two installed native MCP
+processes against disposable Valkey in a private network namespace. Two
+loopback source addresses exercise both healthy replicas. The stateful
+Streamable HTTP client initializes, opens its GET event stream, and completes
+a `tools/list` POST with an SSE result on the issuing replica. The legacy client opens SSE and
+uses its advertised POST URL to initialize and list tools on that same
+replica. After the issuing replica shuts down, both streams end. The surviving
+route rejects both stale session identifiers and accepts fresh sessions.
+Both clients repeat the successful exchange after reconnecting.
 
-This fixture expects each client to keep its source IP across requests.
-Repeat the rehearsal through the selected ingress before rollout to validate
-affinity and reconnect with the deployed configuration.
+### G05 operator handoff
+
+For [#943](https://github.com/magnus919/SlopSearX/issues/943), record the
+ingress affinity key, its lifetime, the readiness signal, and how the proxy
+drains streams during replacement. Stateful Streamable HTTP GET, POST, and
+DELETE requests with a session ID must reach the issuing process. Legacy SSE
+GET and subsequent requests to its advertised POST URL must reach the same
+process. The rehearsal uses source IP. Use that policy only where all requests
+in a session keep the same address through the proxy.
+
+On stream loss or an unknown session, initialize a fresh Streamable HTTP
+session or open a fresh legacy SSE stream and use its new POST URL. Valkey
+retains shared durable records, claims, and quotas. Live streams and session
+identifiers belong to a single process. Check the outcome of an interrupted
+write before repeating it.
+
+### G07 rollout check
+
+For [#945](https://github.com/magnus919/SlopSearX/issues/945), stage the exact
+candidate image through the intended ingress. Confirm both replicas are ready,
+then exercise both transports and retire the issuing replica. Require both
+old identifiers to be rejected on the surviving route and require both fresh
+sessions to complete a tool exchange. Record the artifact digest, routing and
+drain settings, replica and client observations, and recovery result in the
+rollout evidence. A failed affinity or reconnect check blocks traffic
+promotion. Production rollout still requires its separate authorization.
