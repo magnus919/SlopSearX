@@ -50,6 +50,16 @@ binding digest and phase artifact manifest of the original format. The
 bindings keep the source closure, stage, revision, protocol, cohorts, operation
 manifest, endpoint, resolved destination, security mode and ordered operation
 IDs. Confirmation still requires the original development receipt bindings.
+When the active registration differs from the initial registration, also pass
+`--active-registration-sha256 SHA256` from independent issuer custody. The
+inspector and executor compare the bound handoff artifact with the canonical
+issuer response at
+`operator_handoff/<stage_uuid>/late-registration/responses/registration-1.receipt`.
+Only the task-input and source-capture manifest pins can change, and both must
+match the phase artifacts. The source-capture manifest must also match the
+retained capture stage. Omit this flag for native requests that use the initial
+registration and for historical Python requests.
+
 The native bindings include the independently supplied
 `answer_pair_input_sha256` and a `native_runtime` object with exactly four
 fields.
@@ -84,23 +94,20 @@ independently obtained SHA-256 pin. The file must have mode 0600 in an owned
 artifact bytes with the handoff, including catalogs and delivered IDs. It also
 recompiles and checks the approved request manifest.
 
-For the native route, produce the canonical array before answer execution from
-an independently verified profile-2 pipeline receipt, the retained capture
-inventory and context artifacts, and the verified registered critical checks
-and selector replay orders. The input object and its pin are the same as for
-[the frozen consumer command](rust-rewrite/o07/O07_COMMAND_EVIDENCE_LEDGER.md#registered-frozen-pipeline-and-consumer-inputs).
-Save the exact stdout bytes without appending a newline.
+For the native route, run the
+[retained pair producer](rust-rewrite/o07/O07_COMMAND_EVIDENCE_LEDGER.md#retained-frozen-pair-preparation)
+under independent custody. Supply the resulting `answer-pairs-input.json` and
+its independently held digest to both answer commands. The producer verifies
+the late registration, retained collection, protected capture and selector
+archive evidence before deriving critical checks and both full-pool orders.
+Its `answer-source-reference.json` and `answer-task-material.json` use the
+existing handoff artifact encoding. The answer request and permit remain
+independent inputs.
 
-```text
-ssx-coverage-replay prepare-frozen-answer-pair-input PIPELINE SHA256 INPUT SHA256
-```
-
-Run the projection under independent custody and record the stage, source
-revision and digest with the private file. The command verifies the supplied
-bindings and capture eligibility. Its caller must verify the provenance of
-the checks and selector orders. The offline `run-registered-stage` command
-also publishes `answer-pairs-input.json` for retained and synthetic replay,
-along with its digest. Synthetic provenance remains synthetic.
+The lower-level `prepare-frozen-answer-pair-input PIPELINE SHA256 INPUT SHA256`
+and `run-registered-stage` fixture commands remain available for offline evidence.
+The lower-level command takes caller-supplied checks and orders and emits
+the exact array to stdout. Preserve its bytes without appending a newline.
 
 For the legacy route, use the registered-source reconstruction in
 `PhaseArtifactReceiptIssuer._rebuild_frozen_answer_tasks`. It verifies the
@@ -124,9 +131,11 @@ verification and selector replay. An operator who supplies an attacker-chosen
 input and pin grants that input trust. The issuer receipt does not itself bind
 the new independent input pin.
 
-To roll back only the native frozen request variant, remove its two CLI
-options and binding branch, the `prepare-frozen-answer-pair-input` entry,
-and their O07 registrations. Keep the legacy request verification path.
+To roll back retained pair preparation, remove the
+`prepare-registered-frozen-pairs` command registration, help entry and O07
+links. To roll back late-registration verification for native answers, remove
+`--active-registration-sha256`, its binding branch and tests, and restore the
+prior active-registration restrictions. Keep the legacy request verifier.
 
 To roll back native answer inspection and coordination, remove the
 `answer_stage`, `answer_authority`, and `answer_coordinator` module registrations

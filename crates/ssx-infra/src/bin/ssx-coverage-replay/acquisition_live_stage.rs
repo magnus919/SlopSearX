@@ -870,6 +870,9 @@ mod tests {
 
     #[tokio::test]
     async fn collected_selector_inputs_preserve_order_and_require_intact_receipts() {
+        use super::super::retained_pairs::tests::{
+            ENDPOINT, IDENTITY, retained_pairs_match_registered_task_material,
+        };
         use super::super::{
             acquisition_live_pools, acquisition_live_terminal, frozen_collection_receipts,
             frozen_collection_selector,
@@ -888,8 +891,8 @@ mod tests {
             &json!({
                 "stage_clock_sha256": prepared.descriptor.stage_clock_sha256,
                 "clock_origin_sha256": clock["clock_origin_sha256"],
-                "candidate_identity_sha256": prepared.descriptor.candidate_identity_sha256,
-                "candidate_endpoint_sha256": prepared.descriptor.candidate_endpoint_sha256,
+                "candidate_identity_sha256": digest(IDENTITY),
+                "candidate_endpoint_sha256": digest(ENDPOINT.as_bytes()),
                 "permit_sha256": prepared.descriptor.permit_sha256,
                 "lease_sha256": "4".repeat(64),
             }),
@@ -1113,6 +1116,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(registered["pipeline"], pipeline);
+        let retained_pair_fixture = scratch();
+        retained_pairs_match_registered_task_material(
+            &retained_pair_fixture.0,
+            &root.0,
+            MANIFEST,
+            &registered,
+            &output.admission_sha256,
+            &evidence_pin,
+        )
+        .await;
         let receipt = read(&dir, "collector-receipt.json", 65_536).unwrap();
         assert_eq!(
             registered["retained_collection_receipt_json"]

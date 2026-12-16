@@ -796,7 +796,7 @@ fn validate_pair_bindings(
     Ok(())
 }
 
-fn registered_cohort(acquisition_manifest: &Value) -> Result<Vec<Value>, String> {
+pub(super) fn registered_cohort(acquisition_manifest: &Value) -> Result<Vec<Value>, String> {
     let cases = acquisition_manifest["research_cases"]
         .as_array()
         .filter(|cases| cases.len() == 8)

@@ -92,11 +92,19 @@ pub(super) fn verify_stage_inventory(
     if stage.file_name() != OsStr::new(stage_id) || stages.next().is_some() {
         return Err("selector archive stage inventory mismatch".into());
     }
-    directory(&stage.path(), true)?;
+    verify_stage_slots(root, stage_id, expected)
+}
+
+pub(super) fn verify_stage_slots(
+    root: &Path,
+    stage_id: &str,
+    expected: &BTreeSet<&str>,
+) -> Result<(), String> {
+    directory(root, false)?;
+    let stage = root.join(stage_id);
+    directory(&stage, true)?;
     let mut count = 0;
-    for entry in
-        fs::read_dir(stage.path()).map_err(|_| "cannot inspect selector archive inventory")?
-    {
+    for entry in fs::read_dir(&stage).map_err(|_| "cannot inspect selector archive inventory")? {
         let entry = entry.map_err(|_| "cannot read selector archive inventory")?;
         if entry
             .file_name()
