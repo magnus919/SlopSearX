@@ -383,10 +383,18 @@ fn network(request: &Request) -> String {
         .get::<ConnectInfo<BrowserTlsPeer>>()
         .map_or_else(|| "unavailable".into(), |p| p.0.0.ip().to_string())
 }
+fn login_location(target: &str) -> String {
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("return_to", target)
+        .finish();
+    format!("/auth/login?{query}")
+}
+
 async fn auth(
     rt: &BrowserRequest,
     headers: HeaderMap,
     target: String,
+    form_submission: bool,
 ) -> Result<(BrowserSecret, BrowserSession), Box<Response>> {
     let result: Result<(), BrowserError> = match secret_cookie(&headers, SESSION) {
         Ok(h) => match rt.identity.resolve(&h, &rt.actions).await {
@@ -417,11 +425,14 @@ async fn auth(
     if machine(&headers) {
         Err(Box::new(problem(401, "Authentication required")))
     } else {
-        let target = browser_return_to(Some(&target));
-        let query = url::form_urlencoded::Serializer::new(String::new())
-            .append_pair("return_to", &target)
-            .finish();
-        Err(Box::new(redirect(&format!("/auth/login?{query}"))))
+        let location = if form_submission {
+            // A link can reach the provider under form-action 'self'. The index
+            // is a safe return target even when the original path only accepts POST.
+            format!("{}&recover=1", login_location("/workflows"))
+        } else {
+            login_location(&browser_return_to(Some(&target)))
+        };
+        Err(Box::new(redirect(&location)))
     }
 }
 fn context(session: &BrowserSession, headers: &HeaderMap) -> Result<BrowserContext, Box<Response>> {
@@ -434,17 +445,31 @@ fn context(session: &BrowserSession, headers: &HeaderMap) -> Result<BrowserConte
     })
 }
 async fn login(Extension(rt): Extension<BrowserRequest>, request: Request) -> Response {
-    let network = network(&request);
-    if rt.identity.rate(BrowserRate::Login, &[&network]).await != Ok(true) {
-        return problem(429, "Sign-in temporarily unavailable");
+    let query = request.uri().query().unwrap_or("");
+    let recover = query.split('&').any(|part| part == "recover=1");
+    if !recover {
+        let network = network(&request);
+        if rt.identity.rate(BrowserRate::Login, &[&network]).await != Ok(true) {
+            return problem(429, "Sign-in temporarily unavailable");
+        }
     }
-    let pairs: Vec<_> =
-        url::form_urlencoded::parse(request.uri().query().unwrap_or("").as_bytes()).collect();
-    let target = pairs
-        .iter()
-        .find(|(k, _)| k == "return_to")
-        .map(|(_, v)| v.as_ref());
-    match rt.identity.begin(&browser_return_to(target)).await {
+    let pairs: Vec<_> = url::form_urlencoded::parse(query.as_bytes()).collect();
+    let target = browser_return_to(
+        pairs
+            .iter()
+            .find(|(key, _)| key == "return_to")
+            .map(|(_, value)| value.as_ref()),
+    );
+    if recover {
+        let link = escape(&login_location(&target));
+        return workflow_portal::message_page(
+            "Sign in again",
+            &format!(
+                r#"<p>Sign in to return to your workspace.</p><p><a href="{link}">Continue to sign in</a></p>"#
+            ),
+        );
+    }
+    match rt.identity.begin(&target).await {
         Ok(start) => {
             let mut r = redirect(&start.location);
             cookie(
@@ -526,7 +551,10 @@ async fn callback(Extension(rt): Extension<BrowserRequest>, request: Request) ->
     }
 }
 fn login_failure() -> Response {
-    let mut response=axum::response::Html(r#"<!doctype html><h1>Sign-in failed</h1><p>We could not complete sign-in.</p><p><a href="/auth/login">Try again</a> · <a href="/">Return to search</a></p>"#).into_response();
+    let mut response = workflow_portal::message_page(
+        "Sign-in failed",
+        r#"<p>We could not complete sign-in.</p><p><a href="/auth/login">Try again</a> · <a href="/">Return to search</a></p>"#,
+    );
     *response.status_mut() = StatusCode::UNAUTHORIZED;
     response
 }
@@ -538,14 +566,21 @@ fn escape(v: &str) -> String {
         .replace('\'', "&#39;")
 }
 async fn tenant_choice(Extension(rt): Extension<BrowserRequest>, request: Request) -> Response {
-    let (_, s) = match auth(&rt, request.headers().clone(), request.uri().to_string()).await {
+    let (_, s) = match auth(
+        &rt,
+        request.headers().clone(),
+        request.uri().to_string(),
+        false,
+    )
+    .await
+    {
         Ok(v) => v,
         Err(r) => return *r,
     };
     match rt.identity.tenants(&s).await {
         Ok(tenants) => {
             let mut html = format!(
-                "<h1>Choose workspace</h1><form method=\"post\" action=\"/auth/tenant\"><input type=\"hidden\" name=\"csrf\" value=\"{}\">",
+                "<form method=\"post\" action=\"/auth/tenant\"><input type=\"hidden\" name=\"csrf\" value=\"{}\">",
                 s.tenant_csrf.expose()
             );
             for t in tenants {
@@ -556,7 +591,7 @@ async fn tenant_choice(Extension(rt): Extension<BrowserRequest>, request: Reques
                 )
             }
             html += "</form>";
-            axum::response::Html(html).into_response()
+            workflow_portal::message_page("Choose workspace", &html)
         }
         Err(_) => problem(401, "Authentication required"),
     }
@@ -602,7 +637,14 @@ async fn denied(
         .await;
 }
 async fn tenant_switch(Extension(rt): Extension<BrowserRequest>, request: Request) -> Response {
-    let (handle, s) = match auth(&rt, request.headers().clone(), request.uri().to_string()).await {
+    let (handle, s) = match auth(
+        &rt,
+        request.headers().clone(),
+        request.uri().to_string(),
+        true,
+    )
+    .await
+    {
         Ok(v) => v,
         Err(r) => return *r,
     };
@@ -682,7 +724,14 @@ async fn tenant_switch(Extension(rt): Extension<BrowserRequest>, request: Reques
     }
 }
 async fn logout(Extension(rt): Extension<BrowserRequest>, request: Request) -> Response {
-    let (handle, s) = match auth(&rt, request.headers().clone(), request.uri().to_string()).await {
+    let (handle, s) = match auth(
+        &rt,
+        request.headers().clone(),
+        request.uri().to_string(),
+        true,
+    )
+    .await
+    {
         Ok(v) => v,
         Err(r) => return *r,
     };
@@ -761,7 +810,10 @@ fn unavailable(machine_request: bool) -> Response {
     if machine_request {
         return problem(404, "Not found or unavailable");
     }
-    let mut r=axum::response::Html("<!doctype html><h1>Not found or unavailable</h1><p>The workflow is unavailable. It may be unknown, expired, revoked, or outside your current access.</p>").into_response();
+    let mut r = workflow_portal::message_page(
+        "Not found or unavailable",
+        r#"<p>The workflow is unavailable. It may be unknown, expired, revoked, or outside your current access.</p><p><a href="/workflows">Return to workflows</a></p>"#,
+    );
     *r.status_mut() = StatusCode::NOT_FOUND;
     r
 }
@@ -783,7 +835,14 @@ fn workflow_cursor(query: Option<&str>, parameter: &str) -> Result<Option<String
 }
 
 async fn read(rt: BrowserRequest, request: Request, object: Option<(String, String)>) -> Response {
-    let (_, s) = match auth(&rt, request.headers().clone(), request.uri().to_string()).await {
+    let (_, s) = match auth(
+        &rt,
+        request.headers().clone(),
+        request.uri().to_string(),
+        false,
+    )
+    .await
+    {
         Ok(v) => v,
         Err(r) => return *r,
     };
@@ -869,7 +928,14 @@ async fn mutation(
     axum::extract::Path((kind, id, action)): axum::extract::Path<(String, String, String)>,
     request: Request,
 ) -> Response {
-    let (_, s) = match auth(&rt, request.headers().clone(), request.uri().to_string()).await {
+    let (_, s) = match auth(
+        &rt,
+        request.headers().clone(),
+        request.uri().to_string(),
+        true,
+    )
+    .await
+    {
         Ok(v) => v,
         Err(r) => return *r,
     };
@@ -981,11 +1047,14 @@ async fn mutation(
             audit,
             BrowserAuditAction::ResearchCancel | BrowserAuditAction::ResearchRetry
         );
+    let atomic_compose =
+        rt.workflows.atomic_staged_composition() && audit == BrowserAuditAction::Compose;
     let digest = semantic_digest((&kind, &id, &action, revision, cursor, question, strategy));
-    let claim = if atomic_research {
-        // The research transaction owns semantic admission, including replay.
-        // These fields belong to other operations and cannot change its digest.
-        if !cursor.is_empty() || !question.is_empty() || strategy != "triangulate" {
+    let claim = if atomic_research || atomic_compose {
+        // The workflow transaction owns semantic admission and replay.
+        if !cursor.is_empty()
+            || (atomic_research && (!question.is_empty() || strategy != "triangulate"))
+        {
             return problem(403, "Request denied");
         }
         None
@@ -1087,6 +1156,7 @@ async fn mutation(
         }
         Err(BrowserError::Unavailable | BrowserError::Closed | BrowserError::CompletionUnknown)
             if atomic_research
+                || atomic_compose
                 || matches!(
                     audit,
                     BrowserAuditAction::SavedControl | BrowserAuditAction::SavedAck

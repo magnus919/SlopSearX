@@ -3763,6 +3763,21 @@
               "run": "cargo xtask check T09 --output target/rust-evidence/T09.json"
             },
             {
+              "name": "Set up pinned Node major for protected browser evidence",
+              "if": "matrix.runner == 'ubuntu-24.04'",
+              "uses": "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
+              "with": {
+                "node-version": 22
+              }
+            },
+            {
+              "name": "Native W10 protected workflow acceptance",
+              "if": "matrix.runner == 'ubuntu-24.04'",
+              "timeout-minutes": 20,
+              "shell": "bash",
+              "run": "set -euo pipefail\nrun_root=\"$RUNNER_TEMP/ssx-w10\"\nmkdir \"$run_root\"\ntrap 'rm -rf -- \"$run_root\"' EXIT\nmkdir \"$run_root/client\" \"$run_root/tmp\"\nexport TMPDIR=\"$run_root/tmp\" TMP=\"$run_root/tmp\" TEMP=\"$run_root/tmp\"\nexport SLOPSEARX_TEST_TEMP_ROOT=\"$run_root/tmp\"\nexport NPM_CONFIG_CACHE=\"$run_root/npm-cache\"\nexport PLAYWRIGHT_BROWSERS_PATH=\"$run_root/browsers\"\nexport SLOPSEARX_W10_PLAYWRIGHT_MODULE=\"$run_root/client/node_modules/playwright-core/index.mjs\"\nexport T03_EVIDENCE_DIR=\"$PWD/target/rust-evidence/w10-public-cookie-peer\"\ncp crates/ssx-http/tests/t03-browser/package{,-lock}.json \"$run_root/client/\"\nPLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci --prefix \"$run_root/client\" --no-audit --no-fund --ignore-scripts\n\"$run_root/client/node_modules/.bin/playwright-core\" install --with-deps chromium\ncargo xtask check W10 --output target/rust-evidence/W10.json\njq -e --arg head \"$GITHUB_SHA\" '\n  .plan_id == \"W10\" and .status == \"passed\" and .source.head == $head\n  and any(.commands[]; .role == \"w10-protected-workflow-acceptance\")\n' target/rust-evidence/W10.json\n"
+            },
+            {
               "name": "Verify runtime source and index unchanged",
               "if": "always()",
               "shell": "bash",

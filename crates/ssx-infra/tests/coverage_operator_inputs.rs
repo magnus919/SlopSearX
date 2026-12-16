@@ -4375,7 +4375,21 @@ fn coverage_replay_help_lists_operator_commands_once() {
     );
     assert_eq!(
         help.matches(
-            "ssx-coverage-replay inspect-answer-stage-handoff --config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 (Linux; read-only)"
+            "ssx-coverage-replay inspect-answer-stage-handoff --config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 [--native-request-sha256 SHA256 --native-executable-sha256 SHA256] (Linux; read-only)"
+        )
+        .count(),
+        1
+    );
+    assert_eq!(
+        help.matches(
+            "ssx-coverage-replay execute-registered-answer-stage --config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 [--native-request-sha256 SHA256 --native-executable-sha256 SHA256] (Linux)"
+        )
+        .count(),
+        1
+    );
+    assert_eq!(
+        help.matches(
+            "ssx-coverage-replay prepare-frozen-answer-pair-input PIPELINE SHA256 INPUT SHA256"
         )
         .count(),
         1
@@ -4567,10 +4581,25 @@ fn inspect_answer_stage_handoff_cli_refuses_missing_or_duplicate_arguments() {
 #[cfg(target_os = "linux")]
 #[test]
 fn inspect_answer_stage_handoff_accepts_complete_private_issuer_handoff_and_refuses_tampered_pin() {
+    check_registered_answer_handoff(false);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn native_answer_handoff_requires_independent_pins_for_inspection_and_execution() {
+    check_registered_answer_handoff(true);
+}
+
+#[cfg(target_os = "linux")]
+fn check_registered_answer_handoff(native: bool) {
     use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
     let scratch = Scratch::new();
-    let (config_path, _, artifacts) = synthetic_registered_config(&scratch);
+    let (config_path, _, artifacts) = if native {
+        registered_frozen_v4_config(&scratch, "development")
+    } else {
+        synthetic_registered_config(&scratch)
+    };
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let mut config: Value = serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
@@ -4581,7 +4610,11 @@ fn inspect_answer_stage_handoff_accepts_complete_private_issuer_handoff_and_refu
     let key = PathBuf::from(config["private_paths"]["answer_api_key"].as_str().unwrap());
     fs::write(&key, b"synthetic-key").unwrap();
     set_private_file_mode(&key);
-    let (checkout, _) = synthetic_checkout(&config_path, &artifacts, &scratch);
+    let (checkout, _) = if native {
+        synthetic_frozen_checkout(&config_path, &artifacts, &scratch)
+    } else {
+        synthetic_checkout(&config_path, &artifacts, &scratch)
+    };
     let config: Value = serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
     let stage = config["stage_uuid"].as_str().unwrap().to_owned();
     let registration_bytes = fs::read(&artifacts["initial_registration"]).unwrap();
@@ -4596,6 +4629,31 @@ fn inspect_answer_stage_handoff_accepts_complete_private_issuer_handoff_and_refu
         fs::create_dir_all(dir).unwrap();
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
     }
+    let answer_source_reference = native.then(|| {
+        let capture_root =
+            Path::new(config["directories"]["capture_receipts"].as_str().unwrap()).join(&stage);
+        fs::create_dir(&capture_root).unwrap();
+        fs::set_permissions(&capture_root, fs::Permissions::from_mode(0o700)).unwrap();
+        let selector_root = Path::new(config["directories"]["selector_results"].as_str().unwrap());
+        let capture = capture_root.join("inventory.json");
+        let selector = selector_root.join(format!("{stage}.terminal-inventory.json"));
+        let capture_bytes = br#"{"fixture":"synthetic capture inventory"}"#;
+        let selector_bytes = br#"{"fixture":"synthetic selector inventory"}"#;
+        for (file, bytes) in [
+            (&capture, capture_bytes.as_slice()),
+            (&selector, selector_bytes.as_slice()),
+        ] {
+            fs::write(file, bytes).unwrap();
+            set_private_file_mode(file);
+        }
+        serde_json::to_vec(&json!({
+            "schema":"coverage-answer-source-reference/1",
+            "stage_uuid":stage,
+            "capture_inventory_sha256":sha256(capture_bytes),
+            "selector_terminal_inventory_sha256":sha256(selector_bytes),
+        }))
+        .unwrap()
+    });
 
     let cohorts: Value = serde_json::from_slice(&fs::read(&artifacts["cohorts"]).unwrap()).unwrap();
     let stage_cohort = cohorts["stages"]
@@ -4675,6 +4733,9 @@ fn inspect_answer_stage_handoff_accepts_complete_private_issuer_handoff_and_refu
     phase.insert("acquisition-plan".into(), acquisition_plan);
     phase.insert("answer-request-manifest".into(), operation_manifest.clone());
     phase.insert("answer-task-material".into(), task_material);
+    if let Some(reference) = answer_source_reference {
+        phase.insert("answer-source-reference".into(), reference);
+    }
     for (name, path) in &artifacts {
         let phase_name = format!("static-{}", name.replace('_', "-"));
         if name != "initial_registration" {
@@ -4702,10 +4763,27 @@ fn inspect_answer_stage_handoff_accepts_complete_private_issuer_handoff_and_refu
     let endpoint_sha = sha256(&serde_json::to_vec(&json!({"endpoint":config["answer_endpoint"],"security_mode":"trusted-private-http","resolved_destination_sha256":resolved})).unwrap());
     let protocol_bytes = phase["protocol"].clone();
     let cohorts_bytes = phase["cohorts"].clone();
-    let bindings = json!({"source_closure_sha256":sha256(&phase["source-closure"]),"active_python_environment":{"schema":"coverage-active-python-environment/1"},
-        "active_python_environment_sha256":sha256(br#"{"schema":"coverage-active-python-environment/1"}"#),"stage_uuid":stage,"source_revision":config["source_revision"],
+    let mut bindings = json!({"source_closure_sha256":sha256(&phase["source-closure"]),
+        "stage_uuid":stage,"source_revision":config["source_revision"],
         "protocol_sha256":sha256(&protocol_bytes),"cohorts_sha256":sha256(&cohorts_bytes),"operation_manifest_sha256":sha256(&operation_manifest),
         "endpoint_sha256":endpoint_sha,"resolved_destination_sha256":resolved,"endpoint_security_mode":"trusted-private-http","operation_ids":operation_ids});
+    let binary = env!("CARGO_BIN_EXE_ssx-coverage-replay");
+    let executable_pin = sha256(&fs::read(binary).unwrap());
+    if native {
+        bindings["native_runtime"] = json!({
+            "schema":"coverage-native-answer-runtime/1",
+            "executable_sha256":executable_pin,
+            "source_revision":config["source_revision"],
+            "source_closure_sha256":bindings["source_closure_sha256"],
+        });
+        bindings["answer_pair_input_sha256"] = json!(pair_pin);
+    } else {
+        bindings["active_python_environment"] =
+            json!({"schema":"coverage-active-python-environment/1"});
+        bindings["active_python_environment_sha256"] = json!(sha256(
+            br#"{"schema":"coverage-active-python-environment/1"}"#
+        ));
+    }
     let mut files = Vec::new();
     let artifact_root = PathBuf::from(config["directories"]["operator_handoff"].as_str().unwrap())
         .join(&stage)
@@ -4732,7 +4810,12 @@ fn inspect_answer_stage_handoff_accepts_complete_private_issuer_handoff_and_refu
         files.push(json!({"name":name,"bytes":bytes.len(),"sha256":sha256(bytes)}));
     }
     let manifest = json!({"schema":"coverage-operator-phase-artifacts/1","stage_uuid":stage,"scope":"answer-execution","request_id":"permit","files":files});
-    let handoff = json!({"schema":"coverage-operator-phase-handoff/1","stage_uuid":stage,"scope":"answer-execution","request_id":"permit",
+    let schema = if native {
+        "coverage-native-answer-phase-handoff/1"
+    } else {
+        "coverage-operator-phase-handoff/1"
+    };
+    let handoff = json!({"schema":schema,"stage_uuid":stage,"scope":"answer-execution","request_id":"permit",
         "request_sha256":sha256(&serde_json::to_vec(&bindings).unwrap()),"bindings":bindings,"phase_artifacts":manifest,
         "phase_artifacts_sha256":sha256(&serde_json::to_vec(&manifest).unwrap())});
     let scope = PathBuf::from(config["directories"]["operator_handoff"].as_str().unwrap())
@@ -4750,7 +4833,9 @@ fn inspect_answer_stage_handoff_accepts_complete_private_issuer_handoff_and_refu
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
     }
     let request_file = scope.join("requests/permit.json");
-    fs::write(&request_file, serde_json::to_vec(&handoff).unwrap()).unwrap();
+    let request_bytes = serde_json::to_vec(&handoff).unwrap();
+    let request_pin = sha256(&request_bytes);
+    fs::write(&request_file, &request_bytes).unwrap();
     set_private_file_mode(&request_file);
     let receipt = json!({"schema":"coverage-operator-authority-receipt/1","scope":"answer-execution","decision":"allow","bindings":{
         "stage_uuid":stage,"source_revision":config["source_revision"],"protocol_sha256":sha256(&protocol_bytes),"cohorts_sha256":sha256(&cohorts_bytes),
@@ -4768,20 +4853,107 @@ fn inspect_answer_stage_handoff_accepts_complete_private_issuer_handoff_and_refu
     fs::write(&config_path, &config_bytes).unwrap();
     set_private_file_mode(&config_path);
     let pin = sha256(&config_bytes);
-    let invoke = || {
-        Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
-            .args(["inspect-answer-stage-handoff", "--config"])
+    let invoke = |command: &str, native_pins: Option<(&str, &str)>, independent_pair_pin: &str| {
+        let mut child = Command::new(binary);
+        child
+            .env_clear()
+            .env("PATH", "/no-python-no-user-tools")
+            .args([command, "--config"])
             .arg(&config_path)
             .args(["--config-sha256", &pin, "--checkout"])
             .arg(&checkout)
             .arg("--answer-pair-input")
             .arg(&pair_input)
-            .arg("--answer-pair-input-sha256")
-            .arg(&pair_pin)
-            .output()
-            .unwrap()
+            .args(["--answer-pair-input-sha256", independent_pair_pin]);
+        if let Some((request, executable)) = native_pins {
+            child.args([
+                "--native-request-sha256",
+                request,
+                "--native-executable-sha256",
+                executable,
+            ]);
+        }
+        child.output().unwrap()
     };
-    let output = invoke();
+    let inspector = "inspect-answer-stage-handoff";
+    let executor = "execute-registered-answer-stage";
+    let native_pins = native.then_some((request_pin.as_str(), executable_pin.as_str()));
+    if native {
+        let should_refuse = |out: Output, reason: &str| {
+            assert!(!out.status.success());
+            assert!(out.stdout.is_empty());
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains(reason),
+                "{}",
+                String::from_utf8_lossy(&out.stderr),
+            );
+        };
+        let reseal = |mut changed: Value| {
+            changed["request_sha256"] =
+                json!(sha256(&serde_json::to_vec(&changed["bindings"]).unwrap()));
+            let changed = serde_json::to_vec(&changed).unwrap();
+            fs::write(&request_file, &changed).unwrap();
+            sha256(&changed)
+        };
+        let wrong_digest = "0".repeat(64);
+        for command in [inspector, executor] {
+            should_refuse(invoke(command, None, &pair_pin), "request binding invalid");
+            should_refuse(
+                invoke(command, native_pins, &wrong_digest),
+                "runtime or pair input binding mismatch",
+            );
+            let mut changed = handoff.clone();
+            changed["bindings"]["active_python_environment"] = json!({
+                "schema":"coverage-active-python-environment/1",
+            });
+            let mixed_pin = reseal(changed);
+            should_refuse(
+                invoke(command, native_pins, &pair_pin),
+                "input digest or size invalid",
+            );
+            should_refuse(
+                invoke(command, Some((&mixed_pin, &executable_pin)), &pair_pin),
+                "binding field set invalid",
+            );
+            let mut changed = handoff.clone();
+            changed["schema"] = json!("coverage-operator-phase-handoff/1");
+            let legacy_pin = reseal(changed);
+            should_refuse(
+                invoke(command, Some((&legacy_pin, &executable_pin)), &pair_pin),
+                "request binding invalid",
+            );
+            let mut changed = handoff.clone();
+            changed["bindings"]["native_runtime"]["executable_sha256"] = json!(wrong_digest);
+            let executable_tamper_pin = reseal(changed);
+            should_refuse(
+                invoke(
+                    command,
+                    Some((&executable_tamper_pin, &wrong_digest)),
+                    &pair_pin,
+                ),
+                "running executable digest mismatch",
+            );
+            fs::write(&request_file, &request_bytes).unwrap();
+            fs::write(&pin_file, format!("{wrong_digest}\n")).unwrap();
+            should_refuse(
+                invoke(command, native_pins, &pair_pin),
+                "issuer receipt pin mismatch",
+            );
+            fs::write(&pin_file, format!("{receipt_pin}\n")).unwrap();
+        }
+        for name in ["lease_root", "answer_archive", "answer_results"] {
+            let path = config["directories"][name].as_str().unwrap();
+            assert!(fs::read_dir(path).unwrap().next().is_none(), "{name}");
+        }
+        listener.set_nonblocking(true).unwrap();
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        listener.set_nonblocking(false).unwrap();
+    }
+
+    let output = invoke(inspector, native_pins, &pair_pin);
     assert!(
         output.status.success(),
         "{}",
@@ -4793,6 +4965,11 @@ fn inspect_answer_stage_handoff_accepts_complete_private_issuer_handoff_and_refu
     assert_eq!(report["dispatch"], "not-performed-by-inspection-command");
     assert_eq!(report["fresh_execution_authorized"], false);
     assert_eq!(report["permit_sha256"], receipt_pin);
+    if native {
+        assert_eq!(report["native_request_sha256"], request_pin);
+    } else {
+        assert!(report.get("native_request_sha256").is_none());
+    }
     let expected: Vec<String> = manifest_value["operations"]
         .as_array()
         .unwrap()
@@ -4841,17 +5018,7 @@ fn inspect_answer_stage_handoff_accepts_complete_private_issuer_handoff_and_refu
             stream.write_all(&response).unwrap();
         }
     });
-    let execution = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
-        .args(["execute-registered-answer-stage", "--config"])
-        .arg(&config_path)
-        .args(["--config-sha256", &pin, "--checkout"])
-        .arg(&checkout)
-        .arg("--answer-pair-input")
-        .arg(&pair_input)
-        .arg("--answer-pair-input-sha256")
-        .arg(&pair_pin)
-        .output()
-        .unwrap();
+    let execution = invoke(executor, native_pins, &pair_pin);
     assert!(
         execution.status.success(),
         "{}",
@@ -4864,21 +5031,11 @@ fn inspect_answer_stage_handoff_accepts_complete_private_issuer_handoff_and_refu
     );
     assert_eq!(executed["owned_http_calls"], 18);
     server.join().unwrap();
-    let repeated = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
-        .args(["execute-registered-answer-stage", "--config"])
-        .arg(&config_path)
-        .args(["--config-sha256", &pin, "--checkout"])
-        .arg(&checkout)
-        .arg("--answer-pair-input")
-        .arg(&pair_input)
-        .arg("--answer-pair-input-sha256")
-        .arg(&pair_pin)
-        .output()
-        .unwrap();
+    let repeated = invoke(executor, native_pins, &pair_pin);
     assert!(!repeated.status.success());
     fs::write(&pin_file, format!("{}\n", "0".repeat(64))).unwrap();
     set_private_file_mode(&pin_file);
-    let refused = invoke();
+    let refused = invoke(inspector, native_pins, &pair_pin);
     assert!(!refused.status.success());
     assert!(refused.stdout.is_empty());
     assert!(

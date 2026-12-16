@@ -39,16 +39,16 @@ fn detail(id: &str) -> String {
     format!("/workflows/research/{id}")
 }
 
-struct ResearchFixture {
-    portal: Fixture,
-    backend: Arc<Valkey>,
-    jobs: ResearchStore,
-    tenant: TenantId,
+pub(super) struct ResearchFixture {
+    pub(super) portal: Fixture,
+    pub(super) backend: Arc<Valkey>,
+    pub(super) jobs: ResearchStore,
+    pub(super) tenant: TenantId,
     now: WallClockTimestamp,
 }
 
 impl ResearchFixture {
-    async fn new() -> Self {
+    pub(super) async fn new() -> Self {
         let portal = Fixture::with_saved(true, true).await;
         let backend = Arc::new(portal.valkey.store());
         let tenant = TenantId::new("a").unwrap();
@@ -99,7 +99,7 @@ impl ResearchFixture {
         assert!(self.jobs.create(job).await.unwrap().1);
     }
 
-    async fn fetch(&self, id: &str) -> ResearchJob {
+    pub(super) async fn fetch(&self, id: &str) -> ResearchJob {
         match self.jobs.load(&JobId::new(id).unwrap()).await {
             JobRead::Found(job) => *job,
             other => panic!("expected retained job: {other:?}"),
@@ -169,7 +169,7 @@ impl ResearchFixture {
 }
 
 #[derive(Default)]
-struct OfflineResearch(Mutex<Vec<String>>);
+pub(super) struct OfflineResearch(pub(super) Mutex<Vec<String>>);
 
 impl SearchEngine for OfflineResearch {
     fn search<'a>(&'a self, request: &'a SearchRequest) -> PortFuture<'a, AdapterResponse> {
@@ -187,7 +187,7 @@ impl SearchEngine for OfflineResearch {
     }
 }
 
-fn worker(fixture: &ResearchFixture, engine: Arc<dyn SearchEngine>) -> ResearchRunner {
+pub(super) fn worker(fixture: &ResearchFixture, engine: Arc<dyn SearchEngine>) -> ResearchRunner {
     let policy = reader_policy();
     let search = SearchService::new(
         SearchConfig::default(),
@@ -475,7 +475,7 @@ async fn w10_research_actions_fence_replay_and_reauthorize() {
     );
 }
 
-fn browser_context(tenant: &TenantId) -> BrowserContext {
+pub(super) fn browser_context(tenant: &TenantId) -> BrowserContext {
     BrowserContext {
         principal_id: "principal".into(),
         tenant_id: tenant.to_string(),
@@ -497,26 +497,36 @@ fn browser_context(tenant: &TenantId) -> BrowserContext {
 
 /// Pause selected EVAL requests before sending them to the real Valkey. The
 /// fixture's worker uses a separate, direct connection while the browser waits.
-struct PausedResearchValkey {
+pub(super) struct PausedResearchValkey {
     backend: Arc<Valkey>,
-    reached: tokio::sync::mpsc::Receiver<tokio::sync::oneshot::Sender<()>>,
+    pub(super) reached: tokio::sync::mpsc::Receiver<tokio::sync::oneshot::Sender<()>>,
     task: tokio::task::JoinHandle<()>,
+    pub(super) observed_reply: tokio::sync::watch::Receiver<bool>,
 }
 
 impl PausedResearchValkey {
     async fn start(server: &PrivateValkey, pauses: usize) -> Self {
+        Self::start_before(server, pauses, b"\r\nEVAL\r\n", None).await
+    }
+
+    pub(super) async fn start_before(
+        server: &PrivateValkey,
+        pauses: usize,
+        marker: &'static [u8],
+        expected_reply: Option<&'static [u8]>,
+    ) -> Self {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let socket = server.dir.join("s.sock");
         let (reached_tx, reached) = tokio::sync::mpsc::channel(1);
+        let (observed, observed_reply) = tokio::sync::watch::channel(false);
         let task = tokio::spawn(async move {
             let (client, _) = listener.accept().await.unwrap();
             let upstream = tokio::net::UnixStream::connect(socket).await.unwrap();
             let (mut read, mut reply) = client.into_split();
             let (mut results, mut write) = upstream.into_split();
             let requests = async move {
-                let marker = b"\r\nEVAL\r\n";
                 let mut tail = Vec::new();
                 let mut buffer = [0; 8192];
                 let mut remaining = pauses;
@@ -538,9 +548,31 @@ impl PausedResearchValkey {
                     write.write_all(&buffer[..count]).await.unwrap();
                 }
             };
+            let responses = async move {
+                let Some(expected) = expected_reply else {
+                    tokio::io::copy(&mut results, &mut reply).await.unwrap();
+                    return;
+                };
+                let mut buffer = [0; 8192];
+                let mut tail = Vec::new();
+                loop {
+                    let count = results.read(&mut buffer).await.unwrap();
+                    if count == 0 {
+                        break;
+                    }
+                    tail.extend_from_slice(&buffer[..count]);
+                    if tail.windows(expected.len()).any(|bytes| bytes == expected) {
+                        observed.send_replace(true);
+                    }
+                    if tail.len() >= expected.len() {
+                        tail.drain(..tail.len() + 1 - expected.len());
+                    }
+                    reply.write_all(&buffer[..count]).await.unwrap();
+                }
+            };
             tokio::select! {
                 _ = requests => (),
-                _ = tokio::io::copy(&mut results, &mut reply) => (),
+                _ = responses => (),
             }
         });
         Self {
@@ -549,10 +581,11 @@ impl PausedResearchValkey {
             ),
             reached,
             task,
+            observed_reply,
         }
     }
 
-    fn workflows(&self) -> ssx_infra::browser_identity::BrowserWorkflows {
+    pub(super) fn workflows(&self) -> ssx_infra::browser_identity::BrowserWorkflows {
         fixture_workflows(
             self.backend.clone(),
             reader_policy(),
