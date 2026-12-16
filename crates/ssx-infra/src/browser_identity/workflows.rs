@@ -667,7 +667,8 @@ impl BrowserWorkflow for BrowserWorkflows {
                 self.publisher.clone(),
             );
             if command.action == "ack" {
-                if !self.granted("saved_search_events") {
+                if !context.grants.contains("workflow.read") || !self.granted("saved_search_events")
+                {
                     return Err(BrowserError::Missing);
                 }
                 let consumer = saved_consumer(context)?;

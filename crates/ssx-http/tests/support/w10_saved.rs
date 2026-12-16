@@ -570,6 +570,16 @@ async fn w10_saved_acknowledgement_fences_and_replays() {
 
     let valid = saved_form(&f, "ack").await;
     assert_eq!(valid["expected_revision"], "3");
+    let mut revoked = valid.clone();
+    revoked.insert("idempotency_key".into(), "read-grant-removed".into());
+    f.directory.0.lock().unwrap().memberships[0]
+        .grants
+        .remove("workflow.read");
+    assert_eq!(submit_saved(&f, "ack", &revoked).await.status(), 404);
+    assert_eq!(read_ack(), None);
+    f.directory.0.lock().unwrap().memberships[0]
+        .grants
+        .insert("workflow.read".into());
     let mut forged = valid.clone();
     forged.insert("cursor".into(), format!("{}z", forged["cursor"]));
     for (target, form) in [
@@ -806,6 +816,7 @@ async fn w10_saved_installed_listener_requires_opt_in_and_direct_tls() {
         .env_clear()
         .args(["--workflow-console", "--listen", "127.0.0.1:0"])
         .env("SLOPSEARX_WORKFLOW_PORTAL_ENABLED", "1")
+        .env("SLOPSEARX_WORKFLOW_PORTAL_ACTIONS", "workflow.saved.ack")
         .env(
             "SLOPSEARX_PORTAL_EXTERNAL_ORIGIN",
             "https://127.0.0.1:42423",

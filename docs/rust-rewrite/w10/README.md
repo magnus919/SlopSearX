@@ -61,7 +61,7 @@ T09 OIDC and membership settings, `VALKEY_URL`, and readable PEM files named by
 `SLOPSEARX_PORTAL_TLS_CERT_FILE` and `SLOPSEARX_PORTAL_TLS_KEY_FILE`.
 `SLOPSEARX_WORKFLOW_PORTAL_ACTIONS` can enable `workflow.saved.control` and
 `workflow.saved.ack` independently. Workspace membership also needs the
-corresponding grant.
+corresponding grant. Acknowledgement requires current `workflow.read` access.
 The listener projects `MCP_NATIVE_ENGINES`, the native workflow and intent
 grants, the staged operator limits, and the sensitive-engine policy from the
 console process configuration. The workflow grants are `MCP_GRANT_RESEARCH`,
