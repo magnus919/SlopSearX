@@ -1,4 +1,6 @@
 //! W10 first-slice protocol and browser receipts using the T09 TLS/IdP fixture.
+#[path = "w10_compose.rs"]
+mod compose;
 #[path = "w10_index.rs"]
 mod index;
 #[path = "w10_research.rs"]
@@ -170,6 +172,10 @@ pub(super) struct SavedFixtureWorkflows {
 }
 
 impl BrowserWorkflow for SavedFixtureWorkflows {
+    fn atomic_staged_composition(&self) -> bool {
+        self.inner.atomic_staged_composition()
+    }
+
     fn atomic_research_actions(&self) -> bool {
         self.inner.atomic_research_actions()
     }
@@ -1077,7 +1083,7 @@ async fn w10_saved_installed_listener_requires_opt_in_and_direct_tls() {
         .env("SLOPSEARX_WORKFLOW_PORTAL_ENABLED", "1")
         .env(
             "SLOPSEARX_WORKFLOW_PORTAL_ACTIONS",
-            "workflow.saved.ack,workflow.research.cancel,workflow.research.retry",
+            "workflow.saved.ack,workflow.research.cancel,workflow.research.retry,workflow.compose",
         )
         .env(
             "SLOPSEARX_PORTAL_EXTERNAL_ORIGIN",

@@ -403,6 +403,7 @@ impl Fixture {
                     "workflow.saved.control",
                     "workflow.saved.ack",
                     "workflow.research.retry",
+                    "workflow.compose",
                 ]
                 .map(str::to_owned),
             );
@@ -414,6 +415,7 @@ impl Fixture {
                 b.grants.remove("workflow.saved.ack");
                 b.grants.remove("workflow.research.cancel");
                 b.grants.remove("workflow.research.retry");
+                b.grants.remove("workflow.compose");
             }
             b.tenant_id = "b".into();
             b.display_name = "Tenant B".into();
@@ -460,6 +462,7 @@ impl Fixture {
                     "workflow.saved.ack",
                     "workflow.research.cancel",
                     "workflow.research.retry",
+                    "workflow.compose",
                 ],
             )
         } else {

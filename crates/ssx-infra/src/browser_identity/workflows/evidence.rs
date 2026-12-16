@@ -132,6 +132,10 @@ impl<'a> Evidence<'a> {
         }
     }
 
+    pub(super) fn sources(&self) -> Arc<SourceResolver> {
+        self.sources.clone()
+    }
+
     pub(super) async fn validate_source(&self, row: &Retained) -> Result<(), BrowserError> {
         match row {
             Retained::Research(job, _) if job.workflow.contains_key("composition") => {
@@ -296,6 +300,10 @@ impl<'a> Evidence<'a> {
         });
         if let Some(composition) = job.workflow.get("composition") {
             summary["source_status"] = composition["source"]["status"].clone();
+            if composition["source"]["artifact"]["kind"] == "staged_search" {
+                summary["derived_from"] = composition["source"]["artifact"].clone();
+                summary["warnings"] = json!(job.warnings);
+            }
         }
         let mut evidence = vec![
             section("Research progress", summary),

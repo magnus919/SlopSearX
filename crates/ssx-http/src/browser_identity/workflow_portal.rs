@@ -4,7 +4,7 @@ use axum::{
     response::{Html, IntoResponse, Response},
 };
 use ssx_application::browser_identity::{
-    BrowserEvidenceSection, BrowserWorkflowKind, BrowserWorkflowPage,
+    BrowserEvidenceSection, BrowserStagedCompose, BrowserWorkflowKind, BrowserWorkflowPage,
 };
 use ssx_domain::browser_identity::BrowserContext;
 use std::{collections::BTreeSet, fmt::Write};
@@ -12,7 +12,7 @@ use std::{collections::BTreeSet, fmt::Write};
 pub(super) async fn stylesheet() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
-        "body{color:#171714;background:#faf9f5;font:1rem/1.5 system-ui,sans-serif;margin:0 auto;max-width:52rem;padding:1rem;overflow-wrap:anywhere}a{color:#164c81}button{font:inherit;padding:.35rem .7rem}a:focus-visible,button:focus-visible{outline:3px solid #164c81;outline-offset:3px}article{border-top:1px solid #706d63;padding:.6rem 0}pre{white-space:break-spaces;overflow-wrap:anywhere}",
+        "body{color:#171714;background:#faf9f5;font:1rem/1.5 system-ui,sans-serif;margin:0 auto;max-width:52rem;padding:1rem;overflow-wrap:anywhere}a{color:#164c81}button,input,select{font:inherit;padding:.35rem .7rem}label{display:block;margin:.75rem 0}input,select{box-sizing:border-box;max-width:100%}a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #164c81;outline-offset:3px}article{border-top:1px solid #706d63;padding:.6rem 0}pre{white-space:break-spaces;overflow-wrap:anywhere}",
     )
 }
 
@@ -48,6 +48,12 @@ fn evidence(html: &mut String, sections: Vec<BrowserEvidenceSection>) {
     }
 }
 
+enum ActionFields<'a> {
+    None,
+    Inbox(&'a str),
+    Compose(&'a BrowserStagedCompose),
+}
+
 fn action_form(
     html: &mut String,
     context: &BrowserContext,
@@ -55,7 +61,7 @@ fn action_form(
     revision: u64,
     consequence: &str,
     label: &str,
-    cursor: Option<&str>,
+    fields: ActionFields<'_>,
 ) -> Result<(), ()> {
     let idempotency = request_id(&HeaderMap::new()).map_err(|_| ())?;
     let _ = write!(
@@ -66,12 +72,26 @@ fn action_form(
         escape(context.csrf.expose()),
         escape(&idempotency),
     );
-    if let Some(cursor) = cursor {
-        let _ = write!(
-            html,
-            r#"<input type="hidden" name="cursor" value="{}">"#,
-            escape(cursor)
-        );
+    match fields {
+        ActionFields::None => (),
+        ActionFields::Inbox(cursor) => {
+            let _ = write!(
+                html,
+                r#"<input type="hidden" name="cursor" value="{}">"#,
+                escape(cursor)
+            );
+        }
+        ActionFields::Compose(control) => {
+            let _ = write!(
+                html,
+                r#"<label>Research question <input name="question" required maxlength="{}"></label>
+<label>Strategy <select name="strategy">
+<option value="triangulate">Triangulate</option><option value="broad">Broad</option>
+<option value="fresh">Fresh</option><option value="counterevidence">Counterevidence</option>
+</select></label>"#,
+                control.max_question_length,
+            );
+        }
     }
     let _ = write!(html, "<button>{}</button></form>", escape(label));
     Ok(())
@@ -157,7 +177,7 @@ pub(super) fn render(
                             control.revision,
                             consequence,
                             label,
-                            None,
+                            ActionFields::None,
                         )
                         .is_err()
                     {
@@ -184,12 +204,28 @@ pub(super) fn render(
                     control.revision,
                     "This changes future runs and resets the comparison baseline.",
                     label,
-                    None,
+                    ActionFields::None,
                 )
                 .is_err()
                 {
                     return problem(503, "Workflow access temporarily unavailable");
                 }
+            }
+            if let Some(control) = &detail.staged_compose
+                && context.grants.contains("workflow.compose")
+                && mutations.contains("workflow.compose")
+                && action_form(
+                    &mut html,
+                    context,
+                    &format!("{}/compose", location(item.kind, &item.id)),
+                    control.revision,
+                    "Queue a research job using this staged search as its source.",
+                    "Start research from this evidence",
+                    ActionFields::Compose(control),
+                )
+                .is_err()
+            {
+                return problem(503, "Workflow access temporarily unavailable");
             }
             evidence(&mut html, detail.evidence);
             if let Some(inbox) = detail.saved_inbox {
@@ -216,7 +252,7 @@ pub(super) fn render(
                         control.revision,
                         "Advance your workspace inbox through the last displayed event.",
                         "Acknowledge displayed events",
-                        Some(cursor),
+                        ActionFields::Inbox(cursor),
                     )
                     .is_err()
                 {

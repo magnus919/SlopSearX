@@ -141,6 +141,7 @@ pub struct BrowserWorkflowDetail {
     pub item: BrowserWorkflowItem,
     pub evidence: Vec<BrowserEvidenceSection>,
     pub research_control: Option<BrowserResearchControl>,
+    pub staged_compose: Option<Box<BrowserStagedCompose>>,
     pub saved_control: Option<BrowserSavedControl>,
     pub saved_inbox: Option<BrowserSavedInbox>,
 }
@@ -163,6 +164,11 @@ pub struct BrowserResearchControl {
     pub cancellation_requested: bool,
 }
 
+pub struct BrowserStagedCompose {
+    pub revision: u64,
+    pub max_question_length: usize,
+}
+
 pub struct BrowserSavedControl {
     pub revision: u64,
     pub paused: bool,
@@ -172,6 +178,11 @@ pub struct BrowserSavedControl {
 pub trait BrowserWorkflow: Send + Sync {
     /// Research mutations can own admission alongside their authoritative writes.
     fn atomic_research_actions(&self) -> bool {
+        false
+    }
+
+    /// Compose admission can fence its retained source with the research write.
+    fn atomic_staged_composition(&self) -> bool {
         false
     }
 

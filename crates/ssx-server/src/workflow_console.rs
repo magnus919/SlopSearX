@@ -183,6 +183,7 @@ pub async fn serve(listen: SocketAddr, allow_non_loopback: bool) -> Result<()> {
                 | "workflow.saved.ack"
                 | "workflow.research.cancel"
                 | "workflow.research.retry"
+                | "workflow.compose"
         )
     }) {
         return Err("unsupported workflow console action".into());

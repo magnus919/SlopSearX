@@ -5,7 +5,9 @@ use crate::{
     search::{SearchClock, SearchService, SystemSearchClock},
     valkey::{
         TokenSource,
-        research::{Error as StoreError, JobRead, ResearchStore},
+        research::{
+            Error as StoreError, JobRead, ResearchStore, browser_compose::BrowserCompositionFence,
+        },
     },
 };
 use sha2::{Digest, Sha256};
@@ -623,6 +625,11 @@ pub struct AdaptiveResearch {
     default_deadline_seconds: u64,
     sources: BTreeMap<TenantId, Arc<SourceResolver>>,
 }
+struct BrowserAdmission<'a> {
+    fence: &'a BrowserCompositionFence,
+    permitted: &'a (dyn Fn(&ResearchJob) -> bool + Sync),
+}
+
 impl AdaptiveResearch {
     pub fn new(
         jobs: ResearchStore,
@@ -1181,8 +1188,38 @@ impl AdaptiveResearch {
         &self,
         tenant: TenantId,
         args: &Value,
-        mut stop: watch::Receiver<bool>,
+        stop: watch::Receiver<bool>,
     ) -> Result<(ResearchJob, bool)> {
+        self.admit_inner(tenant, args, stop, None).await
+    }
+
+    pub(crate) async fn admit_browser_composed(
+        mut self,
+        tenant: TenantId,
+        args: &Value,
+        sources: Arc<SourceResolver>,
+        fence: &BrowserCompositionFence,
+        permitted: &(dyn Fn(&ResearchJob) -> bool + Sync),
+    ) -> Result<(ResearchJob, bool)> {
+        self.sources.insert(tenant.clone(), sources);
+        let (_stop_guard, stop) = watch::channel(false);
+        self.admit_inner(
+            tenant,
+            args,
+            stop,
+            Some(BrowserAdmission { fence, permitted }),
+        )
+        .await
+    }
+
+    async fn admit_inner(
+        &self,
+        tenant: TenantId,
+        args: &Value,
+        mut stop: watch::Receiver<bool>,
+        browser: Option<BrowserAdmission<'_>>,
+    ) -> Result<(ResearchJob, bool)> {
+        let browser_fence = browser.as_ref().map(|admission| admission.fence);
         self.grant("slopsearx_start_research").await?;
         let raw_question = args["question"]
             .as_str()
@@ -1212,23 +1249,34 @@ impl AdaptiveResearch {
                     .await?,
             )
         };
+        if let Some(fence) = browser_fence
+            && source.as_ref().is_none_or(|source| !fence.matches(source))
+        {
+            return Err(bad(
+                "idempotency_conflict",
+                "staged evidence changed during admission",
+            ));
+        }
         let digest = source.as_ref().map(|source| {
-            sha(
-                &json!({
-                    "source": source.artifact.to_value(),
-                    "question": question,
-                    "strategy": strategy,
-                    "max_queries": args["max_queries"],
-                    "max_engines_per_query": args["max_engines_per_query"],
-                    "deadline": args["deadline"],
-                    "initial_plan": args["initial_plan"],
-                    "subquestions": args["subquestions"],
-                    "max_attempts": args["max_attempts"],
-                    "max_engine_attempts": args["max_engine_attempts"],
-                    "max_results": args["max_results"]
-                }),
-                true,
-            )
+            let mut request = json!({
+                "source": source.artifact.to_value(),
+                "question": question,
+                "strategy": strategy,
+                "max_queries": args["max_queries"],
+                "max_engines_per_query": args["max_engines_per_query"],
+                "deadline": args["deadline"],
+                "initial_plan": args["initial_plan"],
+                "subquestions": args["subquestions"],
+                "max_attempts": args["max_attempts"],
+                "max_engine_attempts": args["max_engine_attempts"],
+                "max_results": args["max_results"]
+            });
+            if let Some(fence) = browser_fence {
+                request["question"] = json!(raw_question);
+                request["browser_revision"] = json!(fence.submitted_revision);
+                request["browser_snapshot_digest"] = json!(fence.snapshot_digest());
+            }
+            sha(&request, true)
         });
         // Unlike bounded continuation metadata, source start keys are opaque
         // caller strings: preserve whitespace, empty values and long keys.
@@ -1240,7 +1288,9 @@ impl AdaptiveResearch {
                     .to_owned(),
             ),
         };
-        if let Some(key) = idempotency_key.as_ref().filter(|key| !key.is_empty()) {
+        if browser_fence.is_none()
+            && let Some(key) = idempotency_key.as_ref().filter(|key| !key.is_empty())
+        {
             match self
                 .jobs
                 .for_tenant(tenant.clone())
@@ -1310,7 +1360,7 @@ impl AdaptiveResearch {
             .get("strategy")
             .and_then(Value::as_str)
             .unwrap_or("triangulate");
-        let (queries, warnings) = match args.get("initial_plan") {
+        let (mut queries, mut warnings) = match args.get("initial_plan") {
             None | Some(Value::Null) => self.plan_defaults(
                 &question,
                 strategy,
@@ -1328,6 +1378,27 @@ impl AdaptiveResearch {
                 )
             }
         };
+        if browser_fence.is_some() {
+            // The composed worker reauthorizes every persisted query. Keep
+            // unavailable template scopes in warnings, with no queued query.
+            queries.retain(|query| {
+                if query.engines.is_empty() {
+                    warnings.push(format!(
+                        "No permitted engines for intent '{}'",
+                        query.intent
+                    ));
+                    false
+                } else {
+                    true
+                }
+            });
+            if queries.is_empty() {
+                return Err(bad("source_policy_denied", "no permitted research scopes"));
+            }
+            for (index, query) in queries.iter_mut().enumerate() {
+                query.index = index as u64;
+            }
+        }
         for query in &queries {
             if !query.engines.is_empty() {
                 self.search
@@ -1376,14 +1447,43 @@ impl AdaptiveResearch {
                 json!([{"from": from.to_value(), "relation": "derived_from", "to": source.artifact.to_value()}]),
             );
         }
-        let (accepted, created) = self
-            .jobs
-            .for_tenant(tenant)
-            .create(&job)
-            .await
-            .map_err(store_error)?;
+        if let Some(admission) = &browser
+            && !(admission.permitted)(&job)
+        {
+            return Err(bad(
+                "source_policy_denied",
+                "workflow authorization changed",
+            ));
+        }
+        let jobs = self.jobs.for_tenant(tenant);
+        let (accepted, created) = if let Some(fence) = browser_fence {
+            jobs.create_browser_composed(&job, fence)
+                .await
+                .map_err(|error| match error {
+                    StoreError::Conflict => bad(
+                        "idempotency_conflict",
+                        "staged evidence changed during admission",
+                    ),
+                    StoreError::Missing | StoreError::Expired => {
+                        bad("source_not_found", "source artifact was not found")
+                    }
+                    error => store_error(error),
+                })?
+        } else {
+            jobs.create(&job).await.map_err(store_error)?
+        };
         if !created {
             self.check_admission_replay(&accepted, digest.as_deref())?;
+        }
+        if let Some(admission) = &browser {
+            if !(admission.permitted)(&accepted) {
+                return Err(bad(
+                    "source_policy_denied",
+                    "workflow authorization changed",
+                ));
+            }
+            let id = JobId::new(&accepted.job_id).map_err(domain)?;
+            jobs.repair_indexes(&id).await.map_err(store_error)?;
         }
         Ok((accepted, created))
     }

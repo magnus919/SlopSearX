@@ -1,0 +1,44 @@
+{
+  "path": "docs/rust-rewrite/t03/source-successor-v1.rs",
+  "current_bytes": 53485,
+  "current_sha256": "41a1c7f220767a162f7e2a8d323a13b9c7cf4683ba750d0d10e6eaf5cb2cf1f1",
+  "prior_bytes": 52142,
+  "prior_sha256": "4f1e3ce0f6702d2144d12d4cd1f8242e981e60f030d7f8a7557255b0dcf7690a",
+  "spans": [
+    {
+      "at": 1673,
+      "current": "const W10_BROWSER_BYTES: usize = 39731;\n",
+      "prior": "const W10_BROWSER_BYTES: usize = 39609;\n"
+    },
+    {
+      "at": 1832,
+      "current": "const W10_T09_BYTES: usize = 71120;\n",
+      "prior": "const W10_T09_BYTES: usize = 70987;\n"
+    },
+    {
+      "at": 2464,
+      "current": "const W10_COMPOSE_SOURCE_PATH: &str = \"docs/rust-rewrite/t03/w10-compose-source-afterimages.json\";\nconst W10_COMPOSE_SOURCE: &str = include_str!(\"w10-compose-source-afterimages.json\");\nconst W10_COMPOSE_SHA: &str = \"82c4e34a58006a4a6ecafbaa513aefb9ec5be37914fb1dca2513177f26c8a92f\";\nconst W10_COMPOSE_BASE: &str = \"d896e94d6b679bd2ce844226955ab3a228b94833\";\n",
+      "prior": ""
+    },
+    {
+      "at": 16215,
+      "current": "fn w10_compose_prior(path: &str, physical: &[u8], mode: u32) -> Result<Vec<u8>> {\n    rmcp_source_afterimage::runtime_prior(\n        W10_COMPOSE_SOURCE,\n        W10_COMPOSE_SHA,\n        path,\n        physical,\n        mode,\n    )?\n    .ok_or_else(|| \"T03 W10 staged composition source row missing\".into())\n}\n\n",
+      "prior": ""
+    },
+    {
+      "at": 16667,
+      "current": "        let compose_predecessor = w10_compose_prior(path, physical, mode)?;\n        let research_predecessor = w10_research_prior(path, &compose_predecessor, mode)?;\n",
+      "prior": "        let research_predecessor = w10_research_prior(path, physical, mode)?;\n"
+    },
+    {
+      "at": 45571,
+      "current": "    need(\n        regular(root, W10_COMPOSE_SOURCE_PATH, W10_COMPOSE_SOURCE.len())?\n            == W10_COMPOSE_SOURCE.as_bytes(),\n        \"exact physical W10 staged composition source catalog\",\n    )?;\n",
+      "prior": ""
+    },
+    {
+      "at": 45940,
+      "current": "        let compose_predecessor = w10_compose_prior(path, &physical, 0o644)?;\n        need(\n            compose_predecessor == git(root, &[\"show\", &format!(\"{W10_COMPOSE_BASE}:{path}\")])?\n                && w10_prior(path, &compose_predecessor, 0o644).is_err(),\n            \"W10 staged composition projects exact merged research source and rejects substitution\",\n        )?;\n        let research_predecessor = w10_research_prior(path, &compose_predecessor, 0o644)?;\n",
+      "prior": "        let research_predecessor = w10_research_prior(path, &physical, 0o644)?;\n"
+    }
+  ]
+}
