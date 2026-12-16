@@ -23,9 +23,9 @@ use url::{Host, Url};
 const SCOPE: &str = "answer-execution";
 pub(super) const MAX_CALLS: usize = 18;
 pub(super) const MAX_RECEIPT_BYTES: usize = 16_384;
-pub(super) const MAX_REQUEST: usize = 384_000;
+pub(super) const MAX_REQUEST: usize = super::answer_pairs::MAX_ANSWER_BYTES;
 pub(super) const MAX_RESPONSE: usize = 2_000_000;
-const MAX_MILLISECONDS: u64 = 30_000;
+pub(super) const MAX_MILLISECONDS: u64 = 30_000;
 #[cfg(target_os = "linux")]
 const MAX_INPUT: u64 = 3_000_000;
 
@@ -56,7 +56,7 @@ pub(super) struct Permit {
     pub(super) evidence: Limits,
 }
 
-#[derive(Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Bindings {
     pub(super) stage_uuid: String,
@@ -84,7 +84,7 @@ fn sha_json(value: &Value) -> Result<String, &'static str> {
     Ok(digest(&bytes))
 }
 
-fn private_address(address: IpAddr) -> bool {
+pub(super) fn private_address(address: IpAddr) -> bool {
     match address {
         IpAddr::V4(ip) => matches!(
             ip.octets(),
@@ -340,6 +340,133 @@ async fn dispatch(
         out,
     )
     .await
+}
+
+/// Internal transport entry point. The coordinator supplies only independently
+/// verified handoff material and a durably consumed operation lease.
+pub(super) struct DispatchSpec<'a> {
+    pub permit: &'a str,
+    pub permit_pin: &'a str,
+    pub manifest: &'a str,
+    pub operation: &'a str,
+    pub lease_pin: &'a str,
+    pub body: &'a str,
+    pub endpoint: &'a str,
+    pub dial: &'a str,
+    pub host: Option<&'a str>,
+    pub key: &'a str,
+}
+
+pub(super) struct DispatchResult {
+    pub status: Option<u16>,
+    pub body: Vec<u8>,
+    pub outcome: &'static str,
+    pub dispatched: bool,
+    pub timeout_milliseconds: Option<u64>,
+}
+
+pub(super) async fn coordinated(
+    spec: DispatchSpec<'_>,
+    root: &Path,
+    deadline: Instant,
+) -> Result<DispatchResult, String> {
+    let started = Instant::now();
+    let remaining = deadline
+        .saturating_duration_since(started)
+        .min(Duration::from_millis(MAX_MILLISECONDS));
+    let milliseconds = u64::try_from(remaining.as_millis())
+        .unwrap_or(u64::MAX)
+        .min(MAX_MILLISECONDS);
+    let input = Input {
+        permit_json: spec.permit.to_owned(),
+        permit_sha256: spec.permit_pin.to_owned(),
+        manifest_json: spec.manifest.to_owned(),
+        operation_id: spec.operation.to_owned(),
+        lease_sha256: spec.lease_pin.to_owned(),
+        request_json: spec.body.to_owned(),
+        endpoint: spec.endpoint.to_owned(),
+        dial_url: spec.dial.to_owned(),
+        host_header: spec.host.map(str::to_owned),
+        key: spec.key.to_owned(),
+        accept_encoding: "identity".into(),
+        milliseconds,
+    };
+    let (bindings, url, request_pin) = authorize(&input).map_err(str::to_owned)?;
+    let budget = Duration::from_millis(milliseconds);
+    let request = request(&input, url, budget).map_err(str::to_owned)?;
+    consume(&input, &bindings, &request_pin, root).map_err(str::to_owned)?;
+    let Some(left) = budget
+        .checked_sub(started.elapsed())
+        .filter(|d| d.as_millis() >= 1)
+    else {
+        return Ok(DispatchResult {
+            status: None,
+            body: vec![],
+            outcome: "transport-error",
+            dispatched: false,
+            timeout_milliseconds: None,
+        });
+    };
+    let mut result = DispatchResult {
+        status: None,
+        body: Vec::new(),
+        outcome: "transport-error",
+        dispatched: true,
+        timeout_milliseconds: Some(u64::try_from(left.as_millis()).unwrap_or(MAX_MILLISECONDS)),
+    };
+    let exchange = async {
+        let mut response = request
+            .timeout(left)
+            .body(input.request_json)
+            .send()
+            .await
+            .map_err(|_| "transport-error")?;
+        result.status = Some(response.status().as_u16());
+        if response
+            .headers()
+            .get_all(header::CONTENT_ENCODING)
+            .iter()
+            .any(|v| v.to_str().map_or(true, |s| s != "identity"))
+        {
+            return Err("unsupported-content-encoding");
+        }
+        while let Some(chunk) = response.chunk().await.map_err(|_| "partial-response")? {
+            let space = MAX_RESPONSE.saturating_sub(result.body.len());
+            result
+                .body
+                .extend_from_slice(&chunk[..space.min(chunk.len())]);
+            if result
+                .body
+                .windows(input.key.len())
+                .any(|part| part == input.key.as_bytes())
+            {
+                result.body.clear();
+                return Err("credential-reflection-suppressed");
+            }
+            if chunk.len() > space {
+                return Err("response-too-large");
+            }
+        }
+        if !result.status.is_some_and(|s| (200..300).contains(&s)) {
+            return Err("http-error");
+        }
+        Ok(())
+    };
+    result.outcome = match tokio::time::timeout(left, exchange).await {
+        Ok(Ok(())) => "complete",
+        Ok(Err(reason)) => reason,
+        Err(_) => "transport-error",
+    };
+    // An interrupted stream may contain a credential spanning chunks.
+    if result
+        .body
+        .windows(input.key.len())
+        .any(|part| part == input.key.as_bytes())
+    {
+        result.body.clear();
+        result.outcome = "credential-reflection-suppressed";
+    }
+    Ok(result)
 }
 
 #[cfg(target_os = "linux")]

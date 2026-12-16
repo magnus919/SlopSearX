@@ -61,6 +61,11 @@ const SERDE_YANK_SOURCE_SHA: &str =
 const SERDE_YANK_LOCK_BYTES: usize = 101640;
 const SERDE_YANK_LOCK_SHA: &str =
     "e9ce038493984cc7609a537138848a96bd234dad236cfa92c24d3c0540123493";
+// T03 adds only the developer PNG decoder and its one new registry dependency.
+const T03_PNG_TOOL_BASE: &str = "2f4db5c235ff043aa525c6ada28a2a4ccd73c6c9";
+const T03_PNG_TOOL_SOURCE: &[u8] = include_bytes!("t03-png-tool-afterimage-v1.json");
+const T03_PNG_TOOL_SHA: &str = "4ef767881e758abee4ac170cb0c643aa8abc472038331ec0136097b6e7396d47";
+const T03_PNG_PATHS: [(&str, usize); 2] = [("Cargo.lock", 3), ("crates/xtask/Cargo.toml", 1)];
 const WORKER_LOCK_SOURCE: &str = include_str!("o04-research-worker-lock-afterimage.json");
 const WORKER_LOCK_SOURCE_SHA: &str =
     "4470e64d378afb0dc246ae6a7510c844b11d8713653ef6812b674c749fad1b5c";
@@ -166,6 +171,50 @@ fn capsule() -> Result<Capsule> {
     }
     Ok(capsule)
 }
+fn t03_png_tool_capsule() -> Result<Capsule> {
+    need(
+        sha(T03_PNG_TOOL_SOURCE) == T03_PNG_TOOL_SHA,
+        "compiled T03 PNG tool afterimage digest",
+    )?;
+    let capsule: Capsule =
+        serde_json::from_slice(T03_PNG_TOOL_SOURCE).map_err(|error| error.to_string())?;
+    need(
+        capsule.schema == "T03_PNG_TOOL_AFTERIMAGE_V1"
+            && capsule.baseline_commit == T03_PNG_TOOL_BASE
+            && capsule.rows.len() == T03_PNG_PATHS.len(),
+        "closed T03 PNG tool afterimage identity",
+    )?;
+    for (row, (path, edit_count)) in capsule.rows.iter().zip(T03_PNG_PATHS) {
+        need(
+            row.path == path
+                && row.prior.mode == "0644"
+                && row.current.mode == "0644"
+                && row.edits.len() == edit_count
+                && row
+                    .edits
+                    .iter()
+                    .all(|edit| edit.remove_utf8.is_empty() && !edit.insert_utf8.is_empty()),
+            "closed add-only T03 PNG lock and xtask manifest scope",
+        )?;
+    }
+    let lock = &capsule.rows[0];
+    need(
+        lock.prior.bytes == SERDE_YANK_LOCK_BYTES && lock.prior.sha256 == SERDE_YANK_LOCK_SHA,
+        "T03 PNG tool lock connects to the exact serde-yank predecessor",
+    )?;
+    Ok(capsule)
+}
+
+fn t03_png_tool_prior(path: &str, current: &[u8]) -> Result<Vec<u8>> {
+    let capsule = t03_png_tool_capsule()?;
+    let row = capsule
+        .rows
+        .iter()
+        .find(|row| row.path == path)
+        .ok_or("unowned T03 PNG tool source path")?;
+    project_spans(row, current)
+}
+
 #[allow(
     dead_code,
     reason = "W07/O02 use this authority; independent source gates also include this module"
@@ -203,7 +252,9 @@ pub(crate) fn current_lock_identity() -> Result<(usize, String)> {
         sha(SERDE_YANK_SOURCE.as_bytes()) == SERDE_YANK_SOURCE_SHA,
         "serde yank source receipt identity",
     )?;
-    Ok((SERDE_YANK_LOCK_BYTES, SERDE_YANK_LOCK_SHA.to_owned()))
+    let png = t03_png_tool_capsule()?;
+    let lock = &png.rows[0].current;
+    Ok((lock.bytes, lock.sha256.clone()))
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
@@ -252,7 +303,8 @@ fn serde_yank_prior(path: &str, current: &[u8]) -> Result<Vec<u8>> {
 }
 
 fn t07_codec_lock_prior(current: &[u8]) -> Result<Vec<u8>> {
-    let preceding = serde_yank_prior("Cargo.lock", current)?;
+    let preceding = t03_png_tool_prior("Cargo.lock", current)?;
+    let preceding = serde_yank_prior("Cargo.lock", &preceding)?;
     need(
         preceding.len() == SERDE_JSON_LOCK_BYTES && sha(&preceding) == SERDE_JSON_LOCK_SHA,
         "serde yank lock predecessor identity",
@@ -359,6 +411,7 @@ fn project_row(row: &Row, current: &[u8]) -> Result<Vec<u8>> {
         .transpose()?;
     let current = lock_prior.as_deref().unwrap_or(current);
     let preceding = match row.path.as_str() {
+        "crates/xtask/Cargo.toml" => Some(t03_png_tool_prior(&row.path, current)?),
         "crates/ssx-infra/Cargo.toml" => {
             let clock_manifest = source_afterimage::prior(
                 O07_SAVED_INFRA_SOURCE,
@@ -410,7 +463,10 @@ fn project_row(row: &Row, current: &[u8]) -> Result<Vec<u8>> {
         )?),
         _ => None,
     };
-    let current = preceding.as_deref().unwrap_or(current);
+    project_spans(row, preceding.as_deref().unwrap_or(current))
+}
+
+fn project_spans(row: &Row, current: &[u8]) -> Result<Vec<u8>> {
     need(
         current.len() == row.current.bytes,
         &format!("opened current byte length for {}", row.path),
@@ -549,8 +605,70 @@ pub(crate) fn prior(root: &Path, path: &str, current: &[u8], mode: u32) -> Resul
     )?;
     Ok(projected_prior)
 }
+fn t03_png_tool_controls(root: &Path) -> Result<()> {
+    let capsule = t03_png_tool_capsule()?;
+    for row in &capsule.rows {
+        let path = row.path.as_str();
+        let (physical, mode) =
+            super::bounded_source_reader::bounded_read(root, path, row.current.bytes as u64)?;
+        #[cfg(unix)]
+        need(mode == 0o644, "T03 PNG tool opened Unix mode")?;
+        #[cfg(not(unix))]
+        let _ = mode; // The ordinary prior() controls also exercise Windows stage-zero mode.
+        let preceding = t03_png_tool_prior(path, &physical)?;
+        let git_prior = git(root, &["show", &format!("{T03_PNG_TOOL_BASE}:{path}")])?;
+        let tree = git(root, &["ls-tree", T03_PNG_TOOL_BASE, "--", path])?;
+        need(
+            preceding == git_prior
+                && tree == format!("100644 blob {}\t{path}\n", row.prior.git_blob).into_bytes(),
+            "T03 PNG tool exact predecessor Git bytes/mode/blob",
+        )?;
+        need(
+            t03_png_tool_prior(path, &preceding).is_err(),
+            "historical T03 PNG tool bytes cannot act as current",
+        )?;
+        let mut inserted = 0;
+        for edit in &row.edits {
+            let mut modified = physical.clone();
+            let changed = edit
+                .insert_utf8
+                .bytes()
+                .position(|byte| byte.is_ascii_digit())
+                .or_else(|| {
+                    edit.insert_utf8
+                        .bytes()
+                        .position(|byte| byte.is_ascii_alphabetic())
+                })
+                .ok_or("T03 PNG tool mutation requires dependency text")?;
+            modified[edit.offset + inserted + changed] ^= 1;
+            need(
+                t03_png_tool_prior(path, &modified).is_err(),
+                "changed T03 PNG tool dependency insertion rejected",
+            )?;
+            inserted += edit.insert_utf8.len();
+        }
+        let mut unrelated = physical;
+        let unrelated_byte = if path == "Cargo.lock" {
+            // Alter the lockfile comment so the unrelated mutation remains valid TOML.
+            unrelated
+                .iter()
+                .position(|byte| byte.is_ascii_alphabetic())
+                .ok_or("T03 PNG tool lock comment absent")?
+        } else {
+            0
+        };
+        unrelated[unrelated_byte] ^= 1;
+        need(
+            t03_png_tool_prior(path, &unrelated).is_err(),
+            "unrelated T03 PNG tool source drift rejected",
+        )?;
+    }
+    Ok(())
+}
+
 /// Positive and adversarial controls over the finite config successor.
 pub(crate) fn controls(root: &Path) -> Result<()> {
+    t03_png_tool_controls(root)?;
     let capsule = capsule()?;
     for row in &capsule.rows {
         let (current, mode) =

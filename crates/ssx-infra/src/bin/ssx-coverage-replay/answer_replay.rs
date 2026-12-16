@@ -297,6 +297,65 @@ fn replay(raw: &[u8], input_pin: &str, archive: &Path) -> Result<Value, String> 
     }))
 }
 
+/// Replay only bytes read back through the pinned archive boundary.
+#[cfg(all(unix, any(target_os = "linux", test)))]
+pub(super) fn replay_registered(
+    root: &Path,
+    pin: &str,
+    bindings: &super::answer_wire::Bindings,
+    operation: &str,
+    request_pin: &str,
+    task: Option<&Value>,
+    arm: Option<&Value>,
+) -> Result<Value, String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let request = json!({"stage_uuid":bindings.stage_uuid,"operation_id":operation,
+        "source_revision":bindings.source_revision,"request_sha256":request_pin});
+    let (_, body) = read_archive(root, pin, &request)?;
+    let assignment = match (task, arm) {
+        (Some(task), Some(arm)) => {
+            let catalog = STANDARD
+                .decode(task["catalog_base64"].as_str().ok_or("catalog missing")?)
+                .map_err(|_| "invalid catalog encoding")?;
+            let ids = |value: &Value| -> Result<BTreeSet<String>, String> {
+                value
+                    .as_array()
+                    .ok_or("invalid answer inventory")?
+                    .iter()
+                    .map(|v| {
+                        v.as_str()
+                            .map(str::to_owned)
+                            .ok_or_else(|| "invalid answer identity".into())
+                    })
+                    .collect()
+            };
+            Some(Assignment {
+                critical_check_ids: task["critical_checks"]
+                    .as_array()
+                    .ok_or("checks missing")?
+                    .iter()
+                    .map(|v| {
+                        v["id"]
+                            .as_str()
+                            .map(str::to_owned)
+                            .ok_or("check identity missing".into())
+                    })
+                    .collect::<Result<Vec<_>, String>>()?,
+                delivered_source_ids: ids(&arm["delivered_source_ids"])?,
+                delivered_evidence_ids: ids(&arm["delivered_evidence_ids"])?,
+                catalog_json: String::from_utf8(catalog).map_err(|_| "catalog UTF-8 invalid")?,
+                catalog_sha256: task["catalog_sha256"]
+                    .as_str()
+                    .ok_or("catalog pin missing")?
+                    .to_owned(),
+            })
+        }
+        (None, None) => None,
+        _ => return Err("answer assignment mismatch".into()),
+    };
+    Ok(observe(&body, assignment.as_ref()))
+}
+
 pub(super) fn cli(input: &Path, pin: &str, archive: &Path) -> Result<(), String> {
     let raw = read_bounded(input, MAX_INPUT)?;
     let result = replay(&raw, pin, archive)?;

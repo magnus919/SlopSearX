@@ -72,7 +72,8 @@ impl SearchEngine for FixtureEngine {
                 response.error_message = Some("synthetic source failure".into());
                 return response;
             }
-            if request.query == "empty" {
+            if request.query == "empty" || request.query == "groups" && request.page.as_str() == "3"
+            {
                 return response;
             }
             if matches!(request.query.as_str(), "empty-source" | "local") && self.name == "beta" {
@@ -120,9 +121,39 @@ impl SearchEngine for FixtureEngine {
                 }
                 "groups" => {
                     result.url = format!("https://example.org/{}/vulnerability", self.name);
-                    result.payload = Some(
-                        json!({"schema_version":1,"domain":"security","type":"vulnerability","data":{"cve_id":"CVE-2026-12345","summary":format!("{} <conflict>",self.name)},"provenance":{"engine":self.name,"adapter_fields":["cve_id","summary"],"inferred_fields":[]}}),
-                    );
+                    if request.page.as_str() != "2" || self.name == "alpha" {
+                        result.payload = Some(
+                            json!({"schema_version":1,"domain":"security","type":"vulnerability","data":{"cve_id":"CVE-2026-12345","summary":format!("{} <conflict>",self.name)},"provenance":{"engine":self.name,"adapter_fields":["cve_id","summary"],"inferred_fields":[]}}),
+                        );
+                    }
+                }
+                "repository-identities" => {
+                    let (url, title, repo) = if self.name == "alpha" {
+                        (
+                            "https://github.com/Example-Co/Search",
+                            "Valid repository result",
+                            "Example-Co/Search",
+                        )
+                    } else {
+                        (
+                            "https://example.org/invalid-repository",
+                            "Invalid repository result",
+                            "example&co/search",
+                        )
+                    };
+                    result.url = url.into();
+                    result.title = title.into();
+                    result.payload = Some(json!({
+                        "schema_version": 1,
+                        "domain": "code",
+                        "type": "repository",
+                        "data": {"repository": repo, "namespace": "repository<script>"},
+                        "provenance": {
+                            "engine": self.name,
+                            "adapter_fields": ["repository", "namespace"],
+                            "inferred_fields": [],
+                        },
+                    }));
                 }
                 "media" if self.name == "alpha" => {
                     result.url = "https://example.com".into();
@@ -164,6 +195,40 @@ struct Denied;
 impl ClientAdmission for Denied {
     fn acquire<'a>(&'a self, _client: &'a str) -> PortFuture<'a, bool> {
         Box::pin(async { false })
+    }
+}
+// Keep this one canonical response so browser and machine projections share
+// the same acquisition without changing the other fixture journeys.
+#[derive(Default)]
+struct CrossFormatCache(Mutex<Option<(String, CacheEntry)>>);
+impl CacheRepository for CrossFormatCache {
+    fn read<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> PortFuture<'a, Result<Option<CacheEntry>, CacheFailure>> {
+        Box::pin(async move {
+            Ok(self
+                .0
+                .lock()
+                .unwrap()
+                .as_ref()
+                .filter(|(stored, _)| stored == key)
+                .map(|(_, entry)| entry.clone()))
+        })
+    }
+    fn write<'a>(
+        &'a self,
+        key: &'a str,
+        value: &'a CacheEntry,
+        _ttl: std::num::NonZeroU64,
+    ) -> PortFuture<'a, Result<(), CacheFailure>> {
+        Box::pin(async move {
+            if matches!(value, CacheEntry::Canonical(result) if result.response().query == "t03-view-parity")
+            {
+                *self.0.lock().unwrap() = Some((key.into(), value.clone()));
+            }
+            Ok(())
+        })
     }
 }
 struct NegativeCache;
@@ -345,12 +410,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 rerank_identity: None,
                 routing_extension: None,
             },
-            cache: (scenario == "cached-error").then(|| {
-                Arc::new(CanonicalCache::new(
+            cache: match scenario.as_str() {
+                "cached-error" => Some(Arc::new(CanonicalCache::new(
                     Arc::new(NegativeCache),
                     CacheTtls::new(900, 60, 30).unwrap(),
-                ))
-            }),
+                ))),
+                "contract" => Some(Arc::new(CanonicalCache::new(
+                    Arc::new(CrossFormatCache::default()),
+                    CacheTtls::new(900, 60, 30).unwrap(),
+                ))),
+                _ => None,
+            },
             client_admission: (scenario == "rate-limited")
                 .then(|| Arc::new(Denied) as Arc<dyn ClientAdmission>),
             suggestions: Some(Arc::new(FixtureSuggestions)),
