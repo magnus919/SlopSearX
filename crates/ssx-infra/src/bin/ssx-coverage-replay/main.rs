@@ -71,6 +71,7 @@ mod selector_inputs;
 mod selector_stage;
 #[cfg(all(unix, any(target_os = "linux", test)))]
 mod selector_wire;
+mod study_preflight;
 mod transport;
 mod w0_request;
 mod w0_response;
@@ -450,7 +451,7 @@ async fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() == 1 && args[0] == OsStr::new("--help") {
         println!(
-            "{USAGE}\n       {OFFLINE_STAGE_USAGE}\n       {ANSWER_STAGE_USAGE}\n       {ANSWER_EXECUTION_USAGE}\n       {GUARDED_DRIVER_USAGE}\n       {SAVED_ORIGIN_USAGE}"
+            "{USAGE}\n       {OFFLINE_STAGE_USAGE}\n       {ANSWER_STAGE_USAGE}\n       {ANSWER_EXECUTION_USAGE}\n       {GUARDED_DRIVER_USAGE}\n       {SAVED_ORIGIN_USAGE}\n       ssx-coverage-replay preflight-study INPUT SHA256"
         );
         return Ok(());
     }
@@ -458,6 +459,11 @@ async fn main() -> Result<(), String> {
         && command == OsStr::new("replay-registered-frozen-stage")
     {
         return offline_stage::cli(options);
+    }
+    if let [command, options @ ..] = args.as_slice()
+        && command == OsStr::new("preflight-study")
+    {
+        return study_preflight::cli(options);
     }
     if let [command, options @ ..] = args.as_slice()
         && command == OsStr::new("verify-operator-inputs")

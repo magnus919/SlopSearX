@@ -1,0 +1,69 @@
+{
+  "path": "docs/rust-rewrite/t03/source-successor-v1.rs",
+  "current_bytes": 47839,
+  "current_sha256": "eb39c878df18b18c44af2fc5fc55fb31549e9edba7e7918bf64030cf9c1f3e40",
+  "prior_bytes": 44342,
+  "prior_sha256": "31c36b1e569575bacd640d567c516357b553ec4af720a06571db4afe55e771f5",
+  "spans": [
+    {
+      "at": 1542,
+      "current": "const W10_HTTP_MANIFEST: &str = \"crates/ssx-http/Cargo.toml\";\nconst W10_BROWSER: &str = \"crates/ssx-http/src/browser_identity.rs\";\nconst W10_BROWSER_BYTES: usize = 36320;\nconst W10_BROWSER_BASE: &str = \"e1bc597070a5ddc96e2c20b2ccdb1d55e5788474\";\nconst W10_HTTP_MANIFEST_BYTES: usize = 973;\nconst W10_T09_BYTES: usize = 70465;\nconst W10_SOURCE_PATH: &str = \"docs/rust-rewrite/t03/w10-source-afterimages.json\";\nconst W10_SOURCE: &str = include_str!(\"w10-source-afterimages.json\");\nconst W10_SOURCE_SHA: &str = \"08386cd16c1f227628f9ae939b5b335da909093be4f5977728b3c56b2aa03867\";\n",
+      "prior": ""
+    },
+    {
+      "at": 5281,
+      "current": "    if path == W10_BROWSER {\n        return true;\n    }\n",
+      "prior": ""
+    },
+    {
+      "at": 13988,
+      "current": "    if path == W10_BROWSER {\n        return w10_prior(path, physical, mode);\n    }\n",
+      "prior": ""
+    },
+    {
+      "at": 14260,
+      "current": "fn w10_prior(path: &str, physical: &[u8], mode: u32) -> Result<Vec<u8>> {\n    rmcp_source_afterimage::runtime_prior(W10_SOURCE, W10_SOURCE_SHA, path, physical, mode)?\n        .ok_or_else(|| \"T03 W10 source row missing\".into())\n}\n\n",
+      "prior": ""
+    },
+    {
+      "at": 14612,
+      "current": "    let prior = match path {\n        RMCP_SEARCH_PATH => rmcp_source_afterimage::prior(\n            RMCP_SEARCH_SOURCE,\n            RMCP_SEARCH_SHA,\n            path,\n            physical,\n            mode,\n        )?,\n        W10_HTTP_MANIFEST => w10_prior(path, physical, mode)?,\n        T09_RATE_PATH => {\n            let rate_frame = w10_prior(path, physical, mode)?;\n            need(rate_frame.len() == T09_RATE_BYTES, \"exact pre-W10 T09 size\")?;\n            rmcp_source_afterimage::prior(T09_RATE_SOURCE, T09_RATE_SHA, path, &rate_frame, mode)?\n        }\n",
+      "prior": "    let (record, sha) = match path {\n        RMCP_SEARCH_PATH => (RMCP_SEARCH_SOURCE, RMCP_SEARCH_SHA),\n        T09_RATE_PATH => (T09_RATE_SOURCE, T09_RATE_SHA),\n"
+    },
+    {
+      "at": 15243,
+      "current": "",
+      "prior": "    let prior = rmcp_source_afterimage::prior(record, sha, path, physical, mode)?;\n"
+    },
+    {
+      "at": 15401,
+      "current": "        T09_RATE_PATH => W10_T09_BYTES,\n        W10_HTTP_MANIFEST => W10_HTTP_MANIFEST_BYTES,\n",
+      "prior": "        T09_RATE_PATH => T09_RATE_BYTES,\n"
+    },
+    {
+      "at": 39542,
+      "current": "    if path == W10_BROWSER {\n        // T02 binds this handler directly to the pre-W10 browser source.\n        let physical = regular(root, path, W10_BROWSER_BYTES)?;\n        need(physical == supplied, \"supplied bytes are physical current\")?;\n        let previous = w10_prior(path, &physical, 0o644)?;\n        need(\n            previous == git(root, &[\"show\", &format!(\"{W10_BROWSER_BASE}:{path}\")])?,\n            \"exact pre-W10 browser handler Git bytes\",\n        )?;\n        return Ok(previous);\n    }\n",
+      "prior": ""
+    },
+    {
+      "at": 41810,
+      "current": "    need(\n        regular(root, W10_SOURCE_PATH, W10_SOURCE.len())? == W10_SOURCE.as_bytes(),\n        \"exact physical W10 source catalog\",\n    )?;\n    let browser = regular(root, W10_BROWSER, W10_BROWSER_BYTES)?;\n    let browser_prior = prior(root, W10_BROWSER, &browser)?;\n    need(\n        frame(W10_BROWSER, &browser, 0o644)? == browser_prior\n            && prior(root, W10_BROWSER, &browser_prior).is_err()\n            && frame(W10_BROWSER, &browser, 0o755).is_err(),\n        \"W10 browser handler rejects historical bytes and incorrect mode\",\n    )?;\n    let mut changed_browser = browser;\n    changed_browser[0] ^= 1;\n    need(\n        frame(W10_BROWSER, &changed_browser, 0o644).is_err(),\n        \"W10 browser handler rejects changed physical bytes\",\n    )?;\n",
+      "prior": ""
+    },
+    {
+      "at": 43815,
+      "current": "                if matches!(\n                    pin.path,\n                    RMCP_SEARCH_PATH | T09_RATE_PATH | W10_HTTP_MANIFEST\n                ) {\n",
+      "prior": "                if matches!(pin.path, RMCP_SEARCH_PATH | T09_RATE_PATH) {\n"
+    },
+    {
+      "at": 44375,
+      "current": "        if matches!(\n            pin.path,\n            RMCP_SEARCH_PATH | T09_RATE_PATH | W10_HTTP_MANIFEST\n        ) {\n",
+      "prior": "        if matches!(pin.path, RMCP_SEARCH_PATH | T09_RATE_PATH) {\n"
+    },
+    {
+      "at": 44718,
+      "current": "        }\n        if matches!(pin.path, T09_RATE_PATH | W10_HTTP_MANIFEST) {\n            let mut changed = physical.clone();\n            changed[0] ^= 1;\n            need(\n                w10_prior(pin.path, &changed, 0o644).is_err()\n                    && w10_prior(pin.path, &physical, 0o755).is_err(),\n                \"W10 source rejects changed physical bytes and mode\",\n            )?;\n            if pin.path == T09_RATE_PATH {\n                let prior_rate = w10_prior(pin.path, &physical, 0o644)?;\n                need(\n                    w10_prior(pin.path, &prior_rate, 0o644).is_err()\n                        && frame(pin.path, &prior_rate, 0o644).is_err(),\n                    \"pre-W10 T09 rate frame cannot substitute for current\",\n                )?;\n            }\n",
+      "prior": ""
+    }
+  ]
+}

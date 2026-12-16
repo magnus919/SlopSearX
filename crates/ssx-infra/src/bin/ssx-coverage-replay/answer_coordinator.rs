@@ -117,6 +117,7 @@ pub(super) fn source_sha256() -> Result<String, String> {
         "selector_inputs.rs",
         "selector_stage.rs",
         "selector_wire.rs",
+        "study_preflight.rs",
         "transport.rs",
         "w0_request.rs",
         "w0_response.rs",
