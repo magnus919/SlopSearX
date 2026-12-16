@@ -366,8 +366,8 @@
     },
     {
       "path": "crates/xtask/src/w10.rs",
-      "bytes": 2081,
-      "sha256": "5d884b7e9617c07a1e436b42799e8c52e0602d144f57aa1242354cf645124d4b",
+      "bytes": 2099,
+      "sha256": "703a3662f3eeedffcf6ca00290ce24981196913c75e498574f51e694ff5977a8",
       "mode": 420,
       "unix_modes": [
         420
@@ -807,8 +807,8 @@
     },
     {
       "path": "docs/rust-rewrite/t03/source-successor-v1.rs",
-      "bytes": 47839,
-      "sha256": "eb39c878df18b18c44af2fc5fc55fb31549e9edba7e7918bf64030cf9c1f3e40",
+      "bytes": 49471,
+      "sha256": "97824794a114cd3fae4329ca4c98a9d9610c44d55a71c11c3c890d35f2a31f2d",
       "mode": 420,
       "unix_modes": [
         420
@@ -845,6 +845,15 @@
       "path": "docs/rust-rewrite/t03/w10-source-afterimages.json",
       "bytes": 7500,
       "sha256": "08386cd16c1f227628f9ae939b5b335da909093be4f5977728b3c56b2aa03867",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ]
+    },
+    {
+      "path": "docs/rust-rewrite/t03/w10-index-source-afterimages.json",
+      "bytes": 3061,
+      "sha256": "e53039065ea0541ec84a47993e812401c235ea48a1670b9fb2daa95bc5f55339",
       "mode": 420,
       "unix_modes": [
         420
@@ -1311,8 +1320,8 @@
     },
     {
       "path": "docs/rust-rewrite/t08a/issue903-config-edge-successor.rs",
-      "bytes": 29180,
-      "sha256": "0bc55de61b4e49690e5b12e352cee9638eb8c23825147e852bdd73b0162c3077",
+      "bytes": 29630,
+      "sha256": "f3dbed3c79e3def3a1e0b761eace0017139cd6540008c5e52ae649cf559769b1",
       "mode": 420,
       "unix_modes": [
         420
@@ -1944,6 +1953,15 @@
       "path": "docs/rust-rewrite/t08a/w10-t03-reader-afterimage.json",
       "bytes": 5632,
       "sha256": "54c295a0276f41f36fce676afc2c1b9da0f25a44107f4f9daa09b4ffe7ae33c2",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ]
+    },
+    {
+      "path": "docs/rust-rewrite/t08a/w10-index-t03-reader-afterimage.json",
+      "bytes": 2501,
+      "sha256": "cc1c17e7c2c54e4fd20e71b4d36566700cebb873b06f90d2cbfda26403c0e35b",
       "mode": 420,
       "unix_modes": [
         420

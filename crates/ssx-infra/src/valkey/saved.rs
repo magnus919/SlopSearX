@@ -591,6 +591,28 @@ impl SavedStore {
         }
         Ok(records)
     }
+    pub(crate) async fn workflow_recent(&self) -> Result<Vec<SavedDefinition>, Error> {
+        let mut command = redis::cmd("ZREVRANGE");
+        command
+            .arg(self.index("recent"))
+            .arg(0)
+            .arg(super::WORKFLOW_RECENT_LIMIT - 1);
+        let ids: Vec<String> = redis::from_redis_value(self.backend.execute(command, false).await?)
+            .map_err(|_| Error::Malformed)?;
+        let mut records = Vec::new();
+        for id in ids {
+            let Ok(id) = SavedSearchId::new(id) else {
+                continue;
+            };
+            match self.load(&id).await {
+                Ok(Some(record)) => records.push(record),
+                Ok(None) | Err(Error::Invalid(_) | Error::Malformed) => (),
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(records)
+    }
+
     /// Continuation is explicit and nonauthoritative; it never supplies quota.
     pub async fn scan_definitions(
         &self,

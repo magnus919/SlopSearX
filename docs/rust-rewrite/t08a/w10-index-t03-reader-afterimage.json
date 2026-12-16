@@ -1,0 +1,34 @@
+{
+  "path": "docs/rust-rewrite/t03/source-successor-v1.rs",
+  "current_bytes": 49471,
+  "current_sha256": "97824794a114cd3fae4329ca4c98a9d9610c44d55a71c11c3c890d35f2a31f2d",
+  "prior_bytes": 47839,
+  "prior_sha256": "eb39c878df18b18c44af2fc5fc55fb31549e9edba7e7918bf64030cf9c1f3e40",
+  "spans": [
+    {
+      "at": 1673,
+      "current": "const W10_BROWSER_BYTES: usize = 37214;\n",
+      "prior": "const W10_BROWSER_BYTES: usize = 36320;\n"
+    },
+    {
+      "at": 1832,
+      "current": "const W10_T09_BYTES: usize = 70479;\n",
+      "prior": "const W10_T09_BYTES: usize = 70465;\n"
+    },
+    {
+      "at": 2118,
+      "current": "const W10_INDEX_SOURCE_PATH: &str = \"docs/rust-rewrite/t03/w10-index-source-afterimages.json\";\nconst W10_INDEX_SOURCE: &str = include_str!(\"w10-index-source-afterimages.json\");\nconst W10_INDEX_SHA: &str = \"e53039065ea0541ec84a47993e812401c235ea48a1670b9fb2daa95bc5f55339\";\nconst W10_INDEX_BASE: &str = \"76534965e01b1f2b086a013c9200751ec7f2f091\";\n",
+      "prior": ""
+    },
+    {
+      "at": 14680,
+      "current": "    let accepted = rmcp_source_afterimage::runtime_prior(\n        W10_INDEX_SOURCE,\n        W10_INDEX_SHA,\n        path,\n        physical,\n        mode,\n    )?;\n    let physical = match (path, accepted.as_deref()) {\n        (W10_BROWSER | T09_RATE_PATH, None) => {\n            return Err(\"T03 W10 index source row missing\".into());\n        }\n        (_, previous) => previous.unwrap_or(physical),\n    };\n",
+      "prior": ""
+    },
+    {
+      "at": 42707,
+      "current": "    need(\n        regular(root, W10_INDEX_SOURCE_PATH, W10_INDEX_SOURCE.len())?\n            == W10_INDEX_SOURCE.as_bytes(),\n        \"exact physical W10 index source catalog\",\n    )?;\n    for (path, size) in [\n        (W10_BROWSER, W10_BROWSER_BYTES),\n        (T09_RATE_PATH, W10_T09_BYTES),\n    ] {\n        let physical = regular(root, path, size)?;\n        let accepted = git(root, &[\"show\", &format!(\"{W10_INDEX_BASE}:{path}\")])?;\n        let projected = rmcp_source_afterimage::runtime_prior(\n            W10_INDEX_SOURCE,\n            W10_INDEX_SHA,\n            path,\n            &physical,\n            0o644,\n        )?;\n        need(\n            projected.as_deref() == Some(accepted.as_slice())\n                && w10_prior(path, &accepted, 0o644).is_err(),\n            \"W10 index source projects exact accepted predecessor and rejects direct substitution\",\n        )?;\n    }\n",
+      "prior": ""
+    }
+  ]
+}

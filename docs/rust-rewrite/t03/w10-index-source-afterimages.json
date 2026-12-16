@@ -1,0 +1,55 @@
+[
+  {
+    "path": "crates/ssx-http/src/browser_identity.rs",
+    "current_bytes": 37214,
+    "current_sha256": "2c73cdd7dec415fb8979f7237e8d82cb6da38fc842da27304ccff89fa17d72cd",
+    "prior_bytes": 36320,
+    "prior_sha256": "19c58cb7f8c4bed5838c93eb37ecac7600f2f60c63fa6e5d35821d79d4bc81e6",
+    "spans": [
+      {
+        "at": 325,
+        "current": "use ssx_application::browser_identity::{\n    BrowserIdentity, BrowserMutation, BrowserWorkflow, BrowserWorkflowKind, BrowserWorkflowRead,\n};\n",
+        "prior": "use ssx_application::browser_identity::{BrowserIdentity, BrowserMutation, BrowserWorkflow};\n"
+      },
+      {
+        "at": 26238,
+        "current": "fn index_cursor(query: Option<&str>) -> Result<Option<String>, ()> {\n    let query = query.unwrap_or_default();\n    if query.len() > 4096 {\n        return Err(());\n    }\n    let mut cursor = None;\n    for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {\n        if key == \"cursor\" {\n            if value.is_empty() || cursor.is_some() {\n                return Err(());\n            }\n            cursor = Some(value.into_owned());\n        }\n    }\n    Ok(cursor)\n}\n\n",
+        "prior": ""
+      },
+      {
+        "at": 27581,
+        "current": "    let cursor = index_cursor(request.uri().query());\n    let read_request = match (&object, &cursor) {\n        (Some((kind, id)), _) => {\n            BrowserWorkflowKind::parse(kind).map(|kind| BrowserWorkflowRead::Detail { kind, id })\n        }\n        (None, Ok(cursor)) => Some(BrowserWorkflowRead::Index {\n            cursor: cursor.as_deref(),\n        }),\n        (None, Err(())) => None,\n    };\n    let result = match read_request {\n        Some(read_request) => rt.workflows.read(&c, read_request).await,\n        None => Err(BrowserError::Missing),\n    };\n",
+        "prior": "    let result = rt\n        .workflows\n        .read(\n            &c,\n            object.as_ref().map(|v| v.0.as_str()),\n            object.as_ref().map(|v| v.1.as_str()),\n        )\n        .await;\n"
+      }
+    ]
+  },
+  {
+    "path": "crates/ssx-http/tests/t09.rs",
+    "current_bytes": 70479,
+    "current_sha256": "c293676c58fc26c75b1437624ff88718bb98e0480e5513a53d2f187d24111995",
+    "prior_bytes": 70465,
+    "prior_sha256": "e4879e757293e715f7bb67383c7641893e659d1dfcece36d3344d2f30af90178",
+    "spans": [
+      {
+        "at": 4698,
+        "current": "        request: BrowserWorkflowRead<'a>,\n",
+        "prior": "        kind: Option<&'a str>,\n        id: Option<&'a str>,\n"
+      },
+      {
+        "at": 4839,
+        "current": "            if let BrowserWorkflowRead::Detail { id, .. } = request\n",
+        "prior": "            if kind.is_some()\n"
+      },
+      {
+        "at": 4929,
+        "current": "                    != if c.tenant_id == \"a\" {\n",
+        "prior": "                    != Some(if c.tenant_id == \"a\" {\n"
+      },
+      {
+        "at": 5075,
+        "current": "                    }\n",
+        "prior": "                    })\n"
+      }
+    ]
+  }
+]

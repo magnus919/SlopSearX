@@ -1,38 +1,141 @@
-//! The first W10 workflow family. Reads and controls retained definitions only.
+//! Tenant-scoped retained workflow reads and saved-search controls.
+mod evidence;
+use self::evidence::Evidence;
+use super::{equals, hex, mac};
 use crate::{
     saved_events::{EventPrincipal, EventPublisher, EventService, SavedBrowserControl},
     valkey::{
         Failure, Valkey,
-        saved::{Error, SavedStore},
+        research::{self, JobRead, ResearchStore},
+        saved::{self, SavedStore, events::SavedReportPageError},
+        staged::{RecordRead, StagedStore},
     },
 };
+use aws_lc_rs::digest;
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ssx_application::{
     PortFuture,
-    browser_identity::{BrowserMutation, BrowserSavedSearch, BrowserWorkflow, BrowserWorkflowPage},
-    policy::PolicyService,
+    browser_identity::{
+        BrowserEvidenceSection, BrowserMutation, BrowserSavedControl as Control, BrowserWorkflow,
+        BrowserWorkflowDetail, BrowserWorkflowItem, BrowserWorkflowKind as Kind,
+        BrowserWorkflowPage, BrowserWorkflowRead,
+    },
+    policy::{PolicyService, ScopeProposal},
     saved::{SavedLimits, SavedPolicy},
+    staged::{self, Limits as StagedLimits},
 };
 use ssx_domain::{
-    SavedSearchId, TenantId,
-    browser_identity::{BrowserContext, BrowserError},
+    JobId, SavedSearchId, StagedSearchId, TenantId, WallClockTimestamp,
+    browser_identity::{BrowserContext, BrowserError, BrowserSecret},
+    research::ResearchJob,
     saved::SavedDefinition,
+    staged::Record,
 };
-use std::{collections::BTreeMap, sync::Arc};
+use ssx_json::{Value, json};
+use std::{cmp::Ordering, collections::BTreeMap, sync::Arc};
 
-pub struct SavedBrowserWorkflows {
+const PAGE_SIZE: usize = 20;
+const CURSOR_BYTES: usize = 4096;
+
+pub struct BrowserWorkflows {
     store: Arc<Valkey>,
     search_policy: PolicyService,
     auth_configured: BTreeMap<String, bool>,
     publisher: EventPublisher,
     limits: SavedLimits,
+    staged_limits: StagedLimits,
+    cursor_key: BrowserSecret,
 }
 
-impl SavedBrowserWorkflows {
+struct Position(f64, String, Kind);
+
+impl Position {
+    fn compare(&self, other: &Self) -> Ordering {
+        self.0
+            .partial_cmp(&other.0)
+            .expect("retained workflow and cursor timestamps are finite")
+            .then_with(|| self.1.cmp(&other.1))
+            .then_with(|| self.2.cmp(&other.2))
+    }
+}
+
+enum Retained {
+    Research(Box<ResearchJob>, Kind),
+    Saved(Box<SavedDefinition>),
+    Staged(Record),
+}
+impl Retained {
+    fn position(&self) -> Position {
+        match self {
+            Self::Research(job, kind) => Position(job.created_at.get(), job.job_id.clone(), *kind),
+            Self::Saved(row) => Position(
+                row.created_at.get(),
+                row.search_id.clone(),
+                Kind::SavedSearch,
+            ),
+            Self::Staged(row) => Position(
+                row.value()["accepted_at"].as_f64().unwrap(),
+                row.id().to_string(),
+                Kind::StagedSearch,
+            ),
+        }
+    }
+
+    fn item(&self) -> BrowserWorkflowItem {
+        let Position(_, id, kind) = self.position();
+        let (title, state, summary) = match self {
+            Self::Research(job, _) => (
+                job.question.clone(),
+                job.state.clone(),
+                format!("{} planned searches", job.queries.len()),
+            ),
+            Self::Saved(row) => (
+                row.query.clone(),
+                if row.paused { "Paused" } else { "Active" }.into(),
+                format!("Every {} seconds", row.interval_seconds),
+            ),
+            Self::Staged(row) => (
+                row.value()["plan"]["query"].as_str().unwrap().into(),
+                row.value()["state"].as_str().unwrap().into(),
+                format!(
+                    "{} search stages",
+                    row.value()["stages"].as_array().unwrap().len()
+                ),
+            ),
+        };
+        BrowserWorkflowItem {
+            kind,
+            id,
+            title,
+            state,
+            summary,
+        }
+    }
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 512
+        && !matches!(id, "." | "..")
+        && !id.chars().any(char::is_control)
+}
+
+fn research_kind(job: &ResearchJob) -> Kind {
+    if job.workflow.get("kind").and_then(Value::as_str) == Some("dependency_dossier") {
+        Kind::DependencyDossier
+    } else {
+        Kind::Research
+    }
+}
+
+impl BrowserWorkflows {
     pub fn new(
         store: Arc<Valkey>,
         search_policy: PolicyService,
         auth_configured: BTreeMap<String, bool>,
         publisher: EventPublisher,
+        staged_limits: StagedLimits,
+        cursor_key: BrowserSecret,
     ) -> Self {
         Self {
             store,
@@ -40,81 +143,417 @@ impl SavedBrowserWorkflows {
             auth_configured,
             publisher,
             limits: SavedLimits::default(),
+            staged_limits,
+            cursor_key,
         }
+    }
+
+    fn granted(&self, grant: &str) -> bool {
+        self.search_policy.policy.grants.contains(grant)
     }
 
     fn saved_granted(&self) -> bool {
-        self.search_policy.policy.grants.contains("saved_searches")
+        self.granted("saved_searches")
     }
 
-    fn visible(&self, row: &SavedDefinition) -> bool {
-        self.saved_granted()
-            && !matches!(row.search_id.as_str(), "." | "..")
-            && self
-                .search_policy
-                .retained_engine_rejection(&row.engines, "engines")
-                .is_ok()
+    fn saved_policy(&self) -> SavedPolicy<'_> {
+        SavedPolicy {
+            search: &self.search_policy,
+            saved_granted: self.saved_granted(),
+            auth_configured: &self.auth_configured,
+            limits: &self.limits,
+        }
+    }
+
+    fn kind_granted(&self, kind: Kind) -> bool {
+        match kind {
+            Kind::Research => self.granted("research"),
+            Kind::DependencyDossier => {
+                self.granted("research")
+                    && self.granted("security")
+                    && self.granted("dependency_dossier")
+            }
+            Kind::SavedSearch => self.saved_granted(),
+            Kind::StagedSearch => self.staged_limits.granted && self.granted("staged_search"),
+        }
+    }
+
+    fn permitted(&self, row: &Retained, now: WallClockTimestamp) -> bool {
+        let Position(_, id, kind) = row.position();
+        if !valid_id(&id) || !self.kind_granted(kind) {
+            return false;
+        }
+        match row {
+            Retained::Research(job, _) => {
+                job.created_at.get() + research::RETENTION.get() as f64 > now.seconds()
+                    && self.search_policy.validate_research_workflow(job).is_ok()
+                    && job.queries.iter().all(|query| {
+                        self.search_policy
+                            .authorize(ScopeProposal::from_research_query(query))
+                            .is_ok_and(|scope| {
+                                let approved = &scope.preview().scope.selected_engines;
+                                query.engines.iter().all(|engine| {
+                                    approved.contains(engine) && self.auth_ready(engine)
+                                }) && approved.iter().all(|engine| query.engines.contains(engine))
+                            })
+                            && self
+                                .search_policy
+                                .retained_engine_rejection(&query.evidence_engines, "engines")
+                                .is_ok()
+                    })
+            }
+            Retained::Saved(row) => {
+                !row.deleted
+                    && row.expires_at.get() > now.seconds()
+                    && self
+                        .search_policy
+                        .retained_engine_rejection(&row.engines, "engines")
+                        .is_ok()
+            }
+            Retained::Staged(row) => {
+                staged::revalidate(&self.search_policy, &self.staged_limits, row).is_ok()
+                    && row.value()["stages"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|stage| {
+                            stage["scope"]["selected_engines"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .all(|engine| {
+                                    engine.as_str().is_some_and(|name| self.auth_ready(name))
+                                })
+                        })
+            }
+        }
+    }
+
+    fn auth_ready(&self, engine: &str) -> bool {
+        self.search_policy
+            .catalog
+            .get(engine)
+            .is_some_and(|capability| capability.auth_ready)
+    }
+
+    fn cursor_tag(&self, tenant: &TenantId, payload: &str) -> String {
+        mac(
+            &self.cursor_key,
+            format!("{}:{}:{payload}", tenant.as_str().len(), tenant.as_str()).as_bytes(),
+        )
+    }
+
+    fn encode_cursor(
+        &self,
+        tenant: &TenantId,
+        position: &Position,
+    ) -> Result<String, BrowserError> {
+        let payload = URL_SAFE_NO_PAD.encode(
+            ssx_json::to_vec(&(position.0, &position.1, position.2.path()))
+                .map_err(|_| BrowserError::Unavailable)?,
+        );
+        Ok(format!("{payload}.{}", self.cursor_tag(tenant, &payload)))
+    }
+
+    fn decode_cursor(&self, tenant: &TenantId, value: &str) -> Result<Position, BrowserError> {
+        let (payload, tag) = value.split_once('.').ok_or(BrowserError::Missing)?;
+        if value.len() > CURSOR_BYTES
+            || tag.len() != 64
+            || !equals(&self.cursor_tag(tenant, payload), tag)
+        {
+            return Err(BrowserError::Missing);
+        }
+        let bytes = URL_SAFE_NO_PAD
+            .decode(payload)
+            .map_err(|_| BrowserError::Missing)?;
+        let (time, id, kind): (f64, String, String) =
+            ssx_json::from_slice(&bytes).map_err(|_| BrowserError::Missing)?;
+        if !time.is_finite() || !valid_id(&id) {
+            return Err(BrowserError::Missing);
+        }
+        let kind = Kind::parse(&kind).ok_or(BrowserError::Missing)?;
+        Ok(Position(time, id, kind))
+    }
+
+    async fn index(
+        &self,
+        tenant: &TenantId,
+        now: WallClockTimestamp,
+        cursor: Option<Position>,
+    ) -> Result<BrowserWorkflowPage, BrowserError> {
+        let research = ResearchStore::new(self.store.clone(), tenant.clone());
+        let saved = SavedStore::new(self.store.clone(), tenant.clone());
+        let staged = StagedStore::new(&self.store);
+        let (jobs, definitions, stages) = tokio::try_join!(
+            async {
+                if self.granted("research") {
+                    research.workflow_recent().await.map_err(research_error)
+                } else {
+                    Ok(vec![])
+                }
+            },
+            async {
+                if self.saved_granted() {
+                    saved.workflow_recent().await.map_err(browser_error)
+                } else {
+                    Ok(vec![])
+                }
+            },
+            async {
+                if self.kind_granted(Kind::StagedSearch) {
+                    staged
+                        .workflow_recent(tenant, now)
+                        .await
+                        .map_err(store_error)
+                } else {
+                    Ok(vec![])
+                }
+            },
+        )?;
+        let mut rows = jobs
+            .into_iter()
+            .map(|job| {
+                let kind = research_kind(&job);
+                Retained::Research(Box::new(job), kind)
+            })
+            .chain(
+                definitions
+                    .into_iter()
+                    .map(|row| Retained::Saved(Box::new(row))),
+            )
+            .chain(stages.into_iter().map(Retained::Staged))
+            .map(|row| (row.position(), row))
+            .filter(|(position, _)| {
+                cursor
+                    .as_ref()
+                    .is_none_or(|anchor| position.compare(anchor).is_lt())
+            })
+            .collect::<Vec<_>>();
+        rows.sort_unstable_by(|(a, _), (b, _)| b.compare(a));
+        let mut items = Vec::with_capacity(PAGE_SIZE);
+        let mut last = None;
+        let mut next_cursor = None;
+        let evidence = Evidence::new(self, tenant);
+        for (position, row) in rows {
+            if !self.permitted(&row, now) {
+                continue;
+            }
+            match evidence.validate_source(&row).await {
+                Ok(()) => (),
+                Err(BrowserError::Missing) => continue,
+                Err(error) => return Err(error),
+            }
+            if items.len() == PAGE_SIZE {
+                next_cursor = last
+                    .as_ref()
+                    .map(|position| self.encode_cursor(tenant, position))
+                    .transpose()?;
+                break;
+            }
+            items.push(row.item());
+            last = Some(position);
+        }
+        Ok(BrowserWorkflowPage::Index { items, next_cursor })
+    }
+
+    async fn detail(
+        &self,
+        context: &BrowserContext,
+        tenant: &TenantId,
+        now: WallClockTimestamp,
+        kind: Kind,
+        id: &str,
+    ) -> Result<BrowserWorkflowPage, BrowserError> {
+        if !valid_id(id) || !self.kind_granted(kind) {
+            return Err(BrowserError::Missing);
+        }
+        let row = match kind {
+            Kind::Research | Kind::DependencyDossier => {
+                let id = JobId::new(id).map_err(|_| BrowserError::Missing)?;
+                match ResearchStore::new(self.store.clone(), tenant.clone())
+                    .load(&id)
+                    .await
+                {
+                    JobRead::Found(job) if research_kind(&job) == kind => {
+                        Retained::Research(job, kind)
+                    }
+                    JobRead::Unavailable | JobRead::Closed => {
+                        return Err(BrowserError::Unavailable);
+                    }
+                    _ => return Err(BrowserError::Missing),
+                }
+            }
+            Kind::SavedSearch => {
+                let id = SavedSearchId::new(id).map_err(|_| BrowserError::Missing)?;
+                return self.saved_detail(context, tenant, now, &id).await;
+            }
+            Kind::StagedSearch => {
+                let id = StagedSearchId::new(id).map_err(|_| BrowserError::Missing)?;
+                match StagedStore::new(&self.store)
+                    .read(tenant, &id, now)
+                    .await
+                    .map_err(store_error)?
+                {
+                    RecordRead::Found(row) => Retained::Staged(row),
+                    _ => return Err(BrowserError::Missing),
+                }
+            }
+        };
+        if !self.permitted(&row, now) {
+            return Err(BrowserError::Missing);
+        }
+        let evidence = Evidence::new(self, tenant);
+        evidence.validate_source(&row).await?;
+        let sections = evidence.sections(&row).await?;
+        Ok(BrowserWorkflowPage::Detail(BrowserWorkflowDetail {
+            item: row.item(),
+            evidence: sections,
+            saved_control: None,
+        }))
+    }
+
+    async fn saved_detail(
+        &self,
+        context: &BrowserContext,
+        tenant: &TenantId,
+        now: WallClockTimestamp,
+        id: &SavedSearchId,
+    ) -> Result<BrowserWorkflowPage, BrowserError> {
+        let store = SavedStore::new(self.store.clone(), tenant.clone());
+        let page = store
+            .report_page(id, self.limits.reports.min(20), &self.saved_policy())
+            .await
+            .map_err(|error| match error {
+                SavedReportPageError::Storage(error) => browser_error(error),
+                SavedReportPageError::EnginePolicy(_) | SavedReportPageError::UnverifiableScope => {
+                    BrowserError::Missing
+                }
+                SavedReportPageError::OutputBound => BrowserError::Unavailable,
+            })?
+            .ok_or(BrowserError::Missing)?;
+        let saved_control = Some(Control {
+            revision: page.definition.revision,
+            paused: page.definition.paused,
+        });
+        let definition = section(
+            "Schedule",
+            json!({
+                "engines": page.definition.engines,
+                "interval_seconds": page.definition.interval_seconds,
+                "next_due": page.definition.next_due,
+                "retention_seconds": page.definition.retention_seconds,
+            }),
+        );
+        let row = Retained::Saved(Box::new(page.definition));
+        if !self.permitted(&row, now) {
+            return Err(BrowserError::Missing);
+        }
+        let reports = page
+            .reports
+            .iter()
+            .map(|report| {
+                json!({
+                    "finished_at": report["finished_at"],
+                    "status": report["status"],
+                    "incomparable_reasons": report["incomparable_reasons"],
+                    "observation": {
+                        "window": report["observation"]["window"],
+                        "records": report["observation"]["records"],
+                    },
+                    "changes": report["events"],
+                })
+            })
+            .collect::<Vec<_>>();
+        let mut evidence = vec![definition, section("Retained reports", json!(reports))];
+        if self.granted("saved_search_events") {
+            let principal = EventPrincipal::new(tenant.clone(), context.principal_id.clone())
+                .map_err(|_| BrowserError::Missing)?;
+            let events = EventService::new(store, &principal, self.publisher.clone());
+            let subject = digest::digest(&digest::SHA256, context.principal_id.as_bytes());
+            let consumer = format!("portal-{}", hex(&subject.as_ref()[..12]));
+            let inbox = events.read(&consumer, None, 20).await;
+            if inbox.get("error").is_some() {
+                return Err(BrowserError::Unavailable);
+            }
+            evidence.push(section(
+                "Workspace event inbox",
+                json!({
+                    "events": inbox["events"].as_array().into_iter().flatten().map(|event| {
+                        let mut event = event.clone();
+                        if let Some(object) = event.as_object_mut() {
+                            object.shift_remove("cursor");
+                        }
+                        event
+                    }).collect::<Vec<_>>(),
+                    "returned": inbox["returned"],
+                    "redacted": inbox["redacted"],
+                }),
+            ));
+        }
+        Ok(BrowserWorkflowPage::Detail(BrowserWorkflowDetail {
+            item: row.item(),
+            evidence,
+            saved_control,
+        }))
     }
 }
 
-fn projection(row: SavedDefinition) -> BrowserSavedSearch {
-    BrowserSavedSearch {
-        id: row.search_id,
-        query: row.query,
-        revision: row.revision,
-        paused: row.paused,
-    }
+fn section(title: &'static str, value: Value) -> BrowserEvidenceSection {
+    BrowserEvidenceSection { title, value }
 }
 
-fn browser_error(error: Error) -> BrowserError {
+fn browser_error(error: saved::Error) -> BrowserError {
     match error {
-        Error::Missing => BrowserError::Missing,
-        Error::Conflict => BrowserError::Conflict,
-        Error::Store(Failure::CompletionUnknown | Failure::ScriptErrorMayHaveWritten) => {
+        saved::Error::Missing => BrowserError::Missing,
+        saved::Error::Conflict => BrowserError::Conflict,
+        saved::Error::Store(Failure::CompletionUnknown | Failure::ScriptErrorMayHaveWritten) => {
             BrowserError::CompletionUnknown
         }
-        Error::Invalid(_) | Error::Malformed => BrowserError::Missing,
+        saved::Error::Invalid(_) | saved::Error::Malformed => BrowserError::Missing,
         _ => BrowserError::Unavailable,
     }
 }
 
-impl BrowserWorkflow for SavedBrowserWorkflows {
+fn research_error(error: research::Error) -> BrowserError {
+    match error {
+        research::Error::Invalid(_) | research::Error::Missing | research::Error::Expired => {
+            BrowserError::Missing
+        }
+        research::Error::Store(error) => store_error(error),
+        _ => BrowserError::Unavailable,
+    }
+}
+
+fn store_error(error: Failure) -> BrowserError {
+    match error {
+        Failure::Malformed | Failure::InvalidInput => BrowserError::Missing,
+        _ => BrowserError::Unavailable,
+    }
+}
+
+impl BrowserWorkflow for BrowserWorkflows {
     fn read<'a>(
         &'a self,
         context: &'a BrowserContext,
-        kind: Option<&'a str>,
-        id: Option<&'a str>,
+        request: BrowserWorkflowRead<'a>,
     ) -> PortFuture<'a, Result<BrowserWorkflowPage, BrowserError>> {
         Box::pin(async move {
             let tenant = TenantId::new(&context.tenant_id).map_err(|_| BrowserError::Missing)?;
-            let store = SavedStore::new(self.store.clone(), tenant);
-            match (kind, id) {
-                (None, None) if !self.saved_granted() => {
-                    Ok(BrowserWorkflowPage::SavedSearches(vec![]))
+            let now = SavedStore::new(self.store.clone(), tenant.clone())
+                .now()
+                .await
+                .map_err(browser_error)?;
+            let now = WallClockTimestamp::new(now).map_err(|_| BrowserError::Unavailable)?;
+            match request {
+                BrowserWorkflowRead::Index { cursor } => {
+                    let cursor = cursor
+                        .map(|value| self.decode_cursor(&tenant, value))
+                        .transpose()?;
+                    self.index(&tenant, now, cursor).await
                 }
-                (None, None) => {
-                    let rows = store.list_recent(None, 20).await.map_err(browser_error)?;
-                    Ok(BrowserWorkflowPage::SavedSearches(
-                        rows.into_iter()
-                            .filter(|row| self.visible(row))
-                            .map(projection)
-                            .collect(),
-                    ))
+                BrowserWorkflowRead::Detail { kind, id } => {
+                    self.detail(context, &tenant, now, kind, id).await
                 }
-                (Some("saved_search"), Some(id)) => {
-                    if matches!(id, "." | "..") {
-                        return Err(BrowserError::Missing);
-                    }
-                    let id = SavedSearchId::new(id).map_err(|_| BrowserError::Missing)?;
-                    let row = store
-                        .load(&id)
-                        .await
-                        .map_err(browser_error)?
-                        .filter(|row| self.visible(row))
-                        .ok_or(BrowserError::Missing)?;
-                    Ok(BrowserWorkflowPage::SavedSearch(projection(row)))
-                }
-                _ => Err(BrowserError::Missing),
             }
         })
     }
@@ -153,12 +592,7 @@ impl BrowserWorkflow for SavedBrowserWorkflows {
                         revision: command.revision,
                         paused,
                     },
-                    &SavedPolicy {
-                        search: &self.search_policy,
-                        saved_granted: self.saved_granted(),
-                        auth_configured: &self.auth_configured,
-                        limits: &self.limits,
-                    },
+                    &self.saved_policy(),
                 )
                 .await
                 .map_err(browser_error)

@@ -1,5 +1,8 @@
-//! Separate opt-in TLS listener for the first protected saved-search console slice.
-use ssx_application::policy::{PolicyService, SearchPolicy};
+//! Separate opt-in TLS listener for the protected workflow console.
+use ssx_application::{
+    policy::{PolicyService, SearchPolicy},
+    staged::Limits as StagedLimits,
+};
 use ssx_config::{browser_identity::BrowserConfig, load_config_with};
 use ssx_domain::{
     WallClockTimestamp,
@@ -8,7 +11,7 @@ use ssx_domain::{
 use ssx_http::browser_identity::{BrowserRuntime, browser_tls_config, serve_workflow_console};
 use ssx_infra::{
     browser_identity::{
-        BrowserAuthority, BrowserAuthorityConfig, BrowserKeys, OidcSettings, SavedBrowserWorkflows,
+        BrowserAuthority, BrowserAuthorityConfig, BrowserKeys, BrowserWorkflows, OidcSettings,
         StaticBrowserDirectory,
     },
     saved_events::{EventPublisher, StaticEventAuthority, observations::NoopEventObserver},
@@ -20,6 +23,7 @@ use std::{
     fs::File,
     io::Read as _,
     net::SocketAddr,
+    num::NonZeroU64,
     path::Path,
     sync::Arc,
     time::Duration,
@@ -71,7 +75,8 @@ fn enabled(env: &BTreeMap<String, String>, name: &str) -> bool {
 fn workflow_service(
     store: Arc<Valkey>,
     env: &BTreeMap<String, String>,
-) -> Result<SavedBrowserWorkflows> {
+    cursor_key: BrowserSecret,
+) -> Result<BrowserWorkflows> {
     let config = load_config_with(env.get("SLOPSEARX_CONFIG").map(Path::new), env)?;
     let registry = Registry::builtins()?;
     // Project the same configured memberships as the native workflow runtime,
@@ -113,9 +118,22 @@ fn workflow_service(
     )?;
     let saved_granted = enabled(env, "MCP_GRANT_SAVED_SEARCHES");
     let mut policy = SearchPolicy::default();
-    if saved_granted {
-        policy.grants.insert("saved_searches".into());
+    for (name, grant) in [
+        ("MCP_GRANT_RESEARCH", "research"),
+        ("MCP_GRANT_DEPENDENCY_DOSSIER", "dependency_dossier"),
+        ("MCP_GRANT_SAVED_SEARCHES", "saved_searches"),
+        ("MCP_GRANT_SAVED_SEARCH_EVENTS", "saved_search_events"),
+        ("MCP_GRANT_STAGED_SEARCH", "staged_search"),
+        ("MCP_GRANT_RETRIEVAL_RECEIPTS", "retrieval_receipts"),
+        ("MCP_GRANT_SECURITY", "security"),
+        ("MCP_GRANT_JOBS", "jobs"),
+        ("MCP_GRANT_SCIENCE", "science"),
+    ] {
+        if enabled(env, name) {
+            policy.grants.insert(grant.into());
+        }
     }
+    let staged_limits = staged_limits(env, policy.grants.contains("staged_search"))?;
     // Browser membership never provides the separate operator engine grant.
     policy.sensitive_allowed = enabled(env, "MCP_TARGETED_SENSITIVE_ALLOWED");
     let resolver = ssx_server::project_resolver(&config, env)?;
@@ -147,12 +165,36 @@ fn workflow_service(
         limits: Default::default(),
         observer: Arc::new(NoopEventObserver),
     };
-    Ok(SavedBrowserWorkflows::new(
+    Ok(BrowserWorkflows::new(
         store,
         policy,
         auth_configured,
         publisher,
+        staged_limits,
+        cursor_key,
     ))
+}
+
+fn staged_limits(env: &BTreeMap<String, String>, granted: bool) -> Result<StagedLimits> {
+    let defaults = StagedLimits::default();
+    let bound = |name, default| -> Result<u64> {
+        match env.get(name) {
+            None => Ok(default),
+            Some(value) => value
+                .trim()
+                .parse::<NonZeroU64>()
+                .map(NonZeroU64::get)
+                .map_err(|_| format!("{name} must be a positive integer").into()),
+        }
+    };
+    if !granted {
+        return Ok(defaults);
+    }
+    Ok(StagedLimits {
+        granted,
+        deadline_ms: bound("MCP_STAGED_MAX_DEADLINE_MS", defaults.deadline_ms)?,
+        engine_calls: bound("MCP_STAGED_MAX_ENGINE_CALLS", defaults.engine_calls)?,
+    })
 }
 
 pub async fn serve(listen: SocketAddr, allow_non_loopback: bool) -> Result<()> {
@@ -199,6 +241,9 @@ pub async fn serve(listen: SocketAddr, allow_non_loopback: bool) -> Result<()> {
         .map_err(|_| "invalid workflow previous session key")?;
     let keys = BrowserKeys::new(key, previous).map_err(|_| "invalid workflow session keys")?;
     let audit = keys.audit_key().map_err(|_| "invalid workflow audit key")?;
+    let cursor_key = keys
+        .workflow_cursor_key()
+        .map_err(|_| "invalid workflow cursor key")?;
     let url = env
         .get("VALKEY_URL")
         .filter(|url| !url.is_empty())
@@ -213,7 +258,7 @@ pub async fn serve(listen: SocketAddr, allow_non_loopback: bool) -> Result<()> {
     )
     .await
     .map_err(|_| "workflow identity authority unavailable")?;
-    let service = workflow_service(store, &env)?;
+    let service = workflow_service(store, &env, cursor_key)?;
     let runtime = BrowserRuntime::new(
         Arc::new(identity),
         Arc::new(service),

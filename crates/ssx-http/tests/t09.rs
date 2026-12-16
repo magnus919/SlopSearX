@@ -164,17 +164,16 @@ impl BrowserWorkflow for Workflows {
     fn read<'a>(
         &'a self,
         c: &'a BrowserContext,
-        kind: Option<&'a str>,
-        id: Option<&'a str>,
+        request: BrowserWorkflowRead<'a>,
     ) -> PortFuture<'a, Result<BrowserWorkflowPage, BrowserError>> {
         Box::pin(async move {
-            if kind.is_some()
+            if let BrowserWorkflowRead::Detail { id, .. } = request
                 && id
-                    != Some(if c.tenant_id == "a" {
+                    != if c.tenant_id == "a" {
                         "a-object"
                     } else {
                         "b-object"
-                    })
+                    }
             {
                 return Err(BrowserError::Missing);
             }

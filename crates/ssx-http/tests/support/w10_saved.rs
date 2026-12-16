@@ -1,9 +1,14 @@
 //! W10 first-slice protocol and browser receipts using the T09 TLS/IdP fixture.
+#[path = "w10_index.rs"]
+mod index;
+
 use super::{Fixture, PrivateValkey, csrf, t03_peer};
 use scraper::{Html, Selector};
 use ssx_application::{
     PortFuture,
-    browser_identity::{BrowserMutation, BrowserWorkflow, BrowserWorkflowPage},
+    browser_identity::{
+        BrowserMutation, BrowserWorkflow, BrowserWorkflowPage, BrowserWorkflowRead,
+    },
     policy::{PolicyService, SearchPolicy},
     saved::{SavedLimits, SavedPolicy, prepare_create},
     scope::{CatalogSnapshot, EngineCapability, ScopeResolver},
@@ -13,7 +18,7 @@ use ssx_domain::{
     browser_identity::{BrowserContext, BrowserError},
 };
 use ssx_infra::{
-    browser_identity::SavedBrowserWorkflows,
+    browser_identity::BrowserWorkflows,
     saved_events::{EventPublisher, StaticEventAuthority, observations::NoopEventObserver},
     valkey::{browser_identity::BrowserStore, keys, saved::SavedStore},
 };
@@ -36,27 +41,7 @@ pub(super) async fn seed_and_open(
 ) -> SavedFixtureWorkflows {
     let store = Arc::new(valkey.store());
     let now = BrowserStore::new(store.clone()).now().await.unwrap() as f64 / 1_000.0;
-    let mut policy = SearchPolicy::default();
-    policy.grants.insert("saved_searches".into());
-    let policy = PolicyService {
-        policy,
-        catalog: CatalogSnapshot::new(vec![EngineCapability {
-            name: "wikipedia".into(),
-            categories: vec!["general".into()],
-            active: true,
-            enabled: true,
-            available: true,
-            auth_ready: true,
-            circuit_open: false,
-            cost_class: "free".into(),
-            health_status: "unknown".into(),
-            health_stale: true,
-            media_types: vec![],
-            enforced_filters: BTreeMap::new(),
-        }])
-        .unwrap(),
-        resolver: ScopeResolver::default(),
-    };
+    let policy = reader_policy();
     let auth = BTreeMap::from([("wikipedia".into(), false)]);
     let limits = SavedLimits::default();
     let saved_policy = SavedPolicy {
@@ -94,13 +79,70 @@ pub(super) async fn seed_and_open(
         observer: Arc::new(NoopEventObserver),
     };
     SavedFixtureWorkflows {
-        inner: SavedBrowserWorkflows::new(store, policy, auth, publisher),
+        inner: BrowserWorkflows::new(
+            store,
+            policy,
+            auth,
+            publisher,
+            ssx_application::staged::Limits {
+                granted: true,
+                ..Default::default()
+            },
+            ssx_domain::browser_identity::BrowserSecret::new(
+                "test-w10-workflow-cursor-key-with-over-32-bytes".into(),
+            )
+            .unwrap(),
+        ),
         lose_reply,
     }
 }
 
+fn reader_policy() -> PolicyService {
+    let mut policy = SearchPolicy::default();
+    policy.grants.extend(
+        [
+            "saved_searches",
+            "saved_search_events",
+            "research",
+            "staged_search",
+            "dependency_dossier",
+            "security",
+        ]
+        .map(str::to_owned),
+    );
+    PolicyService {
+        policy,
+        catalog: CatalogSnapshot::new(
+            [
+                ("wikipedia", "general"),
+                ("pypi", "packages"),
+                ("nvd", "security"),
+                ("brave", "general"),
+            ]
+            .into_iter()
+            .map(|(name, category)| EngineCapability {
+                name: name.into(),
+                categories: vec![category.into()],
+                active: true,
+                enabled: true,
+                available: true,
+                auth_ready: name != "brave",
+                circuit_open: false,
+                cost_class: "free".into(),
+                health_status: "unknown".into(),
+                health_stale: true,
+                media_types: vec![],
+                enforced_filters: BTreeMap::new(),
+            })
+            .collect(),
+        )
+        .unwrap(),
+        resolver: ScopeResolver::default(),
+    }
+}
+
 pub(super) struct SavedFixtureWorkflows {
-    inner: SavedBrowserWorkflows,
+    inner: BrowserWorkflows,
     lose_reply: Arc<AtomicBool>,
 }
 
@@ -108,10 +150,9 @@ impl BrowserWorkflow for SavedFixtureWorkflows {
     fn read<'a>(
         &'a self,
         context: &'a BrowserContext,
-        kind: Option<&'a str>,
-        id: Option<&'a str>,
+        request: BrowserWorkflowRead<'a>,
     ) -> PortFuture<'a, Result<BrowserWorkflowPage, BrowserError>> {
-        self.inner.read(context, kind, id)
+        self.inner.read(context, request)
     }
 
     fn mutate<'a>(

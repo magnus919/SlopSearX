@@ -8,7 +8,9 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use ssx_application::browser_identity::{BrowserIdentity, BrowserMutation, BrowserWorkflow};
+use ssx_application::browser_identity::{
+    BrowserIdentity, BrowserMutation, BrowserWorkflow, BrowserWorkflowKind, BrowserWorkflowRead,
+};
 mod workflow_portal;
 use ssx_domain::browser_identity::*;
 use std::{
@@ -756,6 +758,23 @@ fn unavailable(machine_request: bool) -> Response {
     *r.status_mut() = StatusCode::NOT_FOUND;
     r
 }
+fn index_cursor(query: Option<&str>) -> Result<Option<String>, ()> {
+    let query = query.unwrap_or_default();
+    if query.len() > 4096 {
+        return Err(());
+    }
+    let mut cursor = None;
+    for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
+        if key == "cursor" {
+            if value.is_empty() || cursor.is_some() {
+                return Err(());
+            }
+            cursor = Some(value.into_owned());
+        }
+    }
+    Ok(cursor)
+}
+
 async fn read(rt: BrowserRequest, request: Request, object: Option<(String, String)>) -> Response {
     let (_, s) = match auth(&rt, request.headers().clone(), request.uri().to_string()).await {
         Ok(v) => v,
@@ -784,14 +803,20 @@ async fn read(rt: BrowserRequest, request: Request, object: Option<(String, Stri
         .await;
         return problem(403, "Access unavailable");
     }
-    let result = rt
-        .workflows
-        .read(
-            &c,
-            object.as_ref().map(|v| v.0.as_str()),
-            object.as_ref().map(|v| v.1.as_str()),
-        )
-        .await;
+    let cursor = index_cursor(request.uri().query());
+    let read_request = match (&object, &cursor) {
+        (Some((kind, id)), _) => {
+            BrowserWorkflowKind::parse(kind).map(|kind| BrowserWorkflowRead::Detail { kind, id })
+        }
+        (None, Ok(cursor)) => Some(BrowserWorkflowRead::Index {
+            cursor: cursor.as_deref(),
+        }),
+        (None, Err(())) => None,
+    };
+    let result = match read_request {
+        Some(read_request) => rt.workflows.read(&c, read_request).await,
+        None => Err(BrowserError::Missing),
+    };
     let (outcome, reason) = if result.is_ok() {
         (BrowserAuditOutcome::Allowed, BrowserAuditReason::Ok)
     } else {
