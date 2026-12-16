@@ -14,49 +14,13 @@ use nix::{
     unistd::{fsync, geteuid},
 };
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
-    io::Read,
     path::Path,
     time::{Duration, Instant},
 };
 use url::Url;
 
-/// Hash the running image, even if its pathname is replaced after exec.
-fn running_executable_sha256() -> Result<String, String> {
-    // Linux provides a descriptor to the executing inode. Never fall back to
-    // current_exe on Linux, since that path can name a replacement image.
-    #[cfg(target_os = "linux")]
-    let file = std::fs::File::open("/proc/self/exe").map_err(|e| e.to_string())?;
-    #[cfg(not(target_os = "linux"))]
-    let file = std::fs::File::open(std::env::current_exe().map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
-
-    // Match the native acquisition executable bound.
-    const LIMIT: u64 = 256 * 1024 * 1024;
-    let metadata = file.metadata().map_err(|e| e.to_string())?;
-    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > LIMIT {
-        return Err("answer executable exceeds its bound".into());
-    }
-    let mut reader = file.take(LIMIT + 1);
-    let mut hash = Sha256::new();
-    let mut buffer = [0u8; 16 * 1024];
-    loop {
-        let n = reader.read(&mut buffer).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
-        }
-        hash.update(&buffer[..n]);
-    }
-    if LIMIT + 1 - reader.limit() != metadata.len() {
-        return Err("answer executable size changed".into());
-    }
-    Ok(hash
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
-}
+use super::registered_stage::executable_sha256 as running_executable_sha256;
 
 // Keep the flat binary source inventory explicit at compile time. The independent
 // Python inventory test rejects missing, duplicate, nested, and unexpected files.
@@ -101,6 +65,7 @@ pub(super) fn source_sha256() -> Result<String, String> {
         "coverage_response.rs",
         "frozen_collection_receipts.rs",
         "frozen_collection_selector.rs",
+        "frozen_pipeline.rs",
         "frozen_pools.rs",
         "frozen_request_ledger.rs",
         "guarded_driver.rs",
@@ -111,6 +76,7 @@ pub(super) fn source_sha256() -> Result<String, String> {
         "operator_frozen_data.json",
         "operator_frozen_data.rs",
         "operator_inputs.rs",
+        "registered_stage.rs",
         "owned_wire.rs",
         "response_archive.rs",
         "saved_package.rs",

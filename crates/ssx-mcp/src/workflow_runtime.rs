@@ -43,7 +43,10 @@ use ssx_infra::{
         research::ResearchStore,
         retrieval::lineage::NativeRecords,
         saved::{SavedStore, events::EventLimits},
-        search_runtime::{CONFIGURED_SEARCH_ENGINES, SearchRuntime, assemble_search},
+        search_runtime::{
+            CONFIGURED_SEARCH_ENGINES, SearchRuntime, assemble_search, native_staged_limits,
+            native_workflow_grants,
+        },
         snapshot::{RandomSnapshotIds, SystemSnapshotClock, ValkeySnapshots},
     },
 };
@@ -74,25 +77,16 @@ pub async fn assemble(
     connected: Arc<AtomicBool>,
     env: &BTreeMap<String, String>,
 ) -> Result<(PlanningRegistry, SearchRuntime, EvidenceOwner)> {
-    let staged_limits = staged_limits(env)?;
+    let grants = native_workflow_grants(env);
+    let staged_limits = native_staged_limits(env, grants.contains("staged_search"))?;
     let config = load_config_with(env.get("SLOPSEARX_CONFIG").map(Path::new), env)?;
     let engine_names = selected_engines(env)?;
     let search_config = SearchSettings::from_environment(env, &config.ranking.strategy)
         .map_err(|_| "invalid MCP search configuration")?;
-    let mut policy = SearchPolicy::default();
-    for (variable, grant) in [
-        ("MCP_GRANT_RESEARCH", "research"),
-        ("MCP_GRANT_SECURITY", "security"),
-        ("MCP_GRANT_DEPENDENCY_DOSSIER", "dependency_dossier"),
-        ("MCP_GRANT_SAVED_SEARCHES", "saved_searches"),
-        ("MCP_GRANT_SAVED_SEARCH_EVENTS", "saved_search_events"),
-        ("MCP_GRANT_RETRIEVAL_RECEIPTS", "retrieval_receipts"),
-        ("MCP_GRANT_STAGED_SEARCH", "staged_search"),
-    ] {
-        if enabled(env, variable) {
-            policy.grants.insert(grant.into());
-        }
-    }
+    let policy = SearchPolicy {
+        grants,
+        ..SearchPolicy::default()
+    };
     let runtime = assemble_search(
         store.clone(),
         config,
@@ -149,34 +143,6 @@ pub fn parse_tenants(env: &BTreeMap<String, String>) -> Result<BTreeSet<TenantId
         return Err("MCP_NATIVE_TENANTS exceeds 128 entries".into());
     }
     Ok(tenants)
-}
-
-fn enabled(env: &BTreeMap<String, String>, variable: &str) -> bool {
-    env.get(variable).is_some_and(|value| {
-        matches!(
-            value.trim().to_ascii_lowercase().as_str(),
-            "true" | "1" | "yes"
-        )
-    })
-}
-
-fn staged_limits(env: &BTreeMap<String, String>) -> Result<StagedLimits> {
-    let defaults = StagedLimits::default();
-    let bound = |name, default| -> Result<u64> {
-        match env.get(name) {
-            None => Ok(default),
-            Some(value) => value
-                .trim()
-                .parse::<NonZeroU64>()
-                .map(NonZeroU64::get)
-                .map_err(|_| format!("{name} must be a positive integer").into()),
-        }
-    };
-    Ok(StagedLimits {
-        granted: enabled(env, "MCP_GRANT_STAGED_SEARCH"),
-        deadline_ms: bound("MCP_STAGED_MAX_DEADLINE_MS", defaults.deadline_ms)?,
-        engine_calls: bound("MCP_STAGED_MAX_ENGINE_CALLS", defaults.engine_calls)?,
-    })
 }
 
 fn selected_engines(env: &BTreeMap<String, String>) -> Result<BTreeSet<String>> {

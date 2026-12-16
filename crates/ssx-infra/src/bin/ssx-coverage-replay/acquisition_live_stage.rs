@@ -931,6 +931,7 @@ mod tests {
                         "title": format!("Result {rank}"),
                         "content": "Retained excerpt",
                         "engine": "github",
+                        "engines": ["github"],
                         "position": rank + 1,
                     })
                 })
@@ -1060,7 +1061,7 @@ mod tests {
         );
         assert_eq!(
             bindings[0]["snapshot_metadata_sha256"],
-            "0320e87aead9d3872d949dfc34ba701ba4c2cf63d5fc712abf7d7b597fc1d30f"
+            "ec5d606948866c117ebf47a55826389fc8aaf74c6086584720749ad8da991d75"
         );
         assert!(
             capture["operations"][8]["selector_input"]
@@ -1091,6 +1092,66 @@ mod tests {
                 .unwrap_err()
                 .contains("evidence pin mismatch")
         );
+        let pipeline = frozen_collection_selector::prepare_pipeline(
+            &root.0,
+            manifest_pin,
+            &output.admission_sha256,
+            &evidence_pin,
+        )
+        .unwrap();
+        assert_eq!(
+            pipeline["task_input_manifest_json"],
+            capture["task_input_manifest_json"]
+        );
+        assert_eq!(pipeline["frozen_pool_evidence_sha256"], evidence_pin);
+        assert_eq!(pipeline["admission_sha256"], output.admission_sha256);
+        let registered = frozen_collection_selector::prepare_registered_stage(
+            &root.0,
+            manifest_pin,
+            &output.admission_sha256,
+            &evidence_pin,
+        )
+        .unwrap();
+        assert_eq!(registered["pipeline"], pipeline);
+        let receipt = read(&dir, "collector-receipt.json", 65_536).unwrap();
+        assert_eq!(
+            registered["retained_collection_receipt_json"]
+                .as_str()
+                .unwrap()
+                .as_bytes(),
+            receipt
+        );
+        assert_eq!(
+            registered["retained_collection_evidence_json"]
+                .as_str()
+                .unwrap()
+                .as_bytes(),
+            evidence
+        );
+        assert!(
+            frozen_collection_selector::prepare_registered_stage(
+                &root.0,
+                manifest_pin,
+                &"0".repeat(64),
+                &evidence_pin,
+            )
+            .is_err()
+        );
+        super::super::frozen_pipeline::tests::assert_complete_collection_flows_to_paired_material(
+            &pipeline,
+        );
+        if let Some(directory) = std::env::var_os("SSX_FROZEN_PIPELINE_DIFFERENTIAL_DIR") {
+            let collection = Path::new(&directory).join("collection");
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&collection)
+                .unwrap();
+            for entry in fs::read_dir(&root.0).unwrap() {
+                let entry = entry.unwrap();
+                assert!(entry.file_type().unwrap().is_file());
+                fs::copy(entry.path(), collection.join(entry.file_name())).unwrap();
+            }
+        }
         let compile = |operation, arm, variant| {
             frozen_collection_selector::compile_request(
                 &root.0,

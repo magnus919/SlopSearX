@@ -8,7 +8,73 @@ invoke the Python backend, calculate the frozen terminal gates, or grant
 execution, quality, product, or study authority. The related static operator
 input check is documented in [`../o07-operator-inputs.md`](../o07-operator-inputs.md).
 
-## Invocation
+## Native registered operator
+
+Use the pinned Rust binary and a fresh private output directory.
+
+```text
+ssx-coverage-replay run-registered-stage \
+  --config CONFIG.json --config-sha256 CONFIG_SHA256 --checkout SOURCE_CHECKOUT \
+  --offline-input INPUT.json --offline-input-sha256 INPUT_SHA256 \
+  --output-directory NEW_OUTPUT_DIRECTORY
+```
+
+This entry executes the profile-2 workflow offline. It reads the registered
+source checkout with Git, derives the capture manifest from verified pools in
+registered order, replays the selector observations, verifies captured context
+ownership, digests, and the same structural retrieval eligibility used by the
+capture schedule. An alias can reuse context only from the first owner of the
+same eligible canonical URL. Failed and unsupported sources remain unavailable.
+The operator derives the paired answer material from the registered questions,
+critical checks, and verified selector orders. Every
+archived answer is replayed against its recompiled request digest. There is no
+Python runtime dependency or fallback, live dispatch, credential loading, or
+receipt issuance.
+
+The pinned input uses schema
+`slopsearx-coverage-registered-stage-offline-input/1`. It includes the exact
+`stage_uuid` and `source_revision` from the config, the `selector` and
+`answers` archive references described below, and one of these two sources.
+
+| Provenance | Acquisition | Capture |
+| --- | --- | --- |
+| `synthetic-offline-test` | The fixture's `replay_index` and `replay_index_sha256`; every acquisition bundle must be a synthetic scenario. | `fixture`, `fixture_sha256`, and `synthetic_candidate_endpoint_sha256`. The archived capture fixture pins the manifest the operator derives. |
+| `retained-native-collection` (Unix) | `collection` (relative directory), `admission_sha256`, and `evidence_sha256`. The stage manifest digest comes from the verified config and must match the collection. | `retained_contexts`, a pinned file reference to the exact context input described in [Native acquisition](NATIVE_ACQUISITION_SCHEDULE.md#project-source-contexts-for-assessment-packets). Its original inventory bytes must bind the derived source manifest and all source rows in order. Context bytes must bind the original digest and first source owner. |
+
+Each mode accepts only its own acquisition and capture fields. There is no
+caller-supplied capture manifest or answer-pair input. The answer section
+carries `archive` and `response_receipt_sha256`. Provide the original archives
+and out-of-band pins. Retained collection mode checks the real collector
+receipt and frozen evidence via the native collection verifier. It does not
+promote replay snapshots into collector evidence or establish the independent
+origin of retained downstream capture and answer archives. The current
+registered C27 confirmation material still fails its two-critical-checks-per-facet
+contract before a new output directory or handoff is created.
+
+### Handoff to O08
+
+The command publishes `registered-stage-execution.json` and emits the same
+document on stdout. It binds the stage and source identities, observed
+executable digest, config, input, initial registration and native acquisition
+manifest. The ordered `phases` array contains SHA-256 references to phase
+files in `artifact-inventory.json`, or explicit non-execution states. The
+answer phase preserves archive receipt, request and replay outcomes in
+operation order. Retained acquisition includes the original collection
+evidence, collector receipt, and admission digest; synthetic replay reports
+only its fixture provenance. Keep the pinned inputs, original archives and
+the handoff digest for independent verification. The output directory and its
+parent are synced before the command returns a completed handoff.
+
+The `slopsearx-coverage-stage-pregate-handoff/1` terminal section identifies
+the independent grades, accounting and gate calculation still outstanding.
+This invocation makes zero provider requests. That observation does not
+describe historical dispatches, live timing or total historical resource
+usage. Inconclusive phase outcomes retain their available evidence and return
+nonzero. Invalid bindings refuse the command without a final handoff. An
+existing output directory is refused, including a retry against a prior
+partial or final directory.
+
+## Archived fixture replay invocation
 
 Build `ssx-coverage-replay` with the repository's locked Rust toolchain, then
 run:
@@ -174,13 +240,13 @@ The Python gate calculator consumes typed closed receipts and does not itself
 verify those receipt chains; the separate native work must bind and validate
 all inputs before calculation.
 
-For #940's frozen terminal path, the missing native gate calculation remains a
-separate handoff. Python's
+For #940's frozen terminal path, the registered native operator now publishes
+the pre-gate execution handoff described above. Native gate calculation remains
+a separate #941 responsibility. Python's
 `scripts.coverage_gate_calculation.calculate_coverage_gate_report` consumes
 typed closed inputs; its receipt does not validate the underlying receipts.
-Native input-manifest creation, typed gate calculation, finalization and
-closeout verification, and independent development-pass issuance are not
-provided here. A complete replay therefore stops at
+Native gate-input creation, typed gate calculation, finalization and closeout
+verification, and independent development-pass issuance remain open. A complete replay therefore stops at
 `offline-replay-complete-awaiting-native-gate-calculation`. It does not mean
 `gates-pass-awaiting-independent-decision`, a development pass, product
 authorization, or study admission.

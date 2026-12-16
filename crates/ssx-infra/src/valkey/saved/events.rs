@@ -119,6 +119,32 @@ const ACK: &str = concat!(
     include_str!("../saved_scripts/events/common.lua"),
     include_str!("../saved_scripts/events/ack.lua")
 );
+const BROWSER_ACK: &str = concat!(
+    include_str!("../saved_scripts/events/common.lua"),
+    "\nlocal function acknowledge(KEYS, ARGV)\n",
+    include_str!("../saved_scripts/events/ack.lua"),
+    "\nend\n",
+    include_str!("../saved_scripts/events/browser_ack.lua")
+);
+
+struct AckFence<'a> {
+    id: &'a SavedSearchId,
+    raw: &'a [u8],
+    expiry: f64,
+    receipt: &'a str,
+    digest: &'a str,
+    revision_matches: bool,
+}
+
+fn browser_fingerprint(parts: &[&str]) -> Result<String, Error> {
+    use sha2::{Digest, Sha256};
+    let bytes = ssx_json::to_vec(&ssx_json::json!(parts)).map_err(|_| Error::Malformed)?;
+    Ok(Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
 /// Unambiguous native authority, independent of delimiters inside accepted IDs.
 pub fn acknowledgement_key(tenant: &TenantId, consumer: &ConsumerId) -> String {
     format!(
@@ -180,10 +206,33 @@ impl SavedStore {
         limit: usize,
         limits: EventLimits,
     ) -> Result<Batch, EventError> {
+        self.event_batch(consumer, cursor, limit, limits, true)
+            .await
+    }
+
+    pub(crate) async fn preview_events(
+        &self,
+        consumer: &ConsumerId,
+        cursor: Option<&Cursor>,
+        limit: usize,
+        limits: EventLimits,
+    ) -> Result<Batch, EventError> {
+        self.event_batch(consumer, cursor, limit, limits, false)
+            .await
+    }
+
+    async fn event_batch(
+        &self,
+        consumer: &ConsumerId,
+        cursor: Option<&Cursor>,
+        limit: usize,
+        limits: EventLimits,
+        trim: bool,
+    ) -> Result<Batch, EventError> {
         if !(1..=100).contains(&limit) {
             return Err(DomainError("limit must be an integer between 1 and 100").into());
         }
-        let mut cmd = redis::cmd("EVAL");
+        let mut cmd = redis::cmd(if trim { "EVAL" } else { "EVAL_RO" });
         cmd.arg(READ)
             .arg(3)
             .arg(self.index("events"))
@@ -198,7 +247,8 @@ impl SavedStore {
                 } else {
                     "0"
                 },
-            );
+            )
+            .arg(if trim { "1" } else { "0" });
         type Row = (String, Vec<Vec<u8>>);
         let (status, requested, ack, first, rows, now, recovery): (
             i64,
@@ -208,7 +258,7 @@ impl SavedStore {
             Vec<Row>,
             String,
             String,
-        ) = redis::from_redis_value(self.backend.execute(cmd, true).await?)
+        ) = redis::from_redis_value(self.backend.execute(cmd, trim).await?)
             .map_err(|_| Error::Malformed)?;
         if status == -7 {
             return Err(EventError::LegacyAckAmbiguous);
@@ -257,14 +307,72 @@ impl SavedStore {
         cursor: &Cursor,
         limits: EventLimits,
     ) -> Result<Ack, EventError> {
+        self.commit_acknowledgement(consumer, cursor, limits, None)
+            .await
+    }
+
+    pub(crate) async fn acknowledge_from_browser(
+        &self,
+        request: &crate::saved_events::SavedBrowserAck<'_>,
+        policy: &SavedPolicy<'_>,
+        limits: EventLimits,
+    ) -> Result<Ack, EventError> {
+        let (raw, current) = self.raw(request.id).await?;
+        if current.deleted
+            || !policy.saved_granted
+            || policy
+                .search
+                .retained_engine_rejection(&current.engines, "engines")
+                .is_err()
+        {
+            return Err(Error::Missing.into());
+        }
+        let identity = browser_fingerprint(&[
+            self.tenant.as_str(),
+            request.consumer.as_str(),
+            request.idempotency,
+        ])?;
+        let receipt = format!("portal:saved-ack:v1:{identity}");
+        let digest = browser_fingerprint(&[
+            request.id.as_str(),
+            &request.revision.to_string(),
+            request.cursor.as_str(),
+        ])?;
+        self.commit_acknowledgement(
+            request.consumer,
+            request.cursor,
+            limits,
+            Some(AckFence {
+                id: request.id,
+                raw: &raw,
+                expiry: current.expires_at.get(),
+                receipt: &receipt,
+                digest: &digest,
+                revision_matches: current.revision == request.revision,
+            }),
+        )
+        .await
+    }
+
+    async fn commit_acknowledgement(
+        &self,
+        consumer: &ConsumerId,
+        cursor: &Cursor,
+        limits: EventLimits,
+        fence: Option<AckFence<'_>>,
+    ) -> Result<Ack, EventError> {
         let mut cmd = redis::cmd("EVAL");
-        cmd.arg(ACK)
-            .arg(4)
+        cmd.arg(if fence.is_some() { BROWSER_ACK } else { ACK })
+            .arg(if fence.is_some() { 6 } else { 4 })
             .arg(acknowledgement_key(&self.tenant, consumer))
             .arg(self.key("event-ack", consumer.as_str()))
             .arg(self.index("event-consumers"))
-            .arg(self.index("events"))
-            .arg(cursor.as_str())
+            .arg(self.index("events"));
+        if let Some(fence) = &fence {
+            cmd.arg(self.key("definition", fence.id.as_str()))
+                .arg(fence.receipt);
+        }
+        cmd.arg(cursor.as_str())
             .arg(consumer.as_str())
             .arg(limits.retention_seconds)
             .arg(limits.consumers)
@@ -275,6 +383,12 @@ impl SavedStore {
                     "0"
                 },
             );
+        if let Some(fence) = fence {
+            cmd.arg(fence.raw)
+                .arg(fence.expiry)
+                .arg(fence.digest)
+                .arg(if fence.revision_matches { "1" } else { "0" });
+        }
         let (status, ack): (i64, String) =
             redis::from_redis_value(self.backend.execute(cmd, true).await?)
                 .map_err(|_| Error::Malformed)?;
@@ -284,6 +398,8 @@ impl SavedStore {
             -1 => return Err(EventError::ConsumerCapacity),
             -2 => return Err(EventError::FutureCursor),
             -3 | -6 => return Err(EventError::CursorExpired),
+            -7 => return Err(Error::Missing.into()),
+            -8 => return Err(Error::Conflict.into()),
             _ => return Err(Error::Malformed.into()),
         };
         Ok(Ack {
@@ -337,7 +453,6 @@ impl SavedStore {
         policy: &SavedPolicy<'_>,
         limits: Option<EventLimits>,
     ) -> Result<bool, Error> {
-        use sha2::{Digest, Sha256};
         let (raw, current) = self.raw(request.id).await?;
         let now = self.now().await?;
         if current.deleted
@@ -350,19 +465,12 @@ impl SavedStore {
         {
             return Err(Error::Missing);
         }
-        let fingerprint = |parts: &[&str]| -> Result<String, Error> {
-            let bytes = ssx_json::to_vec(&ssx_json::json!(parts)).map_err(|_| Error::Malformed)?;
-            Ok(Sha256::digest(bytes)
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect())
-        };
         let identity =
-            fingerprint(&[self.tenant.as_str(), request.principal, request.idempotency])?;
+            browser_fingerprint(&[self.tenant.as_str(), request.principal, request.idempotency])?;
         let key = format!("portal:saved-control:v1:{identity}");
         let transition = if request.paused { "pause" } else { "resume" };
         let revision = request.revision.to_string();
-        let digest = fingerprint(&[request.id.as_str(), &revision, transition])?;
+        let digest = browser_fingerprint(&[request.id.as_str(), &revision, transition])?;
         match self.backend.get(&key).await {
             Read::Found(bytes) if bytes == digest.as_bytes() => return Ok(false),
             Read::Found(_) => return Err(Error::Conflict),

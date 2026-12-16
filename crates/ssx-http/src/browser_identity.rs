@@ -8,7 +8,9 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use ssx_application::browser_identity::{BrowserIdentity, BrowserMutation, BrowserWorkflow};
+use ssx_application::browser_identity::{
+    BrowserIdentity, BrowserMutation, BrowserWorkflow, BrowserWorkflowKind, BrowserWorkflowRead,
+};
 mod workflow_portal;
 use ssx_domain::browser_identity::*;
 use std::{
@@ -265,9 +267,16 @@ async fn boundary_request(rt: BrowserRequest, mut request: Request, next: Next) 
     response
 }
 fn problem(status: u16, title: &str) -> Response {
+    problem_with_detail(status, title, None)
+}
+fn problem_with_detail(status: u16, title: &str, detail: Option<&str>) -> Response {
+    let mut body = serde_json::json!({"type":"about:blank","title":title,"status":status});
+    if let Some(detail) = detail {
+        body["detail"] = serde_json::Value::String(detail.to_owned());
+    }
     let mut r = (
         StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-        axum::Json(serde_json::json!({"type":"about:blank","title":title,"status":status})),
+        axum::Json(body),
     )
         .into_response();
     r.headers_mut()
@@ -756,6 +765,23 @@ fn unavailable(machine_request: bool) -> Response {
     *r.status_mut() = StatusCode::NOT_FOUND;
     r
 }
+fn workflow_cursor(query: Option<&str>, parameter: &str) -> Result<Option<String>, ()> {
+    let query = query.unwrap_or_default();
+    if query.len() > 4096 {
+        return Err(());
+    }
+    let mut cursor = None;
+    for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
+        if key == parameter {
+            if value.is_empty() || cursor.is_some() {
+                return Err(());
+            }
+            cursor = Some(value.into_owned());
+        }
+    }
+    Ok(cursor)
+}
+
 async fn read(rt: BrowserRequest, request: Request, object: Option<(String, String)>) -> Response {
     let (_, s) = match auth(&rt, request.headers().clone(), request.uri().to_string()).await {
         Ok(v) => v,
@@ -784,14 +810,29 @@ async fn read(rt: BrowserRequest, request: Request, object: Option<(String, Stri
         .await;
         return problem(403, "Access unavailable");
     }
-    let result = rt
-        .workflows
-        .read(
-            &c,
-            object.as_ref().map(|v| v.0.as_str()),
-            object.as_ref().map(|v| v.1.as_str()),
-        )
-        .await;
+    let parameter = if object.is_some() {
+        "event_cursor"
+    } else {
+        "cursor"
+    };
+    let cursor = workflow_cursor(request.uri().query(), parameter);
+    let read_request = match (&object, &cursor) {
+        (Some((kind, id)), Ok(cursor)) => BrowserWorkflowKind::parse(kind)
+            .filter(|kind| *kind == BrowserWorkflowKind::SavedSearch || cursor.is_none())
+            .map(|kind| BrowserWorkflowRead::Detail {
+                kind,
+                id,
+                event_cursor: cursor.as_deref(),
+            }),
+        (None, Ok(cursor)) => Some(BrowserWorkflowRead::Index {
+            cursor: cursor.as_deref(),
+        }),
+        (_, Err(())) => None,
+    };
+    let result = match read_request {
+        Some(read_request) => rt.workflows.read(&c, read_request).await,
+        None => Err(BrowserError::Missing),
+    };
     let (outcome, reason) = if result.is_ok() {
         (BrowserAuditOutcome::Allowed, BrowserAuditReason::Ok)
     } else {
@@ -992,6 +1033,23 @@ async fn mutation(
             }
             redirect("/workflows")
         }
+        Err(BrowserError::SavedEventConsumerCapacity) => {
+            denied(
+                &rt,
+                audit,
+                BrowserAuditReason::SavedEventConsumerCapacity,
+                Some(&c),
+                Some((&kind, &id)),
+            )
+            .await;
+            problem_with_detail(
+                409,
+                "Workspace inbox consumer limit reached",
+                Some(
+                    "Wait for an inactive consumer to expire or ask an administrator to review the workspace inbox limit. Then reopen the inbox and try again.",
+                ),
+            )
+        }
         Err(BrowserError::Conflict) => {
             denied(
                 &rt,
@@ -1004,7 +1062,10 @@ async fn mutation(
             problem(409, "Action already submitted or changed")
         }
         Err(BrowserError::Unavailable | BrowserError::Closed | BrowserError::CompletionUnknown)
-            if matches!(audit, BrowserAuditAction::SavedControl) =>
+            if matches!(
+                audit,
+                BrowserAuditAction::SavedControl | BrowserAuditAction::SavedAck
+            ) =>
         {
             let _ = rt
                 .identity

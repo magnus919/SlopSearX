@@ -366,6 +366,60 @@
             }
           ],
           "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "prepare-frozen-consumer-inputs",
+          "argument_contract": "PIPELINE SHA256 INPUT SHA256",
+          "help_line": "ssx-coverage-replay prepare-frozen-consumer-inputs PIPELINE SHA256 INPUT SHA256",
+          "platform": "any",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_pipeline.rs",
+              "symbol": "consumer_cli"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_pipeline.rs",
+              "symbol": "prepare_consumer"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_contexts.rs",
+              "symbol": "project_bound"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_schedule.rs",
+              "symbol": "eligible_source_key"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "run-registered-stage",
+          "argument_contract": "--config PATH --config-sha256 SHA256 --checkout PATH --offline-input PATH --offline-input-sha256 SHA256 --output-directory PATH",
+          "help_line": "ssx-coverage-replay run-registered-stage --config PATH --config-sha256 SHA256 --checkout PATH --offline-input PATH --offline-input-sha256 SHA256 --output-directory PATH",
+          "platform": "any",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/registered_stage.rs",
+              "symbol": "pair_input"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_contexts.rs",
+              "symbol": "project_bound_raw"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_pipeline.rs",
+              "symbol": "compose_pair_input"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_schedule.rs",
+              "symbol": "eligible_source_key"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
@@ -386,11 +440,30 @@
           "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_contexts.rs",
           "platform": "any"
+        },
+        {
+          "name": "acquisition_live_stage::tests::collected_selector_inputs_preserve_order_and_require_intact_receipts",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_live_stage.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "native_registered_stage_derives_pairs_and_publishes_bound_handoff_without_python",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "capture_contexts::tests::native_bound_capture_contexts_require_eligible_sources_and_exact_alias_identity",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_contexts.rs",
+          "platform": "any"
         }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "Individual projections only; no unified consumer-input API/orchestration."
+        "The frozen successor composes sealed capture contexts and paired answer material in native code. Saved-corpus capture import, arbitrary-input module API compatibility, and live Python workflow substitution remain open.",
+        "The native operator composes profile-2 evidence through the pre-gate handoff. The end-to-end fixture is synthetic; the retained collection reader rechecks collector evidence but does not independently verify downstream archive origin or issue O08 receipts."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,
@@ -779,6 +852,40 @@
             }
           ],
           "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "prepare-frozen-pipeline-inputs",
+          "argument_contract": "COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 EVIDENCE_SHA256 (Unix)",
+          "help_line": "ssx-coverage-replay prepare-frozen-pipeline-inputs COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 EVIDENCE_SHA256 (Unix)",
+          "platform": "unix",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_collection_selector.rs",
+              "symbol": "prepare_pipeline"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_pipeline.rs",
+              "symbol": "Pipeline::finish"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "run-registered-stage",
+          "argument_contract": "--config PATH --config-sha256 SHA256 --checkout PATH --offline-input PATH --offline-input-sha256 SHA256 --output-directory PATH",
+          "help_line": "ssx-coverage-replay run-registered-stage --config PATH --config-sha256 SHA256 --checkout PATH --offline-input PATH --offline-input-sha256 SHA256 --output-directory PATH",
+          "platform": "any",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_collection_selector.rs",
+              "symbol": "prepare_registered_stage"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
@@ -853,11 +960,24 @@
           "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_request_ledger.rs",
           "platform": "unix"
+        },
+        {
+          "name": "acquisition_live_stage::tests::collected_selector_inputs_preserve_order_and_require_intact_receipts",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_live_stage.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "native_registered_stage_derives_pairs_and_publishes_bound_handoff_without_python",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "unix"
         }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "No full frozen pipeline-input orchestration/downstream gate."
+        "The offline command verifies the native collection and projects the full frozen pipeline. The registered Python runtime still wires the legacy live phase and its clock checks; this mapping confers no collection or dispatch authority.",
+        "The native operator composes profile-2 evidence through the pre-gate handoff. The end-to-end fixture is synthetic; the retained collection reader rechecks collector evidence but does not independently verify downstream archive origin or issue O08 receipts."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,
@@ -1598,6 +1718,25 @@
             }
           ],
           "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "run-registered-stage",
+          "argument_contract": "--config PATH --config-sha256 SHA256 --checkout PATH --offline-input PATH --offline-input-sha256 SHA256 --output-directory PATH",
+          "help_line": "ssx-coverage-replay run-registered-stage --config PATH --config-sha256 SHA256 --checkout PATH --offline-input PATH --offline-input-sha256 SHA256 --output-directory PATH",
+          "platform": "any",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/offline_stage.rs",
+              "symbol": "registered_cli"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/registered_stage.rs",
+              "symbol": "publish_phases"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
@@ -1624,11 +1763,18 @@
           "target": "integration:coverage_operator_inputs",
           "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
           "platform": "unix"
+        },
+        {
+          "name": "native_registered_stage_derives_pairs_and_publishes_bound_handoff_without_python",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "unix"
         }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "Not full runtime/environment preflight, private-root creation, O08 receipts, or live execution."
+        "Not full runtime/environment preflight, private-root creation, O08 receipts, or live execution.",
+        "The native operator composes profile-2 evidence through the pre-gate handoff. The end-to-end fixture is synthetic; the retained collection reader rechecks collector evidence but does not independently verify downstream archive origin or issue O08 receipts."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,
@@ -1780,6 +1926,44 @@
             }
           ],
           "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "prepare-frozen-pipeline-inputs",
+          "argument_contract": "COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 EVIDENCE_SHA256 (Unix)",
+          "help_line": "ssx-coverage-replay prepare-frozen-pipeline-inputs COLLECTION MANIFEST_SHA256 ADMISSION_SHA256 EVIDENCE_SHA256 (Unix)",
+          "platform": "unix",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_collection_selector.rs",
+              "symbol": "prepare_pipeline"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_pipeline.rs",
+              "symbol": "Pipeline::finish"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "run-registered-stage",
+          "argument_contract": "--config PATH --config-sha256 SHA256 --checkout PATH --offline-input PATH --offline-input-sha256 SHA256 --output-directory PATH",
+          "help_line": "ssx-coverage-replay run-registered-stage --config PATH --config-sha256 SHA256 --checkout PATH --offline-input PATH --offline-input-sha256 SHA256 --output-directory PATH",
+          "platform": "any",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_collection_selector.rs",
+              "symbol": "prepare_registered_stage"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/registered_stage.rs",
+              "symbol": "replay_projection"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
@@ -1806,11 +1990,24 @@
           "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_contexts.rs",
           "platform": "any"
+        },
+        {
+          "name": "acquisition_live_stage::tests::collected_selector_inputs_preserve_order_and_require_intact_receipts",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_live_stage.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "native_registered_stage_derives_pairs_and_publishes_bound_handoff_without_python",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "unix"
         }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "Distinct artifact preparation only; no standalone arbitrary-input equivalent."
+        "The registered native profile-2 frozen path composes capture manifest, ordered cards, and downstream bindings. The separately routed Python live-acquisition path, its profile-1 compatibility behavior, and saved-corpus import remain outside this mapping.",
+        "The native operator composes profile-2 evidence through the pre-gate handoff. The end-to-end fixture is synthetic; the retained collection reader rechecks collector evidence but does not independently verify downstream archive origin or issue O08 receipts."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,
@@ -2238,6 +2435,33 @@
             }
           ],
           "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "run-registered-stage",
+          "argument_contract": "--config PATH --config-sha256 SHA256 --checkout PATH --offline-input PATH --offline-input-sha256 SHA256 --output-directory PATH",
+          "help_line": "ssx-coverage-replay run-registered-stage --config PATH --config-sha256 SHA256 --checkout PATH --offline-input PATH --offline-input-sha256 SHA256 --output-directory PATH",
+          "platform": "any",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/offline_stage.rs",
+              "symbol": "registered_cli"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_stage.rs",
+              "symbol": "replay_verified"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/registered_stage.rs",
+              "symbol": "publish_phases"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_schedule.rs",
+              "symbol": "eligible_source_key"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
@@ -2270,13 +2494,26 @@
           "target": "integration:coverage_operator_inputs",
           "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
           "platform": "unix"
+        },
+        {
+          "name": "native_registered_stage_derives_pairs_and_publishes_bound_handoff_without_python",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "capture_contexts::tests::native_bound_capture_contexts_require_eligible_sources_and_exact_alias_identity",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_contexts.rs",
+          "platform": "any"
         }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
         "Offline composition only: no terminal-gate calculation, development-pass or O08 authority receipt, or product/study execution authorization.",
         "Inconclusive acquisition/selector and terminal-incomplete capture stop before later children; ordinary capture source failures continue context and answer archival but leave the aggregate inconclusive with no gate credit.",
-        "The complete composition path uses synthetic fixtures; no recorded-provider origin or live qualification is claimed."
+        "The complete composition path uses synthetic fixtures; no recorded-provider origin or live qualification is claimed.",
+        "The native operator composes profile-2 evidence through the pre-gate handoff. The end-to-end fixture is synthetic; the retained collection reader rechecks collector evidence but does not independently verify downstream archive origin or issue O08 receipts."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,

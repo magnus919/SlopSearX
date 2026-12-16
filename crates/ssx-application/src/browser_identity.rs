@@ -71,15 +71,91 @@ pub trait BrowserIdentity: Send + Sync {
         object: Option<(&'a str, &'a str)>,
     ) -> PortFuture<'a, Result<(), BrowserError>>;
 }
-pub enum BrowserWorkflowPage {
-    Summary(String),
-    SavedSearches(Vec<BrowserSavedSearch>),
-    SavedSearch(BrowserSavedSearch),
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum BrowserWorkflowKind {
+    DependencyDossier,
+    Research,
+    SavedSearch,
+    StagedSearch,
 }
 
-pub struct BrowserSavedSearch {
+impl BrowserWorkflowKind {
+    pub fn parse(value: &str) -> Option<Self> {
+        Some(match value {
+            "dependency_dossier" => Self::DependencyDossier,
+            "research" => Self::Research,
+            "saved_search" => Self::SavedSearch,
+            "staged_search" => Self::StagedSearch,
+            _ => return None,
+        })
+    }
+
+    pub fn path(self) -> &'static str {
+        match self {
+            Self::DependencyDossier => "dependency_dossier",
+            Self::Research => "research",
+            Self::SavedSearch => "saved_search",
+            Self::StagedSearch => "staged_search",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::DependencyDossier => "Dependency dossier",
+            Self::Research => "Research",
+            Self::SavedSearch => "Saved search",
+            Self::StagedSearch => "Staged search",
+        }
+    }
+}
+
+pub enum BrowserWorkflowRead<'a> {
+    Index {
+        cursor: Option<&'a str>,
+    },
+    Detail {
+        kind: BrowserWorkflowKind,
+        id: &'a str,
+        event_cursor: Option<&'a str>,
+    },
+}
+
+pub enum BrowserWorkflowPage {
+    Summary(String),
+    Index {
+        items: Vec<BrowserWorkflowItem>,
+        next_cursor: Option<String>,
+    },
+    Detail(BrowserWorkflowDetail),
+}
+
+pub struct BrowserWorkflowItem {
+    pub kind: BrowserWorkflowKind,
     pub id: String,
-    pub query: String,
+    pub title: String,
+    pub state: String,
+    pub summary: String,
+}
+
+pub struct BrowserWorkflowDetail {
+    pub item: BrowserWorkflowItem,
+    pub evidence: Vec<BrowserEvidenceSection>,
+    pub saved_control: Option<BrowserSavedControl>,
+    pub saved_inbox: Option<BrowserSavedInbox>,
+}
+
+pub struct BrowserSavedInbox {
+    pub events: Vec<ssx_json::Value>,
+    pub next_cursor: Option<String>,
+    pub acknowledgement: Option<String>,
+}
+
+pub struct BrowserEvidenceSection {
+    pub title: &'static str,
+    pub value: ssx_json::Value,
+}
+
+pub struct BrowserSavedControl {
     pub revision: u64,
     pub paused: bool,
 }
@@ -89,8 +165,7 @@ pub trait BrowserWorkflow: Send + Sync {
     fn read<'a>(
         &'a self,
         context: &'a BrowserContext,
-        kind: Option<&'a str>,
-        id: Option<&'a str>,
+        request: BrowserWorkflowRead<'a>,
     ) -> PortFuture<'a, Result<BrowserWorkflowPage, BrowserError>>;
     fn mutate<'a>(
         &'a self,

@@ -95,6 +95,7 @@ const REQUIRED_TESTS: &[&str] = &[
     "selector_wire::tests::selector_wire_admission_streams_once_over_loopback_with_bound_frames",
     #[cfg(unix)]
     "selector_wire::tests::selector_wire_streams_encoded_response_without_following_redirect",
+    "capture_contexts::tests::native_bound_capture_contexts_require_eligible_sources_and_exact_alias_identity",
     "capture_contexts::tests::native_capture_contexts_resolve_aliases_and_preserve_unavailable_sources",
     "capture_contexts::tests::native_capture_contexts_reject_stale_stage_pins_and_duplicate_rows",
     "answer_pairs::tests::native_answer_pairs_match_python_bytes_for_unicode_aliases_and_failures",
@@ -246,6 +247,8 @@ const REQUIRED_TESTS: &[&str] = &[
     "offline_stage_process_continues_after_ordinary_capture_source_failure_without_gate_credit",
     #[cfg(unix)]
     "offline_stage_process_completes_synthetic_registered_replay_and_rejects_resealed_task_tamper",
+    #[cfg(unix)]
+    "native_registered_stage_derives_pairs_and_publishes_bound_handoff_without_python",
     #[cfg(unix)]
     "offline_stage_process_verifies_confirmation_receipt_and_rejects_resealed_mismatch",
     #[cfg(unix)]

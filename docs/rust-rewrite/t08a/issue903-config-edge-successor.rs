@@ -78,6 +78,12 @@ const OAUTH_MCP_SHA: &str = "0d5fc70fe07b34019f0a0aeffd9843bafd1c5e5ea831a922f89
 const T07_IDNA_EDGE: usize = 70349;
 const T07_TEXT_EDGE: usize = 70373;
 const T03_READER_PATH: &str = "docs/rust-rewrite/t03/source-successor-v1.rs";
+const W10_ACK_T03_READER_SOURCE: &str = include_str!("w10-ack-t03-reader-afterimage.json");
+const W10_ACK_T03_READER_SHA: &str =
+    "f43c4ee7b84a2c61aeb1b618255a83d8c400d90b034e8599e7114c5c8690efe2";
+const W10_INDEX_T03_READER_SOURCE: &str = include_str!("w10-index-t03-reader-afterimage.json");
+const W10_INDEX_T03_READER_SHA: &str =
+    "30834bb87e2c2ead1bcbf54a57c1c1e5b05aa15c001437be75f3f5dc1a41ba4e";
 const W10_T03_READER_SOURCE: &str = include_str!("w10-t03-reader-afterimage.json");
 const W10_T03_READER_SHA: &str = "54c295a0276f41f36fce676afc2c1b9da0f25a44107f4f9daa09b4ffe7ae33c2";
 const T09_T03_READER_SOURCE: &str = include_str!("t09-t03-reader-afterimage.json");
@@ -457,11 +463,25 @@ fn project_row(row: &Row, current: &[u8]) -> Result<Vec<u8>> {
             Some(a11_replay_source::prior(&row.path, current)?)
         }
         T03_READER_PATH => {
+            let index_console = source_afterimage::prior(
+                W10_ACK_T03_READER_SOURCE,
+                W10_ACK_T03_READER_SHA,
+                &row.path,
+                current,
+                0o644,
+            )?;
+            let saved_console = source_afterimage::prior(
+                W10_INDEX_T03_READER_SOURCE,
+                W10_INDEX_T03_READER_SHA,
+                &row.path,
+                &index_console,
+                0o644,
+            )?;
             let t09 = source_afterimage::prior(
                 W10_T03_READER_SOURCE,
                 W10_T03_READER_SHA,
                 &row.path,
-                current,
+                &saved_console,
                 0o644,
             )?;
             Some(source_afterimage::prior(
