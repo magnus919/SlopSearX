@@ -1,7 +1,7 @@
-//! Read-only verification of the registered #1407 answer handoff and issuer permit.
+//! Verify the registered answer handoff and issuer permit before inspection or execution.
 
 use super::{
-    ANSWER_STAGE_USAGE as USAGE,
+    ANSWER_EXECUTION_USAGE, ANSWER_STAGE_USAGE,
     answer_authority::VerifiedAnswerPermit,
     answer_wire::{self, Bindings, MAX_RECEIPT_BYTES},
     capture_schedule::STAGE_WALL_SECONDS,
@@ -21,6 +21,13 @@ const MAX_ARTIFACT_BYTES: usize = 4_000_000;
 const MAX_ARTIFACT_TOTAL_BYTES: usize = 8_000_000;
 const MAX_CATALOG_BYTES: usize = 4_000_000;
 const MAX_HANDOFF_REQUEST_BYTES: usize = 128_000;
+const LEGACY_REQUEST_SCHEMA: &str = "coverage-operator-phase-handoff/1";
+const NATIVE_REQUEST_SCHEMA: &str = "coverage-native-answer-phase-handoff/1";
+
+struct NativeRequestPins {
+    request_sha256: String,
+    executable_sha256: String,
+}
 
 struct StageLocator {
     config_path: PathBuf,
@@ -28,6 +35,7 @@ struct StageLocator {
     checkout_path: PathBuf,
     answer_pair_input: PathBuf,
     answer_pair_input_sha256: String,
+    native: Option<NativeRequestPins>,
 }
 
 #[derive(Debug)]
@@ -44,13 +52,14 @@ pub(super) struct VerifiedAnswerHandoff {
     config_sha256: String,
     request_sha256: String,
     artifact_manifest_sha256: String,
+    native_request_sha256: Option<String>,
     pub(super) permit_sha256: String,
     stage_deadline_utc: String,
 }
 
 impl VerifiedAnswerHandoff {
     fn report(&self) -> Value {
-        json!({
+        let mut report = json!({
             "schema":"coverage-native-answer-stage-handoff/1",
             "status":"handoff-and-issuer-permit-verified",
             "dispatch":"not-performed-by-inspection-command",
@@ -64,7 +73,11 @@ impl VerifiedAnswerHandoff {
             "stage_deadline_utc":self.stage_deadline_utc,
             "semantic_grade":false,
             "fresh_execution_authorized":false,
-        })
+        });
+        if let Some(pin) = &self.native_request_sha256 {
+            report["native_request_sha256"] = json!(pin);
+        }
+        report
     }
 }
 
@@ -83,7 +96,7 @@ fn validate_clock_encoding(raw: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-fn parse_handoff_request(raw: &[u8], stage: &str) -> Result<Value, String> {
+fn parse_handoff_request(raw: &[u8], stage: &str, schema: &str) -> Result<Value, String> {
     super::capture_schedule::validate_unique_json_keys(raw)
         .map_err(|_| "answer handoff request duplicate key")?;
     let request: Value =
@@ -104,7 +117,7 @@ fn parse_handoff_request(raw: &[u8], stage: &str) -> Result<Value, String> {
                 .iter()
                 .any(|key| !object.contains_key(*key))
         })
-        || request["schema"] != "coverage-operator-phase-handoff/1"
+        || request["schema"] != schema
         || request["stage_uuid"] != stage
         || request["scope"] != "answer-execution"
         || request["request_id"] != "permit"
@@ -547,6 +560,77 @@ pub(super) fn stage_remaining(clock: &Value) -> Result<std::time::Duration, Stri
     .map_err(|_| "answer stage deadline invalid".into())
 }
 
+fn validate_request_context(
+    request: &Value,
+    verified: &super::operator_inputs::VerifiedOperatorInputs,
+    locator: &StageLocator,
+) -> Result<(), String> {
+    let bindings = request["bindings"]
+        .as_object()
+        .ok_or("answer handoff bindings missing")?;
+    let mut expected_keys = vec![
+        "source_closure_sha256",
+        "stage_uuid",
+        "source_revision",
+        "protocol_sha256",
+        "cohorts_sha256",
+        "operation_manifest_sha256",
+        "endpoint_sha256",
+        "resolved_destination_sha256",
+        "endpoint_security_mode",
+        "operation_ids",
+    ];
+    if locator.native.is_some() {
+        expected_keys.extend(["native_runtime", "answer_pair_input_sha256"]);
+    } else {
+        expected_keys.extend([
+            "active_python_environment",
+            "active_python_environment_sha256",
+        ]);
+    }
+    if verified.config["stage_kind"] == "confirmation" {
+        expected_keys.extend(["development_receipt_sha256", "development_stage_uuid"]);
+    }
+    if bindings.len() != expected_keys.len()
+        || expected_keys.iter().any(|key| !bindings.contains_key(*key))
+    {
+        return Err("answer handoff binding field set invalid".into());
+    }
+
+    if let Some(pins) = &locator.native {
+        // Frozen registrations verified by operator_inputs require profile 2.
+        if !verified.checkout.frozen_pool_mode {
+            return Err("native answer handoff requires registered frozen profile 2".into());
+        }
+        let runtime = json!({
+            "schema": "coverage-native-answer-runtime/1",
+            "executable_sha256": pins.executable_sha256,
+            "source_revision": verified.checkout.source_revision,
+            "source_closure_sha256": verified.artifact_sha256["qualified_source_closure"],
+        });
+        if bindings["native_runtime"] != runtime
+            || bindings["answer_pair_input_sha256"] != locator.answer_pair_input_sha256
+        {
+            return Err("native answer handoff runtime or pair input binding mismatch".into());
+        }
+        if super::registered_stage::executable_sha256()? != pins.executable_sha256 {
+            return Err("native answer running executable digest mismatch".into());
+        }
+    } else {
+        let active_environment = &bindings["active_python_environment"];
+        let active_environment_sha = bindings["active_python_environment_sha256"]
+            .as_str()
+            .filter(|pin| is_digest(pin))
+            .ok_or("answer handoff active environment pin missing")?;
+        if active_environment["schema"] != "coverage-active-python-environment/1"
+            || sha256(&canonical_value(active_environment)?) != active_environment_sha
+        {
+            return Err("answer handoff active environment pin mismatch".into());
+        }
+    }
+    Ok(())
+}
+
 fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, String> {
     if !is_digest(&locator.config_sha256) {
         return Err("answer stage locator invalid".into());
@@ -582,48 +666,26 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
     let requests_root = scope_root.join("requests");
     private_directory(&requests_root)?;
     let request_path = requests_root.join("permit.json");
-    let request_raw = read_private_file(&request_path, MAX_HANDOFF_REQUEST_BYTES, true)?;
-    let request = parse_handoff_request(&request_raw, stage)?;
+    let (request_raw, schema) = match &locator.native {
+        Some(pins) => (
+            read_pinned_file(
+                &request_path,
+                &pins.request_sha256,
+                MAX_HANDOFF_REQUEST_BYTES,
+                true,
+            )?,
+            NATIVE_REQUEST_SCHEMA,
+        ),
+        None => (
+            read_private_file(&request_path, MAX_HANDOFF_REQUEST_BYTES, true)?,
+            LEGACY_REQUEST_SCHEMA,
+        ),
+    };
+    let request = parse_handoff_request(&request_raw, stage, schema)?;
+    validate_request_context(&request, &verified, locator)?;
     let bindings = request["bindings"]
         .as_object()
         .ok_or("answer handoff bindings missing")?;
-    let mut expected_binding_keys = vec![
-        "source_closure_sha256",
-        "active_python_environment",
-        "active_python_environment_sha256",
-        "stage_uuid",
-        "source_revision",
-        "protocol_sha256",
-        "cohorts_sha256",
-        "operation_manifest_sha256",
-        "endpoint_sha256",
-        "resolved_destination_sha256",
-        "endpoint_security_mode",
-        "operation_ids",
-    ];
-    if config["stage_kind"] == "confirmation" {
-        expected_binding_keys.extend(["development_receipt_sha256", "development_stage_uuid"]);
-    }
-    if bindings.len() != expected_binding_keys.len()
-        || expected_binding_keys
-            .iter()
-            .any(|key| !bindings.contains_key(*key))
-    {
-        return Err("answer handoff binding field set invalid".into());
-    }
-    let active_environment = bindings
-        .get("active_python_environment")
-        .ok_or("answer handoff active environment missing")?;
-    let active_environment_sha = bindings
-        .get("active_python_environment_sha256")
-        .and_then(Value::as_str)
-        .filter(|pin| is_digest(pin))
-        .ok_or("answer handoff active environment pin missing")?;
-    if active_environment["schema"] != "coverage-active-python-environment/1"
-        || sha256(&canonical_value(active_environment)?) != active_environment_sha
-    {
-        return Err("answer handoff active environment pin mismatch".into());
-    }
     let manifest = &request["phase_artifacts"];
     let artifact_rows = manifest["files"]
         .as_array()
@@ -851,7 +913,7 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
     let pair_input = read_pinned_file(
         &locator.answer_pair_input,
         &locator.answer_pair_input_sha256,
-        32 * 1024 * 1024,
+        super::answer_pairs::MAX_INPUT_BYTES,
         true,
     )?;
     verify_rebuilt_material(&artifacts["answer-task-material"], &pair_input, stage)?;
@@ -988,6 +1050,10 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
             .ok_or("answer artifact manifest digest missing")?
             .to_owned(),
         permit_sha256: receipt_pin.to_owned(),
+        native_request_sha256: locator
+            .native
+            .as_ref()
+            .map(|pins| pins.request_sha256.clone()),
         operations,
         material: artifacts["answer-task-material"].clone(),
         manifest: operation_manifest.clone(),
@@ -1009,18 +1075,25 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
 }
 
 pub(super) async fn cli(args: &[std::ffi::OsString], execute: bool) -> Result<(), String> {
+    let usage = if execute {
+        ANSWER_EXECUTION_USAGE
+    } else {
+        ANSWER_STAGE_USAGE
+    };
     let mut config_path = None;
     let mut config_sha256 = None;
     let mut checkout_path = None;
     let mut answer_pair_input = None;
     let mut answer_pair_input_sha256 = None;
+    let mut native_request_sha256 = None;
+    let mut native_executable_sha256 = None;
     let mut iter = args.iter();
     while let Some(flag) = iter.next() {
-        let value = iter.next().ok_or(USAGE)?;
+        let value = iter.next().ok_or(usage)?;
         if flag == std::ffi::OsStr::new("--config") && config_path.is_none() {
             config_path = Some(PathBuf::from(value));
         } else if flag == std::ffi::OsStr::new("--config-sha256") && config_sha256.is_none() {
-            config_sha256 = Some(value.to_str().ok_or(USAGE)?.to_owned());
+            config_sha256 = Some(value.to_str().ok_or(usage)?.to_owned());
         } else if flag == std::ffi::OsStr::new("--checkout") && checkout_path.is_none() {
             checkout_path = Some(PathBuf::from(value));
         } else if flag == std::ffi::OsStr::new("--answer-pair-input") && answer_pair_input.is_none()
@@ -1029,17 +1102,46 @@ pub(super) async fn cli(args: &[std::ffi::OsString], execute: bool) -> Result<()
         } else if flag == std::ffi::OsStr::new("--answer-pair-input-sha256")
             && answer_pair_input_sha256.is_none()
         {
-            answer_pair_input_sha256 = Some(value.to_str().ok_or(USAGE)?.to_owned());
+            answer_pair_input_sha256 = Some(value.to_str().ok_or(usage)?.to_owned());
+        } else if flag == std::ffi::OsStr::new("--native-request-sha256")
+            && native_request_sha256.is_none()
+        {
+            native_request_sha256 = Some(
+                value
+                    .to_str()
+                    .filter(|pin| is_digest(pin))
+                    .ok_or(usage)?
+                    .to_owned(),
+            );
+        } else if flag == std::ffi::OsStr::new("--native-executable-sha256")
+            && native_executable_sha256.is_none()
+        {
+            native_executable_sha256 = Some(
+                value
+                    .to_str()
+                    .filter(|pin| is_digest(pin))
+                    .ok_or(usage)?
+                    .to_owned(),
+            );
         } else {
-            return Err(USAGE.into());
+            return Err(usage.into());
         }
     }
+    let native = match (native_request_sha256, native_executable_sha256) {
+        (None, None) => None,
+        (Some(request_sha256), Some(executable_sha256)) => Some(NativeRequestPins {
+            request_sha256,
+            executable_sha256,
+        }),
+        _ => return Err(usage.into()),
+    };
     let locator = StageLocator {
-        config_path: config_path.ok_or(USAGE)?,
-        config_sha256: config_sha256.ok_or(USAGE)?,
-        checkout_path: checkout_path.ok_or(USAGE)?,
-        answer_pair_input: answer_pair_input.ok_or(USAGE)?,
-        answer_pair_input_sha256: answer_pair_input_sha256.ok_or(USAGE)?,
+        config_path: config_path.ok_or(usage)?,
+        config_sha256: config_sha256.ok_or(usage)?,
+        checkout_path: checkout_path.ok_or(usage)?,
+        answer_pair_input: answer_pair_input.ok_or(usage)?,
+        answer_pair_input_sha256: answer_pair_input_sha256.ok_or(usage)?,
+        native,
     };
     let result = inspect_handoff(&locator)?;
     #[cfg(target_os = "linux")]
@@ -1375,7 +1477,7 @@ mod tests {
     fn native_answer_handoff_accepts_issuer_shaped_request_and_manifest() {
         let stage = "11111111-2222-4333-8444-555555555555";
         let raw = issuer_shaped_request();
-        let request = parse_handoff_request(&raw, stage).unwrap();
+        let request = parse_handoff_request(&raw, stage, LEGACY_REQUEST_SCHEMA).unwrap();
         assert_eq!(request["scope"], "answer-execution");
         assert_eq!(request["request_id"], "permit");
         assert_eq!(request["phase_artifacts"]["files"][0]["name"], "protocol");
@@ -1388,22 +1490,39 @@ mod tests {
         let mut wrong_request_pin: Value = serde_json::from_slice(&raw).unwrap();
         wrong_request_pin["request_sha256"] = json!("0".repeat(64));
         assert!(
-            parse_handoff_request(&canonical_value(&wrong_request_pin).unwrap(), stage).is_err()
+            parse_handoff_request(
+                &canonical_value(&wrong_request_pin).unwrap(),
+                stage,
+                LEGACY_REQUEST_SCHEMA
+            )
+            .is_err()
         );
 
         let mut wrong_manifest_pin: Value = serde_json::from_slice(&raw).unwrap();
         wrong_manifest_pin["phase_artifacts_sha256"] = json!("0".repeat(64));
         assert!(
-            parse_handoff_request(&canonical_value(&wrong_manifest_pin).unwrap(), stage).is_err()
+            parse_handoff_request(
+                &canonical_value(&wrong_manifest_pin).unwrap(),
+                stage,
+                LEGACY_REQUEST_SCHEMA
+            )
+            .is_err()
         );
 
         let mut wrong_scope: Value = serde_json::from_slice(&raw).unwrap();
         wrong_scope["scope"] = json!("selector-operation-permits");
-        assert!(parse_handoff_request(&canonical_value(&wrong_scope).unwrap(), stage).is_err());
+        assert!(
+            parse_handoff_request(
+                &canonical_value(&wrong_scope).unwrap(),
+                stage,
+                LEGACY_REQUEST_SCHEMA
+            )
+            .is_err()
+        );
 
         let mut duplicate = raw.strip_suffix(b"}").unwrap().to_vec();
         duplicate.extend_from_slice(b",\"scope\":\"answer-execution\"}");
-        assert!(parse_handoff_request(&duplicate, stage).is_err());
+        assert!(parse_handoff_request(&duplicate, stage, LEGACY_REQUEST_SCHEMA).is_err());
 
         let request_text = std::str::from_utf8(&raw).unwrap();
         let nested_duplicate = request_text.replace(
@@ -1412,15 +1531,29 @@ mod tests {
         );
         assert_ne!(nested_duplicate, request_text);
         assert!(
-            parse_handoff_request(nested_duplicate.as_bytes(), stage)
+            parse_handoff_request(nested_duplicate.as_bytes(), stage, LEGACY_REQUEST_SCHEMA)
                 .unwrap_err()
                 .contains("duplicate key")
         );
 
         let mut extra: Value = serde_json::from_slice(&raw).unwrap();
         extra["unreviewed"] = json!(true);
-        assert!(parse_handoff_request(&canonical_value(&extra).unwrap(), stage).is_err());
-        assert!(parse_handoff_request(&raw, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee").is_err());
+        assert!(
+            parse_handoff_request(
+                &canonical_value(&extra).unwrap(),
+                stage,
+                LEGACY_REQUEST_SCHEMA
+            )
+            .is_err()
+        );
+        assert!(
+            parse_handoff_request(
+                &raw,
+                "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+                LEGACY_REQUEST_SCHEMA
+            )
+            .is_err()
+        );
     }
 }
 
@@ -1565,6 +1698,7 @@ mod coordinator_tests {
             config_sha256: "d".repeat(64),
             request_sha256: "e".repeat(64),
             artifact_manifest_sha256: "f".repeat(64),
+            native_request_sha256: None,
             permit_sha256: sha256(&permit),
             stage_deadline_utc: String::new(),
             operations: operations.clone(),
