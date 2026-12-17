@@ -1,4 +1,8 @@
 //! W03 complete calls over the actual authenticated native HTTP transport.
+#[cfg(unix)]
+#[path = "../../ssx-infra/tests/support/packaged_loopback.rs"]
+mod packaged_loopback;
+
 #[path = "t06_support/server.rs"]
 mod private_valkey;
 #[path = "w03_support/saved_tenants.rs"]
@@ -125,6 +129,12 @@ async fn settled<S: rmcp::Service<rmcp::RoleClient>>(
 }
 #[tokio::test]
 async fn actual_authenticated_http_preview_execute_followup_replay_and_completion() -> Result<()> {
+    #[cfg(unix)]
+    if packaged_loopback::run_isolated(
+        "actual_authenticated_http_preview_execute_followup_replay_and_completion",
+    )? {
+        return Ok(());
+    }
     let server = private_valkey::Server::start();
     let (registry, fixture) = w03_support::setup(server.url()).await;
     let cancel = CancellationToken::new();

@@ -25,6 +25,45 @@ qualification uses a fresh project, checks that a synthetic Valkey value
 survives service recreation, and removes its disposable project resources,
 including its volume, when it exits.
 
+## Explicit adapter selection
+
+The packaged HTTP server, MCP server, and research worker use the same native
+factories for ClinicalTrials.gov, Europe PMC, PubMed, PubChem, UniProt, EDGAR,
+FRED, openFDA, Oyez, Open Library, MusicBrainz, TMDB, Nominatim, and Internet
+Archive. For HTTP, pass one `--engine` argument per selected engine. For MCP
+and worker, set `MCP_NATIVE_ENGINES` to a comma-separated list. An explicit
+list replaces the command's normal startup selection.
+
+Enable Europe PMC with `ENGINE_EUROPEPMC_ENABLED=true` and Internet Archive
+with `ENGINE_INTERNETARCHIVE_ENABLED=true` before selecting either. Explicit
+selection of a disabled adapter fails at startup. For FRED and TMDB, add
+an engine entry before passing a credential through the corresponding
+`ENGINE_FRED_API_KEY` or `ENGINE_TMDB_API_KEY` environment variable.
+
+```yaml
+engines:
+  fred: {}
+  tmdb: {}
+```
+
+These entries allow environment overrides while keeping the adapters' built-in
+endpoints. Missing credentials make those providers unavailable for automatic
+selection and their adapters refuse outbound requests without keys.
+
+Packaged adapter tests require OS-enforced loopback networking. Linux fixtures
+use an isolated namespace with no non-loopback interfaces or effective
+capabilities. Local macOS executions require an inherited Seatbelt profile
+that permits loopback TCP and the owned Valkey socket only. The fixtures check
+that kernel egress is denied and that each YAML target matches its owned local
+listener before starting the packaged process.
+
+The first December 17, 2026 validation sent the synthetic query
+`installed-package` to public Open Library without credentials. The fixture
+had set only an environment override for an engine without a YAML settings
+entry, so configuration fell back to the default endpoint. The corrected
+fixture supplied the explicit YAML entry, and the isolated retry passed over
+loopback. The launch preflight now refuses missing or overridden targets.
+
 ## Search suggestions
 
 Suggestions are off by default. Set `enable_suggestions: true` in the

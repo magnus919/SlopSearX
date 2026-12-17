@@ -1,11 +1,17 @@
 //! Packaged HTTP process with owned Valkey and loopback upstream fixtures.
 #![cfg(unix)]
 
+#[path = "../../ssx-infra/tests/support/packaged_loopback.rs"]
+mod packaged_loopback;
+
 #[path = "o04/portal.rs"]
 mod portal;
 
 #[path = "o04/jev.rs"]
 mod jev;
+
+#[path = "o04/public_adapters.rs"]
+mod public_adapters;
 
 use serde_json::Value;
 use ssx_infra::valkey::search_runtime::{CONFIGURED_SEARCH_ENGINES, DEFAULT_SEARCH_ENGINES};
@@ -304,6 +310,29 @@ fn http_get_with_content_type(address: SocketAddr, path: &str) -> (u16, String, 
     (status, content_type.to_owned(), body.to_owned())
 }
 
+fn start_fixture_process(mut command: Command, address_key: &str) -> (Process, SocketAddr) {
+    let mut child = Process(
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("start private O04 fixture process"),
+    );
+    let stdout = child.0.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let reader = thread::spawn(move || {
+        let mut line = String::new();
+        let result = BufReader::new(stdout).read_line(&mut line).map(|_| line);
+        let _ = tx.send(result);
+    });
+    let startup: Value = serde_json::from_str(&rx.recv_timeout(PROCESS_TIMEOUT).unwrap().unwrap())
+        .expect("parse O04 fixture startup receipt");
+    reader.join().unwrap();
+    let address: SocketAddr = startup[address_key].as_str().unwrap().parse().unwrap();
+    assert!(address.ip().is_loopback());
+    (child, address)
+}
+
 fn bounded_output(command: &mut Command) -> std::process::Output {
     let mut child = command.spawn().expect("start bounded refusal process");
     let deadline = Instant::now() + PROCESS_TIMEOUT;
@@ -325,6 +354,13 @@ fn bounded_output(command: &mut Command) -> std::process::Output {
 
 #[test]
 fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
+    if packaged_loopback::run_isolated(
+        "packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm",
+    )
+    .unwrap()
+    {
+        return;
+    }
     assert_eq!(
         CONFIGURED_SEARCH_ENGINES,
         [
@@ -339,6 +375,20 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
             "duckduckgo",
             "google",
             "openalex",
+            "clinicaltrials",
+            "europepmc",
+            "pubmed",
+            "pubchem",
+            "uniprot",
+            "edgar",
+            "fred",
+            "openfda",
+            "oyez",
+            "openlibrary",
+            "musicbrainz",
+            "tmdb",
+            "nominatim",
+            "internetarchive",
         ]
     );
     assert_eq!(
@@ -708,6 +758,7 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
 
     stop_server(&mut server, address);
     suggestions::qualify(&scratch, &isolated_server, &socket);
+    public_adapters::qualify(&scratch, &isolated_server);
 }
 
 fn stop_server(server: &mut Process, address: SocketAddr) {
