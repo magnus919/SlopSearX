@@ -161,8 +161,19 @@ fn run_linux_isolated(case: &str) -> Result<(), String> {
     if !parent.is_absolute() || parent.canonicalize().ok().as_deref() != Some(parent) {
         return Err("packaged fixture requires a canonical absolute scratch root".into());
     }
+    // Only the child's mount namespace sees this short path. Files remain
+    // in the owned host scratch, even when its runner path is deeply nested.
+    let mount = Path::new("/tmp");
+    let valkey_socket = mount.join("ssx-t06-00000000000000000000000000000000/s.sock");
+    if valkey_socket.as_os_str().as_encoded_bytes().len() >= 104 {
+        return Err("packaged fixture mount exceeds the private Valkey socket path bound".into());
+    }
     let scratch = parent.join(format!("ssx-adapter-{}", std::process::id()));
-    fs::create_dir(&scratch).map_err(|error| error.to_string())?;
+    use std::os::unix::fs::DirBuilderExt;
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&scratch)
+        .map_err(|error| error.to_string())?;
     let result = (|| {
         let binary = std::env::current_exe().map_err(|error| error.to_string())?;
         let output = std::process::Command::new("/usr/bin/timeout")
@@ -188,13 +199,15 @@ fn run_linux_isolated(case: &str) -> Result<(), String> {
                 "--bind",
             ])
             .arg(&scratch)
-            .arg(&scratch)
+            .arg(mount)
             .arg("--")
             .arg(binary)
             .args(["--exact", case, "--show-output", "--test-threads=1"])
             .env("SLOPSEARX_PACKAGED_LOOPBACK_CHILD", "1")
-            .env("SLOPSEARX_TEST_TEMP_ROOT", &scratch)
-            .env("TMPDIR", &scratch)
+            .env("SLOPSEARX_TEST_TEMP_ROOT", mount)
+            .env("TMPDIR", mount)
+            .env("TMP", mount)
+            .env("TEMP", mount)
             .output()
             .map_err(|error| error.to_string())?;
         let stdout = String::from_utf8_lossy(&output.stdout);
