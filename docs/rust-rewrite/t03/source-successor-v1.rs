@@ -31,7 +31,10 @@ const ISSUE903_NATIVE_SOURCE: &str =
 )]
 mod rmcp_source_afterimage;
 const RMCP_SEARCH_PATH: &str = "crates/ssx-infra/src/search.rs";
-const RMCP_SEARCH_BYTES: usize = 91653;
+const O04_SEARCH_BYTES: usize = 92063;
+const O04_SEARCH_SOURCE: &str = include_str!("o04-credentialed-search-afterimage.json");
+const O04_SEARCH_SHA: &str = "e7fc54df8466db608f792695c266eddf44445a33047b47807b46bed18f0a679b";
+const O04_SEARCH_BASE: &str = "64e6cadb771f6c8f39ab4a89885fe2953aa486e6";
 const RMCP_SEARCH_SOURCE: &str = include_str!("../t08a/rmcp-search-clock-afterimage.json");
 const RMCP_SEARCH_SHA: &str = "41ac09394815a14b008e9590299317e6a73ba552a1b927bea27190e0886c894a";
 const W10_HTTP_MANIFEST: &str = "crates/ssx-http/Cargo.toml";
@@ -439,19 +442,32 @@ fn w10_prior(path: &str, physical: &[u8], mode: u32) -> Result<Vec<u8>> {
         .ok_or_else(|| "T03 W10 source row missing".into())
 }
 
+fn o04_search_prior(physical: &[u8], mode: u32) -> Result<Vec<u8>> {
+    rmcp_source_afterimage::prior(
+        O04_SEARCH_SOURCE,
+        O04_SEARCH_SHA,
+        RMCP_SEARCH_PATH,
+        physical,
+        mode,
+    )
+}
+
 fn logical_material<'a>(
     path: &str,
     physical: &'a [u8],
     mode: u32,
 ) -> Result<std::borrow::Cow<'a, [u8]>> {
     let prior = match path {
-        RMCP_SEARCH_PATH => rmcp_source_afterimage::prior(
-            RMCP_SEARCH_SOURCE,
-            RMCP_SEARCH_SHA,
-            path,
-            physical,
-            mode,
-        )?,
+        RMCP_SEARCH_PATH => {
+            let pre_o04 = o04_search_prior(physical, mode)?;
+            rmcp_source_afterimage::prior(
+                RMCP_SEARCH_SOURCE,
+                RMCP_SEARCH_SHA,
+                path,
+                &pre_o04,
+                mode,
+            )?
+        }
         W10_HTTP_MANIFEST => w10_prior(path, physical, mode)?,
         T09_RATE_PATH => {
             let rate_frame = w10_prior(path, physical, mode)?;
@@ -464,7 +480,7 @@ fn logical_material<'a>(
 }
 fn current_source_size(pin: &Pin<'_>) -> usize {
     match pin.path {
-        RMCP_SEARCH_PATH => RMCP_SEARCH_BYTES,
+        RMCP_SEARCH_PATH => O04_SEARCH_BYTES,
         T09_RATE_PATH => W10_T09_BYTES,
         W10_HTTP_MANIFEST => W10_HTTP_MANIFEST_BYTES,
         _ => pin.current_bytes,
@@ -1289,6 +1305,21 @@ pub(crate) fn controls(root: &Path) -> Result<()> {
                 frame(pin.path, &logical, 0o644).is_err()
                     && prior(root, pin.path, &logical).is_err(),
                 "predecessor bytes rejected as physical current",
+            )?;
+        }
+        if pin.path == RMCP_SEARCH_PATH {
+            let pre_o04 = o04_search_prior(&physical, 0o644)?;
+            need(
+                pre_o04 == git(root, &["show", &format!("{O04_SEARCH_BASE}:{}", pin.path)])?,
+                "O04 search predecessor matches protected Git bytes",
+            )?;
+            let mut changed = physical.clone();
+            changed[physical.len() / 2] ^= 1;
+            need(
+                o04_search_prior(&changed, 0o644).is_err()
+                    && o04_search_prior(&physical, 0o755).is_err()
+                    && o04_search_prior(&pre_o04, 0o644).is_err(),
+                "O04 search rejects same-size drift, wrong mode and historical input",
             )?;
         }
         if matches!(pin.path, T09_RATE_PATH | W10_HTTP_MANIFEST) {
