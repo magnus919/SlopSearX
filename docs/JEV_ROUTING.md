@@ -53,6 +53,8 @@ The native HTTP and portal, MCP, and worker executables use the same
 key-gated search runtime. Set the key only in the process environments
 that are authorized to use it. Restart a process after adding or removing
 the key. An absent or blank key leaves that process on deterministic search.
+If Jev HTTP preparation fails at startup, the process logs the failure and
+serves deterministic search with both Jev stages disabled until restarted.
 
 Optional tuning variables are available for operators who need them:
 

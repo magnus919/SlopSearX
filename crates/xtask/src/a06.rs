@@ -233,9 +233,36 @@ fn native_cancel_capsule(root: &Path) -> Result<Value> {
     }
     Ok(doc)
 }
+const JEV_SOURCE: &str = "crates/ssx-infra/src/jev.rs";
+const JEV_PRIOR: &str = "d1437f0336cbbfaa6bc165b4863748e80b94330472a7503829add8e122c4e54c";
+const JEV_CAPSULE: &str = "docs/rust-rewrite/a06/source-amendments/jev-runtime-source-v1.json";
+const JEV_CAPSULE_SHA: &str = "84e216b8085c6153ee3687b16b7acdc23f051c61613abd7edea933801f91c274";
+const JEV_STARTUP_TEST: &str =
+    "valkey::search_runtime::tests::expired_optional_jev_preparation_disables_both_stages";
+
+fn jev_capsule(root: &Path) -> Result<Value> {
+    let raw = bounded_regular_material(root, JEV_CAPSULE, 1115)?;
+    if digest(&raw) != JEV_CAPSULE_SHA {
+        return Err("A06 Jev runtime capsule changed".into());
+    }
+    let doc: Value = serde_json::from_slice(&raw).map_err(|error| error.to_string())?;
+    if doc["path"] != JEV_SOURCE || doc["historical_sha256"] != JEV_PRIOR {
+        return Err("A06 Jev runtime frozen source differs".into());
+    }
+    Ok(doc)
+}
+
 fn verify_artifact(root: &Path, row: &Value) -> Result<()> {
     let path = row["path"].as_str().ok_or("A06 artifact path missing")?;
     let expected = row["sha256"].as_str().ok_or("A06 artifact hash missing")?;
+    if path == JEV_SOURCE {
+        if expected != JEV_PRIOR {
+            return Err("A06 Jev runtime frozen caller differs".into());
+        }
+        let capsule = jev_capsule(root)?;
+        let raw = bounded_regular_material(root, path, 16701)?;
+        return admission_bytes(&raw, expected, &capsule);
+    }
     if path == NATIVE_CANCEL_SOURCE {
         if expected != NATIVE_CANCEL_PRIOR {
             return Err("A06 native cancellation frozen caller differs".into());
@@ -391,6 +418,9 @@ fn current_tests_for_platform(group: &Value, doc: &Value, linux: bool) -> Result
     }
     if !expected.insert(crate::a13::a06_source_successor::w07_evidence_successor::TEST.into()) {
         return Err("W07 additive library test duplicates historical inventory".into());
+    }
+    if !expected.insert(JEV_STARTUP_TEST.into()) {
+        return Err("Jev startup test duplicates existing library inventory".into());
     }
     Ok(expected)
 }
@@ -550,7 +580,7 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
             }
         }
     }
-    records.push(json!({"A06_current_library_inventory":{"sidecar":CURRENT_LIBRARY,"sha256":CURRENT_LIBRARY_SHA256,"historical_common":295,"additive_common":88,"current_common":384,"linux_extra":1,"w07_additive_test":crate::a13::a06_source_successor::w07_evidence_successor::TEST,"scope":"exact closed list and execution, not arbitrary superset admission"}}));
+    records.push(json!({"A06_current_library_inventory":{"sidecar":CURRENT_LIBRARY,"sha256":CURRENT_LIBRARY_SHA256,"historical_common":295,"additive_common":88,"current_common":385,"linux_extra":1,"jev_startup_test":JEV_STARTUP_TEST,"w07_additive_test":crate::a13::a06_source_successor::w07_evidence_successor::TEST,"scope":"exact closed list and execution, not arbitrary superset admission"}}));
     records.push(json!({"A06":{"original_regressions":mapped.len(),"completed_native_identities":bindings,"qualification":"local source-bound scholarly factories/helper semantics/lifecycle; reviewed differences retained","temporary_python":"not executed or required","remaining":"G02/global ownership, final platform/exact-head and issue984 cross-surface acceptance remain separate"}}));
     Ok(())
 }
@@ -593,9 +623,10 @@ mod tests {
             .unwrap();
         let common = current_tests_for_platform(group, &doc, false).unwrap();
         let linux = current_tests_for_platform(group, &doc, true).unwrap();
-        assert_eq!(common.len(), 384);
-        assert_eq!(linux.len(), 385);
+        assert_eq!(common.len(), 385);
+        assert_eq!(linux.len(), 386);
         let mut historical = common.clone();
+        assert!(historical.remove(JEV_STARTUP_TEST));
         assert!(historical.remove(crate::a13::a06_source_successor::w07_evidence_successor::TEST));
         assert_eq!(historical.len(), 383);
         assert_eq!(
@@ -609,6 +640,7 @@ mod tests {
         verify_executed(&text, &common).unwrap();
         let first = common.first().unwrap();
         for bad in [
+            text.replacen(&format!("test {JEV_STARTUP_TEST} ... ok\n"), "", 1),
             text.replacen(&format!("test {first} ... ok\n"), "", 1),
             format!("{text}test unexpected::extra ... ok\n"),
             format!("{text}test {first} ... ok\n"),
@@ -702,6 +734,19 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         crate::a13::a06_source_successor::artifact_controls(&root).unwrap();
+        let actual_jev = bounded_regular_material(&root, JEV_SOURCE, 16701).unwrap();
+        let jev = jev_capsule(&root).unwrap();
+        verify_artifact(&root, &json!({"path":JEV_SOURCE,"sha256":JEV_PRIOR})).unwrap();
+        assert!(verify_artifact(&root, &json!({"path":JEV_SOURCE,"sha256":"wrong"})).is_err());
+        let first_insert = jev["edits"][0]["at"].as_u64().unwrap() as usize;
+        for offset in [0, first_insert] {
+            let mut changed = actual_jev.clone();
+            changed[offset] ^= 1;
+            assert!(admission_bytes(&changed, JEV_PRIOR, &jev).is_err());
+            let mut rehashed = jev.clone();
+            rehashed["current_sha256"] = json!(digest(&changed));
+            assert!(admission_bytes(&changed, JEV_PRIOR, &rehashed).is_err());
+        }
         let current = bounded_regular_material(&root, NATIVE_CANCEL_SOURCE, 18095).unwrap();
         let capsule = native_cancel_capsule(&root).unwrap();
         let caller = json!({"path":NATIVE_CANCEL_SOURCE,"sha256":NATIVE_CANCEL_PRIOR});
