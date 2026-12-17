@@ -3,7 +3,10 @@ use crate::{Result, command};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, path::Path};
 
-use super::{digest, saved_events::valid_checkpoint};
+use super::{
+    digest,
+    saved_events::{sha, valid_checkpoint},
+};
 
 const BASELINE: &str = "b3b03de7408e678489ff7f9535d1b9bf38160099";
 const SOURCE: &str = "slopsearx/staged.py";
@@ -11,8 +14,8 @@ const ADMIT: &str = "crates/ssx-infra/src/valkey/scripts/staged_admit_script.lua
 const CORPUS: &str = "crates/xtask/fixtures/w11/corpus.json";
 const CASES: [(&str, &str); 2] = [
     (
-        "g04_staged_restart_recover_and_reverse_read",
-        "restart_recover_and_reverse_read",
+        "g04_staged_restart_recover_and_replay_legacy_admission",
+        "restart_recover_and_replay_legacy_admission",
     ),
     (
         "g04_staged_admission_rebuild_conflict_and_capacity",
@@ -65,15 +68,6 @@ impl Pins {
     }
 }
 
-fn digest_string(value: &Value) -> bool {
-    value.as_str().is_some_and(|raw| {
-        raw.len() == 64
-            && raw
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    })
-}
-
 fn bounded_duration(case: &Value, phase: &str) -> bool {
     case[phase]["elapsed_us"]
         .as_u64()
@@ -89,7 +83,7 @@ fn validate_recovery(case: &Value) -> Result<()> {
         }
     }
     for phase in ["initial_backup", "backup"] {
-        if !digest_string(&case[phase]["sha256"])
+        if !sha(&case[phase]["sha256"])
             || !case[phase]["bytes"]
                 .as_u64()
                 .is_some_and(|bytes| (1..=65_536).contains(&bytes))
@@ -97,7 +91,7 @@ fn validate_recovery(case: &Value) -> Result<()> {
             return Err(format!("G04 staged {phase} identity is incomplete"));
         }
     }
-    let reader = &case["legacy_reader"];
+    let reader = &case["legacy_reader_input"];
     if case["restart"]["generation_changed"] != true
         || case["restore"]["generation_changed"] != true
         || case["restore"]["post_checkpoint_admission_missing"] != true
@@ -107,7 +101,7 @@ fn validate_recovery(case: &Value) -> Result<()> {
             "record_digest",
         ]
         .iter()
-        .any(|field| !digest_string(&case[*field]))
+        .any(|field| !sha(&case[*field]))
         || case["initial_inventory_sha256"] != case["restarted_inventory_sha256"]
         || case["completed_inventory_sha256"] != case["restored_inventory_sha256"]
         || case["initial_inventory_sha256"] == case["completed_inventory_sha256"]
@@ -120,7 +114,7 @@ fn validate_recovery(case: &Value) -> Result<()> {
             .is_some_and(|ms| ms > 0)
         || case["completed_record_deadline_ms"] != case["restored_record_deadline_ms"]
         || case["completed_record_deadline_ms"] != reader["native_record_deadline_ms"]
-        || !digest_string(&reader["native_record_sha256"])
+        || !sha(&reader["native_record_sha256"])
         || !reader["ready_score"]
             .as_f64()
             .is_some_and(|score| score.is_finite() && score > 0.0)

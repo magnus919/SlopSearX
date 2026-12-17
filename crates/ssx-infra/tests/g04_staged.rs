@@ -7,7 +7,7 @@ mod fixture;
 mod persistence;
 
 use fixture::*;
-use persistence::{Binary, Store, server_ms, sha256};
+use persistence::{Binary, Store, checkpoint_hex, server_ms, sha256};
 use serde_json::json;
 use ssx_infra::valkey::{
     keys,
@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 #[tokio::test]
 #[ignore = "run the G04 gate with pinned private Valkey"]
-async fn g04_staged_restart_recover_and_reverse_read() {
+async fn g04_staged_restart_recover_and_replay_legacy_admission() {
     let binary = Binary::pinned();
     let mut primary = Store::start(&binary, None);
     let epoch = server_ms(&mut primary.connection()).div_euclid(1000) as f64;
@@ -309,7 +309,7 @@ async fn g04_staged_restart_recover_and_reverse_read() {
     println!(
         "G04_STAGED {}",
         json!({
-            "case":"restart_recover_and_reverse_read",
+            "case":"restart_recover_and_replay_legacy_admission",
             "initial_backup":{"bytes":initial_checkpoint.len(),"sha256":sha256(&initial_checkpoint),"elapsed_us":initial_backup_us},
             "backup":{"bytes":archive.len(),"sha256":sha256(&archive),"elapsed_us":backup_us},
             "restart":{"elapsed_us":restart_us,"generation_changed":true},
@@ -322,7 +322,7 @@ async fn g04_staged_restart_recover_and_reverse_read() {
             "acknowledged_interruptions":acknowledged.len(),"charged_attempts":2,"unknown_observed_calls_preserved":true,
             "legacy_admission_replay":true,"native_retry_replay":true,"duplicate_completion_refused":true,
             "live_lease_blocks_clock_jump":true,"ready_hint_repaired":true,"retained_equality_read_expired":true,"provider_calls":0,
-            "legacy_reader":{"checkpoint_hex":hex(&archive),"checkpoint_sha256":sha256(&archive),"native_record_sha256":sha256(&bytes),
+            "legacy_reader_input":{"checkpoint_hex":checkpoint_hex(&archive),"checkpoint_sha256":sha256(&archive),"native_record_sha256":sha256(&bytes),
                 "native_record_deadline_ms":completed_deadline,"ready_score":recover_at},
         })
     );

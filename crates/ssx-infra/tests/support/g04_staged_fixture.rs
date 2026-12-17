@@ -113,7 +113,7 @@ impl Draft {
     }
 
     /// Execute the accepted original Lua with a Python-compatible ASCII JSON
-    /// fixture. The actual Python reader is exercised against the final RDB.
+    /// fixture. The final RDB supplies input for the independent Python reader.
     pub fn seed_legacy(&self, store: &Store<'_>, k: &Keys, epoch: f64) -> (String, Vec<u8>) {
         let bytes = canonical_json(self.record.value(), JsonProfile::AsciiCompact).unwrap();
         redis::cmd("EVAL")
@@ -259,8 +259,4 @@ pub fn assert_retention(physical_deadline_ms: i64, logical_deadline_s: f64) {
 
 pub fn elapsed_us(start: Instant) -> u64 {
     u64::try_from(start.elapsed().as_micros()).unwrap().max(1)
-}
-
-pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
