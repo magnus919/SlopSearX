@@ -119,7 +119,7 @@ impl Draft {
         redis::cmd("EVAL")
             .arg(LEGACY_ADMIT)
             .arg(5)
-            .arg([
+            .arg(&[
                 k.record.as_str(),
                 k.idem.as_str(),
                 k.index.as_str(),
