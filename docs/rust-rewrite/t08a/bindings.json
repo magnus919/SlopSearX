@@ -357,8 +357,8 @@
     },
     {
       "path": "crates/xtask/src/main.rs",
-      "bytes": 49042,
-      "sha256": "09a1ddcef07357b96970589027201169f216aa6259d8b2d2d3192bedaab87c82",
+      "bytes": 49520,
+      "sha256": "ec6835d4c3d59df39697a11ab0069f4fa34b0fabf4508aa64362843b6f3ac5cb",
       "mode": 420,
       "unix_modes": [
         420
@@ -735,8 +735,8 @@
     },
     {
       "path": "docs/rust-rewrite/o02/upstream-contracts-source-successor-v1.rs",
-      "bytes": 54483,
-      "sha256": "61a8f7cca5f8b20ab0a113e628a4e191b3d44f7be232b3bde5b6347683250107",
+      "bytes": 57255,
+      "sha256": "a849f08821e99a8b21849371bcc6b8dd7d34220f19517d0c14d357e41a9db38a",
       "mode": 420,
       "unix_modes": [
         420

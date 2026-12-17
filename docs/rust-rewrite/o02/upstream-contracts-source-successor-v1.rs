@@ -312,6 +312,58 @@ const SNAPSHOT_BATCH_SPANS: [(&str, &str); 2] = [
     ),
 ];
 
+const G04_MAIN_BYTES: usize = 49520;
+const G04_MAIN_SHA: &str = "ec6835d4c3d59df39697a11ab0069f4fa34b0fabf4508aa64362843b6f3ac5cb";
+const G04_MAIN_SPANS: [(&str, &str); 5] = [
+    ("mod f15;\nmod o01;", "mod f15;\nmod g04;\nmod o01;"),
+    (
+        "        \"F15\" => f15::check(root, records),\n        \"F03\" => {",
+        "        \"F15\" => f15::check(root, records),\n        \"G04\" => g04::check(root, records),\n        \"F03\" => {",
+    ),
+    (
+        "    } else if id == \"O05\" {\n",
+        "    } else if id == \"G04\" {\n        \"private research and snapshot rollback rehearsal with exclusive writer, expiry and refusal controls. Full migration qualification remains incomplete\"\n    } else if id == \"O05\" {\n",
+    ),
+    (
+        "    let a08_scope = a08::report_scope(&records);",
+        "    result = match id {\n        \"G04\" => partial_evidence::finish(result, &mut records, g04::INCOMPLETE),\n        \"O05\" => partial_evidence::finish(result, &mut records, o05::INCOMPLETE),\n        _ => result,\n    };\n    let a08_scope = a08::report_scope(&records);",
+    ),
+    (
+        "mod o06;\nmod replay;",
+        "mod o06;\nmod partial_evidence;\nmod replay;",
+    ),
+];
+fn g04_main_prior(current: &[u8], mode: u32) -> Result<Vec<u8>> {
+    need(
+        mode == 0o644 && current.len() == G04_MAIN_BYTES && digest(current) == G04_MAIN_SHA,
+        "exact G04 registration main bytes/hash/mode",
+    )?;
+    let mut prior = std::str::from_utf8(current)
+        .map_err(|error| error.to_string())?
+        .to_owned();
+    for (before, after) in G04_MAIN_SPANS {
+        need(prior.matches(after).count() == 1, "exact G04 main span")?;
+        prior = prior.replacen(after, before, 1);
+    }
+    need(
+        prior.len() == O05_MAIN_BYTES && digest(prior.as_bytes()) == O05_MAIN_SHA,
+        "G04 registration reconstructs exact O05 main",
+    )?;
+    let mut forward = prior.clone();
+    for (before, after) in G04_MAIN_SPANS {
+        need(
+            forward.matches(before).count() == 1,
+            "exact G04 predecessor span",
+        )?;
+        forward = forward.replacen(before, after, 1);
+    }
+    need(
+        forward.as_bytes() == current,
+        "complete G04 registration reconstruction",
+    )?;
+    Ok(prior.into_bytes())
+}
+
 const O05_MAIN_BYTES: usize = 49042;
 const O05_MAIN_SHA: &str = "09a1ddcef07357b96970589027201169f216aa6259d8b2d2d3192bedaab87c82";
 const O05_MAIN_SPANS: [(&str, &str); 3] = [
@@ -554,7 +606,8 @@ fn qualification_prior(current: &[u8], mode: u32) -> Result<Vec<u8>> {
 
 pub(crate) fn frame(path: &str, current: &[u8], mode: u32) -> Result<Vec<u8>> {
     if path == "crates/xtask/src/main.rs" {
-        let readiness = w10_main_prior(&o05_main_prior(current, mode)?, mode)?;
+        let o05 = g04_main_prior(current, mode)?;
+        let readiness = w10_main_prior(&o05_main_prior(&o05, mode)?, mode)?;
         let t07 = w09_main_prior(&readiness_main_prior(&readiness, mode)?, mode)?;
         let predecessor = snapshot_batch_prior(&t07_main_prior(&t07, mode)?, mode)?;
         return historical_frame(path, &qualification_prior(&predecessor, mode)?, mode);
@@ -729,14 +782,23 @@ pub(crate) fn controls(root: &Path, admitted_lock: &[u8]) -> Result<()> {
         let actual = if pin.path == "Cargo.lock" {
             admitted_lock.to_vec()
         } else {
-            let physical = physical(root, pin.path, O05_MAIN_BYTES)?;
-            let current = o05_main_prior(&physical, 0o644)?;
-            let mut changed_o05 = physical.clone();
+            let physical = physical(root, pin.path, G04_MAIN_BYTES)?;
+            let o05 = g04_main_prior(&physical, 0o644)?;
+            let mut changed_g04 = physical.clone();
+            changed_g04[0] ^= 1;
+            need(
+                g04_main_prior(&changed_g04, 0o644).is_err()
+                    && g04_main_prior(&o05, 0o644).is_err()
+                    && g04_main_prior(&physical, 0o755).is_err(),
+                "G04 registration rejects altered, historical and executable main material",
+            )?;
+            let current = o05_main_prior(&o05, 0o644)?;
+            let mut changed_o05 = o05.clone();
             changed_o05[0] ^= 1;
             need(
                 o05_main_prior(&changed_o05, 0o644).is_err()
                     && o05_main_prior(&current, 0o644).is_err()
-                    && o05_main_prior(&physical, 0o755).is_err(),
+                    && o05_main_prior(&o05, 0o755).is_err(),
                 "O05 registration rejects altered, historical and executable main material",
             )?;
             let opened = w10_main_prior(&current, 0o644)?;

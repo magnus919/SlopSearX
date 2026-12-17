@@ -44,20 +44,25 @@ stored definitions and ordering unchanged.
 
 ## Running the first stage
 
-Use the pinned Rust toolchain and disposable Valkey. Provide an explicit
+Use the pinned Rust toolchain, disposable Valkey, and
+[registered build and temp roots](../../RUST_BUILD_FOOTPRINT.md). Provide an explicit
 tool PATH without Python or PyPy, with the Rust build tools and Git needed
 by the host. The selected W10 protocol case uses TLS and Valkey without
 launching a browser. The full W10 gate still uses the lock-matched browser
 client described in the [W10 handoff](../w10/README.md).
 
 ```sh
+: "${SLOPSEARX_BUILD_RUN:?Set the registered absolute build root}"
+export CARGO_TARGET_DIR="$SLOPSEARX_BUILD_RUN/target"
 cargo test --locked -p xtask o05::tests::
-cargo xtask check O05 --output target/rust-evidence/O05.json
+cargo xtask check O05 --output "$SLOPSEARX_BUILD_RUN/O05.json"
 ```
 
 A successful scoped execution produces `o05-executed-native-replacement`,
 including the exact case and SHA-256 identities of the native server and test
-executables. The check returns a nonzero exit while the closure-blocking
+executables. O05 revalidates the Python test inventory, source identities and
+the shared source snapshot after execution before publishing that receipt.
+The check returns a nonzero exit while the closure-blocking
 items in `o05-coverage-reconciliation` remain. A missing Valkey prerequisite,
 changed source inventory, detected interpreter, build failure or missing test
 completion produces its own failure and no successful replacement receipt.

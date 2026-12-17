@@ -26,12 +26,14 @@ mod f12;
 mod f13;
 mod f14;
 mod f15;
+mod g04;
 mod o01;
 mod o02_health_retirement;
 mod o02_upstream_contracts;
 mod o03;
 mod o05;
 mod o06;
+mod partial_evidence;
 mod replay;
 #[path = "../../../docs/rust-rewrite/snapshot-fixture-amendment/validator.rs"]
 mod snapshot_fixture_amendment;
@@ -607,6 +609,7 @@ fn execute(root: &Path, id: &str, records: &mut Vec<Value>) -> Result<()> {
         "F13" => f13::check(root, records),
         "F14" => f14::check(root, records),
         "F15" => f15::check(root, records),
+        "G04" => g04::check(root, records),
         "F03" => {
             source_check(root, "F01", records)?;
             source_check(root, "F02", records)?;
@@ -800,6 +803,11 @@ fn main() {
             }
         }
     }
+    result = match id {
+        "G04" => partial_evidence::finish(result, &mut records, g04::INCOMPLETE),
+        "O05" => partial_evidence::finish(result, &mut records, o05::INCOMPLETE),
+        _ => result,
+    };
     let a08_scope = a08::report_scope(&records);
     let scope = if id == "T08" {
         "native default/installed CLI against separate production HTTP/service/npm/private-Valkey qualification processes; finite17 integration cases and O04 artifact handoff; no production startup, provider or release/deployment claim"
@@ -861,6 +869,8 @@ fn main() {
         "OAuth wire endpoints and all-network transport authentication with real clients/private Valkey; no provider, production cutover or browser identity claim"
     } else if id == "T04" {
         "authoritative machine OAuth state and atomic transitions with private Valkey; no endpoint, OIDC, provider or deployment claim"
+    } else if id == "G04" {
+        "private research and snapshot rollback rehearsal with exclusive writer, expiry and refusal controls. Full migration qualification remains incomplete"
     } else if id == "O05" {
         "scoped Python-free native test replacement and exact residual source inventory. Full qualification remains incomplete"
     } else if id == "O06" {
