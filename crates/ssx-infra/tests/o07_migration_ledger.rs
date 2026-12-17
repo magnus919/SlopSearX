@@ -31,7 +31,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_import.rs",
         "cli",
-        "c51dfb4f5a927b2741b73f61f0c08c2059fcb3449d2c9e5644b5f457d920adc1",
+        "0b15d5ef20baac485c8d65a2c818785a6e05f19646e212dc6b740303040aed81",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_import_collection.rs",

@@ -450,7 +450,7 @@ fn import(
         "source_manifest_sha256": manifest_pin, "protocol_sha256": inputs.stage.protocol_sha256,
         "cohorts_sha256": inputs.stage.cohorts_sha256, "status": captured.status,
         "owned_http_calls": 0, "health_calls": 0, "scrape_calls": 0, "quality_credit": false,
-        "capture_origin": IMPORT_SCHEMA, "origin_stage_uuid": origin.stage_uuid,
+        "capture_origin": "saved-corpus-import/1", "origin_stage_uuid": origin.stage_uuid,
         "origin_inventory_sha256": origin.capture_inventory_sha256, "import_receipt_sha256": import_pin,
         "source_count": captured.rows.len(), "captured_count": captured.contexts.len(),
         "failed_count": captured.failed, "unattempted_count": captured.rows.len() - captured.attempts,
