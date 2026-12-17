@@ -147,7 +147,7 @@ for page = 1, 32 do
   local scan = redis.call('SCAN', cursor, 'COUNT', 32)
   for _, key in ipairs(scan[2]) do
     if not seen[key] then
-      if not allowed[key] then return redis.error_reply('unexpected saved fixture key') end
+      if not allowed[key] then return redis.error_reply('ERR unexpected saved fixture key') end
       local bytes = redis.call('DUMP', key)
       if not bytes or #bytes > 8192 then return redis.error_reply('saved fixture image limit') end
       rows[#rows+1] = {key, bytes, redis.call('PEXPIRETIME', key)}
@@ -563,7 +563,7 @@ async fn g04_saved_workflows_checkpoint_restart_restore() {
             .query::<()>(&mut restored.connection())
             .unwrap();
         let error = inventory(&restored, &allowed).unwrap_err();
-        assert!(error.to_string().contains("unexpected saved fixture key"));
+        assert_eq!(error.detail(), Some("unexpected saved fixture key"));
         assert_eq!(
             legacy_writer_tombstone_check(&restored, &allowed),
             Err("unverified fixture inventory")
