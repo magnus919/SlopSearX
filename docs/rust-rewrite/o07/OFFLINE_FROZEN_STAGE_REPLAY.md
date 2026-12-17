@@ -312,6 +312,49 @@ recorded-provider replay. O07 registers these process tests on Unix alongside
 the component compatibility tests. Live-provider qualification and the native
 terminal gate calculation remain separate follow-on work.
 
+## Native saved-development import
+
+Use the existing `coverage-operator-stage-config/1` file for a registered
+`saved-corpus/1` development stage and the independent issuer's existing
+`saved-corpus-import` receipt. Supply both pins from their registration and
+custody channels. The command needs the historical archive and any sidecars
+already named by that config. It reads no configured credentials and runs no
+Python or provider process.
+
+```bash
+ssx-coverage-replay import-registered-development-corpus \
+  --inputs "$REGISTERED_CONFIG" --inputs-sha256 "$REGISTERED_CONFIG_SHA256" \
+  --authority-receipt "$IMPORT_PERMIT" --authority-receipt-sha256 "$IMPORT_PERMIT_SHA256" \
+  --output-directory "$FRESH_PRIVATE_IMPORT_DIRECTORY"
+```
+
+Use absolute canonical paths and a fresh output directory under a private
+0700 parent. Keep the source archives private and immutable. The importer
+checks their bounded package inventory, flat frozen-collection receipts,
+the registered cohort and candidate, source order, capture qualification and
+each attempted capture response. It retains original context bytes and
+publishes the current-stage `import-receipt.json`, `capture-manifest.json`,
+`capture-inventory.json` and `pipeline-inputs.json`. The last file written,
+`import-reference.json`, binds the receipt and capture document digests.
+Historical acquisition, health and scrape counts remain in the import
+receipt. The reference's source count covers attempted rows. The capture
+inventory separately records every row, including verified omissions. The
+existing Python late-registration issuer still expects all rows in the old
+receipt to have been attempted. The new stage records zero search and capture
+calls and no quality credit. Downstream consumers use the separate manifest file for its exact
+bytes. The importer ends at the existing late-registration handoff.
+
+The Foundation O07 Linux x64 qualification builds the shipped binary, then
+runs the saved-development differential in a private network namespace.
+The independent synthetic custodian and legacy oracle construct a profile-2
+archive in the historical format and issue fixture-only evidence. The native
+process receives an empty executable search path. The comparison covers
+the existing operator-config entry point, receipt, manifests, ordered
+pipeline and capture contexts. Refusal controls cover a mismatched permit
+pin, confirmation mode, and a tampered or missing archived response.
+This evidence is fixture-based. It grants no fresh provider execution,
+historical ranking credit, O08 authorization, or Python retirement.
+
 ## Relationship to the Python stage and issue #940
 
 The legacy operator entry path remains

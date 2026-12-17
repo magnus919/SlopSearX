@@ -489,8 +489,8 @@ const O07_STUDY_TEST_SUCCESSOR: SourceSuccessor = SourceSuccessor {
     old_blob: "7b395d8cf40f2c581126e4b79f8a5b20bbd54d93",
     old_sha: "2f5f8b6c23779f8e930d91b7ae5a015a8ab1bd2b48fdae8c4341d4f8df1e1066",
     old_size: 29524,
-    new_sha: "899336e011a3364422c7a8084686b542f8be4983faa2d24fce68a1c4c43e11e9",
-    new_size: 48838,
+    new_sha: "92b586e07d259fe7403da97df5c14bc63a3cc78c8e76b1bf74c8a96a98cf91f0",
+    new_size: 63804,
 };
 
 pub(crate) const fn o07_study_test_afterimage() -> (&'static str, &'static str, usize) {

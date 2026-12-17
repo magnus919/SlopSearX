@@ -1059,5 +1059,293 @@ class FrozenPipelineDifferentialTests(unittest.TestCase):
         assert runner._answer_task_artifact_bytes(stage, tasks) == (root / "answer-task-material.json").read_bytes()
 
 
+def bind_saved_import_origin(origin, **bindings):
+    """Bind a legacy fixture to its real cohort bytes with a profile-2 manifest."""
+    from scripts import coverage_saved_corpus as saved
+
+    collection, capture = origin.collection_directory, origin.capture_stage_directory
+
+    def rewrite(path, **fields):
+        data = json.loads(path.read_bytes())
+        data.update(fields)
+        raw = saved._canonical(data)
+        path.write_bytes(raw)
+        return digest(raw)
+
+    manifest_pin = rewrite(
+        collection / "acquisition-manifest.json",
+        cohorts_sha256=bindings["cohorts_sha256"],
+        schema="coverage-live-acquisition-manifest/2",
+        execution_profile="coverage-acquisition-profile/2",
+    )
+    index_path = collection / "frozen-pool-index.json"
+    index = json.loads(index_path.read_bytes())
+    for row in index["operations"]:
+        pool_path = collection / row["file"]
+        row["sha256"] = rewrite(
+            pool_path,
+            cohorts_sha256=bindings["cohorts_sha256"],
+            stage_manifest_sha256=manifest_pin,
+            schema="coverage-native-pool-snapshot/2",
+        )
+        row["bytes"] = pool_path.stat().st_size
+    index_pin = rewrite(index_path, operations=index["operations"], pool_manifest_sha256=manifest_pin, **bindings)
+    admission_pin = rewrite(collection / "admission.json", stage_manifest_sha256=manifest_pin, **bindings)
+    summary_pin = rewrite(collection / "collection-summary.json", stage_manifest_sha256=manifest_pin)
+    receipt_pin = rewrite(
+        collection / "collector-receipt.json",
+        **bindings,
+        pool_manifest_sha256=manifest_pin,
+        pool_snapshot_index_sha256=index_pin,
+        admission_sha256=admission_pin,
+        collection_summary_sha256=summary_pin,
+    )
+    evidence_pin = rewrite(
+        collection / "frozen-pool-evidence.json",
+        **bindings,
+        pool_manifest_sha256=manifest_pin,
+        pool_snapshot_index_sha256=index_pin,
+        collector_receipt_sha256=receipt_pin,
+    )
+    capture_manifest_pin = rewrite(capture / "source-manifest.json", **bindings)
+    qualification_path = capture / "protected-capture-qualification.json"
+    qualification = json.loads(qualification_path.read_bytes())
+    qualification["bindings"].update({key: value for key, value in bindings.items() if key != "cohorts_sha256"})
+    qualification_pin = rewrite(qualification_path, bindings=qualification["bindings"])
+    prior_inventory = json.loads((capture / "inventory.json").read_bytes())
+    qualification_reference = prior_inventory["protected_capture_qualification"]
+    qualification_reference.update(receipt_sha256=qualification_pin, bindings=qualification["bindings"])
+    capture_inventory_pin = rewrite(
+        capture / "inventory.json",
+        cohorts_sha256=bindings["cohorts_sha256"],
+        source_manifest_sha256=capture_manifest_pin,
+        protected_capture_qualification=qualification_reference,
+    )
+    return dataclasses.replace(
+        origin,
+        registration=dataclasses.replace(
+            origin.registration,
+            **bindings,
+            evidence_sha256=evidence_pin,
+            collector_receipt_sha256=receipt_pin,
+        ),
+        expected_package_sha256=saved.package_sha256(collection, capture),
+        expected_collection_receipt_inventory_sha256=saved.resource_evidence.receipt_inventory_sha256(collection),
+        expected_capture_inventory_sha256=capture_inventory_pin,
+        expected_capture_manifest_sha256=capture_manifest_pin,
+    )
+
+
+class SavedDevelopmentDifferentialTests(unittest.TestCase):
+    def test_native_import_matches_historical_saved_development_contract(self):
+        executable = os.environ.get("SSX_SAVED_DEVELOPMENT_BINARY")
+        if not executable:
+            self.skipTest("native saved-development executable not configured")
+        from scripts import coverage_saved_corpus as saved
+        from tests.test_coverage_saved_corpus import _current_binding, _origin_package, _write_private
+
+        executable = Path(executable).resolve(strict=True)
+        with tempfile.TemporaryDirectory(dir=os.environ["SLOPSEARX_TEST_TEMP_ROOT"]) as directory:
+            root = Path(directory).resolve()
+            origin, cases, _, collection, capture = _origin_package(root)
+            manifest = json.loads((collection / "acquisition-manifest.json").read_bytes())
+            navigation = manifest["navigation_targets"]
+            cohorts = root / "cohorts.json"
+            _write_private(
+                cohorts,
+                canonical(
+                    {"stages": [{"stage": "development", "research_cases": cases, "navigation_targets": navigation}]}
+                ),
+            )
+            closure = root / "source-closure.json"
+            candidate = root / "candidate.json"
+            _write_private(closure, canonical({"source_revision": "b" * 40}))
+            _write_private(candidate, canonical({"runtime": {"revision": "a" * 40}}))
+            endpoint = "https://fixture.example.test"
+            origin = bind_saved_import_origin(
+                dataclasses.replace(origin, navigation_targets=tuple(navigation)),
+                cohorts_sha256=digest(cohorts.read_bytes()),
+                candidate_identity_sha256=digest(candidate.read_bytes()),
+                candidate_endpoint_sha256=digest(endpoint.encode()),
+            )
+            capture_module = json.loads((capture / "protected-capture-qualification.json").read_bytes())["bindings"][
+                "capture_module_sha256"
+            ]
+            protocol = root / "protocol.json"
+            _write_private(
+                protocol,
+                canonical(
+                    {
+                        "schema": "coverage-first-study-protocol/3",
+                        "pool_input_mode": "frozen-pool/1",
+                        "pool_input_mode_by_stage": {"development": "saved-corpus/1", "confirmation": "frozen-pool/1"},
+                        "inputs": {"source_artifact_reuse": "development-only"},
+                        "cohorts_sha256": origin.registration.cohorts_sha256,
+                        "saved_development_origin": {
+                            "stage_uuid": origin.registration.stage_uuid,
+                            "source_revision": origin.registration.source_revision,
+                            "package_sha256": origin.expected_package_sha256,
+                            "capture_producer_source_sha256": capture_module,
+                            "historical_grades_reused": False,
+                            "original_quality_credit": False,
+                        },
+                    }
+                ),
+            )
+            binding = dataclasses.replace(
+                _current_binding(origin, source_revision="b" * 40),
+                protocol_sha256=digest(protocol.read_bytes()),
+                source_closure_sha256=digest(closure.read_bytes()),
+            )
+            stage = dataclasses.asdict(binding)
+            package = stage.pop("origin_package_sha256")
+            stage.pop("import_authority_receipt_sha256")
+
+            # The synthetic custodian derives its receipt from the independently
+            # verified legacy package. The Rust child receives only pinned files.
+            saved.verify_and_import_saved_corpus(origin, binding, cases, navigation)
+            permit_raw = canonical(
+                {
+                    "schema": "coverage-operator-authority-receipt/1",
+                    "decision": "allow",
+                    "scope": "saved-corpus-import",
+                    "bindings": {k: v for k, v in stage.items() if k != "stage_kind"}
+                    | {"origin_package_sha256": package},
+                }
+            )
+            authority = root / "custody"
+            authority.mkdir(mode=0o700)
+            receipt = authority / "import.receipt"
+            _write_private(receipt, permit_raw)
+            binding = dataclasses.replace(binding, import_authority_receipt_sha256=digest(permit_raw))
+            oracle = saved.verify_and_import_saved_corpus(origin, binding, cases, navigation)
+            registration = origin.registration
+            config = {
+                "schema": "slopsearx-registered-saved-development-import/1",
+                "stage": stage,
+                "origin": {
+                    "stage_uuid": registration.stage_uuid,
+                    "source_revision": registration.source_revision,
+                    "source_closure_sha256": registration.source_closure_sha256,
+                    "protocol_sha256": registration.protocol_sha256,
+                    "package_sha256": package,
+                    "acquisition_plan_sha256": registration.acquisition_plan_sha256,
+                    "operation_runner_source_sha256": origin.operation_runner_source_sha256,
+                    "capture_producer_source_sha256": capture_module,
+                    "collection_receipt_inventory_sha256": origin.expected_collection_receipt_inventory_sha256,
+                    "frozen_pool_evidence_sha256": registration.evidence_sha256,
+                    "collector_receipt_sha256": registration.collector_receipt_sha256,
+                    "availability_sha256": registration.availability_sha256,
+                    "capture_manifest_sha256": origin.expected_capture_manifest_sha256,
+                    "capture_inventory_sha256": origin.expected_capture_inventory_sha256,
+                },
+                "protocol": str(protocol),
+                "cohorts": str(cohorts),
+                "collection": str(collection),
+                "capture": str(capture),
+                "operation_runner_source_sidecar": str(origin.operation_runner_source_sidecar),
+            }
+            descriptor = root / "inputs.json"
+            output_root = root / "out"
+            output_root.mkdir(mode=0o700)
+
+            def run(name, *, configuration=config, receipt_pin=digest(permit_raw)):
+                raw = canonical(configuration)
+                _write_private(descriptor, raw)
+                output = output_root / name
+                result = subprocess.run(
+                    [
+                        str(executable),
+                        "import-registered-development-corpus",
+                        "--inputs",
+                        str(descriptor),
+                        "--inputs-sha256",
+                        digest(raw),
+                        "--authority-receipt",
+                        str(receipt),
+                        "--authority-receipt-sha256",
+                        receipt_pin,
+                        "--output-directory",
+                        str(output),
+                    ],
+                    env={"PATH": str(root / "no-programs")},
+                    capture_output=True,
+                    timeout=45,
+                    check=False,
+                )
+                return result, output
+
+            operator_config = {
+                "schema": "coverage-operator-stage-config/1",
+                **{name: stage[name] for name in ("stage_uuid", "packet_stage_uuid", "stage_kind", "source_revision")},
+                "forbidden_stage_uuids": [],
+                "candidate_base_url": endpoint,
+                "paths": {
+                    "protocol": str(protocol),
+                    "cohorts": str(cohorts),
+                    "qualified_source_closure": str(closure),
+                    "candidate_identity": str(candidate),
+                },
+                "saved_origin": {
+                    **dataclasses.asdict(origin),
+                    "collection_directory": str(collection),
+                    "capture_stage_directory": str(capture),
+                    "operation_runner_source_sidecar": str(origin.operation_runner_source_sidecar),
+                },
+            }
+            result, output = run("verified", configuration=operator_config)
+            self.assertEqual(result.returncode, 0, result.stderr.decode())
+            self.assertEqual((output / "import-receipt.json").read_bytes(), oracle.import_receipt_bytes)
+            self.assertEqual((output / "capture-manifest.json").read_bytes(), oracle.capture_manifest_bytes)
+            self.assertEqual((output / "capture-inventory.json").read_bytes(), oracle.capture_inventory_bytes)
+            expected = dict(oracle.pipeline_inputs)
+            expected.pop("capture_manifest_bytes")
+            self.assertEqual((output / "pipeline-inputs.json").read_bytes(), saved._canonical(expected))
+            expected_reference = canonical(
+                {
+                    "schema": "coverage-saved-corpus-import-reference/1",
+                    "stage_uuid": binding.stage_uuid,
+                    "origin_stage_uuid": origin.registration.stage_uuid,
+                    "origin_package_sha256": package,
+                    "import_receipt_sha256": oracle.import_receipt_sha256,
+                    "capture_manifest_sha256": oracle.capture_manifest_sha256,
+                    "capture_inventory_sha256": digest(oracle.capture_inventory_bytes),
+                    "source_rows": oracle.historical_scrape_calls,
+                    "captured_contexts": oracle.historical_captured_sources,
+                    "failed_contexts": oracle.historical_failed_sources,
+                    "current_search_calls": 0,
+                    "current_capture_calls": 0,
+                }
+            )
+            self.assertEqual((output / "import-reference.json").read_bytes(), expected_reference)
+            for name, raw in oracle.context_artifacts.items():
+                self.assertEqual((output / name).read_bytes(), raw)
+            self.assertEqual(saved.package_sha256(collection, capture), package)
+            normalized, normalized_output = run("typed")
+            self.assertEqual(normalized.returncode, 0, normalized.stderr.decode())
+            self.assertEqual(
+                {path.name: path.read_bytes() for path in output.iterdir()},
+                {path.name: path.read_bytes() for path in normalized_output.iterdir()},
+            )
+
+            result, output = run("wrong-permit", receipt_pin="0" * 64)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(output.exists())
+            confirmation = config | {"stage": stage | {"stage_kind": "confirmation"}}
+            result, output = run("confirmation", configuration=confirmation)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(output.exists())
+            body = capture / "source-0002/response.bin"
+            original = body.read_bytes()
+            _write_private(body, original + b"tampered")
+            result, output = run("tampered")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(output.exists())
+            body.unlink()
+            result, output = run("missing")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(output.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
