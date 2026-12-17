@@ -50,7 +50,7 @@ fn document(raw: &[u8]) -> Result<Value> {
     Ok(doc)
 }
 #[cfg(unix)]
-fn regular_with_bound(root: &Path, relative: &str, limit: usize) -> Result<Vec<u8>> {
+pub(crate) fn regular_with_bound(root: &Path, relative: &str, limit: usize) -> Result<Vec<u8>> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let path = root.join(relative);
     let before = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
@@ -82,7 +82,7 @@ fn regular_with_bound(root: &Path, relative: &str, limit: usize) -> Result<Vec<u
     Ok(raw)
 }
 #[cfg(not(unix))]
-fn regular_with_bound(_: &Path, _: &str, _: usize) -> Result<Vec<u8>> {
+pub(crate) fn regular_with_bound(_: &Path, _: &str, _: usize) -> Result<Vec<u8>> {
     Err("snapshot fixture custody requires Unix".into())
 }
 fn regular(root: &Path, relative: &str) -> Result<Vec<u8>> {
