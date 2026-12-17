@@ -26,6 +26,7 @@ mod f12;
 mod f13;
 mod f14;
 mod f15;
+mod g04;
 mod o01;
 mod o02_health_retirement;
 mod o02_upstream_contracts;
@@ -607,6 +608,7 @@ fn execute(root: &Path, id: &str, records: &mut Vec<Value>) -> Result<()> {
         "F13" => f13::check(root, records),
         "F14" => f14::check(root, records),
         "F15" => f15::check(root, records),
+        "G04" => g04::check(root, records),
         "F03" => {
             source_check(root, "F01", records)?;
             source_check(root, "F02", records)?;
@@ -861,6 +863,8 @@ fn main() {
         "OAuth wire endpoints and all-network transport authentication with real clients/private Valkey; no provider, production cutover or browser identity claim"
     } else if id == "T04" {
         "authoritative machine OAuth state and atomic transitions with private Valkey; no endpoint, OIDC, provider or deployment claim"
+    } else if id == "G04" {
+        "private research and snapshot rollback rehearsal with exclusive writer, expiry and refusal controls. Full migration qualification remains incomplete"
     } else if id == "O05" {
         "scoped Python-free native test replacement and exact residual source inventory. Full qualification remains incomplete"
     } else if id == "O06" {
