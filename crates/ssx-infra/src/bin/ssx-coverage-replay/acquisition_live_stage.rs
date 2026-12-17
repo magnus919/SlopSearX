@@ -139,6 +139,31 @@ impl PreparedLiveStage {
     }
 
     #[cfg(target_os = "linux")]
+    pub(super) fn bind_operator(
+        &self,
+        verified: &super::operator_inputs::VerifiedOperatorInputs,
+        clock_pin: &str,
+        executable_pin: &str,
+    ) -> Result<(), String> {
+        if self.manifest_raw != verified.acquisition_manifest
+            || self.plan_raw != verified.acquisition_plan
+            || self.descriptor.stage_clock_sha256 != clock_pin
+            || self.descriptor.producer_executable_sha256 != executable_pin
+            || self.descriptor.candidate_identity_sha256
+                != verified.artifact_sha256["candidate_identity"]
+            || verified.config["candidate_base_url"]
+                .as_str()
+                .is_none_or(|endpoint| {
+                    digest(endpoint.trim_end_matches('/').as_bytes())
+                        != self.descriptor.candidate_endpoint_sha256
+                })
+        {
+            return Err("acquisition approval differs from registered operator inputs".into());
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
     fn claim(
         &self,
         lease_root: &Path,

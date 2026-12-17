@@ -3695,6 +3695,158 @@ fn native_registered_stage_derives_pairs_and_publishes_bound_handoff_without_pyt
     assert!(!fake_dest.join("registered-stage-execution.json").exists());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn native_operator_reads_a_separate_custodians_bound_response_before_claiming() {
+    use std::time::{Duration, Instant};
+    use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+
+    let scratch = Scratch::new();
+    fs::set_permissions(&scratch.0, fs::Permissions::from_mode(0o700)).unwrap();
+    let (config_path, _, artifacts) = registered_frozen_v4_config(&scratch, "development");
+    let (checkout, _) = synthetic_frozen_checkout(&config_path, &artifacts, &scratch);
+    let mut config: Value = serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+    let executable = Path::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"));
+    let executable_pin = sha256(&fs::read(executable).unwrap());
+    config["native_frozen_collection"] =
+        json!({"executable":executable,"executable_sha256":executable_pin});
+    let config_bytes = serde_json::to_vec(&config).unwrap();
+    fs::write(&config_path, &config_bytes).unwrap();
+    set_private_file_mode(&config_path);
+    let config_pin = sha256(&config_bytes);
+    let make_private = |path: &Path| {
+        fs::create_dir(path).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    for root in config["directories"].as_object().unwrap().values() {
+        make_private(Path::new(root.as_str().unwrap()));
+    }
+
+    let authority = scratch.0.join("separate-fixture-custodian");
+    make_private(&authority);
+    let write_private = |path: &Path, raw: &[u8]| {
+        fs::write(path, raw).unwrap();
+        set_private_file_mode(path);
+        sha256(raw)
+    };
+    let canonical = |value: Value| {
+        ssx_json::canonical_json_text(&value.to_string(), ssx_json::JsonProfile::Utf8Compact)
+            .unwrap()
+    };
+    let mono = nix::time::clock_gettime(nix::time::ClockId::CLOCK_MONOTONIC).unwrap();
+    let monotonic = mono.tv_sec() as f64 + mono.tv_nsec() as f64 / 1_000_000_000.0 - 2.0;
+    let started = OffsetDateTime::now_utc() - time::Duration::seconds(2);
+    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+    let clock_pin = write_private(
+        &authority.join("clock.json"),
+        &canonical(json!({
+            "schema":"coverage-frozen-collection-stage-clock/1",
+            "stage_started_monotonic":monotonic,"stage_deadline_monotonic":monotonic+28_800.0,
+            "stage_started_utc":started.format(&Rfc3339).unwrap(),
+            "stage_deadline_utc":(started+time::Duration::seconds(28_800)).format(&Rfc3339).unwrap(),
+            "clock_origin_sha256":sha256(boot.trim().as_bytes()),
+        })),
+    );
+    let stage = config["stage_uuid"].as_str().unwrap();
+    let mut control = canonical(json!({
+        "schema":"coverage-native-operator-control/1","stage_uuid":stage,
+        "source_revision":config["source_revision"],"config_sha256":config_pin,
+        "executable_sha256":executable_pin,"clock_sha256":clock_pin,
+    }));
+    control.push(b'\n');
+    let control_pin = write_private(&authority.join("operator.json"), &control);
+
+    let output_root = scratch.0.join("native-output");
+    let mut child = Command::new(executable)
+        .env_clear()
+        .env("PATH", "/no-python-no-user-tools")
+        .args(["run-registered-stage", "--config"])
+        .arg(&config_path)
+        .args(["--config-sha256", &config_pin, "--checkout"])
+        .arg(&checkout)
+        .arg("--authority-directory")
+        .arg(&authority)
+        .args(["--authority-sha256", &control_pin, "--output-directory"])
+        .arg(&output_root)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stage_root =
+        Path::new(config["directories"]["stage_inventory"].as_str().unwrap()).join(stage);
+    let requests = stage_root.join("authority-requests");
+    let request_path = requests.join("acquisition.request.json");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let raw = loop {
+        if let Ok(raw) = fs::read(&request_path) {
+            break raw;
+        }
+        if child.try_wait().unwrap().is_some() || Instant::now() >= deadline {
+            let _ = child.kill();
+            let result = child.wait_with_output().unwrap();
+            panic!(
+                "no acquisition authority request: {}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+
+    // The fixture custodian supplies an accurately bound envelope around an
+    // unusable descriptor. This cannot initialize or call a provider adapter.
+    let acquisition = authority.join("acquisition");
+    make_private(&acquisition);
+    let descriptor_pin = write_private(&acquisition.join("descriptor.json"), b"{}\n");
+    let mut response = canonical(json!({
+        "schema":"coverage-native-operator-response/1","scope":"acquisition",
+        "stage_uuid":stage,"request_sha256":sha256(&raw),
+        "artifacts":{"descriptor.json":descriptor_pin},
+    }));
+    response.push(b'\n');
+    let response_pin = write_private(&acquisition.join("response.json"), &response);
+    write_private(
+        &acquisition.join("response.ready"),
+        format!("{response_pin}\n").as_bytes(),
+    );
+    fs::rename(
+        acquisition.join("response.ready"),
+        acquisition.join("response.sha256"),
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("operator did not consume the independent response");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let result = child.wait_with_output().unwrap();
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("invalid native acquisition descriptor"),
+        "{}",
+        String::from_utf8_lossy(&result.stderr),
+    );
+    let request: Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(request["scope"], "acquisition");
+    assert_eq!(request["stage_uuid"], stage);
+    assert_eq!(request["config_sha256"], config_pin);
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["status"], "inconclusive");
+    assert_eq!(report["phases"][0]["status"], "refused-or-incomplete");
+    assert!(
+        report["phases"].as_array().unwrap()[1..]
+            .iter()
+            .all(|phase| phase["status"] == "not-invoked")
+    );
+    assert!(!stage_root.join("collection").exists());
+    assert!(!requests.join("late-registration.request.json").exists());
+    let leases = Path::new(config["directories"]["lease_root"].as_str().unwrap());
+    assert_eq!(fs::read_dir(leases).unwrap().count(), 0);
+}
+
 #[cfg(unix)]
 #[test]
 fn offline_stage_process_verifies_confirmation_receipt_and_rejects_resealed_mismatch() {
@@ -3797,6 +3949,55 @@ fn verify_confirmation_receipt_process_for_material_set(material_set: &str) {
     );
     assert!(native.stdout.is_empty());
     assert!(!native_output.exists());
+
+    #[cfg(target_os = "linux")]
+    {
+        let mut connected_config = config.clone();
+        let executable = Path::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"));
+        connected_config["native_frozen_collection"] = json!({
+            "executable": executable, "executable_sha256": sha256(&fs::read(executable).unwrap()),
+        });
+        let connected_config_path = scratch.0.join("confirmation-native-operator-config.json");
+        let connected_config_bytes = serde_json::to_vec(&connected_config).unwrap();
+        fs::write(&connected_config_path, &connected_config_bytes).unwrap();
+        set_private_file_mode(&connected_config_path);
+        let connected_config_pin = sha256(&connected_config_bytes);
+        let authority = scratch.0.join("unused-independent-authority");
+        let output = scratch.0.join("confirmation-native-operator-output");
+        let connected = Command::new(executable)
+            .env_clear()
+            .env("PATH", "/no-python-no-user-tools")
+            .args(["run-registered-stage", "--config"])
+            .arg(&connected_config_path)
+            .args(["--config-sha256", &connected_config_pin, "--checkout"])
+            .arg(&checkout)
+            .arg("--authority-directory")
+            .arg(&authority)
+            .args(["--authority-sha256", &"0".repeat(64), "--output-directory"])
+            .arg(&output)
+            .output()
+            .unwrap();
+        assert!(!connected.status.success());
+        assert!(
+            String::from_utf8_lossy(&connected.stderr)
+                .contains("offline verified cohort critical check count invalid"),
+            "registered confirmation refusal diverged: {}",
+            String::from_utf8_lossy(&connected.stderr),
+        );
+        assert!(connected.stdout.is_empty());
+        assert!(!authority.exists());
+        assert!(!output.exists());
+        let stage = config["stage_uuid"].as_str().unwrap();
+        for name in [
+            "stage_inventory",
+            "operator_handoff",
+            "lease_root",
+            "capture_receipts",
+        ] {
+            let root = Path::new(config["directories"][name].as_str().unwrap());
+            assert!(!root.join(stage).exists(), "unexpected claim in {name}");
+        }
+    }
 
     let mut mismatched_receipt = receipt;
     mismatched_receipt["protocol_sha256"] = json!("f".repeat(64));

@@ -10,6 +10,11 @@ use selector_inputs::STABILITY_CASES;
 pub(super) mod retained;
 #[cfg(unix)]
 pub(super) use retained::{RetainedSelector, replay_retained};
+#[cfg(target_os = "linux")]
+#[path = "selector_operator.rs"]
+mod operator;
+#[cfg(target_os = "linux")]
+pub(super) use operator::OperatorSelector;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{

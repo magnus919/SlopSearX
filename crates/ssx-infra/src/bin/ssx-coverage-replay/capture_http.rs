@@ -7,7 +7,7 @@ use super::{
     owned_wire::{self, WireFailure},
 };
 use reqwest::{
-    Client, RequestBuilder,
+    Certificate, Client, RequestBuilder,
     header::{ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE, HeaderValue},
 };
 use std::time::Duration;
@@ -97,8 +97,43 @@ impl CapturedExchange {
     }
 }
 
+pub(super) const MAX_CA_BYTES: usize = 262_144;
+
+pub(super) fn scoped_roots(bytes: &[u8]) -> Result<Vec<Certificate>, &'static str> {
+    const BEGIN: &str = "-----BEGIN CERTIFICATE-----";
+    const END: &str = "-----END CERTIFICATE-----";
+    if bytes.is_empty() || bytes.len() > MAX_CA_BYTES || !bytes.is_ascii() {
+        return Err("capture CA bundle exceeds its bound or is invalid");
+    }
+    let mut remaining = std::str::from_utf8(bytes)
+        .map_err(|_| "capture CA bundle invalid")?
+        .trim_ascii();
+    while !remaining.is_empty() {
+        let (body, tail) = remaining
+            .strip_prefix(BEGIN)
+            .and_then(|rest| rest.split_once(END))
+            .ok_or("capture CA bundle contains material other than certificates")?;
+        if body.trim_ascii().is_empty()
+            || !body.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || byte.is_ascii_whitespace() || b"+/=".contains(&byte)
+            })
+        {
+            return Err("capture CA bundle certificate encoding invalid");
+        }
+        remaining = tail.trim_ascii_start();
+    }
+    let roots = Certificate::from_pem_bundle(bytes).map_err(|_| "capture CA bundle invalid")?;
+    if roots.is_empty() {
+        return Err("capture CA bundle is empty");
+    }
+    Ok(roots)
+}
+
 impl<'a> OwnedCaptureHttp<'a> {
-    pub(super) fn new(token: Option<&'a str>) -> Result<Self, &'static str> {
+    pub(super) fn new(
+        token: Option<&'a str>,
+        ca_bundle: Option<&[u8]>,
+    ) -> Result<Self, &'static str> {
         let authorization = token
             .map(|value| {
                 if value.is_empty()
@@ -113,7 +148,11 @@ impl<'a> OwnedCaptureHttp<'a> {
                 Ok(header)
             })
             .transpose()?;
-        let client = owned_wire::client_builder()
+        let mut builder = owned_wire::client_builder();
+        if let Some(bytes) = ca_bundle {
+            builder = builder.tls_certs_only(scoped_roots(bytes)?);
+        }
+        let client = builder
             .build()
             .map_err(|_| "capture HTTPS client could not be initialized")?;
         Ok(Self {
@@ -241,9 +280,9 @@ mod tests {
 
     #[tokio::test]
     async fn owned_transport_rejects_unrepresentable_input_before_dispatch() {
-        let invalid = OwnedCaptureHttp::new(Some("not a header value"));
+        let invalid = OwnedCaptureHttp::new(Some("not a header value"), None);
         assert!(invalid.is_err());
-        let valid = OwnedCaptureHttp::new(Some("synthetic-credential")).unwrap();
+        let valid = OwnedCaptureHttp::new(Some("synthetic-credential"), None).unwrap();
         assert!(valid.authorization.as_ref().unwrap().is_sensitive());
         let url = "https://scraper.example";
         let endpoints = CandidateEndpoints::verify(url, &digest(url.as_bytes())).unwrap();
@@ -273,5 +312,19 @@ mod tests {
         assert_eq!(archived.status, "complete");
         assert_eq!(archived.http_status, Some(200));
         assert_eq!(archived.body, &[0x1f, 0x8b, 0x08]);
+    }
+
+    #[test]
+    fn capture_ca_bundle_refuses_private_and_non_certificate_material() {
+        for invalid in [
+            &b""[..],
+            &b"-----BEGIN PRIVATE KEY-----\nZm9v\n-----END PRIVATE KEY-----"[..],
+            &b"-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----"[..],
+            &b"-----BEGIN CERTIFICATE-----\n?\n-----END CERTIFICATE-----"[..],
+            &b"-----BEGIN CERTIFICATE-----\nZm9v\n-----END CERTIFICATE-----\nextra material"[..],
+        ] {
+            assert!(scoped_roots(invalid).is_err());
+        }
+        assert!(scoped_roots(&vec![b'A'; MAX_CA_BYTES + 1]).is_err());
     }
 }

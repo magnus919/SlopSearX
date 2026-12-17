@@ -1357,6 +1357,14 @@
             }
           ],
           "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "library",
+          "crate": "ssx-infra",
+          "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_operator.rs",
+          "symbol": "OperatorSelector::execute",
+          "platform": "linux",
+          "contract_boundary": "The Linux registered operator preflights the complete ordered map and independent permits, advances one owned exchange at a time, and stops after incomplete or unverified work."
         }
       ],
       "required_o07_tests": [
@@ -1407,13 +1415,19 @@
           "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/retained_selector.rs",
           "platform": "unix"
+        },
+        {
+          "name": "selector_stage::operator::tests::operator_selector_rejects_resealed_operation_and_request_binding_drift",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_operator.rs",
+          "platform": "linux"
         }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "No composed lifecycle mapping. A Linux selector-dispatch implementation exists in source but is omitted from advertised usage/help and is not claimed as a documented CLI replacement.",
+        "The Linux registered coordinator owns the admitted profile-2 selector lifecycle. Standalone dispatch remains a legacy/internal surface; independent map and operation permit issuance and live provider qualification remain open.",
         "Its existing fallback consumer synthesizes c0.. IDs from the length of ordered_source_ids instead of preserving source identities; rotated fallback identity is not validated by this Python caller.",
-        "The retained profile-2 route verifies the complete terminal, result receipts and response archive to reconstruct orders. Live selector dispatch and independent selector admission remain active."
+        "The retained profile-2 route verifies the complete terminal, result receipts and response archive to reconstruct orders. Legacy active fallback semantics and independent admission remain separate."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,
@@ -1870,6 +1884,14 @@
             }
           ],
           "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "library",
+          "crate": "ssx-infra",
+          "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_authority.rs",
+          "symbol": "Authority::request",
+          "platform": "linux",
+          "contract_boundary": "The Linux native operator binds each independently supplied artifact inventory to one exact stage, scope and request digest and still checks each phase receipt."
         }
       ],
       "required_o07_tests": [
@@ -1902,11 +1924,23 @@
           "target": "integration:coverage_operator_inputs",
           "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
           "platform": "unix"
+        },
+        {
+          "name": "operator_authority::tests::independent_authority_response_binds_exact_ordered_phase_request",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_authority.rs",
+          "platform": "linux"
+        },
+        {
+          "name": "native_operator_reads_a_separate_custodians_bound_response_before_claiming",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "linux"
         }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "Not full runtime/environment preflight, private-root creation, O08 receipts, or live execution.",
+        "The admitted Linux profile-2 form owns ordered execution with independent artifacts. It does not retire the Python runtime preflight, legacy supported modes or O08 receipt issuance.",
         "The native operator composes profile-2 evidence through the pre-gate handoff. The end-to-end fixture is synthetic; the retained collection reader rechecks collector evidence but does not independently verify downstream archive origin or issue O08 receipts."
       ],
       "python_retirement_accepted": false,
@@ -2239,7 +2273,7 @@
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "No direct arbitrary-map verifier CLI; selector dispatch command omitted from help."
+        "The admitted operator validates its independently supplied exact registered map; arbitrary-map verifier CLI and independent admission issuance are outside this subset."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,
@@ -2436,6 +2470,14 @@
             }
           ],
           "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "library",
+          "crate": "ssx-infra",
+          "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_http.rs",
+          "symbol": "scoped_roots",
+          "platform": "linux",
+          "contract_boundary": "Exact independently bound CA bytes configure roots for the native capture client only."
         }
       ],
       "required_o07_tests": [
@@ -2456,11 +2498,17 @@
           "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_live.rs",
           "platform": "linux"
+        },
+        {
+          "name": "capture_http::tests::capture_ca_bundle_refuses_private_and_non_certificate_material",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/capture_http.rs",
+          "platform": "linux"
         }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "Linux-gated live path; Python CA/transport/standalone modes remain."
+        "The Linux registered operator consumes independently qualified scoped CA bytes when configured. Legacy standalone capture, provider qualification and other Python transport modes remain separate."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,
@@ -2634,6 +2682,14 @@
             }
           ],
           "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "library",
+          "crate": "ssx-infra",
+          "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_stage.rs",
+          "symbol": "Stage::run",
+          "platform": "linux",
+          "contract_boundary": "Registered profile-2 coordinator invoked by the Linux authority-directory argument form. Independently admitted phases run in registered order and produce a structurally bound pre-gate handoff."
         }
       ],
       "required_o07_tests": [
@@ -2694,11 +2750,11 @@
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "Offline composition only: no terminal-gate calculation, development-pass or O08 authority receipt, or product/study execution authorization.",
+        "The Linux registered operator checks independent authority per phase. No terminal gate calculation, development-pass receipt, O08 authority issuance or product/study execution authorization.",
         "Inconclusive acquisition/selector and terminal-incomplete capture stop before later children; ordinary capture source failures continue context and answer archival but leave the aggregate inconclusive with no gate credit.",
         "The complete composition path uses synthetic fixtures; no recorded-provider origin or live qualification is claimed.",
         "The native operator composes profile-2 evidence through the pre-gate handoff. The end-to-end fixture is synthetic; the retained collection reader rechecks collector evidence but does not independently verify downstream archive origin or issue O08 receipts.",
-        "The retained profile-2 route reconstructs independently pinned late registration, capture, closed reference prerequisite, selector orders and pair material. The live stage coordinator and O08 issuance remain separate."
+        "Retained profile-2 replay and the admitted Linux phase order remain separate from saved-corpus import, legacy live-acquisition profiles and independent O08 issuance."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,
