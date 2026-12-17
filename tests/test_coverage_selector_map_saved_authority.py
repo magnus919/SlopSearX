@@ -82,6 +82,9 @@ def _saved_case(tmp_path: Path):
         pool_input_mode="saved-corpus/1",
         saved_origin=origin,
     )
+    historical_scrape_calls = 362
+    unattempted_count = 1
+    source_count = historical_scrape_calls + unattempted_count
     receipt_raw = saved._canonical(
         {
             "schema": saved.SCHEMA,
@@ -94,8 +97,8 @@ def _saved_case(tmp_path: Path):
             "historical_search_calls": 13,
             "historical_capture_calls": 363,
             "historical_health_calls": 1,
-            "historical_scrape_calls": 362,
-            "source_rows": 362,
+            "historical_scrape_calls": historical_scrape_calls,
+            "source_rows": source_count,
             "captured_contexts": 180,
             "source_failures": 182,
             "import_authority_receipt_sha256": "f" * 64,
@@ -111,6 +114,8 @@ def _saved_case(tmp_path: Path):
             "origin_stage_uuid": origin_registration.stage_uuid,
             "origin_inventory_sha256": "e" * 64,
             "import_receipt_sha256": receipt_sha,
+            "source_count": source_count,
+            "unattempted_count": unattempted_count,
         }
     )
     capture_manifest = b"derived capture manifest"
@@ -119,7 +124,7 @@ def _saved_case(tmp_path: Path):
         capture_inventory_bytes=capture_inventory,
         context_artifacts={},
         origin_pool_verified=SimpleNamespace(),
-        origin_capture_result=SimpleNamespace(),
+        origin_capture_result=SimpleNamespace(source_count=source_count, unattempted_count=unattempted_count),
         origin_package_sha256=origin.expected_package_sha256,
         import_receipt_bytes=receipt_raw,
         import_receipt_sha256=receipt_sha,
@@ -127,7 +132,7 @@ def _saved_case(tmp_path: Path):
         capture_manifest_sha256=digest(capture_manifest),
         historical_search_calls=13,
         historical_capture_calls=363,
-        historical_scrape_calls=362,
+        historical_scrape_calls=historical_scrape_calls,
         historical_health_calls=1,
         historical_captured_sources=180,
         historical_failed_sources=182,
@@ -342,6 +347,10 @@ def test_saved_development_selector_map_admission_binds_import_provenance_and_ke
         "selector_input_map_sha256",
     }
     assert doc["status"] == "admitted"
+    imported = case[5]
+    reference = json.loads(case[3]["saved-corpus-import-reference"])
+    assert reference["source_rows"] == imported.historical_scrape_calls
+    assert json.loads(imported.import_receipt_bytes)["source_rows"] == reference["source_rows"] + 1
 
 
 def test_saved_origin_import_is_replayed_by_the_unmocked_read_only_verifier(tmp_path):

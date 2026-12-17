@@ -38,6 +38,18 @@ const RETAINED_PAIR_ORACLE: ReviewedTestSource<'static> = {
     }
 };
 
+const SAVED_SELECTOR_ORACLE: ReviewedTestSource<'static> = {
+    let (path, current_sha256, current_bytes) =
+        crate::snapshot_fixture_amendment::o07_saved_selector_test_afterimage();
+    ReviewedTestSource {
+        path,
+        baseline_blob: "9c036359650da34a3a63893008c920eb5799fe3c",
+        current_blob: "485e0a5e9fb0e1eee66be97ca4bd82bd62ac264a",
+        current_sha256,
+        current_bytes,
+    }
+};
+
 fn verify_test_successor(
     root: &Path,
     baseline_ref: &str,
@@ -459,8 +471,14 @@ pub(super) const INCOMPLETE: &str =
     "O05 remains incomplete. The scoped native replacement passed and unresolved rows remain.";
 
 pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
-    let inventory =
-        |records: &mut Vec<Value>| test_inventory(root, BASE, &[RETAINED_PAIR_ORACLE], records);
+    let inventory = |records: &mut Vec<Value>| {
+        test_inventory(
+            root,
+            BASE,
+            &[RETAINED_PAIR_ORACLE, SAVED_SELECTOR_ORACLE],
+            records,
+        )
+    };
     let live = inventory(records)?;
     source_check(root, "F01", records)?;
     let f01 = load_json(&root.join(F01_DISPOSITIONS))?;

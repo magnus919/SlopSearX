@@ -498,7 +498,22 @@ pub(crate) const fn o07_study_test_afterimage() -> (&'static str, &'static str, 
     (source.path, source.new_sha, source.new_size)
 }
 
-const O07_OPERATOR_TESTS: [SourceSuccessor; 5] = [
+const O07_SAVED_SELECTOR_TEST_SUCCESSOR: SourceSuccessor = SourceSuccessor {
+    path: "tests/test_coverage_selector_map_saved_authority.py",
+    old_blob: "9c036359650da34a3a63893008c920eb5799fe3c",
+    old_sha: "280e7ab18cf5763e9c9e45bf84dfa7932bf6eee2d28378607a00c8a2a73df53b",
+    old_size: 19359,
+    new_sha: "4ef7bba582b4645cb47069339e342dfff46a853d8d342d6ade5e3324851f8e5f",
+    new_size: 19951,
+};
+
+pub(crate) const fn o07_saved_selector_test_afterimage() -> (&'static str, &'static str, usize) {
+    let source = &O07_SAVED_SELECTOR_TEST_SUCCESSOR;
+    (source.path, source.new_sha, source.new_size)
+}
+
+const O07_OPERATOR_TESTS: [SourceSuccessor; 6] = [
+    O07_SAVED_SELECTOR_TEST_SUCCESSOR,
     O07_STUDY_TEST_SUCCESSOR,
     SourceSuccessor {
         path: "tests/test_coverage_jev_execution.py",
