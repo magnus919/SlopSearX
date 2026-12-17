@@ -397,8 +397,8 @@ const O07_OPERATOR_SCRIPTS: [SourceSuccessor; 14] = [
         old_blob: "aa54225377b6544d5bca6101e09dcd92346c075f",
         old_sha: "2eeb6ff6f5b3cac9a0b0131b71affc690c2b5cd2540312f19838c083d7577e28",
         old_size: 37051,
-        new_sha: "82b7fb4400f59809a71af3e659f0bde166d941ae5ec3ab4708d2928985b6e7a6",
-        new_size: 37435,
+        new_sha: "7a5bf3a02abedf52eda1b7093f972d3fdd6bc7572fd7c1c3600a39072c0b5773",
+        new_size: 37909,
     },
     SourceSuccessor {
         path: "scripts/coverage_jev_execution.py",
@@ -489,8 +489,8 @@ const O07_STUDY_TEST_SUCCESSOR: SourceSuccessor = SourceSuccessor {
     old_blob: "7b395d8cf40f2c581126e4b79f8a5b20bbd54d93",
     old_sha: "2f5f8b6c23779f8e930d91b7ae5a015a8ab1bd2b48fdae8c4341d4f8df1e1066",
     old_size: 29524,
-    new_sha: "92b586e07d259fe7403da97df5c14bc63a3cc78c8e76b1bf74c8a96a98cf91f0",
-    new_size: 63804,
+    new_sha: "e693420cd63351964baa87b7e833357930b7e2aff118cb02370f02bbcf03246e",
+    new_size: 67051,
 };
 
 pub(crate) const fn o07_study_test_afterimage() -> (&'static str, &'static str, usize) {

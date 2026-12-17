@@ -338,10 +338,10 @@ publishes the current-stage `import-receipt.json`, `capture-manifest.json`,
 `import-reference.json`, binds the receipt and capture document digests.
 Historical acquisition, health and scrape counts remain in the import
 receipt. The reference's source count covers attempted rows. The capture
-inventory separately records every row, including verified omissions. The
-existing Python late-registration issuer still expects all rows in the old
-receipt to have been attempted. The new stage records zero search and capture
-calls and no quality credit. Downstream consumers use the separate manifest file for its exact
+inventory and import receipt separately count every row, including verified
+omissions. Late registration and resource accounting use the same total and
+dispatch counts. The new stage records zero search and capture calls and no
+quality credit. Downstream consumers use the separate manifest file for its exact
 bytes. The importer ends at the existing late-registration handoff.
 
 The Foundation O07 Linux x64 qualification builds the shipped binary, then
@@ -350,7 +350,7 @@ The independent synthetic custodian and legacy oracle construct a profile-2
 archive in the historical format and issue fixture-only evidence. The native
 process receives an empty executable search path. The comparison covers
 the existing operator-config entry point, receipt, manifests, ordered
-pipeline and capture contexts. Refusal controls cover a mismatched permit
+pipeline and capture contexts, including a skipped duplicate URL. Refusal controls cover a mismatched permit
 pin, confirmation mode, and a tampered or missing archived response.
 This evidence is fixture-based. It grants no fresh provider execution,
 historical ranking credit, O08 authorization, or Python retirement.

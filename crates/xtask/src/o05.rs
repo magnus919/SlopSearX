@@ -32,7 +32,7 @@ const RETAINED_PAIR_ORACLE: ReviewedTestSource<'static> = {
     ReviewedTestSource {
         path,
         baseline_blob: "a963c31cf430b13f996aa80c7fc4ee5092ded336",
-        current_blob: "af095bad6783960424ae0ac98d5356a65e628b4c",
+        current_blob: "5f09b567f36c4ddc8743dd5e811736b075871272",
         current_sha256,
         current_bytes,
     }

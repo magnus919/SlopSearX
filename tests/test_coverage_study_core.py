@@ -1080,10 +1080,25 @@ def bind_saved_import_origin(origin, **bindings):
     )
     index_path = collection / "frozen-pool-index.json"
     index = json.loads(index_path.read_bytes())
+    capture_manifest_path = capture / "source-manifest.json"
+    capture_sources = json.loads(capture_manifest_path.read_bytes())["sources"]
+    attempted_source = capture_sources[0]
+    duplicate_operation = index["operations"][1]["operation_id"]
+    duplicate_index = next(
+        i
+        for i, source in enumerate(capture_sources)
+        if source["task_id"] == duplicate_operation and source["result_index"] == 1
+    )
+    duplicate_source = capture_sources[duplicate_index]
+    duplicate_source.update(url=attempted_source["url"], source_id=attempted_source["source_id"])
     for row in index["operations"]:
         pool_path = collection / row["file"]
+        pool = json.loads(pool_path.read_bytes())
+        if row["operation_id"] == duplicate_operation:
+            pool["operation"]["canonical_response"]["results"][0]["url"] = duplicate_source["url"]
         row["sha256"] = rewrite(
             pool_path,
+            operation=pool["operation"],
             cohorts_sha256=bindings["cohorts_sha256"],
             stage_manifest_sha256=manifest_pin,
             schema="coverage-native-pool-snapshot/2",
@@ -1107,12 +1122,32 @@ def bind_saved_import_origin(origin, **bindings):
         pool_snapshot_index_sha256=index_pin,
         collector_receipt_sha256=receipt_pin,
     )
-    capture_manifest_pin = rewrite(capture / "source-manifest.json", **bindings)
+    capture_manifest_pin = rewrite(capture_manifest_path, sources=capture_sources, **bindings)
     qualification_path = capture / "protected-capture-qualification.json"
     qualification = json.loads(qualification_path.read_bytes())
     qualification["bindings"].update({key: value for key, value in bindings.items() if key != "cohorts_sha256"})
     qualification_pin = rewrite(qualification_path, bindings=qualification["bindings"])
     prior_inventory = json.loads((capture / "inventory.json").read_bytes())
+    duplicate_row = prior_inventory["sources"][duplicate_index]
+    assert duplicate_row["status"] == "source_response_failure" and duplicate_row["attempted"]
+    duplicate_row.update(
+        duplicate_source,
+        status="duplicate_url_not_attempted",
+        attempted=False,
+        failure_code=None,
+        receipt_sha256=None,
+        response_sha256=None,
+        response_body_bytes=None,
+        observed_response_body_bytes=None,
+        response_content_encoding=None,
+        timeout_seconds_applied=None,
+        transport_dispatch_count=None,
+        response_bytes_limit_applied=None,
+    )
+    former_slot = capture / f"source-{duplicate_index + 1:04d}"
+    (former_slot / "receipt.json").unlink()
+    (former_slot / "response.bin").unlink()
+    former_slot.rmdir()
     qualification_reference = prior_inventory["protected_capture_qualification"]
     qualification_reference.update(receipt_sha256=qualification_pin, bindings=qualification["bindings"])
     capture_inventory_pin = rewrite(
@@ -1120,6 +1155,9 @@ def bind_saved_import_origin(origin, **bindings):
         cohorts_sha256=bindings["cohorts_sha256"],
         source_manifest_sha256=capture_manifest_pin,
         protected_capture_qualification=qualification_reference,
+        sources=prior_inventory["sources"],
+        owned_http_calls=prior_inventory["owned_http_calls"] - 1,
+        scrape_calls=prior_inventory["scrape_calls"] - 1,
     )
     return dataclasses.replace(
         origin,
@@ -1141,7 +1179,9 @@ class SavedDevelopmentDifferentialTests(unittest.TestCase):
         executable = os.environ.get("SSX_SAVED_DEVELOPMENT_BINARY")
         if not executable:
             self.skipTest("native saved-development executable not configured")
+        from scripts import coverage_late_registration as late
         from scripts import coverage_saved_corpus as saved
+        from scripts import coverage_stage_orchestration as orchestration
         from tests.test_coverage_saved_corpus import _current_binding, _origin_package, _write_private
 
         executable = Path(executable).resolve(strict=True)
@@ -1219,6 +1259,41 @@ class SavedDevelopmentDifferentialTests(unittest.TestCase):
             _write_private(receipt, permit_raw)
             binding = dataclasses.replace(binding, import_authority_receipt_sha256=digest(permit_raw))
             oracle = saved.verify_and_import_saved_corpus(origin, binding, cases, navigation)
+            acquisition_manifest = (collection / "acquisition-manifest.json").read_bytes()
+            plan = orchestration.StagePlan(
+                stage_uuid=binding.stage_uuid,
+                stage_kind=binding.stage_kind,
+                source_revision=binding.source_revision,
+                protocol_bytes=protocol.read_bytes(),
+                cohorts_bytes=cohorts.read_bytes(),
+                acquisition_plan_bytes=oracle.acquisition_plan_bytes,
+                acquisition_manifest_bytes=acquisition_manifest,
+                source_closure_sha256=binding.source_closure_sha256,
+                research_cases=tuple(cases),
+                navigation_targets=tuple(navigation),
+                candidate_identity_bytes=candidate.read_bytes(),
+                candidate_endpoint_sha256=binding.candidate_endpoint_sha256,
+                packet_stage_uuid=binding.packet_stage_uuid,
+                stage_started_monotonic=1.0,
+                stage_deadline_monotonic=2.0,
+                expected_acquisition_manifest_sha256=digest(acquisition_manifest),
+                pool_input_mode="saved-corpus/1",
+                saved_origin=origin,
+            )
+            oracle_reference = late.saved_corpus_import_reference(oracle, plan=plan)
+            historical_receipt = json.loads(oracle.import_receipt_bytes)
+            self.assertEqual(oracle.origin_capture_result.unattempted_count, 1)
+            self.assertEqual(historical_receipt["source_rows"], oracle.origin_capture_result.source_count)
+            self.assertEqual(json.loads(oracle_reference)["source_rows"], oracle.historical_scrape_calls)
+            self.assertEqual(historical_receipt["source_rows"], oracle.historical_scrape_calls + 1)
+            bad_receipt = saved._canonical(historical_receipt | {"source_rows": oracle.historical_scrape_calls})
+            with self.assertRaisesRegex(late.LateRegistrationError, "saved-corpus-import-receipt-mismatch"):
+                late.saved_corpus_import_reference(
+                    dataclasses.replace(
+                        oracle, import_receipt_bytes=bad_receipt, import_receipt_sha256=digest(bad_receipt)
+                    ),
+                    plan=plan,
+                )
             registration = origin.registration
             config = {
                 "schema": "slopsearx-registered-saved-development-import/1",
@@ -1301,23 +1376,7 @@ class SavedDevelopmentDifferentialTests(unittest.TestCase):
             expected = dict(oracle.pipeline_inputs)
             expected.pop("capture_manifest_bytes")
             self.assertEqual((output / "pipeline-inputs.json").read_bytes(), saved._canonical(expected))
-            expected_reference = canonical(
-                {
-                    "schema": "coverage-saved-corpus-import-reference/1",
-                    "stage_uuid": binding.stage_uuid,
-                    "origin_stage_uuid": origin.registration.stage_uuid,
-                    "origin_package_sha256": package,
-                    "import_receipt_sha256": oracle.import_receipt_sha256,
-                    "capture_manifest_sha256": oracle.capture_manifest_sha256,
-                    "capture_inventory_sha256": digest(oracle.capture_inventory_bytes),
-                    "source_rows": oracle.historical_scrape_calls,
-                    "captured_contexts": oracle.historical_captured_sources,
-                    "failed_contexts": oracle.historical_failed_sources,
-                    "current_search_calls": 0,
-                    "current_capture_calls": 0,
-                }
-            )
-            self.assertEqual((output / "import-reference.json").read_bytes(), expected_reference)
+            self.assertEqual((output / "import-reference.json").read_bytes(), oracle_reference)
             for name, raw in oracle.context_artifacts.items():
                 self.assertEqual((output / name).read_bytes(), raw)
             self.assertEqual(saved.package_sha256(collection, capture), package)
