@@ -1,6 +1,9 @@
 //! Packaged research worker against a private Valkey and loopback provider fixtures.
 #![cfg(unix)]
 
+#[path = "../../ssx-infra/tests/support/packaged_loopback.rs"]
+mod packaged_loopback;
+
 use ssx_domain::{
     FiniteF64, JobId, TenantId,
     research::{ResearchJob, ResearchQuery},
@@ -207,6 +210,13 @@ fn wait_for_exit(worker: &mut Process, reason: &str) -> ExitStatus {
 
 #[tokio::test]
 async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm() {
+    if packaged_loopback::run_isolated(
+        "packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm",
+    )
+    .unwrap()
+    {
+        return;
+    }
     let scratch = Scratch::create();
     let (_valkey_process, socket) = private_valkey(&scratch.0);
     let (upstream, fixture) = upstream_fixture(&[
@@ -239,15 +249,34 @@ async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm
         .await
         .unwrap();
     let config = scratch.0.join("config.yml");
+    let endpoints = [
+        ("wikipedia", upstream, "/w/api.php"),
+        ("openlibrary", library, "/openlibrary"),
+        ("europepmc", library, "/europepmc"),
+    ];
+    let mut engines = serde_json::Map::new();
+    for &(engine, endpoint, path) in &endpoints {
+        engines.insert(
+            engine.to_owned(),
+            serde_json::json!({
+                "base_url": format!("http://{endpoint}{path}"),
+                "enabled": engine != "europepmc",
+            }),
+        );
+    }
     fs::write(
         &config,
-        format!(
-            "engines:\n  wikipedia:\n    enabled: true\n    base_url: http://{upstream}/w/api.php\n  openlibrary:\n    base_url: http://{library}/openlibrary\n"
-        ),
+        serde_json::to_vec(&serde_json::json!({"engines": engines})).unwrap(),
     )
     .unwrap();
+    let checked_worker_command = |engines| {
+        let mut command = worker_command(&config, &socket, upstream);
+        command.env("MCP_NATIVE_ENGINES", engines);
+        packaged_loopback::verify_config(&endpoints, &command).unwrap();
+        command
+    };
     let mut denied = Process(
-        worker_command(&config, &socket, upstream)
+        checked_worker_command("wikipedia")
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
@@ -271,9 +300,8 @@ async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm
         "{diagnostics}"
     );
     let mut disabled = Process(
-        worker_command(&config, &socket, upstream)
+        checked_worker_command("europepmc")
             .env("MCP_GRANT_RESEARCH", "true")
-            .env("MCP_NATIVE_ENGINES", "europepmc")
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
@@ -298,9 +326,8 @@ async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm
     }
 
     let mut worker = Process(
-        worker_command(&config, &socket, upstream)
+        checked_worker_command("wikipedia,openlibrary")
             .env("MCP_GRANT_RESEARCH", "true")
-            .env("MCP_NATIVE_ENGINES", "wikipedia,openlibrary")
             .stdout(Stdio::piped())
             .spawn()
             .expect("start packaged worker"),

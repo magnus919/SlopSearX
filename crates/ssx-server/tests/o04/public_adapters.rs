@@ -239,22 +239,40 @@ pub(super) fn qualify(scratch: &Scratch, executable: &Path) {
     listener.set_nonblocking(true).unwrap();
     let fixture = listener.local_addr().unwrap();
     let config = fixture_dir.join("config.yml");
-    let mut yaml = String::from("engines:\n");
-    for case in CASES {
-        yaml.push_str(&format!(
-            "  {engine}:\n    base_url: http://{fixture}/{engine}\n    timeout_ms: 4000\n    max_results: 1\n",
-            engine = case.engine
-        ));
+    let paths: Vec<_> = CASES
+        .iter()
+        .map(|case| format!("/{}", case.engine))
+        .collect();
+    let endpoints: Vec<_> = CASES
+        .iter()
+        .zip(&paths)
+        .map(|(case, path)| (case.engine, fixture, path.as_str()))
+        .collect();
+    let mut engines = serde_json::Map::new();
+    for &(engine, endpoint, path) in &endpoints {
+        engines.insert(
+            engine.to_owned(),
+            serde_json::json!({
+                "base_url": format!("http://{endpoint}{path}"),
+                "timeout_ms": 4000,
+                "max_results": 1,
+            }),
+        );
     }
-    fs::write(&config, yaml).unwrap();
+    fs::write(
+        &config,
+        serde_json::to_vec(&serde_json::json!({"engines": engines})).unwrap(),
+    )
+    .unwrap();
 
     for engine in ["europepmc", "internetarchive"] {
-        let refused = bounded_output(
-            command(executable, &config, &socket, fixture)
-                .args(["--engine", engine])
-                .stdout(Stdio::null())
-                .stderr(Stdio::piped()),
-        );
+        let mut refused = command(executable, &config, &socket, fixture);
+        refused
+            .args(["--engine", engine])
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        super::packaged_loopback::verify_config(&endpoints, &refused).unwrap();
+        let refused = bounded_output(&mut refused);
         assert!(!refused.status.success(), "{engine} must remain disabled");
         assert!(
             String::from_utf8_lossy(&refused.stderr)
@@ -263,6 +281,7 @@ pub(super) fn qualify(scratch: &Scratch, executable: &Path) {
     }
     let mut no_keys = command(executable, &config, &socket, fixture);
     no_keys.args(["--engine", "fred", "--engine", "tmdb"]);
+    super::packaged_loopback::verify_config(&endpoints, &no_keys).unwrap();
     let (mut server, address) = start_fixture_process(no_keys, "address");
     for engine in ["fred", "tmdb"] {
         let output = search(address, engine, 503);
@@ -289,6 +308,7 @@ pub(super) fn qualify(scratch: &Scratch, executable: &Path) {
         .env("ENGINE_INTERNETARCHIVE_ENABLED", "true")
         .env("ENGINE_FRED_API_KEY", FRED_KEY)
         .env("ENGINE_TMDB_API_KEY", TMDB_KEY);
+    super::packaged_loopback::verify_config(&endpoints, &authorized).unwrap();
     let (mut server, address) = start_fixture_process(authorized, "address");
     for case in CASES {
         let output = search(address, case.engine, 200);

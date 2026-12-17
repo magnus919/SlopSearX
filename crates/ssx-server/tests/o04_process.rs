@@ -1,6 +1,9 @@
 //! Packaged HTTP process with owned Valkey and loopback upstream fixtures.
 #![cfg(unix)]
 
+#[path = "../../ssx-infra/tests/support/packaged_loopback.rs"]
+mod packaged_loopback;
+
 #[path = "o04/portal.rs"]
 mod portal;
 
@@ -351,6 +354,13 @@ fn bounded_output(command: &mut Command) -> std::process::Output {
 
 #[test]
 fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
+    if packaged_loopback::run_isolated(
+        "packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm",
+    )
+    .unwrap()
+    {
+        return;
+    }
     assert_eq!(
         CONFIGURED_SEARCH_ENGINES,
         [

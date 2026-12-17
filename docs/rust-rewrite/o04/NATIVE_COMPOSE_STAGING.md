@@ -50,6 +50,20 @@ These entries allow environment overrides while keeping the adapters' built-in
 endpoints. Missing credentials make those providers unavailable for automatic
 selection and their adapters refuse outbound requests without keys.
 
+Packaged adapter tests require OS-enforced loopback networking. Linux fixtures
+use an isolated namespace with no non-loopback interfaces or effective
+capabilities. Local macOS executions require an inherited Seatbelt profile
+that permits loopback TCP and the owned Valkey socket only. The fixtures check
+that kernel egress is denied and that each YAML target matches its owned local
+listener before starting the packaged process.
+
+The first December 17, 2026 validation sent the synthetic query
+`installed-package` to public Open Library without credentials. The fixture
+had set only an environment override for an engine without a YAML settings
+entry, so configuration fell back to the default endpoint. The corrected
+fixture supplied the explicit YAML entry, and the isolated retry passed over
+loopback. The launch preflight now refuses missing or overridden targets.
+
 ## Search suggestions
 
 Suggestions are off by default. Set `enable_suggestions: true` in the
