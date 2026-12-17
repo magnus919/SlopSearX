@@ -9,6 +9,7 @@ use std::{
 };
 
 mod saved_events;
+mod staged;
 
 const BASELINE: &str = "577973146b9c78c212dc6005a603156eb9cd65d7";
 const LEGACY_SOURCE: &str = "slopsearx/research_store.py";
@@ -155,7 +156,10 @@ fn scope(root: &Path) -> Result<Value> {
             | "state.research_lease"
             | "state.research_idempotency"
             | "state.snapshot"
-            | "state.saved_events" => "scoped_fixture_only",
+            | "state.saved_events"
+            | "state.staged_record"
+            | "state.staged_admission_index"
+            | "state.staged_lease_budget" => "scoped_fixture_only",
             "state.oauth_client_file" | "state.portal_membership" => "separate_non_valkey_owner",
             _ => "rehearsal_open",
         };
@@ -177,7 +181,8 @@ fn scope(root: &Path) -> Result<Value> {
             "full representative authority, expiry and cross-index reconciliation",
             "production operator commands and restore drills for remaining namespaces",
             "approved handling for legacy alias collisions and unresolved authority",
-            "saved definitions, scheduling, reports, tombstones, staged jobs and receipt recovery",
+            "saved definitions, scheduling, reports, tombstones and receipt recovery",
+            "staged exclusive writer drain and reconciliation of unresolved external outcomes",
             "saved-event reverse readers from the exact rollback image and unsupported cursor projections",
             "OAuth reauthorization and browser relogin under exclusive writer handoff",
             "remaining quota and observation evidence, exact rollback image and timed rehearsal"
@@ -301,6 +306,7 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     valkey_pin(root, records)?;
     let census = scope(root)?;
     let saved_pins = saved_events::LegacyPins::capture(root, records)?;
+    let staged_pins = staged::Pins::capture(root, records)?;
     let stdout = command(
         root,
         "cargo",
@@ -321,11 +327,13 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     )?;
     let research = executed(&stdout)?;
     let saved = saved_events::execute(root, records)?;
+    let staged = staged::execute(root, records)?;
     let legacy = fs::read(root.join(LEGACY_SOURCE)).map_err(|error| error.to_string())?;
     if digest(&legacy) != legacy_sha {
         return Err("G04 legacy research source changed during the rehearsal".into());
     }
     saved_pins.revalidate(root)?;
-    crate::partial_evidence::defer_all([census, research, saved], records);
+    staged_pins.revalidate(root)?;
+    crate::partial_evidence::defer_all([census, research, saved, staged], records);
     Ok(())
 }
