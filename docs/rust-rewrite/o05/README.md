@@ -27,8 +27,10 @@ The retained-pairs differential adds one test to
 `tests/test_coverage_study_core.py`. O05 records this reviewed live source
 transition against the original baseline. The index must contain the exact
 reviewed stage-zero blob and the working-tree file must match its SHA-256,
-byte count and regular 0644 mode. The inventory still shows the path in
-`changed` and reports the accepted transition in `reviewed_successors`.
+byte count and regular 0644 mode. O05 verifies the required successor even
+when both copies match the historical baseline and Git reports no change. The
+inventory still shows the accepted path in `changed` and records the transition
+in `reviewed_successors`.
 The differential adds evidence for #940. The 23 historical A06 coverage
 handoffs retain their current reconciliation status.
 

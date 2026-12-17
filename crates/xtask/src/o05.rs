@@ -188,21 +188,18 @@ fn test_inventory(
         .copied()
         .collect();
     let mut reviewed_successors = Vec::new();
-    let mut unreviewed_changed = BTreeSet::new();
+    let mut unreviewed_changed = changed.clone();
     let mut successor_errors = BTreeMap::new();
-    for &path in &changed {
-        if let Some(source) = reviewed_sources.iter().find(|source| source.path == path) {
-            match verify_test_successor(root, baseline_ref, source, records) {
-                Ok(successor) => {
-                    reviewed_successors.push(successor);
-                    continue;
-                }
-                Err(error) => {
-                    successor_errors.insert(path, error);
-                }
+    for source in reviewed_sources {
+        match verify_test_successor(root, baseline_ref, source, records) {
+            Ok(successor) => {
+                unreviewed_changed.remove(source.path);
+                reviewed_successors.push(successor);
+            }
+            Err(error) => {
+                successor_errors.insert(source.path, error);
             }
         }
-        unreviewed_changed.insert(path);
     }
     records.push(json!({
         "role":"o05-current-python-test-inventory",
@@ -221,6 +218,7 @@ fn test_inventory(
         || !added.is_empty()
         || !missing.is_empty()
         || !unreviewed_changed.is_empty()
+        || !successor_errors.is_empty()
     {
         return Err("O05 Python test source drift requires a reviewed successor map".into());
     }
@@ -678,7 +676,9 @@ mod tests {
                 test_inventory(root, baseline, &reviewed, &mut records).unwrap_err(),
                 "O05 Python test source drift requires a reviewed successor map",
             );
-            assert_eq!(records.last().unwrap()[key], expected);
+            let record = records.pop().unwrap();
+            assert_eq!(record[key], expected);
+            record
         };
 
         require_drift("unreviewed_changed", json!([path]));
@@ -717,6 +717,19 @@ mod tests {
         fs::write(root.join(extra), current).unwrap();
         require_drift("added", json!([extra]));
         fs::remove_file(root.join(extra)).unwrap();
+
+        // Restoring the reviewed predecessor removes both Git diff entries.
+        fs::write(&file, original).unwrap();
+        git(&["add", "--", path]);
+        let reverted = require_drift("changed", json!([]));
+        assert_eq!(reverted["reviewed_successors"], json!([]));
+        assert_eq!(reverted["unreviewed_changed"], json!([]));
+        assert_eq!(
+            reverted["reviewed_successor_errors"][path],
+            format!("O05 reviewed test successor differs in index: {path}"),
+        );
+        fs::write(&file, current).unwrap();
+        git(&["add", "--", path]);
 
         git(&["rm", "--cached", "-f", "--", path]);
         require_drift("missing_in_index", json!([path]));
