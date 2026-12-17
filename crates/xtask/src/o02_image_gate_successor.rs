@@ -117,11 +117,11 @@ const CONSTRAINED_CI_WORKFLOW_SHA: &str =
 const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
-// Remove the isolated native coverage-operator evidence step.
-const O07_OPERATOR_CATALOG_BYTES: usize = 286669;
+// Remove the isolated O07 step and its credential-free checkout setting.
+const O07_OPERATOR_CATALOG_BYTES: usize = 286715;
 const O07_OPERATOR_CATALOG_SHA: &str =
-    "61f9c1ed3bcec7135c2150660a4e87bbb14d14a1aa927015a824b0a518adcd70";
-const O07_OPERATOR_CATALOG_INSERTIONS: &[(usize, usize)] = &[(219049, 314)];
+    "5273fe5fc476cb73a04c2a90c8ffa8217223f8ddce089c49e0247ac395acb0b5";
+const O07_OPERATOR_CATALOG_INSERTIONS: &[(usize, usize)] = &[(205071, 46), (219095, 314)];
 
 // Remove the isolated packaged Jev evidence step from the workflow catalog.
 const O04_JEV_CATALOG_BYTES: usize = 286355;
@@ -1078,8 +1078,19 @@ pub(super) fn controls(root: &std::path::Path) {
     let before_o07 = o07_operator_catalog_prior(raw.clone()).unwrap();
     assert_eq!(hash(&before_o07), O04_JEV_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_o07.clone()).is_err());
-    let mut changed_o07 = raw.clone();
+    let mut changed_checkout = raw.clone();
     let (start, bytes) = O07_OPERATOR_CATALOG_INSERTIONS[0];
+    let credentials = b"false";
+    let offset = changed_checkout[start..start + bytes]
+        .windows(credentials.len())
+        .position(|candidate| candidate == credentials)
+        .unwrap();
+    let start = start + offset;
+    changed_checkout[start..start + credentials.len()].copy_from_slice(b"true ");
+    assert!(project(PATH, PRIOR_BYTES, changed_checkout).is_err());
+
+    let mut changed_o07 = raw.clone();
+    let (start, bytes) = O07_OPERATOR_CATALOG_INSERTIONS[1];
     let runner = b"X64";
     let offset = changed_o07[start..start + bytes]
         .windows(runner.len())

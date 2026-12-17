@@ -3560,7 +3560,8 @@
             {
               "uses": "actions/checkout@v7",
               "with": {
-                "fetch-depth": 0
+                "fetch-depth": 0,
+                "persist-credentials": false
               }
             },
             {
