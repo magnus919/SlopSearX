@@ -99,6 +99,7 @@ fn private_valkey(dir: &Path) -> (Process, PathBuf) {
 fn upstream_fixture(
     bodies: &'static [&'static str],
     bearer: Option<&'static str>,
+    content_type: &'static str,
 ) -> (SocketAddr, thread::JoinHandle<Vec<String>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -145,7 +146,7 @@ fn upstream_fixture(
                 bearer.is_some(),
                 "private fixture authorization placement"
             );
-            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
         }
         requests
     });
@@ -238,16 +239,26 @@ async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm
             r#"{"query":{"pages":{"1":{"title":"O04 article","extract":"private fixture result"}}}}"#,
         ],
         None,
+        "application/json",
     );
     let (library, library_fixture) = upstream_fixture(
         &[r#"{"docs":[{"key":"/works/OL1W","title":"Packaged Worker Library"}]}"#],
         None,
+        "application/json",
     );
     let (reddit, reddit_fixture) = upstream_fixture(
         &[
             r#"{"data":{"children":[{"data":{"title":"Packaged Worker Reddit","url":"https://example.invalid/worker-reddit","permalink":"/r/fixture/1"}}]}}"#,
         ],
         Some("worker-reddit-fixture"),
+        "application/json",
+    );
+    let (arxiv, arxiv_fixture) = upstream_fixture(
+        &[
+            r#"<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>https://arxiv.org/abs/2301.00002</id><updated>2025-01-01T00:00:00Z</updated><published>2025-01-01T00:00:00Z</published><title>Installed worker Atom paper</title><summary>Private fixture abstract</summary><author><name>Fixture Author</name></author></entry></feed>"#,
+        ],
+        None,
+        "application/atom+xml",
     );
     let backend = std::sync::Arc::new(
         Valkey::new(
@@ -270,6 +281,9 @@ async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm
     let mut reddit_job = seed("worker-owner", "job-worker-reddit");
     reddit_job.queries[0].engines = vec!["reddit".into()];
     jobs.create(&reddit_job).await.unwrap();
+    let mut arxiv_job = seed("worker-owner", "job-worker-arxiv");
+    arxiv_job.queries[0].engines = vec!["arxiv".into()];
+    jobs.create(&arxiv_job).await.unwrap();
     foreign_jobs
         .create(&seed("foreign-owner", "job-foreign-owned"))
         .await
@@ -280,6 +294,7 @@ async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm
         ("openlibrary", library, "/openlibrary"),
         ("europepmc", library, "/europepmc"),
         ("reddit", reddit, "/reddit"),
+        ("arxiv", arxiv, "/arxiv"),
     ];
     let mut engines = serde_json::Map::new();
     for &(engine, endpoint, path) in &endpoints {
@@ -352,13 +367,14 @@ async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm
         "job-worker-owned",
         "job-worker-library",
         "job-worker-reddit",
+        "job-worker-arxiv",
     ];
     for id in owned_jobs {
         assert_eq!(load(&jobs, id).await.state, "queued");
     }
 
     let mut worker = Process(
-        checked_worker_command("wikipedia,openlibrary,reddit")
+        checked_worker_command("wikipedia,openlibrary,reddit,arxiv")
             .env("MCP_GRANT_RESEARCH", "true")
             .env("ENGINE_REDDIT_API_KEY", "worker-reddit-fixture")
             .stdout(Stdio::piped())
@@ -413,6 +429,9 @@ async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm
     assert!(requests[1].contains("action=query"));
     let library_requests = library_fixture.join().unwrap();
     let reddit_requests = reddit_fixture.join().unwrap();
+    let arxiv_requests = arxiv_fixture.join().unwrap();
+    assert_eq!(arxiv_requests.len(), 1);
+    assert!(arxiv_requests[0].starts_with("GET /arxiv?search_query=all%3A%22fixture+query%22&"));
     assert_eq!(reddit_requests.len(), 1);
     assert!(reddit_requests[0].starts_with("GET /reddit/search?q=fixture+query&"));
     assert!(!reddit_requests[0].contains("worker-reddit-fixture"));

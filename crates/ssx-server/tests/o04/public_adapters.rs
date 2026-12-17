@@ -6,7 +6,7 @@ use super::{
 use serde_json::Value;
 use std::{
     fs,
-    io::{BufRead, BufReader, ErrorKind, Write},
+    io::{BufRead, BufReader, ErrorKind, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
     path::Path,
     process::{Command, Stdio},
@@ -196,8 +196,10 @@ const GITHUB_KEY: &str = "o04-private-github";
 const ROTATED_GITHUB_KEY: &str = "o04-rotated-github";
 const STACKEXCHANGE_KEY: &str = "o04-private-stackexchange";
 const HF_KEY: &str = "o04-private-huggingface";
+const SEMANTIC_KEY: &str = "o04-private-semantic";
+const ROTATED_SEMANTIC_KEY: &str = "o04-rotated-semantic";
 
-fn read_request(listener: &TcpListener) -> (String, String, TcpStream) {
+pub(super) fn read_request(listener: &TcpListener) -> (String, String, TcpStream) {
     let end = Instant::now() + PROCESS_TIMEOUT;
     let stream = loop {
         assert!(Instant::now() < end, "missing private provider request");
@@ -224,10 +226,15 @@ fn read_request(listener: &TcpListener) -> (String, String, TcpStream) {
         }
         headers.push_str(&line);
     }
+    if let Some(length) = header(&headers, "content-length") {
+        let length: usize = length.parse().expect("fixture request content length");
+        assert!(length <= 4096, "fixture request body is too large");
+        reader.read_exact(&mut vec![0; length]).unwrap();
+    }
     (request, headers, stream)
 }
 
-fn header<'a>(headers: &'a str, name: &str) -> Option<&'a str> {
+pub(super) fn header<'a>(headers: &'a str, name: &str) -> Option<&'a str> {
     headers.lines().find_map(|line| {
         let (actual, value) = line.split_once(':')?;
         actual.eq_ignore_ascii_case(name).then(|| value.trim())
@@ -288,6 +295,8 @@ fn assert_no_keys(body: &str) {
             ROTATED_GITHUB_KEY,
             STACKEXCHANGE_KEY,
             HF_KEY,
+            SEMANTIC_KEY,
+            ROTATED_SEMANTIC_KEY,
         ]
         .into_iter()
         .all(|key| !body.contains(key)),
@@ -295,7 +304,12 @@ fn assert_no_keys(body: &str) {
     );
 }
 
-fn command(executable: &Path, config: &Path, socket: &Path, fixture: SocketAddr) -> Command {
+pub(super) fn command(
+    executable: &Path,
+    config: &Path,
+    socket: &Path,
+    fixture: SocketAddr,
+) -> Command {
     let mut process = Command::new(executable);
     process
         .args(["--listen", "127.0.0.1:0"])
@@ -459,7 +473,7 @@ pub(super) fn qualify(scratch: &Scratch, executable: &Path) {
     }
 }
 
-fn qualify_credential_rotation(dir: &Path, executable: &Path, engine: &'static str) {
+pub(super) fn qualify_credential_rotation(dir: &Path, executable: &Path, engine: &'static str) {
     // Keep each provider's cache and per-client quota separate from the other scenarios.
     let (_store, socket) = private_valkey(dir);
     let (key_var, first_key, rotated_key, anonymous_path, authenticated_path) = match engine {
@@ -476,6 +490,13 @@ fn qualify_credential_rotation(dir: &Path, executable: &Path, engine: &'static s
             ROTATED_GITHUB_KEY,
             "/github/search/repositories",
             "/github/search/repositories",
+        ),
+        "semanticscholar" => (
+            "ENGINE_SEMANTICSCHOLAR_API_KEY",
+            SEMANTIC_KEY,
+            ROTATED_SEMANTIC_KEY,
+            "/semanticscholar",
+            "/semanticscholar",
         ),
         _ => panic!("no credential rotation fixture for {engine}"),
     };
@@ -507,14 +528,33 @@ fn qualify_credential_rotation(dir: &Path, executable: &Path, engine: &'static s
             } else {
                 anonymous_path
             };
-            assert!(request.starts_with(&format!("GET {path}?q=permission-audit&")));
-            let expected_header = key.map(|key| format!("Bearer {key}"));
-            assert!(header(&headers, "authorization") == expected_header.as_deref());
+            let (query_parameter, auth_name) = if engine == "semanticscholar" {
+                ("query", "x-api-key")
+            } else {
+                ("q", "authorization")
+            };
+            assert!(
+                request.starts_with(&format!("GET {path}?{query_parameter}=permission-audit&"))
+            );
+            let expected_header = key.map(|key| {
+                if engine == "semanticscholar" {
+                    key.to_owned()
+                } else {
+                    format!("Bearer {key}")
+                }
+            });
+            assert!(header(&headers, auth_name) == expected_header.as_deref());
             assert_no_keys(&request);
             if let Some(title) = title {
                 let body = if engine == "github" {
                     serde_json::json!({"items": [{
                         "full_name": title, "html_url": "https://example.invalid/github-rotation",
+                    }]})
+                } else if engine == "semanticscholar" {
+                    serde_json::json!({"data": [{
+                        "paperId": "rotation-paper", "title": title,
+                        "url": "https://example.invalid/semantic-rotation",
+                        "abstract": "Private fixture", "authors": []
                     }]})
                 } else {
                     serde_json::json!({"data": {"children": [{"data": {
@@ -555,10 +595,12 @@ fn qualify_credential_rotation(dir: &Path, executable: &Path, engine: &'static s
             assert_eq!(value["results"][0]["title"], title);
         } else {
             assert_eq!(value["results"], serde_json::json!([]));
-            assert_eq!(
-                value["meta"]["engine_status"][engine]["status"],
+            let classified = if engine == "semanticscholar" {
+                "error"
+            } else {
                 "unavailable"
-            );
+            };
+            assert_eq!(value["meta"]["engine_status"][engine]["status"], classified);
         }
         stop_server(&mut server, address);
     };

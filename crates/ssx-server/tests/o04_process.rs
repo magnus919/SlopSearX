@@ -10,6 +10,9 @@ mod portal;
 #[path = "o04/jev.rs"]
 mod jev;
 
+#[path = "o04/jobs_scholarly.rs"]
+mod jobs_scholarly;
+
 #[path = "o04/public_adapters.rs"]
 mod public_adapters;
 
@@ -394,6 +397,11 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
             "stackexchange",
             "hackernews",
             "huggingface",
+            "ashby",
+            "greenhouse",
+            "lever",
+            "arxiv",
+            "semanticscholar",
         ]
     );
     assert_eq!(
@@ -764,6 +772,7 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
     stop_server(&mut server, address);
     suggestions::qualify(&scratch, &isolated_server, &socket);
     public_adapters::qualify(&scratch, &isolated_server);
+    jobs_scholarly::qualify(&scratch, &isolated_server);
 }
 
 fn stop_server(server: &mut Process, address: SocketAddr) {

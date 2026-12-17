@@ -420,6 +420,26 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
             },
         ),
     );
+    let greenhouse_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let provider_greenhouse_calls = greenhouse_calls.clone();
+    let provider = provider.route(
+        "/greenhouse/acme/jobs",
+        axum::routing::get(
+            move |headers: axum::http::HeaderMap, axum::extract::RawQuery(query)| {
+                let calls = provider_greenhouse_calls.clone();
+                async move {
+                    assert_eq!(query.as_deref(), Some("content=true"));
+                    assert!(!headers.contains_key("authorization"));
+                    calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    axum::Json(json!({"jobs": [{
+                        "id": 123, "title": "Installed Greenhouse Engineer",
+                        "absolute_url":"https://example.invalid/installed-greenhouse",
+                        "offices":[{"name":"Remote"}]
+                    }]}))
+                }
+            },
+        ),
+    );
     let provider_stop = CancellationToken::new();
     let provider = ssx_mcp::harness::Host::start(provider, provider_stop).await?;
     let registry = ssx_registry::Registry::builtins()?;
@@ -592,6 +612,7 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         "github",
         "openlibrary",
         "reddit",
+        "greenhouse",
     ];
     command
         .env("MCP_NATIVE_ENGINES", expected_engines.join(","))
@@ -683,6 +704,20 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     }
     assert_eq!(book_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert_eq!(reddit_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let job_board = call(
+        &client,
+        "slopsearx_search",
+        json!({"query":"Engineer at Acme","engines":["greenhouse"],"include":["results","engine_status"]}),
+    )
+    .await;
+    assert_eq!(
+        job_board["results"][0]["title"], "Installed Greenhouse Engineer",
+        "{job_board}"
+    );
+    assert_eq!(
+        greenhouse_calls.load(std::sync::atomic::Ordering::SeqCst),
+        1
+    );
     let result = call(
         &client,
         "slopsearx_search",
@@ -1272,7 +1307,7 @@ async fn verify_legacy_tool_catalog(
 }
 
 #[cfg(unix)]
-const INSTALLED_TARGETS: [(&str, &str); 7] = [
+const INSTALLED_TARGETS: [(&str, &str); 8] = [
     ("wikipedia", "/w/api.php"),
     ("pypi", ""),
     ("nvd", "/nvd"),
@@ -1280,6 +1315,7 @@ const INSTALLED_TARGETS: [(&str, &str); 7] = [
     ("openlibrary", "/openlibrary"),
     ("europepmc", "/europepmc"),
     ("reddit", "/reddit"),
+    ("greenhouse", "/greenhouse"),
 ];
 
 #[cfg(unix)]

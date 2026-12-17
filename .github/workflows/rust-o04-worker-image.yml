@@ -106,8 +106,10 @@ jobs:
             --entrypoint /bin/sh "$image" -ec '
               test "$(id -u)" = 65532
               test -x /usr/local/bin/ssx-worker
+              test -x /usr/local/bin/ssx-atom-parser
+              sha256sum /usr/local/bin/ssx-atom-parser
               test -s /etc/ssl/certs/ca-certificates.crt
-            '
+            ' > target/o04-worker-image/binaries.sha256
           archive=$(mktemp "$RUNNER_TEMP/ssx-worker-rootfs.XXXXXX")
           container=
           cleanup() {

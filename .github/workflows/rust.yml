@@ -760,7 +760,7 @@ jobs:
           set -euo pipefail
           evidence="target/rust-evidence/partitions/runtime"
           test_name=packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm
-          cargo build --locked -p ssx-infra --bin ssx-html-parser
+          cargo build --locked -p ssx-infra --bin ssx-html-parser --bin ssx-atom-parser
           cargo test --locked -p ssx-server --test o04_process --no-run --message-format=json-render-diagnostics > "$evidence/O04-process-build.jsonl"
           executable() {
             jq -ser --arg name "$1" --arg kind "$2" '
@@ -771,6 +771,8 @@ jobs:
           }
           test_bin=$(executable o04_process test)
           server_bin=$(executable ssx-server bin)
+          atom_bin="${server_bin%/*}/ssx-atom-parser"
+          test -x "$atom_bin"
           printf '%s  %s\n' "$SLOPSEARX_TEST_VALKEY_SERVER_SHA256" "$SLOPSEARX_TEST_VALKEY_SERVER" | sha256sum --check
           test_root=$(mktemp -d "$RUNNER_TEMP/o04.XXXXXX")
           trap 'rmdir "$test_root" 2>/dev/null || true' EXIT
@@ -785,9 +787,10 @@ jobs:
           jq -n --arg source "$GITHUB_SHA" --arg arch "$RUNNER_ARCH" \
             --arg server_sha256 "$(sha256sum "$server_bin" | cut -d ' ' -f 1)" \
             --arg test_sha256 "$(sha256sum "$test_bin" | cut -d ' ' -f 1)" \
+            --arg atom_sha256 "$(sha256sum "$atom_bin" | cut -d ' ' -f 1)" \
             --arg valkey_sha256 "$SLOPSEARX_TEST_VALKEY_SERVER_SHA256" \
             --arg test_name "$test_name" \
-            '{source:$source,arch:$arch,server_sha256:$server_sha256,test_sha256:$test_sha256,
+            '{source:$source,arch:$arch,server_sha256:$server_sha256,test_sha256:$test_sha256,atom_sha256:$atom_sha256,
               valkey_sha256:$valkey_sha256,test:$test_name,status:"passed"}' > "$evidence/O04-process.json"
 
       - name: O04 packaged native Jev process
