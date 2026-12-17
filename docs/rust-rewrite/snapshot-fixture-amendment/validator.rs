@@ -493,6 +493,11 @@ const O07_STUDY_TEST_SUCCESSOR: SourceSuccessor = SourceSuccessor {
     new_size: 48838,
 };
 
+pub(crate) const fn o07_study_test_afterimage() -> (&'static str, &'static str, usize) {
+    let source = &O07_STUDY_TEST_SUCCESSOR;
+    (source.path, source.new_sha, source.new_size)
+}
+
 const O07_OPERATOR_TESTS: [SourceSuccessor; 5] = [
     O07_STUDY_TEST_SUCCESSOR,
     SourceSuccessor {

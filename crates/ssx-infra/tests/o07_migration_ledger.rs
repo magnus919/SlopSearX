@@ -316,7 +316,12 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/retained_pairs.rs",
         "prepare",
-        "95b6a35614d3e3a2b0aef31587b4a297a28e0ecdfcf37adc88478debd1ffd15c",
+        "f4b6b8a65f0b40ccf924a8282acf1787fec966e11758fdc0d4fc4552378cdfb8",
+    ),
+    (
+        "crates/ssx-infra/src/bin/ssx-coverage-replay/response_archive.rs",
+        "verify_receipt",
+        "c0546dfcadbf589e7174ad2c4f745c4f02061eab4a82f4bcfa5f3315684ae130",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/retained_selector.rs",

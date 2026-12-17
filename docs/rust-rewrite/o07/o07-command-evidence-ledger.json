@@ -479,6 +479,10 @@
               "symbol": "prepare"
             },
             {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/response_archive.rs",
+              "symbol": "verify_receipt"
+            },
+            {
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/retained_selector.rs",
               "symbol": "replay_retained"
             },
@@ -1330,6 +1334,10 @@
             {
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/retained_pairs.rs",
               "symbol": "prepare"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/response_archive.rs",
+              "symbol": "verify_receipt"
             },
             {
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/retained_selector.rs",
@@ -2603,6 +2611,10 @@
             {
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/retained_pairs.rs",
               "symbol": "prepare"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/response_archive.rs",
+              "symbol": "verify_receipt"
             },
             {
               "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/retained_selector.rs",

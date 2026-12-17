@@ -4,7 +4,7 @@ use super::{
     frozen_collection_selector, frozen_pipeline, frozen_pools,
     intent_replay::canonical,
     late_registration, offline_stage, operator_checkout, operator_inputs, private_artifacts,
-    registered_stage, selector_stage,
+    registered_stage, response_archive, selector_stage,
     transport::{digest, is_digest},
 };
 use private_artifacts::{private_directory, read_pinned_file, read_private_file};
@@ -21,6 +21,7 @@ use std::{
 
 const INPUT_LIMIT: usize = 16_384;
 const JSON_LIMIT: usize = 4_000_000;
+const CAPTURE_RECEIPT_LIMIT: usize = 16_384;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -123,6 +124,70 @@ fn check_reference_closure(
         return Err("retained reference grade closure binding mismatch".into());
     }
     Ok(())
+}
+
+fn verify_captured_response(
+    root: &Path,
+    pins: &EvidencePins,
+    operation: &Value,
+    row: &Value,
+) -> Result<(), String> {
+    let id = operation["operation_id"]
+        .as_str()
+        .ok_or("retained capture operation missing")?;
+    let slot = root.join(id);
+    private_directory(&slot).map_err(|error| format!("retained capture slot {id}: {error}"))?;
+    let files = fs::read_dir(&slot).map_err(|_| "retained capture slot unavailable")?;
+    let inventory_error = || format!("retained capture slot {id} inventory mismatch");
+    let mut seen = 0;
+    for entry in files.take(3) {
+        let name = entry.map_err(|_| inventory_error())?.file_name();
+        if name != "receipt.json" && name != "response.bin" {
+            return Err(inventory_error());
+        }
+        seen += 1;
+    }
+    if seen != 2 {
+        return Err(inventory_error());
+    }
+    let receipt_pin = row["receipt_sha256"]
+        .as_str()
+        .ok_or("retained capture receipt pin missing")?;
+    let receipt = read_pinned_file(
+        &slot.join("receipt.json"),
+        receipt_pin,
+        CAPTURE_RECEIPT_LIMIT,
+        true,
+    )
+    .and_then(|raw| {
+        response_archive::verify_receipt(
+            &raw,
+            &json!({
+                "stage_uuid": pins.stage_uuid,
+                "source_revision": pins.source_revision,
+                "operation_id": id,
+                "request_sha256": operation["request"]["body_sha256"],
+            }),
+        )
+    })
+    .map_err(|error| format!("retained capture receipt {id}: {error}"))?;
+    if !is_digest(&receipt.response_body_sha256)
+        || row["response_sha256"] != receipt.response_body_sha256
+        || row["response_body_bytes"] != receipt.response_body_bytes
+        || receipt.response_body_bytes > capture_schedule::MAX_RESPONSE_BYTES
+        || row
+            .get("response_status")
+            .is_some_and(|status| *status != receipt.http_status)
+    {
+        return Err(format!("retained capture response {id} inventory mismatch"));
+    }
+    read_private_file(
+        &slot.join("response.bin"),
+        receipt.response_body_bytes,
+        true,
+    )
+    .and_then(|body| receipt.verify_body(&body))
+    .map_err(|error| format!("retained capture response {id}: {error}"))
 }
 
 fn capture_context_projection(
@@ -251,6 +316,7 @@ fn capture_context_projection(
             );
         }
         if row["status"] == "captured" {
+            verify_captured_response(root, pins, operation, row)?;
             let name = format!("context-{:04}.json", index + 1);
             if row["context_artifact"] != name {
                 return Err("retained capture context ordinal mismatch".into());
@@ -369,8 +435,26 @@ pub(super) async fn cli(args: &[OsString]) -> Result<(), String> {
             "retained pair output must be outside the checkout and stage custody roots".into(),
         );
     }
-    let artifacts = prepare(&verified, &pins, pin("--retained-input-sha256")?).await?;
-    artifacts.publish(dest, parent)
+    prepare_and_publish(
+        &verified,
+        &pins,
+        pin("--retained-input-sha256")?,
+        dest,
+        parent,
+    )
+    .await
+}
+
+async fn prepare_and_publish(
+    verified: &operator_inputs::VerifiedOperatorInputs,
+    pins: &EvidencePins,
+    input_pin: &str,
+    dest: &Path,
+    parent: &Path,
+) -> Result<(), String> {
+    prepare(verified, pins, input_pin)
+        .await?
+        .publish(dest, parent)
 }
 
 struct PairArtifacts {
@@ -511,7 +595,7 @@ impl PairArtifacts {
 pub(crate) mod tests {
     use super::*;
     use crate::{
-        capture_artifacts::{CaptureArchive, CapturedContext},
+        capture_artifacts::{ArchivedResponse, CaptureArchive, CapturedContext},
         selector_stage::retained::tests::seal_fixture,
     };
 
@@ -591,7 +675,7 @@ pub(crate) mod tests {
         let schedule =
             capture_schedule::prepare(&capture, &digest(&capture), PROTOCOL, &digest(PROTOCOL))
                 .unwrap();
-        let capture_archive =
+        let mut capture_archive =
             CaptureArchive::create(&directories["capture_receipts"], &schedule, &capture).unwrap();
         let qualification = json!({
             "schema":"coverage-operator-authority-receipt/1", "decision":"allow", "scope":"protected-source-capture",
@@ -635,7 +719,9 @@ pub(crate) mod tests {
         }
         let text = "Retained café 🦀 excerpt.";
         let context = CapturedContext::from_markdown(text);
+        let response = canonical(&json!({"success":true,"data":{"markdown":text}})).unwrap();
         let mut attempts = 0;
+        let mut captured = Vec::new();
         let mut rows = Vec::new();
         for (index, op) in schedule["operations"]
             .as_array()
@@ -647,17 +733,35 @@ pub(crate) mod tests {
                 json!({"status":op["status"], "attempted":false})
             } else {
                 attempts += 1;
-                if index == 0 {
+                if index != 1 && captured.len() < 2 {
+                    let id = op["operation_id"].as_str().unwrap();
+                    let receipt_pin = capture_archive
+                        .write_response(
+                            id,
+                            op["request"]["body_sha256"].as_str().unwrap(),
+                            ArchivedResponse {
+                                complete: true,
+                                status: "complete",
+                                http_status: Some(200),
+                                body: &response,
+                            },
+                        )
+                        .unwrap();
                     let (name, pin) = capture_archive.write_context(index, &context).unwrap();
-                    json!({"status":"captured", "attempted":true, "context_artifact":name,
-                    "context_artifact_sha256":pin,"context_sha256":context.sha256,"context_characters":context.characters})
+                    captured.push((index, id));
+                    json!({"status":"captured", "attempted":true, "receipt_sha256":receipt_pin,
+                    "response_status":200,"response_sha256":digest(&response),"response_body_bytes":response.len(),
+                    "response_content_encoding":"identity",
+                    "context_artifact":name,"context_artifact_sha256":pin,"context_sha256":context.sha256,
+                    "context_characters":context.characters,"context_truncated":context.truncated})
                 } else {
                     json!({"status":"source_response_failure","attempted":true})
                 }
             };
             rows.push(row);
         }
-        assert!(attempts > 1);
+        assert!(attempts > 2);
+        assert_eq!(captured.len(), 2);
         let state = json!({
             "stage_uuid":stage,"source_revision":revision,"source_manifest_sha256":digest(&capture),
             "protocol_sha256":digest(PROTOCOL),"cohorts_sha256":manifest["cohorts_sha256"],"candidate_identity_sha256":digest(IDENTITY),
@@ -755,6 +859,114 @@ pub(crate) mod tests {
         assert_eq!(pairs[0]["critical_checks"].as_array().unwrap().len(), 4);
         assert_eq!(pairs[7]["orders"]["w0"].as_array().unwrap().len(), 41);
         assert_eq!(pairs[7]["orders"]["w0"][40], "c40");
+        let (source_index, id) = captured[1];
+        let slot = capture_root.join(id);
+        let receipt_path = slot.join("receipt.json");
+        let body_path = slot.join("response.bin");
+        let receipt_raw = fs::read(&receipt_path).unwrap();
+        let inventory_path = capture_root.join("inventory.json");
+        let inventory_raw = fs::read(&inventory_path).unwrap();
+        let inventory = parse_json(&inventory_raw).unwrap();
+        let dest = root.join("refused-pair-output");
+        let assert_refused = async |pins: &EvidencePins, message: &str| {
+            let error = prepare_and_publish(&verified, pins, &digest_input, &dest, root)
+                .await
+                .unwrap_err();
+            assert!(error.contains(message), "{message}: {error}");
+            assert!(matches!(
+                fs::symlink_metadata(&dest).unwrap_err().kind(),
+                std::io::ErrorKind::NotFound
+            ));
+        };
+        // Leave the pinned inventory and the captured context intact while altering each archive file.
+        for (path, original, error) in [
+            (
+                &receipt_path,
+                receipt_raw.as_slice(),
+                "retained capture receipt",
+            ),
+            (&body_path, response.as_slice(), "retained capture response"),
+        ] {
+            let held = root.join("temporarily-absent-response-artifact");
+            fs::rename(path, &held).unwrap();
+            assert_refused(&pins, "inventory mismatch").await;
+            fs::rename(held, path).unwrap();
+
+            let mut corrupted = original.to_vec();
+            corrupted[0] ^= 1;
+            fs::write(path, &corrupted).unwrap();
+            assert_refused(&pins, error).await;
+            fs::write(path, original).unwrap();
+        }
+        let oversized = vec![b'x'; CAPTURE_RECEIPT_LIMIT + 1];
+        fs::write(&receipt_path, oversized).unwrap();
+        assert_refused(&pins, "file type or size invalid").await;
+        fs::write(&receipt_path, &receipt_raw).unwrap();
+        fs::write(
+            &body_path,
+            vec![b'x'; capture_schedule::MAX_RESPONSE_BYTES + 1],
+        )
+        .unwrap();
+        assert_refused(&pins, "file type or size invalid").await;
+        fs::write(&body_path, &response).unwrap();
+
+        // Re-pin the published inventory as well as its receipt to test contents independently of digests.
+        let reseal = |inventory: &Value, pins: &mut EvidencePins| {
+            let raw = frozen_pipeline::canonical_line(inventory).unwrap();
+            pins.capture_inventory_sha256 = digest(&raw);
+            fs::write(&inventory_path, raw).unwrap();
+        };
+        for (field, bad, error) in [
+            (
+                "operation_id",
+                json!(captured[0].1),
+                "archive receipt binding mismatch",
+            ),
+            (
+                "request_body_sha256",
+                json!("d".repeat(64)),
+                "archive receipt binding mismatch",
+            ),
+            (
+                "source_revision",
+                json!("f".repeat(40)),
+                "archive receipt binding mismatch",
+            ),
+            (
+                "stage_uuid",
+                json!(packet_stage),
+                "archive receipt binding mismatch",
+            ),
+            (
+                "complete",
+                json!(false),
+                "requires a complete successful response",
+            ),
+            (
+                "response_body_sha256",
+                json!("d".repeat(64)),
+                "response inventory mismatch",
+            ),
+        ] {
+            let mut receipt = parse_json(&receipt_raw).unwrap();
+            receipt[field] = bad;
+            let edited_receipt = frozen_pools::document(&receipt).unwrap();
+            fs::write(&receipt_path, &edited_receipt).unwrap();
+            let mut edited_inventory = inventory.clone();
+            edited_inventory["sources"][source_index]["receipt_sha256"] =
+                json!(digest(&edited_receipt));
+            reseal(&edited_inventory, &mut pins);
+            let reason = if field == "response_body_sha256" {
+                format!("retained capture response {id} inventory mismatch")
+            } else {
+                error.into()
+            };
+            assert_refused(&pins, &reason).await;
+        }
+        fs::write(&receipt_path, &receipt_raw).unwrap();
+        fs::write(&inventory_path, &inventory_raw).unwrap();
+        pins.capture_inventory_sha256 = digest(&inventory_raw);
+
         let previous = pins.selector_terminal_sha256.clone();
         let mut tampered = terminal.clone();
         tampered["resource_observations"][0]["operation_id"] = json!("foreign-operation");
@@ -801,14 +1013,14 @@ pub(crate) mod tests {
                     json!({"w0":read_order("w0"),"candidate":read_order("candidate")})
                 })
                 .collect::<Vec<_>>();
+            for (index, _) in &captured {
+                let name = format!("context-{:04}.json", index + 1);
+                fs::copy(capture_root.join(&name), path.join(&name)).unwrap();
+            }
             for (name, bytes) in [
                 (
                     "production-inventory.json",
                     fs::read(capture_root.join("inventory.json")).unwrap(),
-                ),
-                (
-                    "context-0001.json",
-                    fs::read(capture_root.join("context-0001.json")).unwrap(),
                 ),
                 ("production-pipeline.json", canonical(pipeline).unwrap()),
                 (

@@ -26,12 +26,16 @@ struct ReviewedTestSource<'a> {
     current_bytes: usize,
 }
 
-const RETAINED_PAIR_ORACLE: ReviewedTestSource<'static> = ReviewedTestSource {
-    path: "tests/test_coverage_study_core.py",
-    baseline_blob: "a963c31cf430b13f996aa80c7fc4ee5092ded336",
-    current_blob: "81e0d5a37dc689ce1b2f764ffbd7bae5e5227d40",
-    current_sha256: "899336e011a3364422c7a8084686b542f8be4983faa2d24fce68a1c4c43e11e9",
-    current_bytes: 48838,
+const RETAINED_PAIR_ORACLE: ReviewedTestSource<'static> = {
+    let (path, current_sha256, current_bytes) =
+        crate::snapshot_fixture_amendment::o07_study_test_afterimage();
+    ReviewedTestSource {
+        path,
+        baseline_blob: "a963c31cf430b13f996aa80c7fc4ee5092ded336",
+        current_blob: "81e0d5a37dc689ce1b2f764ffbd7bae5e5227d40",
+        current_sha256,
+        current_bytes,
+    }
 };
 
 fn verify_test_successor(

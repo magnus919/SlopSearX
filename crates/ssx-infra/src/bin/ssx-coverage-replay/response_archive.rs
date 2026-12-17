@@ -23,9 +23,18 @@ pub(super) struct Receipt {
     pub(super) source_revision: String,
     complete: bool,
     status: String,
-    http_status: u16,
+    pub(super) http_status: u16,
     pub(super) response_body_sha256: String,
-    response_body_bytes: usize,
+    pub(super) response_body_bytes: usize,
+}
+
+impl Receipt {
+    pub(super) fn verify_body(&self, body: &[u8]) -> Result<(), String> {
+        if body.len() != self.response_body_bytes || digest(body) != self.response_body_sha256 {
+            return Err("archive response digest or length mismatch".into());
+        }
+        Ok(())
+    }
 }
 
 fn directory(path: &Path, private: bool) -> Result<(), String> {
@@ -155,14 +164,21 @@ pub(super) fn read_archive(
     if digest(&raw) != pin {
         return Err("archive receipt digest mismatch".into());
     }
-    let receipt: Receipt = serde_json::from_slice(&raw).map_err(|_| "invalid archive receipt")?;
-    let wire: Value = serde_json::from_slice(&raw).map_err(|_| "invalid archive receipt")?;
+    let receipt = verify_receipt(&raw, request)?;
+    let body = read_file(&slot.join("response.bin"), MAX_RESPONSE_BYTES)?;
+    receipt.verify_body(&body)?;
+    Ok((receipt, body))
+}
+
+pub(super) fn verify_receipt(raw: &[u8], request: &Value) -> Result<Receipt, String> {
+    let receipt: Receipt = serde_json::from_slice(raw).map_err(|_| "invalid archive receipt")?;
+    let wire: Value = serde_json::from_slice(raw).map_err(|_| "invalid archive receipt")?;
     if document(&wire)? != raw {
         return Err("archive receipt is not canonical".into());
     }
     if receipt.schema != "intent-ranking-response-archive/1"
-        || receipt.stage_uuid != stage_id
-        || receipt.operation_id != operation_id
+        || request["stage_uuid"] != receipt.stage_uuid.as_str()
+        || request["operation_id"] != receipt.operation_id.as_str()
         || request["request_sha256"] != receipt.request_body_sha256.as_str()
         || request["source_revision"] != receipt.source_revision.as_str()
     {
@@ -174,9 +190,5 @@ pub(super) fn read_archive(
     {
         return Err("archive receipt requires a complete successful response".into());
     }
-    let body = read_file(&slot.join("response.bin"), MAX_RESPONSE_BYTES)?;
-    if body.len() != receipt.response_body_bytes || digest(&body) != receipt.response_body_sha256 {
-        return Err("archive response digest or length mismatch".into());
-    }
-    Ok((receipt, body))
+    Ok(receipt)
 }

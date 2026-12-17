@@ -125,8 +125,11 @@ these fields.
 
 The command reads those artifacts under the configured private roots. It matches
 the late receipt to the initial registration and the reconstructed task and
-capture manifests. It verifies the capture schedule and preserves ordinary
-failures, URL eligibility and source aliases. It checks selector result and
+capture manifests. For every captured source, it reopens the archived receipt
+and response under their original size limits and checks the registered request,
+operation, stage and revision against the pinned inventory before reading the
+context. Ordinary failures, URL eligibility and source aliases keep their
+registered disposition. The command checks selector result and
 observation pins in registered order and replays the archived request bindings
 and raw responses. Neutral, repeat, rotation and navigation operations must be
 complete. Only the base research orders enter the pairs, with the W0 prefix
