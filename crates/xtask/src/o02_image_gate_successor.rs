@@ -1110,7 +1110,7 @@ pub(super) fn controls(root: &std::path::Path) {
         changed_atom[start] ^= 1;
         assert!(o04_atom_catalog_prior(changed_atom).is_err());
     }
-    let mut changed_unrelated = raw;
+    let mut changed_unrelated = raw.clone();
     changed_unrelated[0] ^= 1;
     assert!(o04_atom_catalog_prior(changed_unrelated).is_err());
     let before_o07 = o07_operator_catalog_prior(before_atom.clone()).unwrap();
