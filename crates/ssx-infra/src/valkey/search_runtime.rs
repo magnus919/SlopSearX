@@ -8,11 +8,11 @@ use crate::{
         register_pilots, scholarly_runtime::ScholarlySettings,
     },
     http::{AdapterHttp, Cancellation},
-    jev::{JevConfig, JevRouter},
-    rerank::{self, HostReranker, JevReranker, NoopUsage},
+    jev::JevConfig,
+    rerank,
     search::{
-        DistributedClientAdmission, EngineBinding, RerankStage, SearchDependencies, SearchError,
-        SearchService, SearchSettings, Suggestions, SystemSearchClock,
+        DistributedClientAdmission, EngineBinding, SearchDependencies, SearchError, SearchService,
+        SearchSettings, Suggestions, SystemSearchClock,
     },
     suggest::SuggestionService,
     valkey::{Valkey, cache::ValkeyCache, rate::DistributedQuota},
@@ -35,6 +35,10 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+
+#[path = "jev_startup.rs"]
+mod jev_startup;
+use jev_startup::prepare_jev;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -170,35 +174,6 @@ impl SearchRuntime {
             Err(failures.join("; "))
         }
     }
-}
-
-async fn prepare_jev(
-    routing: Option<JevConfig>,
-    reranking: Option<rerank::JevConfig>,
-    registry: &Registry,
-    store: &Arc<Valkey>,
-    deadline: tokio::time::Instant,
-) -> (Option<Arc<JevRouter>>, Option<Arc<dyn RerankStage>>) {
-    let jev = if let Some(routing) = routing {
-        match JevRouter::new_ready(routing, registry.clone(), deadline, Cancellation::default())
-            .await
-        {
-            Ok((router, _)) => Some(Arc::new(router.with_routing_cache(store.clone()))),
-            Err(error) => {
-                // The required outbound client is already ready. Do not publish
-                // partially enabled Jev or retain its distinct cache identity.
-                eprintln!("Optional Jev disabled after startup HTTP preparation failed: {error:?}");
-                return (None, None);
-            }
-        }
-    } else {
-        None
-    };
-    let reranker = reranking.map(|reranking| {
-        let provider = Arc::new(JevReranker::new(reranking, Arc::new(NoopUsage)));
-        Arc::new(HostReranker::new(provider)) as Arc<dyn RerankStage>
-    });
-    (jev, reranker)
 }
 
 /// Assemble the selected native adapters with owned HTTP, a canonical Valkey
@@ -457,10 +432,10 @@ pub async fn assemble_search(
         settings.jev_routing,
         settings.jev_reranking,
         &registry,
-        &store,
         tokio::time::Instant::now() + budget,
     )
     .await;
+    let jev = jev.map(|router| Arc::new(router.with_routing_cache(store.clone())));
     let jev_routing_enabled = jev.is_some();
     // A shared canonical cache must distinguish replies generated with suggestions enabled.
     let routing_extension = suggestions
@@ -668,33 +643,4 @@ fn github(config: &Config) -> Result<GitHubConfig> {
             .transpose()?;
     }
     Ok(GitHubConfig(engine))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn expired_optional_jev_preparation_disables_both_stages() {
-        let env = BTreeMap::from([("TYPESAFE_API_KEY".into(), "startup-fixture-only".into())]);
-        let routing = JevConfig::from_environment(&env);
-        let reranking = rerank::JevConfig::from_environment(&env);
-        assert!(routing.is_some() && reranking.is_some());
-        let store = Arc::new(Valkey::new("redis://127.0.0.1:1", Duration::from_secs(1)).unwrap());
-        let deadline = tokio::time::Instant::now();
-        let (router, reranker) = prepare_jev(
-            routing,
-            reranking,
-            &Registry::builtins().unwrap(),
-            &store,
-            deadline,
-        )
-        .await;
-        assert!(router.is_none() && reranker.is_none());
-        assert!(!store.is_closed());
-        assert!(matches!(
-            AdapterHttp::new_ready(deadline, Cancellation::default()).await,
-            Err(crate::http::Error::Deadline)
-        ));
-    }
 }

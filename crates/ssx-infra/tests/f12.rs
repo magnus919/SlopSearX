@@ -1,6 +1,13 @@
 use ssx_application::{policy::*, scope::*};
 use ssx_domain::{FiniteF64, SearchRequest};
-use ssx_infra::{jev::*, valkey::*};
+use ssx_infra::{
+    http,
+    jev::{self, *},
+    rerank, search,
+    valkey::*,
+};
+#[path = "../src/valkey/jev_startup.rs"]
+mod jev_startup;
 use ssx_json::{Value, json};
 use ssx_registry::Registry;
 use std::{
@@ -864,4 +871,21 @@ async fn source_overflow_per_field_corrections_and_signed_zero_order() {
     assert_eq!(zero.count(), 1);
     r.shutdown().await;
     store.close().await;
+}
+
+#[tokio::test]
+async fn expired_optional_jev_preparation_disables_both_stages() {
+    let env = BTreeMap::from([("TYPESAFE_API_KEY".into(), "startup-fixture-only".into())]);
+    let routing = JevConfig::from_environment(&env);
+    let reranking = rerank::JevConfig::from_environment(&env);
+    assert!(routing.is_some() && reranking.is_some());
+    let deadline = tokio::time::Instant::now();
+    let (router, reranker) =
+        jev_startup::prepare_jev(routing, reranking, &Registry::builtins().unwrap(), deadline)
+            .await;
+    assert!(router.is_none() && reranker.is_none());
+    assert!(matches!(
+        http::AdapterHttp::new_ready(deadline, http::Cancellation::default()).await,
+        Err(http::Error::Deadline)
+    ));
 }
