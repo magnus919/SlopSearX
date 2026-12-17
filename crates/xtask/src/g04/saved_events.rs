@@ -165,11 +165,8 @@ fn cursor(value: &Value) -> Option<(u64, u64)> {
     let (a, b) = raw.split_once('-')?;
     let first = a.parse::<u64>().ok()?;
     let second = b.parse::<u64>().ok()?;
-    (first <= (1 << 53) - 1
-        && second <= (1 << 53) - 1
-        && a == first.to_string()
-        && b == second.to_string())
-    .then_some((first, second))
+    (first < (1 << 53) && second < (1 << 53) && a == first.to_string() && b == second.to_string())
+        .then_some((first, second))
 }
 
 fn valid_checkpoint(reader: &Value) -> bool {
