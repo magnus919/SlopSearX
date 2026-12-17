@@ -1,11 +1,13 @@
 //! Valkey-backed search composition for native executable roots.
 use crate::{
     adapters::{
-        BroadApiConfig, CommunityConfig, CratesConfig, DockerHubConfig, F10Admission, GitHubConfig,
-        HtmlConfig, NpmConfig, PackageConfig, PilotConfig, PyPIConfig, RubyGemsConfig,
-        VulnerabilitySettings, WikipediaConfig, arxiv_expat::AtomPool, nvd::NvdAdapter,
-        openalex_runtime, register_broad_api, register_community, register_packages,
-        register_pilots, scholarly_runtime::ScholarlySettings,
+        BiomedicalSettings, BroadApiConfig, CatalogMediaSettings, CommunityConfig, CratesConfig,
+        DockerHubConfig, F10Admission, GitHubConfig, HtmlConfig, NpmConfig, PackageConfig,
+        PilotConfig, PyPIConfig, RegulatorySettings, RubyGemsConfig, VulnerabilitySettings,
+        WikipediaConfig, arxiv_expat::AtomPool, nvd::NvdAdapter, openalex_runtime,
+        register_biomedical, register_broad_api, register_catalog_media, register_community,
+        register_packages, register_pilots, register_regulatory,
+        scholarly_runtime::ScholarlySettings,
     },
     http::{AdapterHttp, Cancellation},
     jev::JevConfig,
@@ -43,7 +45,7 @@ use jev_startup::prepare_jev;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 /// Adapters whose typed settings are projected by this runtime constructor.
-pub const CONFIGURED_SEARCH_ENGINES: [&str; 11] = [
+pub const CONFIGURED_SEARCH_ENGINES: [&str; 25] = [
     "wikipedia",
     "npm",
     "crates",
@@ -55,6 +57,20 @@ pub const CONFIGURED_SEARCH_ENGINES: [&str; 11] = [
     "duckduckgo",
     "google",
     "openalex",
+    "clinicaltrials",
+    "europepmc",
+    "pubmed",
+    "pubchem",
+    "uniprot",
+    "edgar",
+    "fred",
+    "openfda",
+    "oyez",
+    "openlibrary",
+    "musicbrainz",
+    "tmdb",
+    "nominatim",
+    "internetarchive",
 ];
 /// Native HTTP default set, held constant as newly bound adapters are admitted.
 pub const DEFAULT_SEARCH_ENGINES: [&str; 8] = [
@@ -352,6 +368,51 @@ pub async fn assemble_search(
             admission.clone(),
             settings.openalex,
             lifecycle.clone(),
+        )?;
+    }
+    if [
+        "clinicaltrials",
+        "europepmc",
+        "pubmed",
+        "pubchem",
+        "uniprot",
+    ]
+    .iter()
+    .any(|name| engine_names.contains(*name))
+    {
+        register_biomedical(
+            &mut registry,
+            http.clone(),
+            admission.clone(),
+            BiomedicalSettings::from_resolved(&config),
+        )?;
+    }
+    if ["edgar", "fred", "openfda", "oyez"]
+        .iter()
+        .any(|name| engine_names.contains(*name))
+    {
+        register_regulatory(
+            &mut registry,
+            http.clone(),
+            admission.clone(),
+            RegulatorySettings::from_resolved(&config),
+        )?;
+    }
+    if [
+        "openlibrary",
+        "musicbrainz",
+        "tmdb",
+        "nominatim",
+        "internetarchive",
+    ]
+    .iter()
+    .any(|name| engine_names.contains(*name))
+    {
+        register_catalog_media(
+            &mut registry,
+            http.clone(),
+            admission.clone(),
+            CatalogMediaSettings::from_resolved(&config),
         )?;
     }
     let engine_bindings = engine_names

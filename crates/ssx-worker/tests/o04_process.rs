@@ -1,5 +1,8 @@
-//! Packaged research worker against a private Valkey and loopback Wikipedia fixture.
+//! Packaged research worker against a private Valkey and loopback provider fixtures.
 #![cfg(unix)]
+
+#[path = "../../ssx-infra/tests/support/packaged_loopback.rs"]
+mod packaged_loopback;
 
 use ssx_domain::{
     FiniteF64, JobId, TenantId,
@@ -93,20 +96,18 @@ fn private_valkey(dir: &Path) -> (Process, PathBuf) {
     (process, socket)
 }
 
-fn wikipedia_fixture() -> (SocketAddr, thread::JoinHandle<Vec<String>>) {
+fn upstream_fixture(
+    bodies: &'static [&'static str],
+) -> (SocketAddr, thread::JoinHandle<Vec<String>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let address = listener.local_addr().unwrap();
     let worker = thread::spawn(move || {
-        let bodies = [
-            r#"["fixture query",["O04 article"],[],[]]"#,
-            r#"{"query":{"pages":{"1":{"title":"O04 article","extract":"private fixture result"}}}}"#,
-        ];
         let mut requests = Vec::new();
         for body in bodies {
             let end = Instant::now() + DEADLINE;
             let mut stream = loop {
-                assert!(Instant::now() < end, "Wikipedia fixture request timeout");
+                assert!(Instant::now() < end, "upstream fixture request timeout");
                 match listener.accept() {
                     Ok((stream, _)) => break stream,
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -180,7 +181,7 @@ async fn load(store: &ResearchStore, id: &str) -> ResearchJob {
     }
 }
 
-fn worker_command(config: &Path, socket: &Path) -> Command {
+fn worker_command(config: &Path, socket: &Path, fixture: SocketAddr) -> Command {
     let mut command = Command::new(WORKER);
     command
         .arg("research")
@@ -189,6 +190,9 @@ fn worker_command(config: &Path, socket: &Path) -> Command {
         .env("SLOPSEARX_CONFIG", config)
         .env("MCP_NATIVE_TENANTS", "worker-owner")
         .env("MCP_NATIVE_ENGINES", "wikipedia")
+        .env("HTTP_PROXY", format!("http://{fixture}"))
+        .env("HTTPS_PROXY", format!("http://{fixture}"))
+        .env("NO_PROXY", "127.0.0.1")
         .stdin(Stdio::null());
     command
 }
@@ -206,9 +210,22 @@ fn wait_for_exit(worker: &mut Process, reason: &str) -> ExitStatus {
 
 #[tokio::test]
 async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm() {
+    if packaged_loopback::run_isolated(
+        "packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm",
+    )
+    .unwrap()
+    {
+        return;
+    }
     let scratch = Scratch::create();
     let (_valkey_process, socket) = private_valkey(&scratch.0);
-    let (upstream, fixture) = wikipedia_fixture();
+    let (upstream, fixture) = upstream_fixture(&[
+        r#"["fixture query",["O04 article"],[],[]]"#,
+        r#"{"query":{"pages":{"1":{"title":"O04 article","extract":"private fixture result"}}}}"#,
+    ]);
+    let (library, library_fixture) = upstream_fixture(&[
+        r#"{"docs":[{"key":"/works/OL1W","title":"Packaged Worker Library"}]}"#,
+    ]);
     let backend = std::sync::Arc::new(
         Valkey::new(
             &format!("unix://{}", socket.display()),
@@ -224,20 +241,42 @@ async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm
     jobs.create(&seed("worker-owner", "job-worker-owned"))
         .await
         .unwrap();
+    let mut library_job = seed("worker-owner", "job-worker-library");
+    library_job.queries[0].engines = vec!["openlibrary".into()];
+    jobs.create(&library_job).await.unwrap();
     foreign_jobs
         .create(&seed("foreign-owner", "job-foreign-owned"))
         .await
         .unwrap();
     let config = scratch.0.join("config.yml");
+    let endpoints = [
+        ("wikipedia", upstream, "/w/api.php"),
+        ("openlibrary", library, "/openlibrary"),
+        ("europepmc", library, "/europepmc"),
+    ];
+    let mut engines = serde_json::Map::new();
+    for &(engine, endpoint, path) in &endpoints {
+        engines.insert(
+            engine.to_owned(),
+            serde_json::json!({
+                "base_url": format!("http://{endpoint}{path}"),
+                "enabled": engine != "europepmc",
+            }),
+        );
+    }
     fs::write(
         &config,
-        format!(
-            "engines:\n  wikipedia:\n    enabled: true\n    base_url: http://{upstream}/w/api.php\n"
-        ),
+        serde_json::to_vec(&serde_json::json!({"engines": engines})).unwrap(),
     )
     .unwrap();
+    let checked_worker_command = |engines| {
+        let mut command = worker_command(&config, &socket, upstream);
+        command.env("MCP_NATIVE_ENGINES", engines);
+        packaged_loopback::verify_config(&endpoints, &command).unwrap();
+        command
+    };
     let mut denied = Process(
-        worker_command(&config, &socket)
+        checked_worker_command("wikipedia")
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
@@ -260,10 +299,34 @@ async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm
         diagnostics.contains("MCP_GRANT_RESEARCH=1"),
         "{diagnostics}"
     );
-    assert_eq!(load(&jobs, "job-worker-owned").await.state, "queued");
+    let mut disabled = Process(
+        checked_worker_command("europepmc")
+            .env("MCP_GRANT_RESEARCH", "true")
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start worker selecting a disabled adapter"),
+    );
+    let exit = wait_for_exit(&mut disabled, "worker accepted a disabled adapter");
+    assert!(!exit.success(), "worker accepted a disabled adapter");
+    diagnostics.clear();
+    disabled
+        .0
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut diagnostics)
+        .unwrap();
+    assert!(
+        diagnostics.contains("selected adapter is disabled by configuration"),
+        "{diagnostics}"
+    );
+    for id in ["job-worker-owned", "job-worker-library"] {
+        assert_eq!(load(&jobs, id).await.state, "queued");
+    }
 
     let mut worker = Process(
-        worker_command(&config, &socket)
+        checked_worker_command("wikipedia,openlibrary")
             .env("MCP_GRANT_RESEARCH", "true")
             .stdout(Stdio::piped())
             .spawn()
@@ -285,22 +348,28 @@ async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm
         "{ready}"
     );
     let end = Instant::now() + DEADLINE;
-    let completed = loop {
-        let owned = load(&jobs, "job-worker-owned").await;
-        if matches!(
-            owned.state.as_str(),
-            "succeeded" | "partial" | "failed" | "expired"
-        ) {
-            break owned;
-        }
-        assert!(
-            Instant::now() < end,
-            "worker did not finish seeded job: {owned:?}"
+    for id in ["job-worker-owned", "job-worker-library"] {
+        let completed = loop {
+            let owned = load(&jobs, id).await;
+            if matches!(
+                owned.state.as_str(),
+                "succeeded" | "partial" | "failed" | "expired"
+            ) {
+                break owned;
+            }
+            assert!(
+                Instant::now() < end,
+                "worker did not finish seeded job: {owned:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        };
+        assert_eq!(completed.state, "succeeded", "{completed:?}");
+        assert_eq!(completed.queries[0].attempts.len(), 1, "{completed:?}");
+        assert_eq!(
+            completed.queries[0].attempts[0].result_count, 1,
+            "{completed:?}"
         );
-        tokio::time::sleep(Duration::from_millis(40)).await;
-    };
-    assert_eq!(completed.state, "succeeded", "{completed:?}");
-    assert!(!completed.queries[0].attempts.is_empty());
+    }
     assert_eq!(
         load(&foreign_jobs, "job-foreign-owned").await.state,
         "queued"
@@ -309,6 +378,13 @@ async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm
     assert_eq!(requests.len(), 2);
     assert!(requests[0].contains("action=opensearch"));
     assert!(requests[1].contains("action=query"));
+    let library_requests = library_fixture.join().unwrap();
+    assert_eq!(library_requests.len(), 1);
+    assert!(
+        library_requests[0].starts_with("GET /openlibrary?")
+            && library_requests[0].contains("q=fixture+query"),
+        "{library_requests:?}"
+    );
     assert!(
         Command::new("/bin/kill")
             .args(["-TERM", &worker.0.id().to_string()])
