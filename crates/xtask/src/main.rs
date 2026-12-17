@@ -30,6 +30,7 @@ mod o01;
 mod o02_health_retirement;
 mod o02_upstream_contracts;
 mod o03;
+mod o05;
 mod o06;
 mod replay;
 #[path = "../../../docs/rust-rewrite/snapshot-fixture-amendment/validator.rs"]
@@ -569,6 +570,7 @@ fn execute(root: &Path, id: &str, records: &mut Vec<Value>) -> Result<()> {
         "O01" => o01::check(root, records),
         "O02" => o06::check_operations(root, records),
         "O03" => o03::check(root, records),
+        "O05" => o05::check(root, records),
         "O06" => o06::check(root, records),
         "F01" | "F02" => source_check(root, id, records),
         "F04" => replay::check(root, records),
@@ -859,6 +861,8 @@ fn main() {
         "OAuth wire endpoints and all-network transport authentication with real clients/private Valkey; no provider, production cutover or browser identity claim"
     } else if id == "T04" {
         "authoritative machine OAuth state and atomic transitions with private Valkey; no endpoint, OIDC, provider or deployment claim"
+    } else if id == "O05" {
+        "scoped Python-free native test replacement and exact residual source inventory. Full qualification remains incomplete"
     } else if id == "O06" {
         "additive CI inventory, native helpers and protected review trust preparation; pending-owner mappings are not semantic parity or cutover evidence"
     } else {

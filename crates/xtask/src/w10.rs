@@ -20,6 +20,7 @@ const CASES: &[&str] = &[
     "w10_saved::w10_saved_acknowledgement_replays_during_definition_grace",
     "w10_saved::w10_saved_acknowledgement_distinguishes_consumer_capacity",
     "w10_saved::index::w10_combined_index_cursor_evidence",
+    crate::o05::REVOKED_SAVED_CASE,
     "w10_saved::index::w10_research_retry_keeps_authorized_attempt_snapshots",
     "w10_saved::index::w10_fractional_cursors_and_renewed_research_ttl",
     "w10_saved::index::w10_event_inbox_continuation_is_readonly",

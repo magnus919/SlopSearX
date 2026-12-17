@@ -1,0 +1,587 @@
+//! Scoped native replacement evidence. Unresolved source rows prevent completion.
+use crate::{Result, command, load_json, source_check, t08a};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    env, fs,
+    path::{Path, PathBuf},
+};
+
+const BASE: &str = "80a39718041c9a47b722ca626af3f10fbd53e8da";
+const F01_DISPOSITIONS: &str = "docs/rust-rewrite/inventory/python-disposition.json";
+const F01_CONTRACTS: &str = "docs/rust-rewrite/inventory/core-contracts.json";
+const A06_HANDOFFS: &str = "docs/rust-rewrite/a06/source-regression-inventory.json";
+const W00_COVERAGE: &str = "docs/rust-rewrite/w00/coverage.json";
+const SAVED_SOURCE: &str = "tests/test_workflow_recent_indexes.py";
+const SAVED_SOURCE_CASE: &str = "tests/test_workflow_recent_indexes.py::test_console_real_store_fills_past_fifty_policy_revoked_definitions";
+pub(super) const REVOKED_SAVED_CASE: &str =
+    "w10_saved::index::w10_saved_index_skips_policy_revoked_definitions";
+
+fn python_source(path: &str) -> bool {
+    path.ends_with(".py") || path.ends_with(".pyi") || path.ends_with(".pyw")
+}
+
+fn path_set(output: &str) -> BTreeSet<&str> {
+    output
+        .split('\0')
+        .filter(|path| python_source(path))
+        .collect()
+}
+
+fn test_inventory(
+    root: &Path,
+    baseline_ref: &str,
+    records: &mut Vec<Value>,
+) -> Result<BTreeSet<String>> {
+    let baseline = command(
+        root,
+        "git",
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            baseline_ref,
+            "--",
+            "tests",
+            "scripts/tests",
+        ],
+        records,
+    )?;
+    let indexed = command(
+        root,
+        "git",
+        &["ls-files", "-z", "--cached", "--", "tests", "scripts/tests"],
+        records,
+    )?;
+    let untracked = command(
+        root,
+        "git",
+        &[
+            "ls-files",
+            "-z",
+            "--others",
+            "--exclude-standard",
+            "--",
+            "tests",
+            "scripts/tests",
+        ],
+        records,
+    )?;
+    let changed = command(
+        root,
+        "git",
+        &[
+            "diff",
+            "--name-only",
+            "-z",
+            "--diff-filter=MT",
+            baseline_ref,
+            "--",
+            "tests",
+            "scripts/tests",
+        ],
+        records,
+    )?;
+    let staged = command(
+        root,
+        "git",
+        &[
+            "diff",
+            "--cached",
+            "--name-only",
+            "-z",
+            "--diff-filter=MT",
+            baseline_ref,
+            "--",
+            "tests",
+            "scripts/tests",
+        ],
+        records,
+    )?;
+    let baseline = path_set(&baseline);
+    let indexed = path_set(&indexed);
+    let untracked = path_set(&untracked);
+    let candidates: BTreeSet<_> = indexed.union(&untracked).copied().collect();
+    let mut present = BTreeSet::new();
+    for &path in baseline.union(&candidates) {
+        match fs::symlink_metadata(root.join(path)) {
+            Ok(metadata) if !metadata.is_dir() => {
+                present.insert(path);
+            }
+            Ok(_) => (),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+            Err(error) => return Err(format!("O05 inspect source {path}: {error}")),
+        }
+    }
+    let actual: BTreeSet<_> = candidates.intersection(&present).copied().collect();
+    let missing_in_index: BTreeSet<_> = baseline.difference(&indexed).copied().collect();
+    let missing_in_worktree: BTreeSet<_> = baseline.difference(&present).copied().collect();
+    let changed: BTreeSet<_> = path_set(&changed)
+        .into_iter()
+        .chain(path_set(&staged))
+        .collect();
+    let added: Vec<_> = candidates.difference(&baseline).copied().collect();
+    let missing: Vec<_> = missing_in_index
+        .union(&missing_in_worktree)
+        .copied()
+        .collect();
+    records.push(json!({
+        "role":"o05-current-python-test-inventory",
+        "baseline":baseline_ref,
+        "paths": actual,
+        "added":added,
+        "missing":missing,
+        "missing_in_index":missing_in_index,
+        "missing_in_worktree":missing_in_worktree,
+        "changed":changed,
+    }));
+    if baseline.is_empty() || !added.is_empty() || !missing.is_empty() || !changed.is_empty() {
+        return Err("O05 Python test source drift requires a reviewed successor map".into());
+    }
+    Ok(actual.into_iter().map(str::to_owned).collect())
+}
+
+fn unchanged_source(root: &Path, path: &str, records: &mut Vec<Value>) -> Result<String> {
+    let baseline = command(
+        root,
+        "git",
+        &["rev-parse", &format!("{BASE}:{path}")],
+        records,
+    )?;
+    let actual = command(root, "git", &["hash-object", "--", path], records)?;
+    if baseline.trim() != actual.trim() {
+        return Err(format!("O05 source identity drift: {path}"));
+    }
+    Ok(actual.trim().to_owned())
+}
+
+fn array<'a>(value: &'a Value, key: &str) -> Result<&'a [Value]> {
+    value[key]
+        .as_array()
+        .map(Vec::as_slice)
+        .ok_or_else(|| format!("O05 missing {key}"))
+}
+
+fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
+    value[key]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| format!("O05 missing {key}"))
+}
+
+fn classified_paths(f01: &Value, live: &BTreeSet<String>) -> Result<Value> {
+    let mut files = BTreeMap::new();
+    for row in array(f01, "files")? {
+        let path = field(row, "path")?;
+        if files.insert(path, row).is_some() {
+            return Err(format!("O05 duplicate Python disposition: {path}"));
+        }
+    }
+    let wire_only: BTreeSet<_> = array(f01, "client_only_files")?
+        .iter()
+        .map(|row| row.as_str().ok_or("O05 invalid wire-only path"))
+        .collect::<std::result::Result<_, _>>()?;
+    if wire_only != BTreeSet::from(["ssx", "tests/test_native_html_theme_browser.py"])
+        || !wire_only.iter().all(|path| {
+            files
+                .get(path)
+                .is_some_and(|row| row["classification"] == "client-only")
+        })
+    {
+        return Err("O05 F01 wire-client boundary drift".into());
+    }
+    let paths = live.iter().map(|path| {
+        let row = files.get(path.as_str()).ok_or_else(|| format!("O05 missing F01 disposition for {path}"))?;
+        let completion = if path == "tests/test_native_html_theme_browser.py" {
+            "wire-only-client-in-required-legacy-ci"
+        } else if path == SAVED_SOURCE {
+            "one-source-case-linked-other-cases-require-mapping"
+        } else {
+            "native-or-reviewed-redundancy-mapping-open"
+        };
+        Ok(json!({"path":path,"classification":field(row,"classification")?,"migration_owner":field(row,"migration_owner")?,"completion":completion}))
+    }).collect::<Result<Vec<_>>>()?;
+    Ok(json!({"modules":paths,"wire_clients":wire_only}))
+}
+
+fn handoffs(a06: &Value, w00: &Value) -> Result<Value> {
+    let mut source_nodes = BTreeMap::new();
+    for row in array(a06, "cross_surface_handoffs")?
+        .iter()
+        .filter(|row| row["owner"] == "O05")
+    {
+        let source = field(row, "source_identity")?;
+        let path = field(row, "path")?;
+        let completion = if path.starts_with("tests/test_coverage_") {
+            "coverage-owner-evidence-reconciliation-open"
+        } else {
+            "native-or-reviewed-redundancy-mapping-open"
+        };
+        let residual = json!({"source":source,"path":path,"source_function_sha256":field(row,"function_sha256")?,"completion":completion});
+        if source_nodes.insert(source, residual).is_some() {
+            return Err(format!("O05 duplicate source handoff: {source}"));
+        }
+    }
+    if source_nodes.is_empty() {
+        return Err("O05 A06 handoff inventory unexpectedly empty".into());
+    }
+    let saved = array(w00, "source_test_mappings")?
+        .iter()
+        .filter(|row| row["source_test"] == SAVED_SOURCE_CASE)
+        .collect::<Vec<_>>();
+    if saved.len() != 1
+        || saved[0]["remaining_owner"] != "W10/O05 portal workflow composition and policy filtering"
+        || saved[0]["native_tests"]
+            .as_array()
+            .is_none_or(|cases| !cases.is_empty())
+    {
+        return Err("O05 W00 source case does not match its original gap".into());
+    }
+    Ok(
+        json!({"a06_residuals":source_nodes.into_values().collect::<Vec<_>>(), "w00_source_case":SAVED_SOURCE_CASE}),
+    )
+}
+
+fn wire_lanes(inventory: &Value) -> Result<Value> {
+    let key = "rust-ci-successors.yml:optional-python-client";
+    let optional = &inventory[key]["job"];
+    let run = array(optional, "steps")?
+        .iter()
+        .filter_map(|step| step["run"].as_str())
+        .collect::<Vec<_>>();
+    if optional["if"] != "github.event_name == 'workflow_dispatch'"
+        || run != ["python -I -m py_compile ssx\npython -I ssx --help\n"]
+        || inventory
+            .as_object()
+            .ok_or("O05 invalid O06 workflow inventory")?
+            .iter()
+            .filter(|(name, _)| name.starts_with("rust-ci-successors.yml:"))
+            .any(|(_, entry)| {
+                let needs = &entry["job"]["needs"];
+                needs == "optional-python-client"
+                    || needs
+                        .as_array()
+                        .is_some_and(|deps| deps.iter().any(|dep| dep == "optional-python-client"))
+            })
+    {
+        return Err("O05 optional Python wire lane is no longer isolated".into());
+    }
+    let theme = &inventory["ci.yml:native-portal-theme-browser"]["job"];
+    let theme_runs_python = array(theme, "steps")?.iter().any(|step| {
+        step["run"].as_str().is_some_and(|run| {
+            run.contains("python -m pytest")
+                && run.contains("tests/test_native_html_theme_browser.py")
+        })
+    });
+    let theme_required = array(&inventory["ci.yml:integration-ci"]["job"], "needs")?
+        .iter()
+        .any(|name| name == "native-portal-theme-browser");
+    if !theme_runs_python || !theme_required {
+        return Err("O05 native-theme legacy gate changed and needs reconciliation".into());
+    }
+    Ok(json!({
+        "standalone_wire_client": key,
+        "standalone_executable": "ssx",
+        "standalone_disposition": "manual-only client",
+        "required_legacy_theme": "ci.yml:native-portal-theme-browser",
+        "required_legacy_theme_disposition": "Python wire client replacement open"
+    }))
+}
+
+fn interpreter_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let name = lower.strip_suffix(".exe").unwrap_or(&lower);
+    ["python", "pypy"].into_iter().any(|prefix| {
+        name.strip_prefix(prefix)
+            .is_some_and(|suffix| suffix.is_empty() || suffix.as_bytes()[0].is_ascii_digit())
+    })
+}
+
+fn no_python_path(records: &mut Vec<Value>) -> Result<()> {
+    let setting = env::var_os("PATH").ok_or("O05 requires a Python-free build PATH")?;
+    let dirs: Vec<PathBuf> = env::split_paths(&setting).collect();
+    if dirs.is_empty() || dirs.iter().any(|path| !path.is_absolute()) {
+        return Err("O05 PATH must contain only absolute tool directories".into());
+    }
+    for dir in &dirs {
+        for entry in fs::read_dir(dir).map_err(|e| format!("O05 PATH {}: {e}", dir.display()))? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            if entry.file_name().to_str().is_some_and(interpreter_name) {
+                return Err(format!(
+                    "O05 Python interpreter candidate in build PATH: {}",
+                    entry.path().display()
+                ));
+            }
+        }
+    }
+    records.push(json!({"role":"o05-python-free-path","directories":dirs}));
+    Ok(())
+}
+
+fn artifact(stdout: &str, target: &str, kind: &str) -> Result<PathBuf> {
+    let images = stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|row| row["reason"] == "compiler-artifact" && row["target"]["name"] == target)
+        .filter(|row| {
+            row["target"]["kind"]
+                .as_array()
+                .is_some_and(|kinds| kinds.iter().any(|entry| entry == kind))
+        })
+        .filter_map(|row| row["executable"].as_str().map(PathBuf::from))
+        .collect::<Vec<_>>();
+    let [image] = images.as_slice() else {
+        return Err(format!("O05 expected one compiler executable for {target}"));
+    };
+    if !image.is_absolute() || !image.is_file() {
+        return Err(format!("O05 missing compiler executable for {target}"));
+    }
+    Ok(image.clone())
+}
+
+fn exact_case(stdout: &str) -> Result<()> {
+    let expected = format!("test {REVOKED_SAVED_CASE} ... ok");
+    let executed: Vec<_> = stdout
+        .lines()
+        .filter(|line| line.starts_with("test ") && !line.starts_with("test result: "))
+        .collect();
+    if executed != [expected.as_str()]
+        || !stdout
+            .lines()
+            .any(|line| line.starts_with("test result: ok. 1 passed; 0 failed; 0 ignored;"))
+    {
+        return Err("O05 expected one actual passing W10 source successor".into());
+    }
+    Ok(())
+}
+
+fn sha(image: &Path) -> Result<String> {
+    let raw = fs::read(image).map_err(|e| format!("O05 image {}: {e}", image.display()))?;
+    Ok(Sha256::digest(&raw)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
+pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
+    let live = test_inventory(root, BASE, records)?;
+    source_check(root, "F01", records)?;
+    let f01 = load_json(&root.join(F01_DISPOSITIONS))?;
+    let paths = classified_paths(&f01, &live)?;
+    let wire_lanes = wire_lanes(&crate::o06::inventory(root)?)?;
+    let a06 = load_json(&root.join(A06_HANDOFFS))?;
+    let w00 = load_json(&root.join(W00_COVERAGE))?;
+    let source_handoffs = handoffs(&a06, &w00)?;
+    let contracts = load_json(&root.join(F01_CONTRACTS))?;
+    let mut source_contracts = Vec::new();
+    for row in array(&contracts, "records")? {
+        for item in array(row, "mandatory_regressions")? {
+            let reference = item
+                .as_str()
+                .ok_or("O05 invalid F01 regression reference")?;
+            if live.contains(reference.split("::").next().unwrap_or(reference)) {
+                source_contracts.push(json!({"contract":field(row,"id")?,"reference":reference,"owner":field(row,"owner")?,"existing_native_successor":row.get("native_successor")}));
+            }
+        }
+    }
+    let identities = [
+        A06_HANDOFFS,
+        W00_COVERAGE,
+        SAVED_SOURCE,
+        "ssx",
+        "tests/test_native_html_theme_browser.py",
+    ]
+    .into_iter()
+    .map(|path| unchanged_source(root, path, records).map(|id| (path, id)))
+    .collect::<Result<BTreeMap<_, _>>>()?;
+    records.push(json!({
+        "role":"o05-coverage-reconciliation", "completion":"incomplete",
+        "current_source_identities":identities,
+        "python_tests":paths,
+        "python_wire_lanes":wire_lanes,
+        "source_handoffs":source_handoffs,
+        "f01_contract_references":source_contracts,
+        "remaining":[
+            "complete reviewed native or redundancy mapping for remaining Python capability cases",
+            "replace the required Python native-theme browser client",
+            "separate Python baseline launchers and qualify the full native replacement set",
+        ]
+    }));
+
+    no_python_path(records)?;
+    let stdout = command(
+        root,
+        "cargo",
+        &[
+            "build",
+            "--locked",
+            "-p",
+            "ssx-server",
+            "--message-format=json-render-diagnostics",
+        ],
+        records,
+    )?;
+    let server = artifact(&stdout, "ssx-server", "bin")?;
+    t08a::runtime_audit(root, &server, records)?;
+    let test = command(
+        root,
+        "cargo",
+        &[
+            "test",
+            "--locked",
+            "-p",
+            "ssx-http",
+            "--test",
+            "t09",
+            "--features",
+            "w10-test",
+            "--message-format=json-render-diagnostics",
+            REVOKED_SAVED_CASE,
+            "--",
+            "--exact",
+            "--include-ignored",
+        ],
+        records,
+    )?;
+    exact_case(&test)?;
+    let image = artifact(&test, "t09", "test")?;
+    t08a::runtime_audit(root, &image, records)?;
+    records.push(json!({
+        "role":"o05-executed-native-replacement",
+        "source_case":SAVED_SOURCE_CASE, "native_case":REVOKED_SAVED_CASE,
+        "scope":"real direct TLS, private Valkey, current policy over sixty retained revoked definitions",
+        "server_executable_sha256":sha(&server)?, "test_executable_sha256":sha(&image)?,
+    }));
+    Err(
+        "O05 remains incomplete. The scoped native replacement passed and unresolved rows remain."
+            .into(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn records_staged_and_unstaged_python_test_deletions_with_reappearance() {
+        let root = env::temp_dir().join(format!("ssx-o05-deletion-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let git = |args: &[&str]| command(&root, "git", args, &mut vec![]).unwrap();
+        git(&["init", "-q"]);
+        fs::create_dir(root.join("tests")).unwrap();
+        let deleted_path = "tests/test_deleted.py";
+        let content = "def test_inventory_fixture(): pass\n";
+        fs::write(root.join(deleted_path), content).unwrap();
+        git(&["add", "--", deleted_path]);
+        git(&[
+            "-c",
+            "user.name=O05 test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=.git/no-hooks",
+            "commit",
+            "-qm",
+            "test baseline",
+        ]);
+        let baseline = git(&["rev-parse", "HEAD"]);
+        let baseline = baseline.trim();
+        assert_eq!(
+            test_inventory(&root, baseline, &mut vec![]).unwrap(),
+            BTreeSet::from([deleted_path.into()])
+        );
+        let expect_missing = |indexed: bool, present: bool| {
+            let mut records = Vec::new();
+            assert_eq!(
+                test_inventory(&root, baseline, &mut records).unwrap_err(),
+                "O05 Python test source drift requires a reviewed successor map"
+            );
+            let record = records.last().unwrap();
+            let paths = |present| {
+                if present {
+                    json!([deleted_path])
+                } else {
+                    json!([])
+                }
+            };
+            assert_eq!(record["role"], "o05-current-python-test-inventory");
+            assert_eq!(record["paths"], paths(present));
+            assert_eq!(record["added"], json!([]));
+            assert_eq!(record["changed"], json!([]));
+            assert_eq!(record["missing"], json!([deleted_path]));
+            assert_eq!(record["missing_in_index"], paths(!indexed));
+            assert_eq!(record["missing_in_worktree"], paths(!present));
+        };
+
+        fs::remove_file(root.join(deleted_path)).unwrap();
+        expect_missing(true, false);
+        fs::create_dir(root.join(deleted_path)).unwrap();
+        expect_missing(true, false);
+        fs::remove_dir(root.join(deleted_path)).unwrap();
+        git(&["add", "-u", "--", deleted_path]);
+        expect_missing(false, false);
+        fs::write(root.join(deleted_path), content).unwrap();
+        assert_eq!(
+            git(&["ls-files", "--others", "--", deleted_path]).trim(),
+            deleted_path
+        );
+        expect_missing(false, true);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn detects_python_interpreter_candidates_including_versioned_names() {
+        for name in ["python", "python3", "python3.13", "python2.7", "PyPy3.exe"] {
+            assert!(interpreter_name(name), "{name}");
+        }
+        for name in ["cargo", "node", "valkey-server", "python-config"] {
+            assert!(!interpreter_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn exact_completion_rejects_missing_ignored_or_extra_cases() {
+        let stats = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured;";
+        let passing = format!("test {REVOKED_SAVED_CASE} ... ok\n{stats}");
+        exact_case(&passing).unwrap();
+        assert!(exact_case(stats).is_err());
+        assert!(exact_case(&passing.replace(" ... ok", " ... ignored")).is_err());
+        assert!(exact_case(&format!("{passing}\ntest unrelated ... ok")).is_err());
+    }
+
+    #[test]
+    fn client_only_lane_must_stay_manual_and_independent() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let inventory = crate::o06::inventory(&root).unwrap();
+        wire_lanes(&inventory).unwrap();
+        let mut required = inventory.clone();
+        required["rust-ci-successors.yml:successors"]["job"]["needs"] =
+            json!(["optional-python-client"]);
+        assert!(wire_lanes(&required).is_err());
+        let mut invoked = inventory;
+        invoked["rust-ci-successors.yml:optional-python-client"]["job"]["if"] =
+            json!("github.event_name == 'pull_request'");
+        assert!(wire_lanes(&invoked).is_err());
+    }
+
+    #[test]
+    fn duplicate_handoffs_and_unclassified_tests_fail_closed() {
+        let duplicate = json!({"source_identity":"tests/test_one.py::test_case","path":"tests/test_one.py","function_sha256":"fixture","owner":"O05"});
+        let a06 = json!({"cross_surface_handoffs":[duplicate.clone(),duplicate]});
+        assert!(
+            handoffs(&a06, &json!({}))
+                .unwrap_err()
+                .contains("duplicate")
+        );
+        let f01 = json!({
+            "client_only_files":["ssx","tests/test_native_html_theme_browser.py"],
+            "files":[{"path":"ssx","classification":"client-only"},{"path":"tests/test_native_html_theme_browser.py","classification":"client-only"}]
+        });
+        assert!(
+            classified_paths(&f01, &BTreeSet::from(["tests/test_unmapped.py".into()])).is_err()
+        );
+    }
+}
