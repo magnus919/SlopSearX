@@ -17,6 +17,10 @@ use std::{
 mod test_temp_root;
 use test_temp_root::configured_scratch_root;
 
+#[cfg(target_os = "linux")]
+#[path = "coverage_operator_positive/mod.rs"]
+mod positive;
+
 static SCRATCH_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 const LEGACY_COMPACT_ACQUISITION_PLAN_SHA256: &str =
     "ba891f165859d7262ae3e691c8fe9512755ee06039524b5dc159c5dbd218fb51";
@@ -4605,45 +4609,70 @@ fn answer_stage_fixture_material(
     );
     let material = output.stdout.strip_suffix(b"\n").unwrap().to_vec();
     let doc: Value = serde_json::from_slice(&material).unwrap();
-    let operation_ids = (1..=8)
-        .flat_map(|i| [format!("answer-R{i}-w0"), format!("answer-R{i}-candidate")])
-        .fold(
-            vec!["readiness-1".to_owned(), "readiness-2".to_owned()],
-            |mut ids, id| {
-                ids.push(id);
-                ids
-            },
-        );
-    let prompt = include_str!("../../../docs/experiments/evidence/EXP-100/answerer-prompt.txt");
-    let operations = operation_ids.iter().enumerate().map(|(i, id)| {
-        let readiness = i < 2;
-        let (task_id, arm) = if readiness { (format!("neutral-{}", i + 1), Value::Null) }
-            else { let rest = id.strip_prefix("answer-").unwrap(); let (task, arm) = rest.rsplit_once('-').unwrap(); (task.to_owned(), json!(arm)) };
-        let (system, user) = if readiness {
-            (r#"Return exactly the JSON object {"ready":true}."#, "This is a synthetic endpoint readiness check, not study evidence.".to_owned())
-        } else {
-            let task = &doc["tasks"][(i - 2) / 2];
-            let answer = &task["answers"][(i - 2) % 2];
-            let body: Value = serde_json::from_slice(&STANDARD.decode(answer["body_base64"].as_str().unwrap()).unwrap()).unwrap();
-            let user = json!({
-                "task_id":task["task_id"],"kind":task["kind"],"query":task["query"],
-                "purpose":task["purpose"],"critical_checks":task["critical_checks"],
-                "cards":body["cards"],"outcomes":body["opening_outcomes"],
-                "sources":body["delivered_sources"],"schema":body["output_schema"]
-            }).to_string();
-            (prompt, user)
-        };
-        let body = serde_json::to_vec(&json!({
-            "model":"free","messages":[{"role":"system","content":system},{"role":"user","content":user}],
-            "max_tokens":8192,"temperature":0,"response_format":{"type":"json_object"}
-        })).unwrap();
-        json!({"slot":i+1,"operation_id":id,"kind":if readiness {"readiness"} else {"answer"},"task_id":task_id,"arm":arm,"request_body_sha256":sha256(&body),"request_bytes":body.len()})
-    }).collect::<Vec<_>>();
+    let operations = fixture_answer_operations(&doc);
+    let operation_ids = operations
+        .iter()
+        .map(|row| row["operation_id"].as_str().unwrap().to_owned())
+        .collect();
     let manifest = serde_json::to_vec(
         &json!({"endpoint_security_mode":"https-required","operations":operations}),
     )
     .unwrap();
     (material, manifest, operation_ids, input_path, input_pin)
+}
+
+fn fixture_answer_operations(material: &Value) -> Vec<Value> {
+    let prompt = include_str!("../../../docs/experiments/evidence/EXP-100/answerer-prompt.txt");
+    let mut operations = Vec::new();
+    let mut append = |id: String, task: &str, arm: Option<&str>, system: &str, user: String| {
+        let request = serde_json::to_vec(&json!({
+            "model":"free",
+            "messages":[{"role":"system","content":system},{"role":"user","content":user}],
+            "max_tokens":8192,"temperature":0,"response_format":{"type":"json_object"},
+        }))
+        .unwrap();
+        operations.push(json!({
+            "slot":operations.len()+1,"operation_id":id,"task_id":task,"arm":arm,
+            "kind":if arm.is_some() {"answer"} else {"readiness"},
+            "request_body_sha256":sha256(&request),"request_bytes":request.len(),
+        }));
+    };
+    for slot in 1..=2 {
+        append(
+            format!("readiness-{slot}"),
+            &format!("neutral-{slot}"),
+            None,
+            r#"Return exactly the JSON object {"ready":true}."#,
+            "This is a synthetic endpoint readiness check, not study evidence.".into(),
+        );
+    }
+    for task in material["tasks"].as_array().unwrap() {
+        let id = task["task_id"].as_str().unwrap();
+        let answers = task["answers"].as_array().unwrap();
+        assert_eq!(answers.len(), 2);
+        for (index, arm) in ["w0", "candidate"].into_iter().enumerate() {
+            let body: Value = serde_json::from_slice(
+                &STANDARD
+                    .decode(answers[index]["body_base64"].as_str().unwrap())
+                    .unwrap(),
+            )
+            .unwrap();
+            let user = json!({
+                "task_id":id,"kind":task["kind"],"query":task["query"],
+                "purpose":task["purpose"],"critical_checks":task["critical_checks"],
+                "cards":body["cards"],"outcomes":body["opening_outcomes"],
+                "sources":body["delivered_sources"],"schema":body["output_schema"],
+            });
+            append(
+                format!("answer-{id}-{arm}"),
+                id,
+                Some(arm),
+                prompt,
+                user.to_string(),
+            );
+        }
+    }
+    operations
 }
 
 #[test]

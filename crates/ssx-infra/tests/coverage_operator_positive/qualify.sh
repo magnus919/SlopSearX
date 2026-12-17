@@ -1,0 +1,53 @@
+#!/bin/bash
+set -euo pipefail
+
+evidence=$1
+test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+test "$(uname -s)" = Linux
+test "$(id -u)" -ne 0
+case "$evidence" in target/rust-evidence/partitions/runtime/O07-operator) ;; *) exit 1 ;; esac
+mkdir -p "$evidence"
+test_name=positive::shipped_operator_executes_complete_registered_stage_with_synthetic_peers
+cargo test --locked -p ssx-infra --test coverage_operator_inputs --no-run     --message-format=json-render-diagnostics > "$evidence/build.jsonl"
+test_bin=$(jq -ser '
+  [.[] | select(.reason == "compiler-artifact" and .target.name == "coverage_operator_inputs"
+    and (.target.kind | index("test") != null) and .executable != null) | .executable]
+  | if length == 1 then .[0] else error("expected one exact coverage operator test binary") end
+' "$evidence/build.jsonl")
+binary_dir=$(dirname "$(dirname "$test_bin")")
+operator="$binary_dir/ssx-coverage-replay"
+parser="$binary_dir/ssx-atom-parser"
+test -x "$operator" && test -x "$parser"
+sha256sum "$test_bin" "$operator" "$parser" > "$evidence/binary-pins.txt"
+test_root=$(mktemp -d "$RUNNER_TEMP/o07-operator.XXXXXX")
+trap 'rm -rf -- "$test_root"' EXIT
+mkdir -m 700 "$test_root/tmp" "$test_root/retained"
+printf '%s\n' '127.0.0.1 localhost api.github.com export.arxiv.org api.openalex.org en.wikipedia.org candidate.example api.typesafe.ai' > "$test_root/hosts"
+host_netns=$(/usr/bin/readlink /proc/self/ns/net)
+uid=$(/usr/bin/id -u)
+gid=$(/usr/bin/id -g)
+node=$(command -v node)
+test -x "$node"
+# The runtime job already installs the guarded bwrap setup used by O04.
+# Root changes only the disposable network before dropping all capabilities.
+timeout --kill-after=10s 15m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
+  host_netns=$1
+  uid=$2
+  gid=$3
+  shift 3
+  test "$host_netns" != "$(/usr/bin/readlink /proc/self/ns/net)"
+  /usr/sbin/ip link set lo up
+  /usr/sbin/sysctl -qw net.ipv4.ip_unprivileged_port_start=443
+  exec /usr/bin/setpriv --reuid "$uid" --regid "$gid" --clear-groups     --bounding-set=-all --inh-caps=-all --ambient-caps=-all -- /usr/bin/bwrap "$@"
+' bash "$host_netns" "$uid" "$gid"   --unshare-user --unshare-pid --disable-userns --cap-drop ALL --clearenv   --new-session --die-with-parent --ro-bind / /   --proc /proc --dev /dev --bind "$test_root" "$test_root"   --ro-bind "$test_root/hosts" /etc/hosts --chdir "$PWD"   --setenv PATH /usr/bin:/bin   --setenv TMPDIR "$test_root/tmp"   --setenv SLOPSEARX_TEST_TEMP_ROOT "$test_root/tmp"   --setenv SSX_O07_EVIDENCE "$test_root/retained"   --setenv SSX_O07_HOST_NETNS "$host_netns"   --setenv SSX_O07_RUNNER_UID "$uid"   --setenv SSX_O07_NODE "$node" --   "$test_bin" --exact "$test_name" --ignored --test-threads=1 --show-output |
+  tee "$evidence/test.log"
+test "$(grep -Fxc "test $test_name ... ok" "$evidence/test.log")" = 1
+test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+jq -e --arg source "$GITHUB_SHA"   --arg test_binary "$(sha256sum "$test_bin" | cut -d ' ' -f 1)"   --arg operator "$(sha256sum "$operator" | cut -d ' ' -f 1)"   '.status == "passed" and .source_revision == $source
+   and .test_sha256 == $test_binary and .operator_sha256 == $operator
+   and .provenance == "loopback-fixtures"
+   and .non_loopback_ipv4_denied and .non_loopback_ipv6_denied
+   and (.production_authority | not) and (.quality_credit | not)
+   and .acquisition > 0 and .capture > 1 and .selector > 0 and .answer == 18'   "$test_root/retained/summary.json" > /dev/null
+cp "$test_root"/retained/*.json "$test_root/retained/wire.jsonl" "$evidence/"
+cp -R "$test_root/retained/receipts" "$evidence/receipts"

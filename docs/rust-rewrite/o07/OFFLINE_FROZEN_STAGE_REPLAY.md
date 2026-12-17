@@ -150,6 +150,27 @@ profiles and the independently registered `saved-corpus/1` import retain their
 separate prospective contracts. Retained profile-2 collection replay uses the
 offline form above.
 
+### Hosted positive execution proof
+
+The Linux x64 Foundation runtime job starts the exact built CLI in a
+disposable loopback-only network namespace. It verifies IPv4 and IPv6 egress
+denial before starting any peer or adapter. The fixture binds the shipped
+provider authorities to loopback through a private hosts file, trusts the
+fixture CA for the command, and keeps the checkout read-only. The fixture
+custodian reads each exact phase request and publishes separate synthetic
+receipts. The acquisition peer serves the existing deterministic O07 adapter
+responses, and the capture, selector and answer peers verify the registered
+request bodies. The answer peer uses the existing permit-bound private HTTP
+destination.
+
+The runtime artifact `O07-operator` includes the exact source and executable
+pins, request and response digests, phase reports, observed operation counts,
+and the terminal receipt for each scheduled phase. The test requires all
+acquisition requests and 18 answer requests and reconciles the actual capture
+and selector wire results with the archived response receipts in registered
+order. The retained fixture evidence carries synthetic provenance, no
+production authority, and no semantic or terminal gate acceptance.
+
 ## Archived fixture replay invocation
 
 Build `ssx-coverage-replay` with the repository's locked Rust toolchain, then

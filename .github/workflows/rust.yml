@@ -850,6 +850,10 @@ jobs:
           test "$(grep -Fxc O04_INSTALLED_JEV_ROUTING_RERANKING_COMPLETE "$evidence/O04-jev-process.log")" = 1
           jq --arg test "$jev_test" '.test = $test' "$evidence/O04-process.json" > "$evidence/O04-jev-process.json"
 
+      - name: Qualify the native coverage operator with isolated synthetic peers
+        if: ${{ runner.arch == 'X64' }}
+        run: bash crates/ssx-infra/tests/coverage_operator_positive/qualify.sh target/rust-evidence/partitions/runtime/O07-operator
+
       - name: Typed records and stable serialization evidence
         env:
           SLOPSEARX_TEST_TEMP_ROOT: ${{ runner.temp }}/t02-sockets-f05
