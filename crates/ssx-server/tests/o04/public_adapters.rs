@@ -42,11 +42,11 @@ const CASES: &[Case] = &[
         title: "COVID-19 vaccine efficacy",
         replies: &[
             (
-                "/pubmed/esearch.fcgi?",
-                include_str!("../../../../docs/rust-rewrite/a07/fixtures/pubmed-search.json"),
+                "/pubmed/esearch.fcgi?db=pubmed&term=aspirin&retmax=1&",
+                r#"{"esearchresult":{"idlist":["12345"],"count":"2"}}"#,
             ),
             (
-                "/pubmed/esummary.fcgi?",
+                "/pubmed/esummary.fcgi?db=pubmed&id=12345&",
                 include_str!("../../../../docs/rust-rewrite/a07/fixtures/pubmed-summary.json"),
             ),
         ],
@@ -164,6 +164,7 @@ fn answer(listener: TcpListener) {
                     Err(error) => panic!("loopback fixture accept failed: {error}"),
                 }
             };
+            stream.set_nonblocking(false).unwrap();
             stream.set_read_timeout(Some(IO_TIMEOUT)).unwrap();
             stream.set_write_timeout(Some(IO_TIMEOUT)).unwrap();
             let mut reader = BufReader::new(&stream);

@@ -383,12 +383,20 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
                 axum::Json(json!({"items":[{"full_name":"acme/installed-package","html_url":"https://github.com/acme/installed-package"}]}))
             }),
         );
+    let book_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let provider_book_calls = book_calls.clone();
     let provider = provider.route(
         "/openlibrary",
         axum::routing::get(
-            |axum::extract::RawQuery(query): axum::extract::RawQuery| async move {
-                assert!(query.unwrap_or_default().contains("q=installed-package"));
-                axum::Json(json!({"docs":[{"key":"/works/OL1W","title":"Installed Open Library"}]}))
+            move |axum::extract::RawQuery(query): axum::extract::RawQuery| {
+                let calls = provider_book_calls.clone();
+                async move {
+                    assert!(query.unwrap_or_default().contains("q=installed-package"));
+                    calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    axum::Json(
+                        json!({"docs":[{"key":"/works/OL1W","title":"Installed Open Library"}]}),
+                    )
+                }
             },
         ),
     );
@@ -473,7 +481,14 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         .strip_prefix("unix://")
         .ok_or("expected private Valkey socket")?;
     let config = std::path::Path::new(socket).with_file_name("installed-mcp.yaml");
-    std::fs::write(&config, "engines:\n  pypi: {}\n")?;
+    std::fs::write(
+        &config,
+        format!(
+            "engines:\n  pypi: {{}}\n  openlibrary:\n    base_url: http://{}/openlibrary\n",
+            provider.address
+        ),
+    )?;
+    let denied_proxy = format!("http://{}", provider.address);
     let mut command = Command::new(installed);
     command
         .env_clear()
@@ -484,10 +499,10 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
             "ENGINE_WIKIPEDIA_BASE_URL",
             format!("http://{}/w/api.php", provider.address),
         )
-        .env(
-            "ENGINE_OPENLIBRARY_BASE_URL",
-            format!("http://{}/openlibrary", provider.address),
-        )
+        // This fixture serves provider replies and never forwards outbound requests.
+        .env("HTTP_PROXY", &denied_proxy)
+        .env("HTTPS_PROXY", &denied_proxy)
+        .env("NO_PROXY", "127.0.0.1")
         .env(
             "ENGINE_PYPI_BASE_URL",
             format!("http://{}", provider.address),
@@ -629,6 +644,7 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
             "{engine}: {response}"
         );
     }
+    assert_eq!(book_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     let result = call(
         &client,
         "slopsearx_search",

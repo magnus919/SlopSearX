@@ -178,7 +178,7 @@ async fn load(store: &ResearchStore, id: &str) -> ResearchJob {
     }
 }
 
-fn worker_command(config: &Path, socket: &Path) -> Command {
+fn worker_command(config: &Path, socket: &Path, fixture: SocketAddr) -> Command {
     let mut command = Command::new(WORKER);
     command
         .arg("research")
@@ -187,6 +187,9 @@ fn worker_command(config: &Path, socket: &Path) -> Command {
         .env("SLOPSEARX_CONFIG", config)
         .env("MCP_NATIVE_TENANTS", "worker-owner")
         .env("MCP_NATIVE_ENGINES", "wikipedia")
+        .env("HTTP_PROXY", format!("http://{fixture}"))
+        .env("HTTPS_PROXY", format!("http://{fixture}"))
+        .env("NO_PROXY", "127.0.0.1")
         .stdin(Stdio::null());
     command
 }
@@ -244,7 +247,7 @@ async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm
     )
     .unwrap();
     let mut denied = Process(
-        worker_command(&config, &socket)
+        worker_command(&config, &socket, upstream)
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
@@ -268,7 +271,7 @@ async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm
         "{diagnostics}"
     );
     let mut disabled = Process(
-        worker_command(&config, &socket)
+        worker_command(&config, &socket, upstream)
             .env("MCP_GRANT_RESEARCH", "true")
             .env("MCP_NATIVE_ENGINES", "europepmc")
             .stdout(Stdio::null())
@@ -295,7 +298,7 @@ async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm
     }
 
     let mut worker = Process(
-        worker_command(&config, &socket)
+        worker_command(&config, &socket, upstream)
             .env("MCP_GRANT_RESEARCH", "true")
             .env("MCP_NATIVE_ENGINES", "wikipedia,openlibrary")
             .stdout(Stdio::piped())

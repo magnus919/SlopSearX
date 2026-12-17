@@ -36,10 +36,19 @@ list replaces the command's normal startup selection.
 
 Enable Europe PMC with `ENGINE_EUROPEPMC_ENABLED=true` and Internet Archive
 with `ENGINE_INTERNETARCHIVE_ENABLED=true` before selecting either. Explicit
-selection of a disabled adapter fails at startup. Pass `ENGINE_FRED_API_KEY`
-or `ENGINE_TMDB_API_KEY` to the process only when it is authorized to use
-that provider. Missing credentials make those providers unavailable for
-automatic selection and their adapters refuse outbound requests without keys.
+selection of a disabled adapter fails at startup. For FRED and TMDB, add
+an engine entry before passing a credential through the corresponding
+`ENGINE_FRED_API_KEY` or `ENGINE_TMDB_API_KEY` environment variable.
+
+```yaml
+engines:
+  fred: {}
+  tmdb: {}
+```
+
+These entries allow environment overrides while keeping the adapters' built-in
+endpoints. Missing credentials make those providers unavailable for automatic
+selection and their adapters refuse outbound requests without keys.
 
 ## Search suggestions
 
