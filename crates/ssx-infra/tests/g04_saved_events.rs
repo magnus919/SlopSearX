@@ -116,7 +116,7 @@ fn legacy_cutoff(now_ms: i64) -> String {
     format!("{}-0", now_ms - i64::from(RETENTION_SECONDS) * 1000)
 }
 
-fn seed_legacy_ack(server: &Store<'_>, cursor: &Cursor) {
+fn seed_legacy_ack(server: &Store<'_>, identity: &str, cursor: &Cursor) {
     let mut connection = server.connection();
     let now_ms = server_ms(&mut connection);
     let now = now_ms as f64 / 1000.0;
@@ -124,14 +124,14 @@ fn seed_legacy_ack(server: &Store<'_>, cursor: &Cursor) {
     let status: i64 = redis::cmd("EVAL")
         .arg(LEGACY_ACK)
         .arg(3)
-        .arg(LEGACY_KEY)
+        .arg(format!("mcp:saved:v1:event-ack:{TENANT}:{identity}"))
         .arg(CONSUMERS)
         .arg(STREAM)
         .arg(now)
         .arg(cursor.as_str())
         .arg(ttl)
         .arg(now + f64::from(ttl))
-        .arg(CONSUMER)
+        .arg(identity)
         .arg(8)
         .arg(legacy_cutoff(now_ms))
         .query(&mut connection)
@@ -237,7 +237,7 @@ async fn g04_saved_event_checkpoint_restart_restore_and_rollback() {
     let mut source = Store::start(&binary, None);
     let [first, second, third] = native_events(&source).await;
     assert!(first < second && second < third);
-    seed_legacy_ack(&source, &first);
+    seed_legacy_ack(&source, CONSUMER, &first);
     let advanced = saved(&source)
         .acknowledge_event(&consumer(CONSUMER), &second, limits())
         .await
@@ -361,7 +361,7 @@ async fn g04_saved_event_checkpoint_restart_restore_and_rollback() {
 
 async fn two_consumers(server: &Store<'_>) -> [Cursor; 3] {
     let [first, second, third] = native_events(server).await;
-    seed_legacy_ack(server, &first);
+    seed_legacy_ack(server, CONSUMER, &first);
     for identity in [CONSUMER, SECOND] {
         let ack = saved(server)
             .acknowledge_event(&consumer(identity), &second, limits())
@@ -379,6 +379,12 @@ fn assert_refusal(server: &Store<'_>, expected: Refusal) {
         expected
     );
     assert_eq!(inventory(server), before);
+}
+
+fn assert_stale_plan(plan: &Plan, connection: &mut Connection) {
+    let before = Inventory::capture(connection).unwrap();
+    assert_eq!(plan.apply(connection), Err(Refusal::ChangedAuthority));
+    assert_eq!(Inventory::capture(connection).unwrap(), before);
 }
 
 #[tokio::test]
@@ -496,13 +502,59 @@ async fn g04_saved_event_projection_refuses_unrepresentable_or_changed_authority
         assert_eq!(plan.apply(&mut connection), Err(Refusal::ChangedAuthority));
         assert_eq!(Inventory::capture(&mut connection).unwrap(), before);
     }
+    {
+        let server = Store::start(&binary, None);
+        let [first, _, _] = two_consumers(&server).await;
+        seed_legacy_ack(&server, "orphan-reader", &first);
+        assert_refusal(&server, Refusal::IncompleteAuthority);
+    }
+    {
+        let server = Store::start(&binary, None);
+        two_consumers(&server).await;
+        let mut connection = server.connection();
+        redis::cmd("SET")
+            .arg("fixture:other")
+            .arg("original")
+            .query::<()>(&mut connection)
+            .unwrap();
+        let plan = Plan::capture(&mut connection).unwrap();
+        redis::cmd("SET")
+            .arg("fixture:other")
+            .arg("changed")
+            .arg("KEEPTTL")
+            .query::<()>(&mut connection)
+            .unwrap();
+        assert_stale_plan(&plan, &mut connection);
+    }
+    {
+        let server = Store::start(&binary, None);
+        two_consumers(&server).await;
+        let mut connection = server.connection();
+        let deadline = server_ms(&mut connection) + 60_000;
+        redis::cmd("SET")
+            .arg("fixture:other")
+            .arg("unchanged")
+            .arg("PXAT")
+            .arg(deadline)
+            .query::<()>(&mut connection)
+            .unwrap();
+        let plan = Plan::capture(&mut connection).unwrap();
+        let extended: bool = redis::cmd("PEXPIREAT")
+            .arg("fixture:other")
+            .arg(deadline + 30_000)
+            .query(&mut connection)
+            .unwrap();
+        assert!(extended);
+        assert_stale_plan(&plan, &mut connection);
+    }
     println!(
         "G04_SAVED_EVENTS {}",
         json!({
             "case":"projection_refuses_unrepresentable_or_changed_authority",
             "controls":["ambiguous_legacy_key","legacy_cursor_ahead","missing_consumer_authority",
                         "legacy_numeric_precision","authority_changed_after_plan","legacy_horizon_ahead",
-                        "inventory_changed_without_changing_count","consumer_expired_after_plan"],
+                        "inventory_changed_without_changing_count","consumer_expired_after_plan",
+                        "orphan_legacy_acknowledgement","other_key_bytes_changed","other_key_deadline_changed"],
             "legacy_publications":0,"provider_calls":0
         })
     );

@@ -144,7 +144,10 @@ pub(super) fn execute(root: &Path, records: &mut Vec<Value>) -> Result<Value> {
                 "authority_changed_after_plan",
                 "legacy_horizon_ahead",
                 "inventory_changed_without_changing_count",
-                "consumer_expired_after_plan"
+                "consumer_expired_after_plan",
+                "orphan_legacy_acknowledgement",
+                "other_key_bytes_changed",
+                "other_key_deadline_changed"
             ])
     {
         return Err("G04 saved-event refusal evidence differs".into());

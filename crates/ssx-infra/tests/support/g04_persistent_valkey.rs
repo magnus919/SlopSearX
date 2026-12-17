@@ -2,6 +2,7 @@
 use sha2::{Digest, Sha256};
 use ssx_infra::valkey::Valkey;
 use std::{
+    ffi::OsString,
     fs, io,
     os::unix::{
         ffi::OsStrExt,
@@ -48,6 +49,35 @@ impl Binary {
     }
 }
 
+fn registered_temp_root(explicit: Option<OsString>) -> Result<PathBuf, &'static str> {
+    let configured = explicit
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or("SLOPSEARX_TEST_TEMP_ROOT must be explicitly set to an absolute directory")?;
+    let root = configured
+        .canonicalize()
+        .map_err(|_| "registered temp root is unavailable")?;
+    if !root.is_dir() {
+        return Err("registered temp root is not a directory");
+    }
+    #[cfg(target_os = "macos")]
+    if !root.starts_with("/Volumes/tank01/magnus/rust-builds/slopsearx") {
+        return Err("registered temp root must be on Tank");
+    }
+    Ok(root)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requires_explicit_absolute_fixture_root() {
+        assert!(registered_temp_root(None).is_err());
+        assert!(registered_temp_root(Some("relative/fixture".into())).is_err());
+    }
+}
+
 pub struct Store<'a> {
     binary: &'a Binary,
     directory: PathBuf,
@@ -56,9 +86,8 @@ pub struct Store<'a> {
 
 impl<'a> Store<'a> {
     pub fn start(binary: &'a Binary, checkpoint: Option<&[u8]>) -> Self {
-        let root = std::env::temp_dir().canonicalize().unwrap();
-        #[cfg(target_os = "macos")]
-        assert!(root.starts_with("/Volumes/tank01/magnus/rust-builds/slopsearx"));
+        let root = registered_temp_root(std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT"))
+            .expect("G04 requires an explicit registered private Valkey temp root");
         let mut random = [0; 8];
         aws_lc_rs::rand::fill(&mut random).unwrap();
         let name: String = random.iter().map(|byte| format!("{byte:02x}")).collect();

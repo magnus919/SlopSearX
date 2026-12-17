@@ -147,13 +147,11 @@ impl Inventory {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct Row {
-    native: String,
     legacy: String,
     index: String,
-    stream: String,
-    images: [Option<Image>; 4],
+    deadline_ms: i64,
     consumer: ConsumerId,
     cursor: Cursor,
     action: bool,
@@ -162,7 +160,7 @@ struct Row {
 #[derive(Debug)]
 pub struct Plan {
     rows: Vec<Row>,
-    captured_keys: Vec<String>,
+    captured: Inventory,
 }
 
 fn native_identity(key: &str) -> Result<(TenantId, ConsumerId), Refusal> {
@@ -190,18 +188,16 @@ fn native_identity(key: &str) -> Result<(TenantId, ConsumerId), Refusal> {
     Ok((tenant, consumer))
 }
 
-fn legacy_identity(suffix: &str) -> Result<(), Refusal> {
-    let viable = suffix
-        .match_indices(':')
-        .filter(|(at, _)| {
-            TenantId::new(&suffix[..*at]).is_ok() && ConsumerId::new(&suffix[*at + 1..]).is_ok()
-        })
-        .take(2)
-        .count();
-    match viable {
-        0 => Err(Refusal::IncompleteAuthority),
-        1 => Ok(()),
-        _ => Err(Refusal::AmbiguousLegacyKey),
+fn legacy_identity(suffix: &str) -> Result<(TenantId, ConsumerId), Refusal> {
+    let mut candidates = suffix.match_indices(':').filter_map(|(at, _)| {
+        TenantId::new(&suffix[..at])
+            .ok()
+            .zip(ConsumerId::new(&suffix[at + 1..]).ok())
+    });
+    match (candidates.next(), candidates.next()) {
+        (None, _) => Err(Refusal::IncompleteAuthority),
+        (Some(pair), None) => Ok(pair),
+        (Some(_), Some(_)) => Err(Refusal::AmbiguousLegacyKey),
     }
 }
 
@@ -224,8 +220,14 @@ impl Plan {
     pub fn capture(connection: &mut Connection) -> Result<Self, Refusal> {
         let state = Inventory::capture(connection)?;
         let now_ms = server_ms(connection);
-        for key in state.0.keys().filter_map(|k| k.strip_prefix(V1)) {
-            legacy_identity(key)?;
+        for suffix in state.0.keys().filter_map(|k| k.strip_prefix(V1)) {
+            let (tenant, consumer) = legacy_identity(suffix)?;
+            if !state
+                .0
+                .contains_key(&acknowledgement_key(&tenant, &consumer))
+            {
+                return Err(Refusal::IncompleteAuthority);
+            }
         }
         let mut rows = Vec::new();
         for native in state.0.keys().filter(|k| k.starts_with(V2)) {
@@ -234,8 +236,8 @@ impl Plan {
             let index = format!("mcp:saved:v1:event-consumers:{}", tenant.as_str());
             let stream = format!("mcp:saved:v1:events:{}", tenant.as_str());
             let native_image = state.active(native, "string", now_ms)?;
-            let index_image = state.active(&index, "zset", now_ms)?;
-            let stream_image = state.active(&stream, "stream", now_ms)?;
+            state.active(&index, "zset", now_ms)?;
+            state.active(&stream, "stream", now_ms)?;
             let score: Option<f64> = redis::cmd("ZSCORE")
                 .arg(&index)
                 .arg(consumer.as_str())
@@ -269,16 +271,9 @@ impl Plan {
                 true
             };
             rows.push(Row {
-                native: native.clone(),
                 legacy,
                 index,
-                stream,
-                images: [
-                    Some(native_image.clone()),
-                    previous.cloned(),
-                    Some(index_image.clone()),
-                    Some(stream_image.clone()),
-                ],
+                deadline_ms: native_image.deadline_ms,
                 consumer,
                 cursor,
                 action,
@@ -289,71 +284,67 @@ impl Plan {
         }
         Ok(Self {
             rows,
-            captured_keys: state.0.into_keys().collect(),
+            captured: state,
         })
     }
 
     pub fn apply(&self, connection: &mut Connection) -> Result<usize, Refusal> {
         let mut command = redis::cmd("EVAL");
-        let row_keys = self.rows.len() * 4;
-        command.arg(APPLY).arg(row_keys + self.captured_keys.len());
+        let row_keys = self.rows.len() * 2;
+        command.arg(APPLY).arg(row_keys + self.captured.len());
         for row in &self.rows {
-            command
-                .arg(&row.native)
-                .arg(&row.legacy)
-                .arg(&row.index)
-                .arg(&row.stream);
+            command.arg(&row.legacy).arg(&row.index);
         }
-        command.arg(&self.captured_keys).arg(row_keys);
+        command
+            .arg(self.captured.0.keys().collect::<Vec<_>>())
+            .arg(row_keys);
         for row in &self.rows {
-            for image in &row.images {
-                if let Some(image) = image {
-                    command.arg(image.dump.as_slice()).arg(image.deadline_ms);
-                } else {
-                    command.arg("").arg(-2);
-                }
-            }
             command
                 .arg(row.cursor.as_str())
+                .arg(row.deadline_ms)
                 .arg(u8::from(row.action))
                 .arg(row.consumer.as_str());
+        }
+        for image in self.captured.0.values() {
+            command.arg(image.dump.as_slice()).arg(image.deadline_ms);
         }
         let written: i64 = command.query(connection)?;
         usize::try_from(written).map_err(|_| Refusal::ChangedAuthority)
     }
 }
 
-// Validate each retained record and horizon before publishing any legacy key.
-// This is an offline rehearsal fence, not permission to run mixed writers.
+// KEYS holds destination/index pairs, then the full captured census.
+// ARGV holds the pair-key count, four fields per row, and each census DUMP/deadline.
+// The bounded captured key count and exact key images are checked before any write.
 const APPLY: &str = r#"
 local row_keys = tonumber(ARGV[1])
-if not row_keys or row_keys < 4 or row_keys > 32 or row_keys % 4 ~= 0
-  or #ARGV ~= 1 + (row_keys / 4) * 11 or #KEYS <= row_keys
-  or redis.call('DBSIZE') ~= #KEYS - row_keys then return -1 end
-for k = row_keys + 1, #KEYS do
-  if redis.call('EXISTS', KEYS[k]) ~= 1 then return -1 end
-end
+if not row_keys or row_keys < 2 or row_keys > 16 or row_keys % 2 ~= 0 then return -1 end
+local captured = #KEYS - row_keys
+local row_args = 1 + (row_keys / 2) * 4
+if captured < 1 or captured > 64 or #ARGV ~= row_args + captured * 2
+  or redis.call('DBSIZE') ~= captured then return -1 end
 local time = redis.call('TIME')
 local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
-for k = 1, row_keys, 4 do
-  local base = 1 + ((k - 1) / 4) * 11
-  for i = 0, 3 do
-    local dump = redis.call('DUMP', KEYS[k + i]) or ''
-    local deadline = tonumber(ARGV[base + i * 2 + 2])
-    if not deadline or (deadline ~= -2 and deadline <= now)
-      or dump ~= ARGV[base + i * 2 + 1]
-      or redis.call('PEXPIRETIME', KEYS[k + i]) ~= deadline then
+for k = row_keys + 1, #KEYS do
+  local base = row_args + (k - row_keys - 1) * 2
+  local deadline = tonumber(ARGV[base + 2])
+  if not deadline or (deadline ~= -1 and deadline <= now)
+    or redis.call('DUMP', KEYS[k]) ~= ARGV[base + 1]
+    or redis.call('PEXPIRETIME', KEYS[k]) ~= deadline then
       return -1
-    end
   end
-  local score = tonumber(redis.call('ZSCORE', KEYS[k + 2], ARGV[base + 11]))
-  if not score or score * 1000 <= now then return -1 end
+end
+for k = 1, row_keys, 2 do
+  local base = 1 + ((k - 1) / 2) * 4
+  local deadline = tonumber(ARGV[base + 2])
+  local score = tonumber(redis.call('ZSCORE', KEYS[k + 1], ARGV[base + 4]))
+  if not deadline or deadline <= now or not score or score * 1000 <= now then return -1 end
 end
 local written = 0
-for k = 1, row_keys, 4 do
-  local base = 1 + ((k - 1) / 4) * 11
-  if ARGV[base + 10] == '1' then
-    redis.call('SET', KEYS[k + 1], ARGV[base + 9], 'PXAT', ARGV[base + 2])
+for k = 1, row_keys, 2 do
+  local base = 1 + ((k - 1) / 2) * 4
+  if ARGV[base + 3] == '1' then
+    redis.call('SET', KEYS[k], ARGV[base + 1], 'PXAT', ARGV[base + 2])
     written = written + 1
   end
 end

@@ -44,10 +44,11 @@ format concatenates tenant and consumer with a colon. A v1 key must have
 exactly one valid partition under the existing tenant and consumer grammars.
 An index entry cannot make an ambiguous key safe. Cursor comparisons preserve
 the numeric range supported precisely by the legacy Lua. The rehearsal also
-refuses a newer legacy cursor or longer legacy horizon, missing authority and
-changes to the captured key identities, values or expiries. It rechecks the
-consumer's logical horizon and the whole plan before writing any legacy cursor. Denial controls compare the entire private key
-census before and after refusal.
+refuses newer legacy cursors, longer legacy horizons, orphaned v1 cursors
+without matching native authority, and missing consumer authority. Before any
+write it rechecks each consumer's logical horizon and every captured key's
+bytes and absolute expiry. Denial controls verify the entire private census
+stays unchanged even when captured key names and counts stay the same.
 
 The rehearsal prepares v1 reads under exclusive ownership and leaves the
 native v2 cursor intact. Resuming a legacy writer and later returning to a
@@ -73,6 +74,9 @@ and set the qualified Valkey executable and SHA-256 through
 ```sh
 : "${SLOPSEARX_BUILD_RUN:?Set the registered absolute build root}"
 export CARGO_TARGET_DIR="$SLOPSEARX_BUILD_RUN/target"
+: "${SLOPSEARX_TEST_TEMP_ROOT:?Set the registered absolute short fixture temp root}"
+export SLOPSEARX_TEST_TEMP_ROOT
+export TMPDIR="$SLOPSEARX_TEST_TEMP_ROOT" TMP="$SLOPSEARX_TEST_TEMP_ROOT" TEMP="$SLOPSEARX_TEST_TEMP_ROOT"
 cargo test --locked -p ssx-infra --test g04_saved_events g04_ -- --show-output --include-ignored --test-threads=1
 cargo xtask check G04 --output "$SLOPSEARX_BUILD_RUN/G04.json"
 ```

@@ -2,7 +2,11 @@
 use crate::{Result, command, load_json};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, env, fs, path::Path};
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 mod saved_events;
 
@@ -262,7 +266,37 @@ fn valid_input(report: &Value, records: &Value, name: &str) -> bool {
     })
 }
 
+fn require_fixture_temp_root() -> Result<()> {
+    let configured = env::var_os("SLOPSEARX_TEST_TEMP_ROOT")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or("G04 requires an explicit absolute SLOPSEARX_TEST_TEMP_ROOT")?;
+    let root = configured
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    if !root.is_dir() {
+        return Err("G04 registered fixture temp root must be a directory".into());
+    }
+    #[cfg(target_os = "macos")]
+    if !root.starts_with("/Volumes/tank01/magnus/rust-builds/slopsearx") {
+        return Err("G04 registered fixture temp root must be on Tank".into());
+    }
+    // The pinned research fixture uses the OS temp root, so require an
+    // explicit match before any child starts.
+    let tmpdir = env::var_os("TMPDIR")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or("G04 requires an explicit absolute TMPDIR")?;
+    if tmpdir.canonicalize().ok().as_ref() != Some(&root)
+        || env::temp_dir().canonicalize().ok().as_ref() != Some(&root)
+    {
+        return Err("G04 TMPDIR must match SLOPSEARX_TEST_TEMP_ROOT".into());
+    }
+    Ok(())
+}
+
 pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
+    require_fixture_temp_root()?;
     let legacy_sha = legacy_pin(root, records)?;
     valkey_pin(root, records)?;
     let census = scope(root)?;

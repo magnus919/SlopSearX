@@ -53,6 +53,9 @@ Set the absolute `SLOPSEARX_TEST_VALKEY_SERVER` and matching
 ```sh
 : "${SLOPSEARX_BUILD_RUN:?Set the registered absolute build root}"
 export CARGO_TARGET_DIR="$SLOPSEARX_BUILD_RUN/target"
+: "${SLOPSEARX_TEST_TEMP_ROOT:?Set the registered absolute short fixture temp root}"
+export SLOPSEARX_TEST_TEMP_ROOT
+export TMPDIR="$SLOPSEARX_TEST_TEMP_ROOT" TMP="$SLOPSEARX_TEST_TEMP_ROOT" TEMP="$SLOPSEARX_TEST_TEMP_ROOT"
 cargo test --locked -p ssx-infra --test g04_research g04_ -- --show-output --include-ignored --test-threads=1
 cargo xtask check G04 --output "$SLOPSEARX_BUILD_RUN/G04.json"
 ```
