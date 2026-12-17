@@ -12,7 +12,7 @@ Python retirement.
 
 | Input | Treatment in the O05 receipt |
 | --- | --- |
-| F01 Python source dispositions and contract inventory | Check the accepted F01 source inventory. Compare the live Python test paths and changed bytes with the reviewed Git baseline. Report unreviewed additions, removals and changes even when the number of paths agrees. Identify each module and retain its F01 regression references and existing successor evidence. |
+| F01 Python source dispositions and contract inventory | Check the accepted F01 source inventory. Compare the live Python test paths and changed bytes with the reviewed Git baseline. Report unreviewed additions, removals and changes even when the number of paths agrees. Record index and working-tree deletions separately, including staged deletions whose file returns untracked. Identify each module and retain its F01 regression references and existing successor evidence. |
 | A06 cross-surface source discovery | Retain exact source test identities and function hashes. Unreviewed rows remain open. Coverage and evaluation cases keep their existing O07 and O08 handoffs. |
 | W00 workflow discovery | Bind the exact original row for the recent saved-search test and record the executed W10 case as its successor. Other cases in the same Python module remain open. |
 | Optional and legacy wire clients | Preserve the source-bound standalone `ssx` script in its existing manual-only client job. The independent Python Playwright theme test still runs in required legacy CI. Its native evidence transition remains open. Neither Python client is invoked by O05. |

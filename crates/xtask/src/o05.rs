@@ -29,7 +29,11 @@ fn path_set(output: &str) -> BTreeSet<&str> {
         .collect()
 }
 
-fn test_inventory(root: &Path, records: &mut Vec<Value>) -> Result<BTreeSet<String>> {
+fn test_inventory(
+    root: &Path,
+    baseline_ref: &str,
+    records: &mut Vec<Value>,
+) -> Result<BTreeSet<String>> {
     let baseline = command(
         root,
         "git",
@@ -37,20 +41,25 @@ fn test_inventory(root: &Path, records: &mut Vec<Value>) -> Result<BTreeSet<Stri
             "ls-tree",
             "-rz",
             "--name-only",
-            BASE,
+            baseline_ref,
             "--",
             "tests",
             "scripts/tests",
         ],
         records,
     )?;
-    let actual = command(
+    let indexed = command(
+        root,
+        "git",
+        &["ls-files", "-z", "--cached", "--", "tests", "scripts/tests"],
+        records,
+    )?;
+    let untracked = command(
         root,
         "git",
         &[
             "ls-files",
             "-z",
-            "--cached",
             "--others",
             "--exclude-standard",
             "--",
@@ -67,7 +76,7 @@ fn test_inventory(root: &Path, records: &mut Vec<Value>) -> Result<BTreeSet<Stri
             "--name-only",
             "-z",
             "--diff-filter=MT",
-            BASE,
+            baseline_ref,
             "--",
             "tests",
             "scripts/tests",
@@ -83,7 +92,7 @@ fn test_inventory(root: &Path, records: &mut Vec<Value>) -> Result<BTreeSet<Stri
             "--name-only",
             "-z",
             "--diff-filter=MT",
-            BASE,
+            baseline_ref,
             "--",
             "tests",
             "scripts/tests",
@@ -91,19 +100,40 @@ fn test_inventory(root: &Path, records: &mut Vec<Value>) -> Result<BTreeSet<Stri
         records,
     )?;
     let baseline = path_set(&baseline);
-    let actual = path_set(&actual);
+    let indexed = path_set(&indexed);
+    let untracked = path_set(&untracked);
+    let candidates: BTreeSet<_> = indexed.union(&untracked).copied().collect();
+    let mut present = BTreeSet::new();
+    for &path in baseline.union(&candidates) {
+        match fs::symlink_metadata(root.join(path)) {
+            Ok(metadata) if !metadata.is_dir() => {
+                present.insert(path);
+            }
+            Ok(_) => (),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+            Err(error) => return Err(format!("O05 inspect source {path}: {error}")),
+        }
+    }
+    let actual: BTreeSet<_> = candidates.intersection(&present).copied().collect();
+    let missing_in_index: BTreeSet<_> = baseline.difference(&indexed).copied().collect();
+    let missing_in_worktree: BTreeSet<_> = baseline.difference(&present).copied().collect();
     let changed: BTreeSet<_> = path_set(&changed)
         .into_iter()
         .chain(path_set(&staged))
         .collect();
-    let added: Vec<_> = actual.difference(&baseline).copied().collect();
-    let missing: Vec<_> = baseline.difference(&actual).copied().collect();
+    let added: Vec<_> = candidates.difference(&baseline).copied().collect();
+    let missing: Vec<_> = missing_in_index
+        .union(&missing_in_worktree)
+        .copied()
+        .collect();
     records.push(json!({
         "role":"o05-current-python-test-inventory",
-        "baseline": BASE,
+        "baseline":baseline_ref,
         "paths": actual,
         "added":added,
         "missing":missing,
+        "missing_in_index":missing_in_index,
+        "missing_in_worktree":missing_in_worktree,
         "changed":changed,
     }));
     if baseline.is_empty() || !added.is_empty() || !missing.is_empty() || !changed.is_empty() {
@@ -335,7 +365,7 @@ fn sha(image: &Path) -> Result<String> {
 }
 
 pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
-    let live = test_inventory(root, records)?;
+    let live = test_inventory(root, BASE, records)?;
     source_check(root, "F01", records)?;
     let f01 = load_json(&root.join(F01_DISPOSITIONS))?;
     let paths = classified_paths(&f01, &live)?;
@@ -432,6 +462,75 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn records_staged_and_unstaged_python_test_deletions_with_reappearance() {
+        let root = env::temp_dir().join(format!("ssx-o05-deletion-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let git = |args: &[&str]| command(&root, "git", args, &mut vec![]).unwrap();
+        git(&["init", "-q"]);
+        fs::create_dir(root.join("tests")).unwrap();
+        let deleted_path = "tests/test_deleted.py";
+        let content = "def test_inventory_fixture(): pass\n";
+        fs::write(root.join(deleted_path), content).unwrap();
+        git(&["add", "--", deleted_path]);
+        git(&[
+            "-c",
+            "user.name=O05 test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=.git/no-hooks",
+            "commit",
+            "-qm",
+            "test baseline",
+        ]);
+        let baseline = git(&["rev-parse", "HEAD"]);
+        let baseline = baseline.trim();
+        assert_eq!(
+            test_inventory(&root, baseline, &mut vec![]).unwrap(),
+            BTreeSet::from([deleted_path.into()])
+        );
+        let expect_missing = |indexed: bool, present: bool| {
+            let mut records = Vec::new();
+            assert_eq!(
+                test_inventory(&root, baseline, &mut records).unwrap_err(),
+                "O05 Python test source drift requires a reviewed successor map"
+            );
+            let record = records.last().unwrap();
+            let paths = |present| {
+                if present {
+                    json!([deleted_path])
+                } else {
+                    json!([])
+                }
+            };
+            assert_eq!(record["role"], "o05-current-python-test-inventory");
+            assert_eq!(record["paths"], paths(present));
+            assert_eq!(record["added"], json!([]));
+            assert_eq!(record["changed"], json!([]));
+            assert_eq!(record["missing"], json!([deleted_path]));
+            assert_eq!(record["missing_in_index"], paths(!indexed));
+            assert_eq!(record["missing_in_worktree"], paths(!present));
+        };
+
+        fs::remove_file(root.join(deleted_path)).unwrap();
+        expect_missing(true, false);
+        fs::create_dir(root.join(deleted_path)).unwrap();
+        expect_missing(true, false);
+        fs::remove_dir(root.join(deleted_path)).unwrap();
+        git(&["add", "-u", "--", deleted_path]);
+        expect_missing(false, false);
+        fs::write(root.join(deleted_path), content).unwrap();
+        assert_eq!(
+            git(&["ls-files", "--others", "--", deleted_path]).trim(),
+            deleted_path
+        );
+        expect_missing(false, true);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn detects_python_interpreter_candidates_including_versioned_names() {
