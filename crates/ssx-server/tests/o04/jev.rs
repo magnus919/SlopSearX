@@ -20,6 +20,29 @@ const OPENALEX: &str = "O04 OpenAlex publication";
 
 fn assert_private_network() {
     assert_eq!(std::env::consts::OS, "linux");
+    let host_netns = PathBuf::from(std::env::var_os("SLOPSEARX_TEST_JEV_HOST_NETNS").unwrap());
+    assert_ne!(fs::read_link("/proc/self/ns/net").unwrap(), host_netns);
+    let expected_uid: u32 = std::env::var("SLOPSEARX_TEST_JEV_UID")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_ne!(expected_uid, 0);
+    let status = fs::read_to_string("/proc/self/status").unwrap();
+    let values = |field| {
+        status
+            .lines()
+            .find_map(|line| line.strip_prefix(field))
+            .unwrap()
+            .split_whitespace()
+    };
+    let uids: Vec<u32> = values("Uid:").map(|value| value.parse().unwrap()).collect();
+    assert_eq!(uids, [expected_uid; 4]);
+    for field in ["CapEff:", "CapPrm:", "CapAmb:"] {
+        assert_eq!(
+            u64::from_str_radix(values(field).next().unwrap(), 16).unwrap(),
+            0
+        );
+    }
     let devices = fs::read_to_string("/proc/net/dev").unwrap();
     let interfaces: Vec<_> = devices
         .lines()
@@ -29,6 +52,13 @@ fn assert_private_network() {
         interfaces,
         ["lo"],
         "Jev test requires loopback-only networking"
+    );
+    let routes = fs::read_to_string("/proc/net/route").unwrap();
+    assert!(
+        routes
+            .lines()
+            .skip(1)
+            .all(|line| line.split_whitespace().next() == Some("lo"))
     );
     let addresses: Vec<_> = (AUTHORITY, 443).to_socket_addrs().unwrap().collect();
     let loopback = SocketAddr::from((Ipv4Addr::LOCALHOST, 443));

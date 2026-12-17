@@ -118,10 +118,10 @@ const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
 // Remove the isolated packaged Jev evidence step from the workflow catalog.
-const O04_JEV_CATALOG_BYTES: usize = 285634;
+const O04_JEV_CATALOG_BYTES: usize = 286355;
 const O04_JEV_CATALOG_SHA: &str =
-    "72730b86c9e9c78e9255af5b28683b68cfd245bc4de226e2e9343236c9a99c39";
-const O04_JEV_CATALOG_INSERTIONS: &[(usize, usize)] = &[(215753, 2575)];
+    "6478e8fdd6157c64d18939861ba5d952afe589b845f8951d07f5d63ba1d04739";
+const O04_JEV_CATALOG_INSERTIONS: &[(usize, usize)] = &[(215753, 3296)];
 
 // Remove the two W10 steps before applying the existing image catalog inverses.
 const W10_ACCEPTANCE_CATALOG_BYTES: usize = 283059;
@@ -1063,7 +1063,7 @@ pub(super) fn controls(root: &std::path::Path) {
     assert!(project(PATH, PRIOR_BYTES, before_jev.clone()).is_err());
     let mut changed_jev = raw.clone();
     let (start, bytes) = O04_JEV_CATALOG_INSERTIONS[0];
-    let isolation = b"--unshare-net";
+    let isolation = b"--net --";
     let offset = changed_jev[start..start + bytes]
         .windows(isolation.len())
         .position(|candidate| candidate == isolation)
