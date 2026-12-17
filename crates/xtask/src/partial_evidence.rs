@@ -36,7 +36,7 @@ mod tests {
             finish(Err("source changed".into()), &mut records, incomplete),
             Err("source changed".into())
         );
-        assert_eq!(records, [diagnostic.clone()]);
+        assert_eq!(records.as_slice(), std::slice::from_ref(&diagnostic));
 
         defer(receipt.clone(), &mut records);
         assert_eq!(
