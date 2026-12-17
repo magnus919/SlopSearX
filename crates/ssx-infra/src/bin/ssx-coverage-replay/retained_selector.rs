@@ -258,7 +258,7 @@ fn validate_result(
     Ok((input, output))
 }
 
-fn token_count(value: &Value, maximum: u64) -> Option<u64> {
+pub(super) fn token_count(value: &Value, maximum: u64) -> Option<u64> {
     value
         .as_u64()
         .or_else(|| {

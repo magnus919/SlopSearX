@@ -276,6 +276,116 @@ pub(super) async fn cli(root: &Path) -> Result<(), String> {
     .map_err(str::to_owned)
 }
 
+#[cfg(target_os = "linux")]
+pub(super) struct RegisteredExchange {
+    pub(super) body: Vec<u8>,
+    pub(super) status: &'static str,
+    pub(super) http_status: Option<u16>,
+}
+
+#[cfg(target_os = "linux")]
+pub(super) async fn exchange_registered(
+    root: &Path,
+    permit_json: &str,
+    permit_sha256: &str,
+    request_json: &str,
+    key: &str,
+    remaining: Duration,
+) -> Result<RegisteredExchange, String> {
+    use super::capture_body::{BodyFailure, ContentEncoding, verified_body};
+
+    let milliseconds = u64::try_from(remaining.min(Duration::from_secs(1)).as_millis())
+        .map_err(|_| "selector dispatch deadline invalid")?;
+    const ENCODING: &str = "gzip, deflate, identity";
+    let input = Input {
+        permit_json: permit_json.into(),
+        permit_sha256: permit_sha256.into(),
+        request_json: request_json.into(),
+        key: key.into(),
+        accept_encoding: ENCODING.into(),
+        milliseconds,
+    };
+    let (authorization, encoding) = request_headers(key, ENCODING)?;
+    let client = owned_wire::client_builder()
+        .build()
+        .map_err(|_| "selector wire client unavailable")?;
+    let started = Instant::now();
+    admit(&input, root)?;
+    let left = Duration::from_millis(milliseconds)
+        .checked_sub(started.elapsed())
+        .filter(|left| !left.is_zero())
+        .ok_or("selector wire deadline before send")?;
+    let mut output = RegisteredExchange {
+        body: Vec::new(),
+        status: "transport-error",
+        http_status: None,
+    };
+    let response = client
+        .post(ENDPOINT)
+        .header(header::AUTHORIZATION, authorization)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCEPT_ENCODING, encoding)
+        .timeout(left)
+        .body(input.request_json)
+        .send()
+        .await;
+    let mut response = match response {
+        Ok(response) => response,
+        Err(error) => {
+            if error.is_timeout() {
+                output.status = "phase-deadline-exceeded";
+            }
+            return Ok(output);
+        }
+    };
+    output.http_status = Some(response.status().as_u16());
+    let encodings = response.headers().get_all(header::CONTENT_ENCODING);
+    let mut values = encodings.iter();
+    let encoding = match values.next() {
+        None => ContentEncoding::parse(None),
+        Some(value) if values.next().is_none() => value
+            .to_str()
+            .map_err(|_| BodyFailure::UnsupportedEncoding)
+            .and_then(|value| ContentEncoding::parse(Some(value))),
+        _ => Err(BodyFailure::UnsupportedEncoding),
+    };
+    let Ok(encoding) = encoding else {
+        output.status = "response-decode-failed";
+        return Ok(output);
+    };
+    const LIMIT: usize = 2_000_000;
+    let mut encoded = Vec::new();
+    let mut observed = 0;
+    if let Err(error) =
+        owned_wire::read_body(&mut response, LIMIT, &mut encoded, &mut observed).await
+    {
+        output.status = match error {
+            owned_wire::WireFailure::Stream => "partial-or-interrupted",
+            owned_wire::WireFailure::Limit => "response-too-large",
+        };
+        // An incomplete stream cannot prove the credential was absent at its boundary.
+        return Ok(output);
+    }
+    match verified_body(&encoded, encoding, Some(key)) {
+        Ok(decoded) => {
+            output.body = decoded.into_owned();
+            output.status = if response.status().is_success() {
+                "complete"
+            } else {
+                "http-failure"
+            };
+        }
+        Err(failure) => {
+            output.status = match failure {
+                BodyFailure::CredentialReflection => "credential-reflection-suppressed",
+                BodyFailure::EncodedLimit | BodyFailure::DecodedLimit => "response-too-large",
+                _ => "response-decode-failed",
+            };
+        }
+    }
+    Ok(output)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
