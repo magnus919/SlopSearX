@@ -1017,6 +1017,40 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
     })
 }
 
+#[cfg(target_os = "linux")]
+pub(super) struct OperatorAnswer<'a> {
+    pub(super) config: &'a Path,
+    pub(super) config_sha256: &'a str,
+    pub(super) checkout: &'a Path,
+    pub(super) pair_input: &'a Path,
+    pub(super) pair_input_sha256: &'a str,
+    pub(super) request_sha256: &'a str,
+    pub(super) permit_sha256: &'a str,
+    pub(super) executable_sha256: &'a str,
+    pub(super) active_registration_sha256: &'a str,
+    pub(super) clock: &'a Value,
+}
+
+#[cfg(target_os = "linux")]
+pub(super) async fn execute_operator_answer(args: OperatorAnswer<'_>) -> Result<Value, String> {
+    let verified = inspect_handoff(&StageLocator {
+        config_path: args.config.to_path_buf(),
+        config_sha256: args.config_sha256.into(),
+        checkout_path: args.checkout.to_path_buf(),
+        answer_pair_input: args.pair_input.to_path_buf(),
+        answer_pair_input_sha256: args.pair_input_sha256.into(),
+        native: Some(NativeRequestPins {
+            request_sha256: args.request_sha256.into(),
+            executable_sha256: args.executable_sha256.into(),
+        }),
+        active_registration_sha256: Some(args.active_registration_sha256.into()),
+    })?;
+    if sha256(&verified.permit) != args.permit_sha256 || &verified.clock != args.clock {
+        return Err("answer approval does not bind operator permit or stage clock".into());
+    }
+    super::answer_coordinator::execute(verified).await
+}
+
 pub(super) async fn cli(args: &[std::ffi::OsString], execute: bool) -> Result<(), String> {
     let usage = if execute {
         ANSWER_EXECUTION_USAGE

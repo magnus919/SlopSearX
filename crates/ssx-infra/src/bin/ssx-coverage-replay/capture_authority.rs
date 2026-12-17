@@ -66,12 +66,14 @@ pub(super) fn verify_qualification(
     capture_module_sha256: &str,
     receipt: &[u8],
     receipt_sha256: &str,
+    ca_bundle_sha256: Option<&str>,
 ) -> Result<Value, &'static str> {
     if receipt.is_empty()
         || receipt.len() > MAX_QUALIFICATION_BYTES
         || !is_digest(receipt_sha256)
         || digest(receipt) != receipt_sha256
         || !is_digest(capture_module_sha256)
+        || ca_bundle_sha256.is_some_and(|pin| !is_digest(pin))
         || schedule["candidate_endpoint_sha256"].as_str() != Some(&endpoints.endpoint_sha256)
     {
         return Err("capture qualification receipt or source pin invalid");
@@ -116,7 +118,7 @@ pub(super) fn verify_qualification(
             "candidate_endpoint_scheme": "https",
             "candidate_runtime_revision": identity["runtime"]["revision"],
             "capture_module_sha256": capture_module_sha256,
-            "ca_bundle_sha256": null,
+            "ca_bundle_sha256": ca_bundle_sha256,
         },
         "evidence": evidence,
     });
@@ -138,7 +140,7 @@ pub(super) use admission::{
 mod admission {
     use super::{CandidateEndpoints, verify_qualification};
     use crate::{
-        capture_schedule::{verify_candidate_identity, verify_capture_permit},
+        capture_schedule::{verify_candidate_identity, verify_capture_permit_with_trust},
         coverage_collection::{FrozenStageClock, consume_source_capture_lease},
     };
     use serde_json::Value;
@@ -159,6 +161,7 @@ mod admission {
         /// Compile-time digest of the native capture implementation. The issuer
         /// must pin this exact implementation in its protected qualification.
         pub(crate) capture_source_sha256: &'a str,
+        pub(crate) ca_bundle_sha256: Option<&'a str>,
     }
 
     pub(crate) struct PreparedCaptureAdmission<'a> {
@@ -192,12 +195,14 @@ mod admission {
                 inputs.capture_source_sha256,
                 inputs.qualification.bytes,
                 inputs.qualification.sha256,
+                inputs.ca_bundle_sha256,
             )?;
-            verify_capture_permit(
+            verify_capture_permit_with_trust(
                 inputs.schedule,
                 inputs.identity,
                 inputs.permit.bytes,
                 inputs.permit.sha256,
+                inputs.ca_bundle_sha256,
             )?;
             let stage_uuid = inputs.schedule["stage_uuid"]
                 .as_str()
@@ -320,7 +325,9 @@ mod tests {
         let receipt = encode(&qualification);
         let pin = digest(&receipt);
         let verify = |data: &[u8], digest_pin: &str, source: &str| {
-            verify_qualification(&schedule, &identity, &endpoints, source, data, digest_pin)
+            verify_qualification(
+                &schedule, &identity, &endpoints, source, data, digest_pin, None,
+            )
         };
         assert_eq!(verify(&receipt, &pin, &source_pin).unwrap(), qualification);
         assert!(verify(&receipt, &"0".repeat(64), &source_pin).is_err());
