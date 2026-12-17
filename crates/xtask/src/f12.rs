@@ -8,6 +8,7 @@ const OVERFLOW: &str = "87019ce71862f98460a3457b2945a35cc3f4e4a0b08097c144a7df54
 const HAZARDS: &str = "641e35375e8d289fa5067da182df509b057e91626210761b67ccb93e6640a295";
 const PINS: &str = "ac88040dc41f2bd461922f978f2fc49f24bf410ea1194a276c11dfff0dfb7971";
 const BASELINE: &str = "6ae5e34fed19e8e9da7c19b95eeea894512f0e6d";
+const STARTUP_TEST: &str = "expired_optional_jev_preparation_disables_both_stages";
 const TESTS: &[&str] = &[
     "source_overflow_per_field_corrections_and_signed_zero_order",
     "source_configuration_identity_and_keyless_replay",
@@ -20,6 +21,7 @@ const TESTS: &[&str] = &[
     "final_explanations_recompute_coverage_without_duplicate_tradeoffs",
     "source_scope_choices_explanations_and_keyless_fallback_replay",
     "revoked_grants_sensitive_policy_and_strict_filters_cannot_admit_advice",
+    STARTUP_TEST,
 ];
 fn identity(raw: &[u8], accepted: &str) -> Result<()> {
     let actual: String = Sha256::digest(raw)
@@ -205,10 +207,13 @@ mod tests {
         inventory(&list).unwrap();
         assert!(inventory("").is_err());
         assert!(inventory(&list.replacen(TESTS[0], "renamed", 1)).is_err());
+        assert!(inventory(&list.replace(&format!("{STARTUP_TEST}: test\n"), "")).is_err());
+        assert!(inventory(&format!("{list}{STARTUP_TEST}: test\n")).is_err());
         assert!(
-            completed(
-                "test result: ok. 9 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out;"
-            )
+            completed(&format!(
+                "test result: ok. {} passed; 0 failed; 1 ignored; 0 measured; 0 filtered out;",
+                TESTS.len() - 1
+            ))
             .is_err()
         );
         assert!(

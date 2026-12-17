@@ -31,65 +31,9 @@ struct Upstream {
 impl Upstream {
     fn start(directory: &Path) -> Self {
         fs::create_dir(directory).unwrap();
-        fs::write(
-            directory.join("tls-extensions"),
-            "subjectAltName=DNS:api.search.brave.com,DNS:ac.duckduckgo.com\n             basicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\n",
-        )
-        .unwrap();
-        openssl(
+        super::tls::generate_fixture_certificates(
             directory,
-            &[
-                "req",
-                "-x509",
-                "-newkey",
-                "rsa:2048",
-                "-nodes",
-                "-days",
-                "1",
-                "-subj",
-                "/CN=O04 loopback fixture CA",
-                "-keyout",
-                "ca.key",
-                "-out",
-                "ca.pem",
-            ],
-        );
-        openssl(
-            directory,
-            &[
-                "req",
-                "-new",
-                "-newkey",
-                "rsa:2048",
-                "-nodes",
-                "-subj",
-                "/CN=api.search.brave.com",
-                "-keyout",
-                "leaf.key",
-                "-out",
-                "leaf.req",
-            ],
-        );
-        openssl(
-            directory,
-            &[
-                "x509",
-                "-req",
-                "-in",
-                "leaf.req",
-                "-CA",
-                "ca.pem",
-                "-CAkey",
-                "ca.key",
-                "-set_serial",
-                "1",
-                "-days",
-                "1",
-                "-extfile",
-                "tls-extensions",
-                "-out",
-                "leaf.pem",
-            ],
+            &["api.search.brave.com", "ac.duckduckgo.com"],
         );
         for (path, body) in [
             (
@@ -191,22 +135,6 @@ impl Drop for Upstream {
             joined.unwrap();
         }
     }
-}
-
-fn openssl(directory: &Path, args: &[&str]) {
-    let output = super::bounded_output(
-        Command::new("openssl")
-            .args(args)
-            .current_dir(directory)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped()),
-    );
-    assert!(
-        output.status.success(),
-        "OpenSSL fixture command failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 fn write_json(writer: &mut impl Write, body: &str) -> io::Result<()> {

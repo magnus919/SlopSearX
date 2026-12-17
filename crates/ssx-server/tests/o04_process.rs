@@ -4,6 +4,9 @@
 #[path = "o04/portal.rs"]
 mod portal;
 
+#[path = "o04/jev.rs"]
+mod jev;
+
 use serde_json::Value;
 use ssx_infra::valkey::search_runtime::{CONFIGURED_SEARCH_ENGINES, DEFAULT_SEARCH_ENGINES};
 use std::{
@@ -20,6 +23,9 @@ use std::{
 
 #[path = "o04/suggestions.rs"]
 mod suggestions;
+
+#[path = "o04/tls.rs"]
+mod tls;
 
 const SERVER: &str = env!("CARGO_BIN_EXE_ssx-server");
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
