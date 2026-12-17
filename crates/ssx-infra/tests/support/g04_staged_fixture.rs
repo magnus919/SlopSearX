@@ -81,7 +81,7 @@ impl Draft {
         data["execution_deadline_at"] = json!(epoch + 30.0);
         data["expires_at"] = json!(epoch + 3600.0);
         data["plan"]["query"] = json!(query);
-        data["stages"][0]["enforcement"] = Value::Object(
+        data["stages"].as_array_mut().unwrap()[0]["enforcement"] = Value::Object(
             scope
                 .preview()
                 .enforcement
@@ -163,7 +163,7 @@ pub fn complete(owner: &OwnedStage, epoch: f64) -> Record {
     value["state"] = json!("completed");
     value["owner_token"] = Value::Null;
     value["stop_reason"] = Value::Null;
-    let stage = &mut value["stages"][0];
+    let stage = &mut value["stages"].as_array_mut().unwrap()[0];
     stage["state"] = json!("done");
     let attempt = stage["attempts"]
         .as_array_mut()
