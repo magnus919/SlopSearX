@@ -803,9 +803,11 @@ fn main() {
             }
         }
     }
-    if id == "G04" {
-        result = partial_evidence::finish(result, &mut records, g04::INCOMPLETE);
-    }
+    result = match id {
+        "G04" => partial_evidence::finish(result, &mut records, g04::INCOMPLETE),
+        "O05" => partial_evidence::finish(result, &mut records, o05::INCOMPLETE),
+        _ => result,
+    };
     let a08_scope = a08::report_scope(&records);
     let scope = if id == "T08" {
         "native default/installed CLI against separate production HTTP/service/npm/private-Valkey qualification processes; finite17 integration cases and O04 artifact handoff; no production startup, provider or release/deployment claim"

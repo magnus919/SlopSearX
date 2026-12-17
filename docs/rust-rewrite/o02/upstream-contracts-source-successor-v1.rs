@@ -312,8 +312,8 @@ const SNAPSHOT_BATCH_SPANS: [(&str, &str); 2] = [
     ),
 ];
 
-const G04_MAIN_BYTES: usize = 49413;
-const G04_MAIN_SHA: &str = "0b8e9c6fb256b538c122028fa3afb9bbffdfd579e20ad96392751c9845e64f43";
+const G04_MAIN_BYTES: usize = 49520;
+const G04_MAIN_SHA: &str = "ec6835d4c3d59df39697a11ab0069f4fa34b0fabf4508aa64362843b6f3ac5cb";
 const G04_MAIN_SPANS: [(&str, &str); 5] = [
     ("mod f15;\nmod o01;", "mod f15;\nmod g04;\nmod o01;"),
     (
@@ -326,7 +326,7 @@ const G04_MAIN_SPANS: [(&str, &str); 5] = [
     ),
     (
         "    let a08_scope = a08::report_scope(&records);",
-        "    if id == \"G04\" {\n        result = partial_evidence::finish(result, &mut records, g04::INCOMPLETE);\n    }\n    let a08_scope = a08::report_scope(&records);",
+        "    result = match id {\n        \"G04\" => partial_evidence::finish(result, &mut records, g04::INCOMPLETE),\n        \"O05\" => partial_evidence::finish(result, &mut records, o05::INCOMPLETE),\n        _ => result,\n    };\n    let a08_scope = a08::report_scope(&records);",
     ),
     (
         "mod o06;\nmod replay;",
