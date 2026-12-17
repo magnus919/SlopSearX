@@ -1,4 +1,4 @@
-//! Packaged research worker against a private Valkey and loopback Wikipedia fixture.
+//! Packaged research worker against a private Valkey and loopback provider fixtures.
 #![cfg(unix)]
 
 use ssx_domain::{
@@ -93,20 +93,18 @@ fn private_valkey(dir: &Path) -> (Process, PathBuf) {
     (process, socket)
 }
 
-fn wikipedia_fixture() -> (SocketAddr, thread::JoinHandle<Vec<String>>) {
+fn upstream_fixture(
+    bodies: &'static [&'static str],
+) -> (SocketAddr, thread::JoinHandle<Vec<String>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let address = listener.local_addr().unwrap();
     let worker = thread::spawn(move || {
-        let bodies = [
-            r#"["fixture query",["O04 article"],[],[]]"#,
-            r#"{"query":{"pages":{"1":{"title":"O04 article","extract":"private fixture result"}}}}"#,
-        ];
         let mut requests = Vec::new();
         for body in bodies {
             let end = Instant::now() + DEADLINE;
             let mut stream = loop {
-                assert!(Instant::now() < end, "Wikipedia fixture request timeout");
+                assert!(Instant::now() < end, "upstream fixture request timeout");
                 match listener.accept() {
                     Ok((stream, _)) => break stream,
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -208,7 +206,13 @@ fn wait_for_exit(worker: &mut Process, reason: &str) -> ExitStatus {
 async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm() {
     let scratch = Scratch::create();
     let (_valkey_process, socket) = private_valkey(&scratch.0);
-    let (upstream, fixture) = wikipedia_fixture();
+    let (upstream, fixture) = upstream_fixture(&[
+        r#"["fixture query",["O04 article"],[],[]]"#,
+        r#"{"query":{"pages":{"1":{"title":"O04 article","extract":"private fixture result"}}}}"#,
+    ]);
+    let (library, library_fixture) = upstream_fixture(&[
+        r#"{"docs":[{"key":"/works/OL1W","title":"Packaged Worker Library"}]}"#,
+    ]);
     let backend = std::sync::Arc::new(
         Valkey::new(
             &format!("unix://{}", socket.display()),
@@ -224,6 +228,9 @@ async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm
     jobs.create(&seed("worker-owner", "job-worker-owned"))
         .await
         .unwrap();
+    let mut library_job = seed("worker-owner", "job-worker-library");
+    library_job.queries[0].engines = vec!["openlibrary".into()];
+    jobs.create(&library_job).await.unwrap();
     foreign_jobs
         .create(&seed("foreign-owner", "job-foreign-owned"))
         .await
@@ -232,7 +239,7 @@ async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm
     fs::write(
         &config,
         format!(
-            "engines:\n  wikipedia:\n    enabled: true\n    base_url: http://{upstream}/w/api.php\n"
+            "engines:\n  wikipedia:\n    enabled: true\n    base_url: http://{upstream}/w/api.php\n  openlibrary:\n    base_url: http://{library}/openlibrary\n"
         ),
     )
     .unwrap();
@@ -260,11 +267,37 @@ async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm
         diagnostics.contains("MCP_GRANT_RESEARCH=1"),
         "{diagnostics}"
     );
-    assert_eq!(load(&jobs, "job-worker-owned").await.state, "queued");
+    let mut disabled = Process(
+        worker_command(&config, &socket)
+            .env("MCP_GRANT_RESEARCH", "true")
+            .env("MCP_NATIVE_ENGINES", "europepmc")
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start worker selecting a disabled adapter"),
+    );
+    let exit = wait_for_exit(&mut disabled, "worker accepted a disabled adapter");
+    assert!(!exit.success(), "worker accepted a disabled adapter");
+    diagnostics.clear();
+    disabled
+        .0
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut diagnostics)
+        .unwrap();
+    assert!(
+        diagnostics.contains("selected adapter is disabled by configuration"),
+        "{diagnostics}"
+    );
+    for id in ["job-worker-owned", "job-worker-library"] {
+        assert_eq!(load(&jobs, id).await.state, "queued");
+    }
 
     let mut worker = Process(
         worker_command(&config, &socket)
             .env("MCP_GRANT_RESEARCH", "true")
+            .env("MCP_NATIVE_ENGINES", "wikipedia,openlibrary")
             .stdout(Stdio::piped())
             .spawn()
             .expect("start packaged worker"),
@@ -285,22 +318,28 @@ async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm
         "{ready}"
     );
     let end = Instant::now() + DEADLINE;
-    let completed = loop {
-        let owned = load(&jobs, "job-worker-owned").await;
-        if matches!(
-            owned.state.as_str(),
-            "succeeded" | "partial" | "failed" | "expired"
-        ) {
-            break owned;
-        }
-        assert!(
-            Instant::now() < end,
-            "worker did not finish seeded job: {owned:?}"
+    for id in ["job-worker-owned", "job-worker-library"] {
+        let completed = loop {
+            let owned = load(&jobs, id).await;
+            if matches!(
+                owned.state.as_str(),
+                "succeeded" | "partial" | "failed" | "expired"
+            ) {
+                break owned;
+            }
+            assert!(
+                Instant::now() < end,
+                "worker did not finish seeded job: {owned:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        };
+        assert_eq!(completed.state, "succeeded", "{completed:?}");
+        assert_eq!(completed.queries[0].attempts.len(), 1, "{completed:?}");
+        assert_eq!(
+            completed.queries[0].attempts[0].result_count, 1,
+            "{completed:?}"
         );
-        tokio::time::sleep(Duration::from_millis(40)).await;
-    };
-    assert_eq!(completed.state, "succeeded", "{completed:?}");
-    assert!(!completed.queries[0].attempts.is_empty());
+    }
     assert_eq!(
         load(&foreign_jobs, "job-foreign-owned").await.state,
         "queued"
@@ -309,6 +348,13 @@ async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm
     assert_eq!(requests.len(), 2);
     assert!(requests[0].contains("action=opensearch"));
     assert!(requests[1].contains("action=query"));
+    let library_requests = library_fixture.join().unwrap();
+    assert_eq!(library_requests.len(), 1);
+    assert!(
+        library_requests[0].starts_with("GET /openlibrary?")
+            && library_requests[0].contains("q=fixture+query"),
+        "{library_requests:?}"
+    );
     assert!(
         Command::new("/bin/kill")
             .args(["-TERM", &worker.0.id().to_string()])

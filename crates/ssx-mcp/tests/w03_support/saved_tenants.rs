@@ -383,6 +383,15 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
                 axum::Json(json!({"items":[{"full_name":"acme/installed-package","html_url":"https://github.com/acme/installed-package"}]}))
             }),
         );
+    let provider = provider.route(
+        "/openlibrary",
+        axum::routing::get(
+            |axum::extract::RawQuery(query): axum::extract::RawQuery| async move {
+                assert!(query.unwrap_or_default().contains("q=installed-package"));
+                axum::Json(json!({"docs":[{"key":"/works/OL1W","title":"Installed Open Library"}]}))
+            },
+        ),
+    );
     let provider_stop = CancellationToken::new();
     let provider = ssx_mcp::harness::Host::start(provider, provider_stop).await?;
     let registry = ssx_registry::Registry::builtins()?;
@@ -475,7 +484,10 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
             "ENGINE_WIKIPEDIA_BASE_URL",
             format!("http://{}/w/api.php", provider.address),
         )
-        .env("MCP_NATIVE_ENGINES", "wikipedia,pypi,nvd,github")
+        .env(
+            "ENGINE_OPENLIBRARY_BASE_URL",
+            format!("http://{}/openlibrary", provider.address),
+        )
         .env(
             "ENGINE_PYPI_BASE_URL",
             format!("http://{}", provider.address),
@@ -520,7 +532,19 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         );
         command.env_remove(key);
     }
+    let disabled = tokio::time::timeout(
+        Duration::from_secs(6),
+        command.env("MCP_NATIVE_ENGINES", "europepmc").output(),
+    )
+    .await??;
+    assert!(!disabled.status.success());
+    assert!(
+        String::from_utf8_lossy(&disabled.stderr)
+            .contains("selected adapter is disabled by configuration")
+    );
+    let expected_engines = ["wikipedia", "pypi", "nvd", "github", "openlibrary"];
     command
+        .env("MCP_NATIVE_ENGINES", expected_engines.join(","))
         .env("MCP_STAGED_MAX_ENGINE_CALLS", "2")
         .env("MCP_STAGED_MAX_DEADLINE_MS", "10000");
     let (child, address) = start_installed(&mut command).await?;
@@ -568,8 +592,8 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     assert_eq!(status["workflow_health"]["saved_search"]["available"], true);
     let caps = call(&client, "slopsearx_list_capabilities", json!({})).await;
     let engines = caps["engines"].as_array().expect("native catalog");
-    assert_eq!(engines.len(), 4);
-    for name in ["wikipedia", "pypi", "nvd", "github"] {
+    assert_eq!(engines.len(), expected_engines.len());
+    for name in expected_engines {
         assert!(
             engines
                 .iter()
@@ -581,6 +605,7 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         ("pypi", "installed-package"),
         ("nvd", "CVE-2025-12345"),
         ("github", "acme/installed-package"),
+        ("openlibrary", "Installed Open Library"),
     ] {
         let response = call(
             &client,

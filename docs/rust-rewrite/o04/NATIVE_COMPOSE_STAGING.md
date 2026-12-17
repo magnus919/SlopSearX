@@ -25,6 +25,22 @@ qualification uses a fresh project, checks that a synthetic Valkey value
 survives service recreation, and removes its disposable project resources,
 including its volume, when it exits.
 
+## Explicit adapter selection
+
+The packaged HTTP server, MCP server, and research worker use the same native
+factories for ClinicalTrials.gov, Europe PMC, PubMed, PubChem, UniProt, EDGAR,
+FRED, openFDA, Oyez, Open Library, MusicBrainz, TMDB, Nominatim, and Internet
+Archive. For HTTP, pass one `--engine` argument per selected engine. For MCP
+and worker, set `MCP_NATIVE_ENGINES` to a comma-separated list. An explicit
+list replaces the command's normal startup selection.
+
+Enable Europe PMC with `ENGINE_EUROPEPMC_ENABLED=true` and Internet Archive
+with `ENGINE_INTERNETARCHIVE_ENABLED=true` before selecting either. Explicit
+selection of a disabled adapter fails at startup. Pass `ENGINE_FRED_API_KEY`
+or `ENGINE_TMDB_API_KEY` to the process only when it is authorized to use
+that provider. Missing credentials make those providers unavailable for
+automatic selection and their adapters refuse outbound requests without keys.
+
 ## Search suggestions
 
 Suggestions are off by default. Set `enable_suggestions: true` in the
