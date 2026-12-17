@@ -383,6 +383,23 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
                 axum::Json(json!({"items":[{"full_name":"acme/installed-package","html_url":"https://github.com/acme/installed-package"}]}))
             }),
         );
+    let book_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let provider_book_calls = book_calls.clone();
+    let provider = provider.route(
+        "/openlibrary",
+        axum::routing::get(
+            move |axum::extract::RawQuery(query): axum::extract::RawQuery| {
+                let calls = provider_book_calls.clone();
+                async move {
+                    assert!(query.unwrap_or_default().contains("q=installed-package"));
+                    calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    axum::Json(
+                        json!({"docs":[{"key":"/works/OL1W","title":"Installed Open Library"}]}),
+                    )
+                }
+            },
+        ),
+    );
     let provider_stop = CancellationToken::new();
     let provider = ssx_mcp::harness::Host::start(provider, provider_stop).await?;
     let registry = ssx_registry::Registry::builtins()?;
@@ -464,31 +481,36 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         .strip_prefix("unix://")
         .ok_or("expected private Valkey socket")?;
     let config = std::path::Path::new(socket).with_file_name("installed-mcp.yaml");
-    std::fs::write(&config, "engines:\n  pypi: {}\n")?;
+    let endpoints = INSTALLED_TARGETS.map(|(engine, path)| (engine, provider.address, path));
+    let mut engines = serde_json::Map::new();
+    for &(engine, address, path) in &endpoints {
+        engines.insert(
+            engine.to_owned(),
+            json!({
+                "base_url": format!("http://{address}{path}"),
+                "enabled": engine != "europepmc",
+            }),
+        );
+    }
+    std::fs::write(&config, serde_json::to_vec(&json!({"engines": engines}))?)?;
+    assert!(
+        crate::packaged_loopback::verify_bindings(&json!({"engines": {}}), &endpoints).is_err()
+    );
+    let altered =
+        json!({"engines": {"openlibrary": {"base_url": "https://example.invalid/books"}}});
+    assert!(crate::packaged_loopback::verify_bindings(&altered, &endpoints[4..5]).is_err());
+    let denied_proxy = format!("http://{}", provider.address);
     let mut command = Command::new(installed);
     command
         .env_clear()
         .env("SLOPSEARX_CONFIG", &config)
         .env("MCP_HOST", "127.0.0.1")
         .env("MCP_PORT", "0")
-        .env(
-            "ENGINE_WIKIPEDIA_BASE_URL",
-            format!("http://{}/w/api.php", provider.address),
-        )
-        .env("MCP_NATIVE_ENGINES", "wikipedia,pypi,nvd,github")
-        .env(
-            "ENGINE_PYPI_BASE_URL",
-            format!("http://{}", provider.address),
-        )
-        .env(
-            "ENGINE_NVD_BASE_URL",
-            format!("http://{}/nvd", provider.address),
-        )
+        // This fixture serves provider replies and never forwards outbound requests.
+        .env("HTTP_PROXY", &denied_proxy)
+        .env("HTTPS_PROXY", &denied_proxy)
+        .env("NO_PROXY", "127.0.0.1")
         .env("ENGINE_NVD_API_KEY", "fixture-nvd")
-        .env(
-            "ENGINE_GITHUB_BASE_URL",
-            format!("http://{}", provider.address),
-        )
         .env("ENGINE_GITHUB_API_KEY", "fixture-github")
         .env("MCP_GRANT_SECURITY", "1")
         .env("MCP_GRANT_DEPENDENCY_DOSSIER", "1")
@@ -505,14 +527,26 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         .env("MCP_GRANT_RESEARCH", "1")
         .env("VALKEY_URL", valkey)
         .kill_on_drop(true);
+    command.env(
+        "ENGINE_OPENLIBRARY_BASE_URL",
+        "https://example.invalid/books",
+    );
+    assert!(check_installed_config(&command).is_err());
+    command.env_remove("ENGINE_OPENLIBRARY_BASE_URL");
+    command.env("MCP_NATIVE_ENGINES", "nominatim");
+    assert!(check_installed_config(&command).is_err());
+    command.env_remove("MCP_NATIVE_ENGINES");
+    check_installed_config(&command)?;
     for (key, value) in [
         ("MCP_STAGED_MAX_ENGINE_CALLS", "2x"),
         ("MCP_STAGED_MAX_ENGINE_CALLS", "0"),
         ("MCP_STAGED_MAX_DEADLINE_MS", "0"),
     ] {
-        let rejected =
-            tokio::time::timeout(Duration::from_secs(6), command.env(key, value).output())
-                .await??;
+        let rejected = tokio::time::timeout(
+            Duration::from_secs(6),
+            checked_installed_output(command.env(key, value)),
+        )
+        .await??;
         assert!(!rejected.status.success());
         assert!(
             String::from_utf8_lossy(&rejected.stderr)
@@ -520,7 +554,19 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         );
         command.env_remove(key);
     }
+    let disabled = tokio::time::timeout(
+        Duration::from_secs(6),
+        checked_installed_output(command.env("MCP_NATIVE_ENGINES", "europepmc")),
+    )
+    .await??;
+    assert!(!disabled.status.success());
+    assert!(
+        String::from_utf8_lossy(&disabled.stderr)
+            .contains("selected adapter is disabled by configuration")
+    );
+    let expected_engines = ["wikipedia", "pypi", "nvd", "github", "openlibrary"];
     command
+        .env("MCP_NATIVE_ENGINES", expected_engines.join(","))
         .env("MCP_STAGED_MAX_ENGINE_CALLS", "2")
         .env("MCP_STAGED_MAX_DEADLINE_MS", "10000");
     let (child, address) = start_installed(&mut command).await?;
@@ -568,8 +614,8 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     assert_eq!(status["workflow_health"]["saved_search"]["available"], true);
     let caps = call(&client, "slopsearx_list_capabilities", json!({})).await;
     let engines = caps["engines"].as_array().expect("native catalog");
-    assert_eq!(engines.len(), 4);
-    for name in ["wikipedia", "pypi", "nvd", "github"] {
+    assert_eq!(engines.len(), expected_engines.len());
+    for name in expected_engines {
         assert!(
             engines
                 .iter()
@@ -581,6 +627,7 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         ("pypi", "installed-package"),
         ("nvd", "CVE-2025-12345"),
         ("github", "acme/installed-package"),
+        ("openlibrary", "Installed Open Library"),
     ] {
         let response = call(
             &client,
@@ -604,6 +651,7 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
             "{engine}: {response}"
         );
     }
+    assert_eq!(book_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     let result = call(
         &client,
         "slopsearx_search",
@@ -953,9 +1001,7 @@ async fn verify_installed_session_mode(
 ) -> Result<()> {
     let rejected = tokio::time::timeout(
         Duration::from_secs(6),
-        command
-            .env("MCP_NATIVE_HTTP_SESSION_MODE", "unsupported")
-            .output(),
+        checked_installed_output(command.env("MCP_NATIVE_HTTP_SESSION_MODE", "unsupported")),
     )
     .await??;
     assert!(!rejected.status.success());
@@ -1074,7 +1120,7 @@ async fn verify_installed_legacy_sse(
 ) -> Result<()> {
     let rejected = tokio::time::timeout(
         Duration::from_secs(6),
-        command.env("MCP_NATIVE_LEGACY_SSE", "unsupported").output(),
+        checked_installed_output(command.env("MCP_NATIVE_LEGACY_SSE", "unsupported")),
     )
     .await??;
     assert!(!rejected.status.success());
@@ -1195,9 +1241,44 @@ async fn verify_legacy_tool_catalog(
 }
 
 #[cfg(unix)]
+const INSTALLED_TARGETS: [(&str, &str); 6] = [
+    ("wikipedia", "/w/api.php"),
+    ("pypi", ""),
+    ("nvd", "/nvd"),
+    ("github", ""),
+    ("openlibrary", "/openlibrary"),
+    ("europepmc", "/europepmc"),
+];
+
+#[cfg(unix)]
+fn check_installed_config(command: &tokio::process::Command) -> Result<()> {
+    let address: std::net::SocketAddr = command
+        .as_std()
+        .get_envs()
+        .find(|(key, _)| *key == "HTTP_PROXY")
+        .and_then(|(_, value)| value)
+        .and_then(std::ffi::OsStr::to_str)
+        .and_then(|url| url.strip_prefix("http://"))
+        .ok_or("packaged MCP requires the private loopback fixture")?
+        .parse()?;
+    let endpoints = INSTALLED_TARGETS.map(|(engine, path)| (engine, address, path));
+    crate::packaged_loopback::verify_config(&endpoints, command.as_std())?;
+    Ok(())
+}
+
+#[cfg(unix)]
+async fn checked_installed_output(
+    command: &mut tokio::process::Command,
+) -> Result<std::process::Output> {
+    check_installed_config(command)?;
+    Ok(command.output().await?)
+}
+
+#[cfg(unix)]
 async fn start_installed(
     command: &mut tokio::process::Command,
 ) -> Result<(tokio::process::Child, std::net::SocketAddr)> {
+    check_installed_config(command)?;
     let mut child = command
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::inherit())

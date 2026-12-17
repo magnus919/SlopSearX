@@ -1,16 +1,13 @@
 use super::{
-    PROCESS_TIMEOUT, Process, SERVER, Scratch, http_get, private_valkey, stop_server,
+    Process, SERVER, Scratch, http_get, private_valkey, start_fixture_process, stop_server,
     tls::generate_fixture_certificates,
 };
 use serde_json::Value;
 use std::{
     fs,
-    io::{BufRead, BufReader},
     net::{Ipv4Addr, SocketAddr, ToSocketAddrs},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-    sync::mpsc,
-    thread,
+    process::Command,
 };
 
 const KEY: &str = "o04-private-jev";
@@ -65,29 +62,6 @@ fn assert_private_network() {
     assert!(!addresses.is_empty() && addresses.iter().all(|address| *address == loopback));
 }
 
-fn startup(mut command: Command, address_key: &str) -> (Process, SocketAddr) {
-    let mut child = Process(
-        command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("start private O04 Jev process"),
-    );
-    let stdout = child.0.stdout.take().unwrap();
-    let (tx, rx) = mpsc::channel();
-    let reader = thread::spawn(move || {
-        let mut line = String::new();
-        let result = BufReader::new(stdout).read_line(&mut line).map(|_| line);
-        let _ = tx.send(result);
-    });
-    let startup: Value = serde_json::from_str(&rx.recv_timeout(PROCESS_TIMEOUT).unwrap().unwrap())
-        .expect("parse private process startup receipt");
-    reader.join().unwrap();
-    let address: SocketAddr = startup[address_key].as_str().unwrap().parse().unwrap();
-    assert!(address.ip().is_loopback());
-    (child, address)
-}
-
 fn start_server(
     executable: &Path,
     config: &Path,
@@ -112,7 +86,7 @@ fn start_server(
     if let Some(key) = key {
         command.env("TYPESAFE_API_KEY", key);
     }
-    startup(command, "address")
+    start_fixture_process(command, "address")
 }
 
 fn search(address: SocketAddr, query: &str, explicit: bool) -> Value {
@@ -164,7 +138,7 @@ fn packaged_jev_routes_reranks_and_drains_with_private_tls() {
             "/tests/o04/jev-fixture.mjs"
         ))
         .args(["leaf.key", "leaf.pem", "jev-calls"]);
-    let (_fixture, adapters) = startup(fixture, "adapters");
+    let (_fixture, adapters) = start_fixture_process(fixture, "adapters");
     let config = root.join("jev.yml");
     fs::write(
         &config,
