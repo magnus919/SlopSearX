@@ -25,7 +25,7 @@ use ssx_infra::{
     },
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
 };
 
@@ -118,28 +118,36 @@ fn proposal(claim: &Claim, now: f64) -> (ssx_json::Value, ssx_json::Value, f64) 
 
 type Inventory = BTreeMap<String, (Vec<u8>, i64)>;
 
-// Atomically observe all keys, including persistent tombstones, in the
-// bounded fixture database. No caller-driven namespace or mutation.
-fn inventory(runtime: &Store<'_>) -> redis::RedisResult<Inventory> {
+fn fixture_keys() -> BTreeSet<String> {
+    let mut allowed = BTreeSet::from(["mcp:saved:v1:tenants".into()]);
+    for kind in ["definitions", "definition-count", "recent", "due", "events"] {
+        allowed.insert(key(kind, None));
+    }
+    // The post-checkpoint definition is deliberately excluded from all inventories.
+    for name in [ACTIVE, DELETED] {
+        for kind in ["definition", "lease", "deleted", "baseline", "reports"] {
+            allowed.insert(key(kind, Some(name)));
+        }
+    }
+    allowed
+}
+
+// Atomically observe all keys, including persistent tombstones, in the bounded
+// fixture database. The allowlist includes only fixture IDs and derived run keys.
+fn inventory(runtime: &Store<'_>, allowed: &BTreeSet<String>) -> redis::RedisResult<Inventory> {
     let rows: Vec<(String, Vec<u8>, i64)> = redis::cmd("EVAL_RO")
-        .arg(r#"
+        .arg(
+            r#"
 local count = redis.call('DBSIZE')
-if count < 1 or count > 32 then return redis.error_reply('saved fixture inventory limit') end
+if count < 1 or count > #KEYS then return redis.error_reply('saved fixture inventory limit') end
 local cursor = '0'
-local rows, seen = {}, {}
-local indexes = {definitions=true, ['definition-count']=true, recent=true, due=true, events=true}
-local records = {definition=true, lease=true, deleted=true, baseline=true, report=true, reports=true}
-local function fixture_key(key)
-  if key == 'mcp:saved:v1:tenants' then return true end
-  local kind, suffix = string.match(key, '^mcp:saved:v1:([^:]+):(.+)$')
-  if indexes[kind] then return suffix == 'g04:saved' end
-  return records[kind] and string.match(suffix, '^g04:saved:saved%-g04%-')
-end
+local rows, seen, allowed = {}, {}, {}
+for _, key in ipairs(KEYS) do allowed[key] = true end
 for page = 1, 32 do
   local scan = redis.call('SCAN', cursor, 'COUNT', 32)
   for _, key in ipairs(scan[2]) do
     if not seen[key] then
-      if not fixture_key(key) then return redis.error_reply('unexpected saved fixture key') end
+      if not allowed[key] then return redis.error_reply('unexpected saved fixture key') end
       local bytes = redis.call('DUMP', key)
       if not bytes or #bytes > 8192 then return redis.error_reply('saved fixture image limit') end
       rows[#rows+1] = {key, bytes, redis.call('PEXPIRETIME', key)}
@@ -153,8 +161,10 @@ for page = 1, 32 do
   end
 end
 return redis.error_reply('incomplete fixture inventory')
-"#)
-        .arg(0)
+"#,
+        )
+        .arg(allowed.len())
+        .arg(allowed.iter().collect::<Vec<_>>())
         .query(&mut runtime.connection())?;
     Ok(rows
         .into_iter()
@@ -162,8 +172,11 @@ return redis.error_reply('incomplete fixture inventory')
         .collect())
 }
 
-fn legacy_writer_tombstone_check(runtime: &Store<'_>) -> Result<(), &'static str> {
-    let rows = inventory(runtime).map_err(|_| "unverified fixture inventory")?;
+fn legacy_writer_tombstone_check(
+    runtime: &Store<'_>,
+    allowed: &BTreeSet<String>,
+) -> Result<(), &'static str> {
+    let rows = inventory(runtime, allowed).map_err(|_| "unverified fixture inventory")?;
     if rows.keys().any(|key| key.starts_with(TOMBSTONES)) {
         return Err("retained tombstones require an exclusive writer hold");
     }
@@ -213,6 +226,7 @@ async fn g04_saved_workflows_checkpoint_restart_restore() {
         limits: &limits,
     };
     let store = SavedStore::new(primary.native(), tenant());
+    let mut allowed = fixture_keys();
     let active = id(ACTIVE);
     let deleted = id(DELETED);
     let create_time = store.now().await.unwrap().floor();
@@ -224,7 +238,7 @@ async fn g04_saved_workflows_checkpoint_restart_restore() {
             .await
             .unwrap()
     );
-    assert_eq!(legacy_writer_tombstone_check(&primary), Ok(()));
+    assert_eq!(legacy_writer_tombstone_check(&primary, &allowed), Ok(()));
     // Change the retained report count without moving the due observation window.
     let revised = store
         .update(&deleted, 1, &ssx_json::json!({"max_reports": 1}), &policy)
@@ -236,6 +250,8 @@ async fn g04_saved_workflows_checkpoint_restart_restore() {
     let old = store.claim_fresh(&deleted).await.unwrap().unwrap();
     let (old_report, old_baseline, old_next) = proposal(&old, store.now().await.unwrap());
     let old_run = old_report["run_id"].as_str().unwrap();
+    let old_report_key = key("report", Some(&format!("{DELETED}:{old_run}")));
+    assert!(allowed.insert(old_report_key.clone()));
     assert!(
         store
             .commit(
@@ -248,30 +264,31 @@ async fn g04_saved_workflows_checkpoint_restart_restore() {
             .await
             .unwrap()
     );
-    let before_stale = inventory(&primary).unwrap();
+    let before_stale = inventory(&primary, &allowed).unwrap();
     assert!(matches!(
         store.delete(&deleted, 1).await,
         Err(Error::Conflict)
     ));
-    assert_eq!(inventory(&primary).unwrap(), before_stale);
+    assert_eq!(inventory(&primary, &allowed).unwrap(), before_stale);
     store.delete(&deleted, 2).await.unwrap();
     let tombstone = key("deleted", Some(DELETED));
     assert_eq!(raw(&primary, &tombstone), b"2");
     assert_margin(
-        inventory(&primary).unwrap()[&tombstone].1,
+        inventory(&primary, &allowed).unwrap()[&tombstone].1,
         old.definition().expires_at.get(),
     );
     let removed = [
         key("definition", Some(DELETED)),
         key("baseline", Some(DELETED)),
         key("reports", Some(DELETED)),
-        key("report", Some(&format!("{DELETED}:{old_run}"))),
+        old_report_key,
     ];
     for name in &removed {
-        assert!(!inventory(&primary).unwrap().contains_key(name));
+        assert!(!inventory(&primary, &allowed).unwrap().contains_key(name));
     }
+    assert!(allowed.remove(&removed[3]));
     assert_eq!(
-        legacy_writer_tombstone_check(&primary),
+        legacy_writer_tombstone_check(&primary, &allowed),
         Err("retained tombstones require an exclusive writer hold")
     );
     assert_eq!(
@@ -299,7 +316,7 @@ async fn g04_saved_workflows_checkpoint_restart_restore() {
     assert!(original.definition().baseline.is_none());
     let lease = key("lease", Some(ACTIVE));
     let original_token = raw(&primary, &lease);
-    let initial = inventory(&primary).unwrap();
+    let initial = inventory(&primary, &allowed).unwrap();
     assert!(initial[&lease].1 > server_ms(&mut primary.connection()));
     let first_generation = primary.run_id();
     let start = Instant::now();
@@ -311,12 +328,12 @@ async fn g04_saved_workflows_checkpoint_restart_restore() {
     primary.launch();
     let restart_us = elapsed(start);
     assert_ne!(primary.run_id(), first_generation);
-    let restarted = inventory(&primary).unwrap();
+    let restarted = inventory(&primary, &allowed).unwrap();
     assert_eq!(restarted, initial);
     let store = SavedStore::new(primary.native(), tenant());
     let peer = SavedStore::new(primary.native(), tenant());
     assert!(peer.claim_fresh(&active).await.unwrap().is_none());
-    assert_eq!(inventory(&primary).unwrap(), restarted);
+    assert_eq!(inventory(&primary, &allowed).unwrap(), restarted);
 
     // Shorten only the synthetic lease, then let the private server expire it
     // under its own clock. Neither definition nor baseline has been rewritten.
@@ -357,7 +374,7 @@ async fn g04_saved_workflows_checkpoint_restart_restore() {
         proposal(&original, store.now().await.unwrap());
     assert_eq!(report["run_id"], stale_report["run_id"]);
     assert_eq!(next, stale_next);
-    let owned = inventory(&primary).unwrap();
+    let owned = inventory(&primary, &allowed).unwrap();
     assert!(
         !store
             .commit(
@@ -376,7 +393,7 @@ async fn g04_saved_workflows_checkpoint_restart_restore() {
             .await
             .unwrap()
     );
-    assert_eq!(inventory(&primary).unwrap(), owned);
+    assert_eq!(inventory(&primary, &allowed).unwrap(), owned);
     let event = Event::report(winner.definition(), &report, &event_id().unwrap()).unwrap();
     let publish = || Publication {
         event: &event,
@@ -405,9 +422,10 @@ async fn g04_saved_workflows_checkpoint_restart_restore() {
     let event_cursor = a.cursor.or(b.cursor).unwrap();
     let run = report["run_id"].as_str().unwrap().to_owned();
     let report_key = key("report", Some(&format!("{ACTIVE}:{run}")));
+    assert!(allowed.insert(report_key.clone()));
     let baseline_key = key("baseline", Some(ACTIVE));
     let definition_key = key("definition", Some(ACTIVE));
-    let completed = inventory(&primary).unwrap();
+    let completed = inventory(&primary, &allowed).unwrap();
     assert!(!completed.contains_key(&lease));
     let stream: Vec<(String, Vec<String>)> = redis::cmd("XRANGE")
         .arg(key("events", None))
@@ -477,7 +495,7 @@ async fn g04_saved_workflows_checkpoint_restart_restore() {
     let restored = Store::start(&binary, Some(&checkpoint));
     let restore_us = elapsed(start);
     assert_ne!(restored.run_id(), generation);
-    let recovered = inventory(&restored).unwrap();
+    let recovered = inventory(&restored, &allowed).unwrap();
     assert_eq!(recovered, completed);
     let reverse = SavedStore::new(restored.native(), tenant());
     assert!(reverse.load(&post).await.unwrap().is_none());
@@ -499,10 +517,10 @@ async fn g04_saved_workflows_checkpoint_restart_restore() {
             .is_none()
     );
     assert_eq!(
-        legacy_writer_tombstone_check(&restored),
+        legacy_writer_tombstone_check(&restored, &allowed),
         Err("retained tombstones require an exclusive writer hold")
     );
-    assert_eq!(inventory(&restored).unwrap(), recovered);
+    assert_eq!(inventory(&restored, &allowed).unwrap(), recovered);
     let reader = json!({
         "checkpoint_hex": checkpoint_hex(&checkpoint),
         "checkpoint_sha256": backup["sha256"],
@@ -527,20 +545,38 @@ async fn g04_saved_workflows_checkpoint_restart_restore() {
             .query::<bool>(&mut restored.connection())
             .unwrap()
     );
-    assert_eq!(inventory(&restored).unwrap()[&tombstone].1, -1);
+    assert_eq!(inventory(&restored, &allowed).unwrap()[&tombstone].1, -1);
     assert_eq!(
-        legacy_writer_tombstone_check(&restored),
+        legacy_writer_tombstone_check(&restored, &allowed),
         Err("retained tombstones require an exclusive writer hold")
     );
-    redis::cmd("SET")
-        .arg("outside-saved-fixture")
-        .arg("synthetic")
-        .query::<()>(&mut restored.connection())
-        .unwrap();
-    assert_eq!(
-        legacy_writer_tombstone_check(&restored),
-        Err("unverified fixture inventory")
-    );
+    let persistent = inventory(&restored, &allowed).unwrap();
+    let unexpected = [
+        "outside-saved-fixture".into(),
+        key("definition", Some("saved-g04-unexpected")),
+        key("report", Some(&format!("{ACTIVE}:{run}-unexpected"))),
+    ];
+    for name in unexpected {
+        redis::cmd("SET")
+            .arg(&name)
+            .arg("synthetic")
+            .query::<()>(&mut restored.connection())
+            .unwrap();
+        let error = inventory(&restored, &allowed).unwrap_err();
+        assert!(error.to_string().contains("unexpected saved fixture key"));
+        assert_eq!(
+            legacy_writer_tombstone_check(&restored, &allowed),
+            Err("unverified fixture inventory")
+        );
+        assert_eq!(
+            redis::cmd("DEL")
+                .arg(&name)
+                .query::<usize>(&mut restored.connection())
+                .unwrap(),
+            1
+        );
+        assert_eq!(inventory(&restored, &allowed).unwrap(), persistent);
+    }
     println!(
         "G04_SAVED_WORKFLOWS {}",
         json!({
@@ -553,12 +589,17 @@ async fn g04_saved_workflows_checkpoint_restart_restore() {
             "lease_deadline_ms":initial[&lease].1, "restarted_lease_deadline_ms":restarted[&lease].1,
             "tombstone_deadline_ms":initial[&tombstone].1,
             "restored_tombstone_deadline_ms":recovered[&tombstone].1,
-            "writer_rollback":"refused",
+            "tombstone_preflight":{
+                "scope":"disposable_saved_fixture",
+                "state":"hold_required",
+                "legacy_writer_attempted":false
+            },
             "controls":[
                 "stale_revision_without_write", "deleted_children_removed", "repaired_due_and_definitions",
                 "live_owner_blocks_contender", "one_recovered_owner", "stale_and_policy_publish_without_write",
                 "one_report_baseline_event", "post_checkpoint_definition_missing",
-                "cross_tenant_report_missing", "persistent_tombstone_refused", "unexpected_namespace_refused"
+                "cross_tenant_report_missing", "persistent_tombstone_refused", "unexpected_namespace_refused",
+                "unexpected_saved_id_refused", "unexpected_report_run_refused"
             ],
             "legacy_reader_input":reader, "provider_calls":0
         })

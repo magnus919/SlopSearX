@@ -5,7 +5,7 @@ This private-Valkey rehearsal qualifies four F01 rows on bounded synthetic state
 | State | Executed evidence |
 | --- | --- |
 | `state.saved_definition` | Native create, revision update and stale delete refusal. Remove and rebuild the definition and due indexes from retained authority. Check recent membership and exact absolute retention across restart and restore. |
-| `state.saved_tombstone` | Delete the valid revision, verify the report, baseline and active indexes lose the deleted definition, and retain its revision tombstone with the original expiry. Repair cannot recover the deleted row. Independently restored and persistent tombstones both block the fixture writer preflight. |
+| `state.saved_tombstone` | Delete the valid revision, verify the report, baseline and active indexes lose the deleted definition, and retain its revision tombstone with the original expiry. Repair cannot recover the deleted row. The fixture preflight reports a hold for independently restored and persistent tombstones. |
 | `state.saved_schedule_lease` | Keep the original live token and absolute deadline through an actual process restart. The second worker waits for actual Valkey expiry, then two contenders yield one new owner for the same run. Stale ownership and changed policy refuse publication without changing bytes. |
 | `state.saved_report_baseline` | Publish a comparable empty observation from no prior baseline. Two concurrent commit attempts yield one report, one baseline, and one event, and release the lease while advancing the next due time. Restore retains exact report, baseline and event bytes and their deadlines. An independent tenant cannot read the report. |
 
@@ -37,10 +37,12 @@ random IDs, so an ordinary edit or create request has no caller-selected
 same-ID route. Reusing IDs through supplied migration data or a direct store
 call can collide with retained deletion authority. The rehearsal never
 starts the legacy writer. Its bounded preflight refuses when any saved
-tombstone is present, when the inventory is incomplete or when it contains
-unrecognized namespaces. A persistent tombstone is a refusal with no
-assumed expiry. A clean result establishes only that the disposable
-inventory has no tombstones.
+tombstone is present or when the inventory differs from its exact allowlist
+of key families, saved IDs and the report keys derived from the observed runs.
+The fixture independently checks an unrelated namespace, a saved ID with the
+expected prefix and an unexpected run for an allowed ID. A persistent
+tombstone requires a hold with no assumed expiry. The scoped receipt records
+this preflight decision and that no legacy writer was attempted.
 
 A production writer handoff would require stopping and fencing all writers
 and workers, proving a complete attributable inventory and no outstanding

@@ -16,7 +16,7 @@ const SOURCES: [&str; 4] = [
     "crates/ssx-infra/src/valkey/saved_scripts/events/commit.lua",
 ];
 const TEST: &str = "g04_saved_workflows_checkpoint_restart_restore";
-const CONTROLS: [&str; 11] = [
+const CONTROLS: [&str; 13] = [
     "stale_revision_without_write",
     "deleted_children_removed",
     "repaired_due_and_definitions",
@@ -28,6 +28,8 @@ const CONTROLS: [&str; 11] = [
     "cross_tenant_report_missing",
     "persistent_tombstone_refused",
     "unexpected_namespace_refused",
+    "unexpected_saved_id_refused",
+    "unexpected_report_run_refused",
 ];
 
 pub(super) struct Pins(BTreeMap<&'static str, String>);
@@ -166,7 +168,13 @@ fn executed(stdout: &str) -> Result<Value> {
         )
         || !reader_binding(&case)
         || case["provider_calls"] != 0
-        || case["writer_rollback"] != "refused"
+        || case.get("writer_rollback").is_some()
+        || case["tombstone_preflight"]
+            != json!({
+                "scope":"disposable_saved_fixture",
+                "state":"hold_required",
+                "legacy_writer_attempted":false
+            })
         || case["controls"] != json!(CONTROLS)
     {
         return Err("G04 saved workflow evidence did not prove the required outcomes".into());
