@@ -181,7 +181,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_live_stage.rs",
         "PreparedLiveStage",
-        "3832f7e93ca863af268322a47e7bc6d2bd4cf28cd9973638f6295ec095a26c4f",
+        "901129b107c0bdeaff0e30399eb9e48093ecd90ea3bfc1330c1616ea701d8d16",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_stage.rs",
