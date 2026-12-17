@@ -35,7 +35,7 @@ use ssx_infra::{
         observations::NoopEventObserver,
     },
     saved_runner::StaticSavedAuthority,
-    search::{AdvisoryCatalog, SearchService, SearchSettings, SystemSearchClock},
+    search::{AdvisoryCatalog, SearchService, SystemSearchClock},
     staged_runner::{NoEvents, StagedRunner, StaticStagedAuthority},
     staged_service::{SavedReportSources, Service as StagedService},
     valkey::{
@@ -44,8 +44,8 @@ use ssx_infra::{
         retrieval::lineage::NativeRecords,
         saved::{SavedStore, events::EventLimits},
         search_runtime::{
-            CONFIGURED_SEARCH_ENGINES, SearchRuntime, assemble_search, native_staged_limits,
-            native_workflow_grants,
+            CONFIGURED_SEARCH_ENGINES, RuntimeSearchSettings, SearchRuntime, assemble_search,
+            native_staged_limits, native_workflow_grants,
         },
         snapshot::{RandomSnapshotIds, SystemSnapshotClock, ValkeySnapshots},
     },
@@ -69,6 +69,7 @@ struct WorkflowInputs {
     clock: Arc<SystemSearchClock>,
     metrics: Arc<NoopSink>,
     staged_limits: StagedLimits,
+    jev_routing_enabled: bool,
 }
 
 pub async fn assemble(
@@ -81,7 +82,7 @@ pub async fn assemble(
     let staged_limits = native_staged_limits(env, grants.contains("staged_search"))?;
     let config = load_config_with(env.get("SLOPSEARX_CONFIG").map(Path::new), env)?;
     let engine_names = selected_engines(env)?;
-    let search_config = SearchSettings::from_environment(env, &config.ranking.strategy)
+    let search_config = RuntimeSearchSettings::from_environment(env, &config.ranking.strategy)
         .map_err(|_| "invalid MCP search configuration")?;
     let policy = SearchPolicy {
         grants,
@@ -102,6 +103,7 @@ pub async fn assemble(
         clock: runtime.clock.clone(),
         metrics: runtime.metrics.clone(),
         staged_limits,
+        jev_routing_enabled: runtime.jev_routing_enabled,
     };
     let assembled = workflows(
         store,
@@ -235,7 +237,7 @@ fn workflows(
         job_default_deadline_seconds: 600,
         snapshot_ttl_seconds: 600,
         max_results: MAX_RESULTS,
-        router_enabled: false,
+        router_enabled: ports.jev_routing_enabled,
         workflow_availability: [
             ("research".into(), policy.policy.grants.contains("research")),
             ("dependency_dossier".into(), dossier_available),

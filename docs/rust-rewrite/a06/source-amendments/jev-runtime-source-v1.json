@@ -1,0 +1,39 @@
+{
+  "path": "crates/ssx-infra/src/jev.rs",
+  "historical_bytes": 16312,
+  "historical_sha256": "d1437f0336cbbfaa6bc165b4863748e80b94330472a7503829add8e122c4e54c",
+  "current_bytes": 16701,
+  "current_sha256": "c83f83c94c253196f5abf592eea3fc3ad5684e7eac3db1bdeb99f298b9c6c06a",
+  "edits": [
+    {
+      "at": 6553,
+      "remove": "",
+      "insert": "    cache: Option<std::sync::Arc<Valkey>>,\n"
+    },
+    {
+      "at": 6795,
+      "remove": "",
+      "insert": "            cache: None,\n"
+    },
+    {
+      "at": 7487,
+      "remove": "",
+      "insert": "                cache: None,\n"
+    },
+    {
+      "at": 7863,
+      "remove": "",
+      "insert": "            cache: None,\n"
+    },
+    {
+      "at": 7873,
+      "remove": "",
+      "insert": "    }\n    /// Share the packaged runtime's Valkey owner for routing decisions.\n    pub(crate) fn with_routing_cache(mut self, cache: std::sync::Arc<Valkey>) -> Self {\n        self.cache = Some(cache);\n        self\n"
+    },
+    {
+      "at": 10785,
+      "remove": "",
+      "insert": "        let cache = cache.or(self.cache.as_deref());\n"
+    }
+  ]
+}

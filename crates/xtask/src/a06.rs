@@ -233,9 +233,34 @@ fn native_cancel_capsule(root: &Path) -> Result<Value> {
     }
     Ok(doc)
 }
+const JEV_SOURCE: &str = "crates/ssx-infra/src/jev.rs";
+const JEV_PRIOR: &str = "d1437f0336cbbfaa6bc165b4863748e80b94330472a7503829add8e122c4e54c";
+const JEV_CAPSULE: &str = "docs/rust-rewrite/a06/source-amendments/jev-runtime-source-v1.json";
+const JEV_CAPSULE_SHA: &str = "84e216b8085c6153ee3687b16b7acdc23f051c61613abd7edea933801f91c274";
+
+fn jev_capsule(root: &Path) -> Result<Value> {
+    let raw = bounded_regular_material(root, JEV_CAPSULE, 1115)?;
+    if digest(&raw) != JEV_CAPSULE_SHA {
+        return Err("A06 Jev runtime capsule changed".into());
+    }
+    let doc: Value = serde_json::from_slice(&raw).map_err(|error| error.to_string())?;
+    if doc["path"] != JEV_SOURCE || doc["historical_sha256"] != JEV_PRIOR {
+        return Err("A06 Jev runtime frozen source differs".into());
+    }
+    Ok(doc)
+}
+
 fn verify_artifact(root: &Path, row: &Value) -> Result<()> {
     let path = row["path"].as_str().ok_or("A06 artifact path missing")?;
     let expected = row["sha256"].as_str().ok_or("A06 artifact hash missing")?;
+    if path == JEV_SOURCE {
+        if expected != JEV_PRIOR {
+            return Err("A06 Jev runtime frozen caller differs".into());
+        }
+        let capsule = jev_capsule(root)?;
+        let raw = bounded_regular_material(root, path, 16701)?;
+        return admission_bytes(&raw, expected, &capsule);
+    }
     if path == NATIVE_CANCEL_SOURCE {
         if expected != NATIVE_CANCEL_PRIOR {
             return Err("A06 native cancellation frozen caller differs".into());
@@ -702,6 +727,19 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         crate::a13::a06_source_successor::artifact_controls(&root).unwrap();
+        let actual_jev = bounded_regular_material(&root, JEV_SOURCE, 16701).unwrap();
+        let jev = jev_capsule(&root).unwrap();
+        verify_artifact(&root, &json!({"path":JEV_SOURCE,"sha256":JEV_PRIOR})).unwrap();
+        assert!(verify_artifact(&root, &json!({"path":JEV_SOURCE,"sha256":"wrong"})).is_err());
+        let first_insert = jev["edits"][0]["at"].as_u64().unwrap() as usize;
+        for offset in [0, first_insert] {
+            let mut changed = actual_jev.clone();
+            changed[offset] ^= 1;
+            assert!(admission_bytes(&changed, JEV_PRIOR, &jev).is_err());
+            let mut rehashed = jev.clone();
+            rehashed["current_sha256"] = json!(digest(&changed));
+            assert!(admission_bytes(&changed, JEV_PRIOR, &rehashed).is_err());
+        }
         let current = bounded_regular_material(&root, NATIVE_CANCEL_SOURCE, 18095).unwrap();
         let capsule = native_cancel_capsule(&root).unwrap();
         let caller = json!({"path":NATIVE_CANCEL_SOURCE,"sha256":NATIVE_CANCEL_PRIOR});

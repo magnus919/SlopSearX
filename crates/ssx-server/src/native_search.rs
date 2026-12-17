@@ -7,10 +7,11 @@ use ssx_http::{
 };
 use ssx_infra::{
     observability::{Options, Telemetry},
-    search::SearchSettings,
     valkey::{
         Valkey,
-        search_runtime::{DEFAULT_SEARCH_ENGINES, SearchRuntime, assemble_search},
+        search_runtime::{
+            DEFAULT_SEARCH_ENGINES, RuntimeSearchSettings, SearchRuntime, assemble_search,
+        },
     },
 };
 use std::{
@@ -69,7 +70,7 @@ pub async fn serve(
         Valkey::new(valkey_url, Duration::from_secs(2)).map_err(|_| "invalid VALKEY_URL")?,
     );
     store.ping().await.map_err(|_| "Valkey is unavailable")?;
-    let settings = SearchSettings::from_environment(&env, &config.ranking.strategy)
+    let settings = RuntimeSearchSettings::from_environment(&env, &config.ranking.strategy)
         .map_err(|_| "invalid native search configuration")?;
     let resolver = ssx_server::project_resolver(&config, &env)?;
     let cache_ttls = CacheTtls::new(u64::try_from(config.cache.ttl_seconds)?, 30, 60)
