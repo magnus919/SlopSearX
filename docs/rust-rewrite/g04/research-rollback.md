@@ -53,6 +53,9 @@ Set the absolute `SLOPSEARX_TEST_VALKEY_SERVER` and matching
 ```sh
 : "${SLOPSEARX_BUILD_RUN:?Set the registered absolute build root}"
 export CARGO_TARGET_DIR="$SLOPSEARX_BUILD_RUN/target"
+: "${SLOPSEARX_TEST_TEMP_ROOT:?Set the registered absolute short fixture temp root}"
+export SLOPSEARX_TEST_TEMP_ROOT
+export TMPDIR="$SLOPSEARX_TEST_TEMP_ROOT" TMP="$SLOPSEARX_TEST_TEMP_ROOT" TEMP="$SLOPSEARX_TEST_TEMP_ROOT"
 cargo test --locked -p ssx-infra --test g04_research g04_ -- --show-output --include-ignored --test-threads=1
 cargo xtask check G04 --output "$SLOPSEARX_BUILD_RUN/G04.json"
 ```
@@ -63,9 +66,10 @@ receipts for both cases, plus unchanged source after execution.
 nonzero while that work remains. A build, execution or evidence failure
 gets no successful rehearsal receipt.
 
-This stage restarts workers and the migration process while the same
-disposable Valkey instance remains authoritative. A persistent Valkey
-restart and timed backup restore, other namespaces, exact rollback-image
-readers, and full controlled cutover and rollback timing remain open.
-OAuth reauthorization, browser relogin, saved acknowledgement history,
-staged state, and retrieval receipts keep their existing obligations.
+The research stage restarts workers and the migration process while the
+same disposable Valkey instance remains authoritative. The separate
+[saved-event rehearsal](saved-events-rollback.md) covers real Valkey
+restart and timed checkpoint restore for its fixture. The research
+persistence drill, exact rollback-image readers, and full cutover timing
+remain open. OAuth reauthorization, browser relogin, staged state, and
+retrieval receipts keep their existing obligations.
