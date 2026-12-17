@@ -67,17 +67,6 @@ fn registered_temp_root(explicit: Option<OsString>) -> Result<PathBuf, &'static 
     Ok(root)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn requires_explicit_absolute_fixture_root() {
-        assert!(registered_temp_root(None).is_err());
-        assert!(registered_temp_root(Some("relative/fixture".into())).is_err());
-    }
-}
-
 pub struct Store<'a> {
     binary: &'a Binary,
     directory: PathBuf,
@@ -252,4 +241,15 @@ pub fn query<T: redis::FromRedisValue>(connection: &mut redis::Connection, name:
 pub fn server_ms(connection: &mut redis::Connection) -> i64 {
     let (s, us): (i64, i64) = query(connection, "TIME");
     s * 1000 + us / 1000
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requires_explicit_absolute_fixture_root() {
+        assert!(registered_temp_root(None).is_err());
+        assert!(registered_temp_root(Some("relative/fixture".into())).is_err());
+    }
 }
