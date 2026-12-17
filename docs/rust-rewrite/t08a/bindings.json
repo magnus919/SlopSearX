@@ -69,8 +69,8 @@
     },
     {
       "path": ".github/workflows/rust.yml",
-      "bytes": 71501,
-      "sha256": "4c8462a74baedee4930970f6b0bfe30073955bab48f4ef235e9f20652e6438d0",
+      "bytes": 73157,
+      "sha256": "f82065e623e2eaa3fdbfa86c913c5bdbac62feb7516ac09cc7674c6840224a1d",
       "mode": 420,
       "unix_modes": [
         420
@@ -357,8 +357,8 @@
     },
     {
       "path": "crates/xtask/src/main.rs",
-      "bytes": 48833,
-      "sha256": "9a06b2d344a7482710ef1853761e5906e7867aa8113d832f7116fd2374d5d40c",
+      "bytes": 49042,
+      "sha256": "09a1ddcef07357b96970589027201169f216aa6259d8b2d2d3192bedaab87c82",
       "mode": 420,
       "unix_modes": [
         420
@@ -366,8 +366,8 @@
     },
     {
       "path": "crates/xtask/src/w10.rs",
-      "bytes": 3147,
-      "sha256": "5a3d86c400070a38213943a037927f4b85ca2d488eaa7c75ef9c99704172a5b8",
+      "bytes": 7025,
+      "sha256": "1dcb658f88125dfd549b6d286ccf075b2ecc180e5991f9ec5f8f78250069b9de",
       "mode": 420,
       "unix_modes": [
         420
@@ -411,8 +411,8 @@
     },
     {
       "path": "crates/xtask/src/o02_image_gate_successor.rs",
-      "bytes": 68912,
-      "sha256": "0a09d625c35f2afe2d64834952d6429f79775eb98f1a7f95a59f680cea33e221",
+      "bytes": 70201,
+      "sha256": "7a6826febf004dabc17beb3b5706d56fe23eb36f6202d050926897132e9024d9",
       "mode": 420,
       "unix_modes": [
         420
@@ -681,8 +681,8 @@
     },
     {
       "path": "docs/rust-rewrite/ci/gates.json",
-      "bytes": 281367,
-      "sha256": "2aa9d3dea792010c1683d86128e13c501573529c5d43c36762584a7a78a6cde3",
+      "bytes": 283059,
+      "sha256": "cb23834566662af7e72747adbc7a818eaebbf4d81ac2718310703c85fd428d57",
       "mode": 420,
       "unix_modes": [
         420
@@ -735,8 +735,8 @@
     },
     {
       "path": "docs/rust-rewrite/o02/upstream-contracts-source-successor-v1.rs",
-      "bytes": 52207,
-      "sha256": "783871870eda502b10601b289f79e088706601653ef415f4c8a7b46a3820dfda",
+      "bytes": 54483,
+      "sha256": "61a8f7cca5f8b20ab0a113e628a4e191b3d44f7be232b3bde5b6347683250107",
       "mode": 420,
       "unix_modes": [
         420
@@ -807,8 +807,8 @@
     },
     {
       "path": "docs/rust-rewrite/t03/source-successor-v1.rs",
-      "bytes": 53485,
-      "sha256": "41a1c7f220767a162f7e2a8d323a13b9c7cf4683ba750d0d10e6eaf5cb2cf1f1",
+      "bytes": 54907,
+      "sha256": "3e82a96d08ab30be3d13926505c74cfe2e185c1966b5d502c623b61db831df7e",
       "mode": 420,
       "unix_modes": [
         420
@@ -1338,8 +1338,8 @@
     },
     {
       "path": "docs/rust-rewrite/t08a/issue903-config-edge-successor.rs",
-      "bytes": 31001,
-      "sha256": "198e5255ebffddaa0ca8725350202b30b0a0928f04af57254c6b498c66531986",
+      "bytes": 31455,
+      "sha256": "e26f87868881925db357a7d03e16619adbd2662bc723ee301daf3f456f851038",
       "mode": 420,
       "unix_modes": [
         420
@@ -3888,6 +3888,24 @@
       "path": "docs/rust-rewrite/t08a/w10-compose-planner-afterimage.json",
       "bytes": 7377,
       "sha256": "44cfc41de85244698c55f2c5df8f37d5b58f949dd463aec1f429084e8b562855",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ]
+    },
+    {
+      "path": "docs/rust-rewrite/t03/w10-final-browser-afterimage.json",
+      "bytes": 6369,
+      "sha256": "13d8b68008922f62d3a0f63ffd22a65f00c2fe40615024427ecc1c2a38e997a3",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ]
+    },
+    {
+      "path": "docs/rust-rewrite/t08a/w10-final-t03-reader-afterimage.json",
+      "bytes": 2365,
+      "sha256": "d6a8dd7e12884e03483d4ed49d20f7fcf7d99a2eeed29310b68ca2d8045c1cea",
       "mode": 420,
       "unix_modes": [
         420

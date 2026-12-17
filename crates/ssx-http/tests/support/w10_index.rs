@@ -31,7 +31,7 @@ const STAGED_TITLE: &str = "Tied staged search";
 const SAVED_TITLE: &str = "Tied saved search";
 const RESULT_TITLE: &str = "Capture <img src=x> & retained text";
 
-fn job(tenant: &TenantId, id: &str, title: &str, time: f64) -> ResearchJob {
+pub(super) fn job(tenant: &TenantId, id: &str, title: &str, time: f64) -> ResearchJob {
     ResearchJob {
         job_id: id.into(),
         question: title.into(),
@@ -48,7 +48,7 @@ fn job(tenant: &TenantId, id: &str, title: &str, time: f64) -> ResearchJob {
     }
 }
 
-async fn seed(fixture: &Fixture) {
+pub(super) async fn seed(fixture: &Fixture) {
     let store = Arc::new(fixture.valkey.store());
     let tenant = TenantId::new("a").unwrap();
     let saved = SavedStore::new(store.clone(), tenant.clone());
@@ -273,7 +273,7 @@ async fn seed(fixture: &Fixture) {
     }
 }
 
-fn links(html: &str, selector: &str) -> Vec<String> {
+pub(super) fn links(html: &str, selector: &str) -> Vec<String> {
     Html::parse_document(html)
         .select(&Selector::parse(selector).unwrap())
         .map(|node| node.value().attr("href").unwrap().to_owned())
@@ -293,6 +293,145 @@ pub(super) async fn choose(fixture: &Fixture, tenant: &str) {
             .status(),
         303
     );
+}
+
+#[tokio::test]
+#[ignore = "run the explicit W10 or O05 gate with private Valkey and real TLS"]
+async fn w10_saved_index_skips_policy_revoked_definitions() {
+    use super::super::{actions, listener, run, tls};
+    use super::fixture_workflows;
+    use ssx_application::scope::CatalogSnapshot;
+    use ssx_http::browser_identity::{BrowserRuntime, browser_router};
+
+    let fixture = Fixture::new(false).await;
+    let tenant = TenantId::new("a").unwrap();
+    let backend = Arc::new(fixture.valkey.store());
+    let store = SavedStore::new(backend.clone(), tenant.clone());
+    let mut current = reader_policy();
+    let wikipedia = current.catalog.get("wikipedia").unwrap().clone();
+    let mut sensitive = wikipedia.clone();
+    sensitive.name = "dehashed".into();
+    current.catalog = CatalogSnapshot::new(vec![wikipedia, sensitive]).unwrap();
+    let mut former = current.clone();
+    former.policy.sensitive_allowed = true;
+    let auth = BTreeMap::from([("wikipedia".into(), false), ("dehashed".into(), true)]);
+    let limits = SavedLimits {
+        definitions: 100,
+        ..Default::default()
+    };
+    let admitted = SavedPolicy {
+        search: &former,
+        saved_granted: true,
+        auth_configured: &auth,
+        limits: &limits,
+    };
+    let now = store.now().await.unwrap().floor();
+    let allowed = prepare_create(
+        &admitted,
+        tenant.as_str(),
+        "a/search",
+        &json!({"query":"Allowed definition", "engines":["wikipedia"], "interval_seconds":60}),
+        now - 100.0,
+    )
+    .unwrap();
+    assert!(store.create(&allowed).await.unwrap());
+    let ids = (0..60)
+        .map(|n| format!("revoked-{n:02}"))
+        .collect::<Vec<_>>();
+    for (n, id) in ids.iter().enumerate() {
+        let definition = prepare_create(
+            &admitted,
+            tenant.as_str(),
+            id,
+            &json!({"query":id, "engines":["dehashed"], "interval_seconds":60}),
+            now - 1.0 - n as f64,
+        )
+        .unwrap();
+        assert!(store.create(&definition).await.unwrap());
+    }
+    let recent = keys::saved("recent", &tenant, None).unwrap();
+    let raw = ids
+        .iter()
+        .map(|id| keys::saved("definition", &tenant, Some(id)).unwrap())
+        .chain([keys::saved("definition", &tenant, Some("a/search")).unwrap()])
+        .collect::<Vec<_>>();
+    let retained = || {
+        let mut connection = fixture.valkey.connection();
+        let order: Vec<String> = redis::cmd("ZREVRANGE")
+            .arg(&recent)
+            .arg(0)
+            .arg(-1)
+            .query(&mut connection)
+            .unwrap();
+        let bytes: Vec<Vec<u8>> = redis::cmd("MGET").arg(&raw).query(&mut connection).unwrap();
+        (order, bytes)
+    };
+    let before = retained();
+    assert_eq!(&before.0[..60], ids.as_slice());
+    assert_eq!(before.0[60..], ["a/search"]);
+    assert_eq!(before.1.len(), 61);
+
+    // Read the same retained records with the same engine catalog after the
+    // sensitive grant is revoked. Use the real identity and a private TLS peer.
+    let login = fixture.login().await;
+    assert_eq!(login.status(), 303);
+    let cookie = login
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .map(|value| value.to_str().unwrap())
+        .find(|value| value.starts_with("__Host-slopsearx_session="))
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    let socket = listener().await;
+    let origin = format!("https://{}", socket.local_addr().unwrap());
+    let (tls, root) = tls();
+    let runtime = BrowserRuntime::new(
+        fixture.authority.clone(),
+        Arc::new(fixture_workflows(backend, current, auth)),
+        &origin,
+        actions(),
+        Default::default(),
+        false,
+    )
+    .unwrap();
+    let peer = run(socket, tls, browser_router(runtime));
+    let client = reqwest::Client::builder()
+        .add_root_certificate(root)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let get = |path: &str| {
+        client
+            .get(format!("{}{path}", peer.url))
+            .header("cookie", cookie)
+    };
+    let index = get("/workflows").send().await.unwrap();
+    assert_eq!(index.status(), 200);
+    let page = index.text().await.unwrap();
+    assert_eq!(links(&page, "article h3 a"), [FIRST]);
+    assert!(links(&page, "a[href^='/workflows?cursor=']").is_empty());
+    assert_eq!(get(FIRST).send().await.unwrap().status(), 200);
+    for id in [&ids[0], &ids[ids.len() - 1]] {
+        let revoked = get(&format!("/workflows/saved_search/{id}"))
+            .send()
+            .await
+            .unwrap();
+        let missing = get("/workflows/saved_search/missing-saved")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(revoked.status(), 404);
+        assert_eq!(missing.status(), 404);
+        assert_eq!(
+            revoked.bytes().await.unwrap(),
+            missing.bytes().await.unwrap()
+        );
+    }
+    assert_eq!(retained(), before);
 }
 
 #[tokio::test]

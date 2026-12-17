@@ -117,6 +117,12 @@ const CONSTRAINED_CI_WORKFLOW_SHA: &str =
 const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
+// Remove the two W10 steps before applying the existing image catalog inverses.
+const W10_ACCEPTANCE_CATALOG_BYTES: usize = 283059;
+const W10_ACCEPTANCE_CATALOG_SHA: &str =
+    "cb23834566662af7e72747adbc7a818eaebbf4d81ac2718310703c85fd428d57";
+const W10_ACCEPTANCE_CATALOG_INSERTIONS: &[(usize, usize)] = &[(222455, 1692)];
+
 // Remove the disposable OCI image promotion rehearsal before projecting its predecessor.
 const O04_IMAGE_PROMOTION_CATALOG_BYTES: usize = 281367;
 const O04_IMAGE_PROMOTION_CATALOG_SHA: &str =
@@ -450,7 +456,7 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => O04_IMAGE_PROMOTION_CATALOG_BYTES,
+        (PATH, PRIOR_BYTES) => W10_ACCEPTANCE_CATALOG_BYTES,
         (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CONSTRAINED_CI_WORKFLOW_BYTES,
         _ => expected,
     }
@@ -473,6 +479,17 @@ fn reverse_integration_edits(
         return Err("O02 CI successor: exact reconstructed predecessor required".into());
     }
     Ok(raw)
+}
+
+fn w10_acceptance_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
+    reverse_integration_edits(
+        raw,
+        W10_ACCEPTANCE_CATALOG_BYTES,
+        W10_ACCEPTANCE_CATALOG_SHA,
+        O04_IMAGE_PROMOTION_CATALOG_BYTES,
+        O04_IMAGE_PROMOTION_CATALOG_SHA,
+        W10_ACCEPTANCE_CATALOG_INSERTIONS,
+    )
 }
 
 fn o04_image_promotion_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
@@ -884,7 +901,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
-    let raw = o04_image_promotion_catalog_prior(raw)?;
+    let raw = o04_image_promotion_catalog_prior(w10_acceptance_catalog_prior(raw)?)?;
     let raw = o04_image_release_identity_catalog_prior(raw)?;
     let raw = o04_native_install_catalog_prior(raw)?;
     let raw = o04_signed_sbom_catalog_prior(raw)?;
@@ -1023,7 +1040,19 @@ pub(super) fn controls(root: &std::path::Path) {
     let raw = std::fs::read(root.join(PATH)).unwrap();
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
-    let before_image_promotion = o04_image_promotion_catalog_prior(raw.clone()).unwrap();
+    let before_w10 = w10_acceptance_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_w10), O04_IMAGE_PROMOTION_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_w10.clone()).is_err());
+    let mut changed_w10 = raw.clone();
+    let (start, bytes) = W10_ACCEPTANCE_CATALOG_INSERTIONS[0];
+    let runner = b"ubuntu-24.04";
+    let offset = changed_w10[start..start + bytes]
+        .windows(runner.len())
+        .position(|candidate| candidate == runner)
+        .unwrap();
+    changed_w10[start + offset + runner.len() - 1] = b'6';
+    assert!(project(PATH, PRIOR_BYTES, changed_w10).is_err());
+    let before_image_promotion = o04_image_promotion_catalog_prior(before_w10).unwrap();
     assert_eq!(
         hash(&before_image_promotion),
         O04_IMAGE_RELEASE_IDENTITY_CATALOG_SHA
@@ -1139,7 +1168,7 @@ pub(super) fn controls(root: &std::path::Path) {
     }
     assert_eq!(
         physical_bytes(PATH, PRIOR_BYTES),
-        O04_IMAGE_PROMOTION_CATALOG_BYTES
+        W10_ACCEPTANCE_CATALOG_BYTES
     );
     assert_eq!(physical_bytes("unlisted", 7), 7);
     let mut ci_workflow = std::fs::read(root.join(CI_WORKFLOW_PATH)).unwrap();

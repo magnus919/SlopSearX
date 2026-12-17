@@ -16,6 +16,21 @@ pub(super) async fn stylesheet() -> impl IntoResponse {
     )
 }
 
+fn document(heading: &str) -> String {
+    let heading = escape(heading);
+    format!(
+        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{heading} | SlopSearX</title><link rel="stylesheet" href="/workflows/console.css"></head><body><main><h1>{heading}</h1>"#
+    )
+}
+
+pub(super) fn message_page(heading: &str, content: &str) -> Response {
+    Html(format!(
+        "{0}{content}</main></body></html>",
+        document(heading)
+    ))
+    .into_response()
+}
+
 pub(super) fn location(kind: BrowserWorkflowKind, id: &str) -> String {
     let mut output = format!("/workflows/{}/", kind.path());
     for byte in id.bytes() {
@@ -102,10 +117,8 @@ pub(super) fn render(
     context: &BrowserContext,
     mutations: &BTreeSet<String>,
 ) -> Response {
-    let mut html = format!(
-        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Workflows | SlopSearX</title><link rel="stylesheet" href="/workflows/console.css"></head><body><main><h1>Workflows</h1><p>Workspace: {}</p>"#,
-        escape(&context.tenant_label),
-    );
+    let mut html = document("Workflows");
+    let _ = write!(html, "<p>Workspace: {}</p>", escape(&context.tenant_label));
     match page {
         BrowserWorkflowPage::Summary(text) => {
             let _ = write!(html, "<pre>{}</pre>", escape(&text));
