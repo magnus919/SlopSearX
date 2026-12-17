@@ -312,9 +312,9 @@ const SNAPSHOT_BATCH_SPANS: [(&str, &str); 2] = [
     ),
 ];
 
-const G04_MAIN_BYTES: usize = 49282;
-const G04_MAIN_SHA: &str = "ee576b1cf530875ed439980f8dd70324670db2a9ae7d8513436aa79917a1a22c";
-const G04_MAIN_SPANS: [(&str, &str); 3] = [
+const G04_MAIN_BYTES: usize = 49413;
+const G04_MAIN_SHA: &str = "0b8e9c6fb256b538c122028fa3afb9bbffdfd579e20ad96392751c9845e64f43";
+const G04_MAIN_SPANS: [(&str, &str); 5] = [
     ("mod f15;\nmod o01;", "mod f15;\nmod g04;\nmod o01;"),
     (
         "        \"F15\" => f15::check(root, records),\n        \"F03\" => {",
@@ -323,6 +323,14 @@ const G04_MAIN_SPANS: [(&str, &str); 3] = [
     (
         "    } else if id == \"O05\" {\n",
         "    } else if id == \"G04\" {\n        \"private research and snapshot rollback rehearsal with exclusive writer, expiry and refusal controls. Full migration qualification remains incomplete\"\n    } else if id == \"O05\" {\n",
+    ),
+    (
+        "    let a08_scope = a08::report_scope(&records);",
+        "    if id == \"G04\" {\n        result = partial_evidence::finish(result, &mut records, g04::INCOMPLETE);\n    }\n    let a08_scope = a08::report_scope(&records);",
+    ),
+    (
+        "mod o06;\nmod replay;",
+        "mod o06;\nmod partial_evidence;\nmod replay;",
     ),
 ];
 fn g04_main_prior(current: &[u8], mode: u32) -> Result<Vec<u8>> {

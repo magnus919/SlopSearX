@@ -46,19 +46,22 @@ reverse operation is scoped to this private rehearsal.
 
 ## Running the gate
 
-Use the pinned Rust toolchain, task-specific temp and build roots, and the
-absolute `SLOPSEARX_TEST_VALKEY_SERVER` and matching
+Use the pinned Rust toolchain and [registered build and temp roots](../../RUST_BUILD_FOOTPRINT.md).
+Set the absolute `SLOPSEARX_TEST_VALKEY_SERVER` and matching
 `SLOPSEARX_TEST_VALKEY_SERVER_SHA256` for the locked Valkey executable.
 
 ```sh
+: "${SLOPSEARX_BUILD_RUN:?Set the registered absolute build root}"
+export CARGO_TARGET_DIR="$SLOPSEARX_BUILD_RUN/target"
 cargo test --locked -p ssx-infra --test g04_research g04_ -- --show-output --include-ignored --test-threads=1
 cargo xtask check G04 --output "$SLOPSEARX_BUILD_RUN/G04.json"
 ```
 
 `g04-executed-research-rehearsal` requires successful completion and valid
-receipts for both cases. `g04-namespace-coverage` lists the remaining
-families. Overall G04 returns nonzero while that work remains. A build,
-execution or evidence failure gets no successful rehearsal receipt.
+receipts for both cases, plus unchanged source after execution.
+`g04-namespace-coverage` lists the remaining families. Overall G04 returns
+nonzero while that work remains. A build, execution or evidence failure
+gets no successful rehearsal receipt.
 
 This stage restarts workers and the migration process while the same
 disposable Valkey instance remains authoritative. A persistent Valkey

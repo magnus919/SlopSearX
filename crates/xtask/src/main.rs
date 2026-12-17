@@ -33,6 +33,7 @@ mod o02_upstream_contracts;
 mod o03;
 mod o05;
 mod o06;
+mod partial_evidence;
 mod replay;
 #[path = "../../../docs/rust-rewrite/snapshot-fixture-amendment/validator.rs"]
 mod snapshot_fixture_amendment;
@@ -801,6 +802,9 @@ fn main() {
                 )
             }
         }
+    }
+    if id == "G04" {
+        result = partial_evidence::finish(result, &mut records, g04::INCOMPLETE);
     }
     let a08_scope = a08::report_scope(&records);
     let scope = if id == "T08" {

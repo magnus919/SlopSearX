@@ -6,6 +6,8 @@ use std::{collections::BTreeMap, env, fs, path::Path};
 
 const BASELINE: &str = "577973146b9c78c212dc6005a603156eb9cd65d7";
 const LEGACY_SOURCE: &str = "slopsearx/research_store.py";
+pub(super) const INCOMPLETE: &str =
+    "G04 remains incomplete. Scoped private research rollback rehearsal passed.";
 const LEGACY_SCRIPT: &str =
     "crates/ssx-infra/src/valkey/scripts/research_idempotent_create_script.lua";
 const CASES: [(&str, &str); 2] = [
@@ -26,7 +28,7 @@ fn digest(bytes: &[u8]) -> String {
         .collect()
 }
 
-fn legacy_pin(root: &Path, records: &mut Vec<Value>) -> Result<()> {
+fn legacy_pin(root: &Path, records: &mut Vec<Value>) -> Result<String> {
     let source = command(
         root,
         "git",
@@ -48,13 +50,14 @@ fn legacy_pin(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     if legacy.as_bytes() != script {
         return Err("G04 fixture does not use the exact legacy admission script".into());
     }
+    let source_sha = digest(&current);
     records.push(json!({
         "role":"g04-legacy-admission-source",
         "baseline":BASELINE,
-        "python_source_sha256":digest(&current),
+        "python_source_sha256":source_sha,
         "lua_sha256":digest(&script),
     }));
-    Ok(())
+    Ok(source_sha)
 }
 
 fn valkey_pin(root: &Path, records: &mut Vec<Value>) -> Result<()> {
@@ -214,7 +217,7 @@ fn valid_input(report: &Value, records: &Value, name: &str) -> bool {
 }
 
 pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
-    legacy_pin(root, records)?;
+    let legacy_sha = legacy_pin(root, records)?;
     valkey_pin(root, records)?;
     records.push(scope(root)?);
     let stdout = command(
@@ -235,6 +238,10 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
         ],
         records,
     )?;
-    records.push(executed(&stdout)?);
-    Err("G04 remains incomplete. Scoped private research rollback rehearsal passed.".into())
+    let legacy = fs::read(root.join(LEGACY_SOURCE)).map_err(|error| error.to_string())?;
+    if digest(&legacy) != legacy_sha {
+        return Err("G04 legacy research source changed during the rehearsal".into());
+    }
+    crate::partial_evidence::defer(executed(&stdout)?, records);
+    Ok(())
 }
