@@ -312,6 +312,50 @@ const SNAPSHOT_BATCH_SPANS: [(&str, &str); 2] = [
     ),
 ];
 
+const O05_MAIN_BYTES: usize = 49042;
+const O05_MAIN_SHA: &str = "09a1ddcef07357b96970589027201169f216aa6259d8b2d2d3192bedaab87c82";
+const O05_MAIN_SPANS: [(&str, &str); 3] = [
+    ("mod o03;\nmod o06;\n", "mod o03;\nmod o05;\nmod o06;\n"),
+    (
+        "        \"O03\" => o03::check(root, records),\n        \"O06\"",
+        "        \"O03\" => o03::check(root, records),\n        \"O05\" => o05::check(root, records),\n        \"O06\"",
+    ),
+    (
+        "    } else if id == \"O06\" {\n",
+        "    } else if id == \"O05\" {\n        \"scoped Python-free native test replacement and exact residual source inventory. Full qualification remains incomplete\"\n    } else if id == \"O06\" {\n",
+    ),
+];
+fn o05_main_prior(current: &[u8], mode: u32) -> Result<Vec<u8>> {
+    need(
+        mode == 0o644 && current.len() == O05_MAIN_BYTES && digest(current) == O05_MAIN_SHA,
+        "exact O05 registration main bytes/hash/mode",
+    )?;
+    let mut prior = std::str::from_utf8(current)
+        .map_err(|error| error.to_string())?
+        .to_owned();
+    for (before, after) in O05_MAIN_SPANS {
+        need(prior.matches(after).count() == 1, "exact O05 main span")?;
+        prior = prior.replacen(after, before, 1);
+    }
+    need(
+        prior.len() == W10_MAIN_BYTES && digest(prior.as_bytes()) == W10_MAIN_SHA,
+        "O05 registration reconstructs exact W10 main",
+    )?;
+    let mut forward = prior.clone();
+    for (before, after) in O05_MAIN_SPANS {
+        need(
+            forward.matches(before).count() == 1,
+            "exact O05 predecessor span",
+        )?;
+        forward = forward.replacen(before, after, 1);
+    }
+    need(
+        forward.as_bytes() == current,
+        "complete O05 registration reconstruction",
+    )?;
+    Ok(prior.into_bytes())
+}
+
 const W10_MAIN_BYTES: usize = 48833;
 const W10_MAIN_SHA: &str = "9a06b2d344a7482710ef1853761e5906e7867aa8113d832f7116fd2374d5d40c";
 const W10_MAIN_SPANS: [(&str, &str); 3] = [
@@ -510,7 +554,7 @@ fn qualification_prior(current: &[u8], mode: u32) -> Result<Vec<u8>> {
 
 pub(crate) fn frame(path: &str, current: &[u8], mode: u32) -> Result<Vec<u8>> {
     if path == "crates/xtask/src/main.rs" {
-        let readiness = w10_main_prior(current, mode)?;
+        let readiness = w10_main_prior(&o05_main_prior(current, mode)?, mode)?;
         let t07 = w09_main_prior(&readiness_main_prior(&readiness, mode)?, mode)?;
         let predecessor = snapshot_batch_prior(&t07_main_prior(&t07, mode)?, mode)?;
         return historical_frame(path, &qualification_prior(&predecessor, mode)?, mode);
@@ -685,7 +729,16 @@ pub(crate) fn controls(root: &Path, admitted_lock: &[u8]) -> Result<()> {
         let actual = if pin.path == "Cargo.lock" {
             admitted_lock.to_vec()
         } else {
-            let current = physical(root, pin.path, W10_MAIN_BYTES)?;
+            let physical = physical(root, pin.path, O05_MAIN_BYTES)?;
+            let current = o05_main_prior(&physical, 0o644)?;
+            let mut changed_o05 = physical.clone();
+            changed_o05[0] ^= 1;
+            need(
+                o05_main_prior(&changed_o05, 0o644).is_err()
+                    && o05_main_prior(&current, 0o644).is_err()
+                    && o05_main_prior(&physical, 0o755).is_err(),
+                "O05 registration rejects altered, historical and executable main material",
+            )?;
             let opened = w10_main_prior(&current, 0o644)?;
             let mut changed_w10 = current.clone();
             changed_w10[0] ^= 1;
