@@ -50,6 +50,27 @@ These entries allow environment overrides while keeping the adapters' built-in
 endpoints. Missing credentials make those providers unavailable for automatic
 selection and their adapters refuse outbound requests without keys.
 
+Brave, Reddit, Stack Exchange, Hacker News, and Hugging Face are also available
+through explicit selection on all three processes. HTTP keeps its existing
+default engine set and MCP and worker default to Wikipedia. Brave requires
+`ENGINE_BRAVE_API_KEY` and honors `FEATURE_BRAVE_CATEGORY_ROUTING`. Reddit
+uses an approved bearer token from `ENGINE_REDDIT_API_KEY`, or its existing
+anonymous search path when no token is configured. Stack Exchange accepts
+`ENGINE_STACKEXCHANGE_API_KEY`. Hugging Face accepts
+`ENGINE_HUGGINGFACE_API_KEY` or the existing `HF_TOKEN` alias. Hacker News
+does not use a credential. The packaged configuration does not support
+Reddit's legacy `access_token` YAML field or Brave's adapter-internal
+`_feature_brave_category_routing` field.
+
+A search selecting a credentialed Brave, GitHub, Reddit, Stack Exchange, or
+Hugging Face adapter goes to the provider on each request. These searches bypass
+shared response caching and concurrent search reuse. Anonymous GitHub searches
+use a new cache generation on upgrade so they cannot read entries captured
+under pre-upgrade GitHub credentials. Removing or rotating a token therefore
+does not serve a prior credentialed response from cache. The configured
+provider credentials stay out of discovery, provider URLs where header
+authentication applies, and returned search results.
+
 Packaged adapter tests require OS-enforced loopback networking. Linux fixtures
 use an isolated namespace with no non-loopback interfaces or effective
 capabilities. Local macOS executions require an inherited Seatbelt profile

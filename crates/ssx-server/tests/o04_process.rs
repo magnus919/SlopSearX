@@ -389,6 +389,11 @@ fn packaged_native_search_uses_valkey_wikipedia_and_joins_on_sigterm() {
             "tmdb",
             "nominatim",
             "internetarchive",
+            "brave",
+            "reddit",
+            "stackexchange",
+            "hackernews",
+            "huggingface",
         ]
     );
     assert_eq!(
