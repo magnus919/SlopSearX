@@ -772,11 +772,7 @@ jobs:
           server_bin=$(executable ssx-server bin)
           printf '%s  %s\n' "$SLOPSEARX_TEST_VALKEY_SERVER_SHA256" "$SLOPSEARX_TEST_VALKEY_SERVER" | sha256sum --check
           test_root=$(mktemp -d "$RUNNER_TEMP/o04.XXXXXX")
-          cleanup() {
-            rm -f -- "$test_root/jev-hosts"
-            rmdir "$test_root" 2>/dev/null || true
-          }
-          trap cleanup EXIT
+          trap 'rmdir "$test_root" 2>/dev/null || true' EXIT
           /usr/bin/bwrap --unshare-user --unshare-net --unshare-pid --disable-userns \
             --cap-drop ALL --new-session --die-with-parent --ro-bind / / \
             --proc /proc --dev /dev --bind "$test_root" "$test_root" --chdir "$PWD" \
@@ -784,10 +780,43 @@ jobs:
             --setenv SLOPSEARX_TEST_TEMP_ROOT "$test_root" -- \
             "$test_bin" --exact "$test_name" --test-threads=1 | tee "$evidence/O04-process.log"
           test "$(grep -Fxc "test $test_name ... ok" "$evidence/O04-process.log")" = 1
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          jq -n --arg source "$GITHUB_SHA" --arg arch "$RUNNER_ARCH" \
+            --arg server_sha256 "$(sha256sum "$server_bin" | cut -d ' ' -f 1)" \
+            --arg test_sha256 "$(sha256sum "$test_bin" | cut -d ' ' -f 1)" \
+            --arg valkey_sha256 "$SLOPSEARX_TEST_VALKEY_SERVER_SHA256" \
+            --arg test_name "$test_name" \
+            '{source:$source,arch:$arch,server_sha256:$server_sha256,test_sha256:$test_sha256,
+              valkey_sha256:$valkey_sha256,test:$test_name,status:"passed"}' > "$evidence/O04-process.json"
+
+      - name: O04 packaged native Jev process
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="target/rust-evidence/partitions/runtime"
           jev_test=jev::packaged_jev_routes_reranks_and_drains_with_private_tls
+          test_bin=$(jq -ser '
+            [.[] | select(.reason == "compiler-artifact" and .target.name == "o04_process"
+              and (.target.kind | index("test") != null) and .executable != null) | .executable]
+            | if length == 1 then .[0] else error("expected one exact O04 test executable") end
+          ' "$evidence/O04-process-build.jsonl")
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          jq -e --arg source "$GITHUB_SHA" --arg arch "$RUNNER_ARCH" \
+            --arg test_sha256 "$(sha256sum "$test_bin" | cut -d ' ' -f 1)" \
+            --arg valkey_sha256 "$SLOPSEARX_TEST_VALKEY_SERVER_SHA256" \
+            '.source == $source and .arch == $arch and .test_sha256 == $test_sha256
+              and .valkey_sha256 == $valkey_sha256 and .status == "passed"' "$evidence/O04-process.json"
+          printf '%s  %s\n' "$SLOPSEARX_TEST_VALKEY_SERVER_SHA256" "$SLOPSEARX_TEST_VALKEY_SERVER" | sha256sum --check
+          test_root=$(mktemp -d "$RUNNER_TEMP/o04-jev.XXXXXX")
+          cleanup() {
+            rm -f -- "$test_root/jev-hosts"
+            rmdir "$test_root" 2>/dev/null || true
+          }
+          trap cleanup EXIT
           printf '127.0.0.1 localhost api.typesafe.ai\n' > "$test_root/jev-hosts"
-          # The exact production authority resolves to the fixture only inside
-          # this loopback namespace. Port 443 is privileged only in its user namespace.
+          # The production provider authority resolves only to the loopback TLS fixture.
+          # Binding port 443 requires a capability only in this disposable user namespace.
           /usr/bin/bwrap --unshare-user --unshare-net --unshare-pid --disable-userns \
             --uid 0 --gid 0 --cap-drop ALL --cap-add CAP_NET_BIND_SERVICE \
             --new-session --die-with-parent --ro-bind / / \
@@ -800,14 +829,7 @@ jobs:
             tee "$evidence/O04-jev-process.log"
           test "$(grep -Fxc "test $jev_test ... ok" "$evidence/O04-jev-process.log")" = 1
           test "$(grep -Fxc O04_INSTALLED_JEV_ROUTING_RERANKING_COMPLETE "$evidence/O04-jev-process.log")" = 1
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          jq -n --arg source "$GITHUB_SHA" --arg arch "$RUNNER_ARCH" \
-            --arg server_sha256 "$(sha256sum "$server_bin" | cut -d ' ' -f 1)" \
-            --arg test_sha256 "$(sha256sum "$test_bin" | cut -d ' ' -f 1)" \
-            --arg valkey_sha256 "$SLOPSEARX_TEST_VALKEY_SERVER_SHA256" \
-            --arg test_name "$test_name" --arg jev_test "$jev_test" \
-            '{source:$source,arch:$arch,server_sha256:$server_sha256,test_sha256:$test_sha256,
-              valkey_sha256:$valkey_sha256,test:$test_name,jev_test:$jev_test,status:"passed"}' > "$evidence/O04-process.json"
+          jq --arg test "$jev_test" '.test = $test' "$evidence/O04-process.json" > "$evidence/O04-jev-process.json"
 
       - name: Typed records and stable serialization evidence
         env:
