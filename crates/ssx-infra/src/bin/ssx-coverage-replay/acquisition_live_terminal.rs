@@ -22,7 +22,7 @@ pub(super) struct ClockRange {
 
 impl ClockRange {
     pub(super) fn from_stage(clock: &[u8], started: f64, completed: f64) -> Result<Self, String> {
-        let clock =
+        let clock: ssx_json::Value =
             ssx_json::from_slice(clock).map_err(|_| "invalid native acquisition stage clock")?;
         let origin = clock["stage_started_monotonic"]
             .as_f64()

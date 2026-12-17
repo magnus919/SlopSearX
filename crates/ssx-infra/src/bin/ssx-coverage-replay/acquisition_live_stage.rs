@@ -1066,8 +1066,8 @@ mod tests {
         )
         .unwrap();
         let summary_raw = read(&dir, "collection-summary.json", 65_536).unwrap();
-        let summary = ssx_json::from_slice(&summary_raw).unwrap();
-        let pinned_clock = ssx_json::from_slice(&prepared.clock_raw).unwrap();
+        let summary: ssx_json::Value = ssx_json::from_slice(&summary_raw).unwrap();
+        let pinned_clock: ssx_json::Value = ssx_json::from_slice(&prepared.clock_raw).unwrap();
         let field = "stage_deadline_monotonic";
         assert_eq!(pinned_clock[field].to_string(), "39874.937681829004");
         assert_eq!(summary[field].to_string(), pinned_clock[field].to_string());
