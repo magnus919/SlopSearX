@@ -20,10 +20,10 @@ const MAX_ROWS: usize = 640;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Input {
-    stage_uuid: String,
-    inventory_json: String,
-    inventory_sha256: String,
-    context_artifacts: BTreeMap<String, String>,
+    pub(super) stage_uuid: String,
+    pub(super) inventory_json: String,
+    pub(super) inventory_sha256: String,
+    pub(super) context_artifacts: BTreeMap<String, String>,
 }
 
 impl Input {

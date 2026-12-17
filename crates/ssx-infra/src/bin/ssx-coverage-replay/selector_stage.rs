@@ -5,6 +5,11 @@ use super::{
     w0_request, w0_response,
 };
 use selector_inputs::STABILITY_CASES;
+#[cfg(unix)]
+#[path = "retained_selector.rs"]
+pub(super) mod retained;
+#[cfg(unix)]
+pub(super) use retained::{RetainedSelector, replay_retained};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
@@ -319,6 +324,15 @@ struct StageReplay<'a> {
     quality_credit: bool,
 }
 
+struct OperationReplay {
+    selection: SelectionResult,
+    w0_full_order: Option<Vec<String>>,
+    #[cfg(unix)]
+    raw: Value,
+    #[cfg(unix)]
+    request: Value,
+}
+
 async fn replay_operation(
     snapshots: &Value,
     snapshot_pin: &str,
@@ -326,8 +340,8 @@ async fn replay_operation(
     id: &str,
     archive: &Path,
     receipt_pin: &str,
-) -> Result<(SelectionResult, Option<Vec<String>>), String> {
-    match op.arm {
+) -> Result<OperationReplay, String> {
+    let (request, raw, w0_full_order) = match op.arm {
         Arm::W0 => {
             let prepared =
                 w0_request::prepare_inputs_for_replay(snapshots, snapshot_pin, id, op.variant)?;
@@ -342,11 +356,7 @@ async fn replay_operation(
                 receipt_pin,
             )
             .await?;
-            let mut receipt = replay.receipt;
-            receipt["ordered_ids"] = receipt["ordered_source_ids"].clone();
-            let result: SelectionResult = serde_json::from_value(receipt)
-                .map_err(|_| String::from("invalid W0 replay order"))?;
-            Ok((result, Some(replay.full_order)))
+            (prepared.receipt, replay.receipt, Some(replay.full_order))
         }
         Arm::Coverage => {
             let prepared =
@@ -354,12 +364,70 @@ async fn replay_operation(
             if prepared.2 != op.id {
                 return Err("coverage request operation does not match the registration".into());
             }
+            let request = prepared.0.clone();
             let raw = coverage_response::replay(prepared, op.variant, archive, receipt_pin)?;
-            let result: SelectionResult = serde_json::from_slice(&raw)
-                .map_err(|_| String::from("invalid coverage replay order"))?;
-            Ok((result, None))
+            let replay =
+                serde_json::from_slice(&raw).map_err(|_| "invalid coverage replay order")?;
+            (request, replay, None)
+        }
+    };
+    let mut public = raw.clone();
+    if op.arm == Arm::W0 {
+        public["ordered_ids"] = raw["ordered_source_ids"].clone();
+    }
+    let selection = serde_json::from_value(public).map_err(|_| "invalid selector replay order")?;
+    #[cfg(not(unix))]
+    let _ = request;
+    Ok(OperationReplay {
+        selection,
+        w0_full_order,
+        #[cfg(unix)]
+        raw,
+        #[cfg(unix)]
+        request,
+    })
+}
+
+fn record_order(
+    op: &Operation<'_>,
+    replay: &OperationReplay,
+    research_orders: &mut BTreeMap<String, ResearchOrders>,
+) -> Result<bool, String> {
+    let result = &replay.selection;
+    if let (Some(native_full_order), Some(row)) = (&replay.w0_full_order, op.acquisition) {
+        let incumbent = row["selector_input"]["incumbent_order"]
+            .as_array()
+            .ok_or("missing W0 incumbent order")?;
+        if &full_order(incumbent, &result.ordered_ids, Arm::W0)? != native_full_order {
+            return Err(format!(
+                "selector operation {}: W0 full order differs from its registered prefix",
+                op.id
+            ));
         }
     }
+    let successful = result.status
+        == match op.arm {
+            Arm::W0 => "applied",
+            Arm::Coverage => "selected",
+        };
+    if successful
+        && op.variant == "base"
+        && let Some(row) = op.acquisition.filter(|row| row["kind"] == "research")
+    {
+        let incumbent = row["selector_input"]["incumbent_order"]
+            .as_array()
+            .ok_or("missing research incumbent order")?;
+        let order = full_order(incumbent, &result.ordered_ids, op.arm)?;
+        let id = row["operation_id"]
+            .as_str()
+            .ok_or("missing research operation identity")?;
+        let arms = research_orders.entry(id.to_owned()).or_default();
+        match op.arm {
+            Arm::W0 => arms.w0 = order,
+            Arm::Coverage => arms.candidate = order,
+        }
+    }
+    Ok(successful)
 }
 
 pub(super) async fn cli(
@@ -456,42 +524,11 @@ pub(super) async fn replay_verified(
                     op.id
                 ));
             }
-            let (result, w0_full_order) =
-                replay_operation(inputs, snapshot_pin, op, id, archive, receipt_pin)
-                    .await
-                    .map_err(|error| format!("selector operation {}: {error}", op.id))?;
-            if let (Some(native_full_order), Some(row)) = (w0_full_order.as_ref(), op.acquisition) {
-                let incumbent = row["selector_input"]["incumbent_order"]
-                    .as_array()
-                    .ok_or("missing W0 incumbent order")?;
-                if &full_order(incumbent, &result.ordered_ids, Arm::W0)? != native_full_order {
-                    return Err(format!(
-                        "selector operation {}: W0 full order differs from its registered prefix",
-                        op.id
-                    ));
-                }
-            }
-            let successful = result.status
-                == match op.arm {
-                    Arm::W0 => "applied",
-                    Arm::Coverage => "selected",
-                };
-            complete &= successful;
-            if successful
-                && op.variant == "base"
-                && let Some(row) = op.acquisition.filter(|row| row["kind"] == "research")
-            {
-                let incumbent = row["selector_input"]["incumbent_order"]
-                    .as_array()
-                    .ok_or("missing research incumbent order")?;
-                let order = full_order(incumbent, &result.ordered_ids, op.arm)?;
-                let arms = research_orders.entry(id.to_owned()).or_default();
-                match op.arm {
-                    Arm::W0 => arms.w0 = order,
-                    Arm::Coverage => arms.candidate = order,
-                }
-            }
-            outcome.replay = Some(result);
+            let replay = replay_operation(inputs, snapshot_pin, op, id, archive, receipt_pin)
+                .await
+                .map_err(|error| format!("selector operation {}: {error}", op.id))?;
+            complete &= record_order(op, &replay, &mut research_orders)?;
+            outcome.replay = Some(replay.selection);
         } else {
             complete = false;
             outcome.unavailable = Some(if unavailable {
