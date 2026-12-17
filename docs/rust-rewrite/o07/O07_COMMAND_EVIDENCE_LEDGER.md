@@ -96,3 +96,70 @@ for the command, proof boundaries and required retained artifacts. Synthetic
 end-to-end success and the retained collection contract do not qualify live
 providers or establish authority, Python retirement, or terminal gate
 acceptance. The profile-1, saved-corpus and live caller boundaries remain open.
+
+## Retained frozen pair preparation
+
+Run this Unix command from the independently verified native operator environment
+after the registered collection, capture, reference closure and selector work
+have produced their retained evidence.
+
+```text
+ssx-coverage-replay prepare-registered-frozen-pairs --config PATH --config-sha256 SHA256 --checkout PATH --retained-input PATH --retained-input-sha256 SHA256 --output-directory PATH
+```
+
+Use a registered profile-2 `frozen-pool/1` operator configuration with the native
+collector configured. The independent custodian supplies the config and
+retained-input digests. The retained input is a private JSON file with exactly
+these fields.
+
+| Field | Independently recorded value |
+| --- | --- |
+| `schema` | `slopsearx-coverage-retained-pair-input/1` |
+| `stage_uuid`, `source_revision` | Registered stage identity |
+| `active_registration_sha256` | Late-registration issuer response |
+| `collection_admission_sha256`, `collection_evidence_sha256` | Admitted collection and terminal evidence |
+| `capture_inventory_sha256`, `capture_qualification_sha256` | Completed capture inventory and protected qualification |
+| `capture_producer_sha256`, `capture_transport_sha256` | Qualified capture source and transport controls module |
+| `reference_grade_receipt_sha256` | Completed preassessment receipt |
+| `selector_terminal_sha256` | Terminal selector inventory |
+
+The command reads those artifacts under the configured private roots. It matches
+the late receipt to the initial registration and the reconstructed task and
+capture manifests. For every captured source, it reopens the archived receipt
+and response under their original size limits and checks the registered request,
+operation, stage and revision against the pinned inventory before reading the
+context. Ordinary failures, URL eligibility and source aliases keep their
+registered disposition. The command checks selector result and
+observation pins in registered order and replays the archived request bindings
+and raw responses. Neutral, repeat, rotation and navigation operations must be
+complete. Only the base research orders enter the pairs, with the W0 prefix
+followed by the untouched incumbent tail. The separate preassessment receipt
+binds the packet stage. Its digest is an external prerequisite and the selector
+terminal schema has no corresponding digest field.
+
+The command writes `answer-pairs-input.json`, `answer-task-material.json`,
+`answer-source-reference.json`, and `retained-pair-evidence.json` under a fresh
+private output directory outside the checkout and custody roots. The final
+receipt binds the output hashes. The native answer inspector and executor can
+consume the independently held pair file and pin. Keep the independent
+answer request and issuer permit workflow. Pair preparation creates no permit,
+grade, lease, provider request or terminal gate decision.
+
+This replaces the paired-material preparation branch of
+`coverage_stage_orchestration._prepare_answer_tasks`, the associated
+`coverage_consumer_inputs` projections, and the retained selector
+reconstruction needed by that branch in the native profile-2 operator path.
+The full Python live coordinator, its live selector dispatcher, profile-1
+acquisition, saved-corpus import and #941 authority remain open. The current
+registered confirmation cohort with one check per facet still fails the
+existing check-count contract.
+
+The deterministic retained fixture uses the native collection and capture
+artifact writers and the production selector file formats, with synthetic raw
+responses and offline controls. For the cross-language byte check, set
+`SSX_RETAINED_PAIRS_DIFFERENTIAL_DIR` to an empty private path during the
+`collected_selector_inputs_preserve_order_and_require_intact_receipts`
+binary test, then run `python -m unittest discover -s tests -p
+test_coverage_study_core.py` with the same directory. The Python test
+reconstructs source availability, critical checks, pair inputs, and task
+material through the historical consumer from the fixture bytes.

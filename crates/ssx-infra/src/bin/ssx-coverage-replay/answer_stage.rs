@@ -1,18 +1,22 @@
 //! Verify the registered answer handoff and issuer permit before inspection or execution.
 
+pub(super) use super::private_artifacts::read_private_file;
 use super::{
     ANSWER_EXECUTION_USAGE, ANSWER_STAGE_USAGE,
     answer_authority::VerifiedAnswerPermit,
     answer_wire::{self, Bindings, MAX_RECEIPT_BYTES},
     capture_schedule::STAGE_WALL_SECONDS,
+    private_artifacts::{private_directory, read_pinned_file},
     transport::{digest as sha256, is_digest},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
+#[cfg(test)]
+use std::fs::OpenOptions;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, OpenOptions},
-    io::{Read, Write},
+    fs,
+    io::Write,
     path::{Path, PathBuf},
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -36,6 +40,7 @@ struct StageLocator {
     answer_pair_input: PathBuf,
     answer_pair_input_sha256: String,
     native: Option<NativeRequestPins>,
+    active_registration_sha256: Option<String>,
 }
 
 #[derive(Debug)]
@@ -396,110 +401,6 @@ fn validate_registered_json(raw: &[u8], expected: &[u8]) -> Result<Value, String
     serde_json::from_slice(raw).map_err(|_| "answer handoff registered input invalid".into())
 }
 
-fn private_directory(path: &Path) -> Result<(), String> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let metadata =
-            fs::symlink_metadata(path).map_err(|_| "answer handoff directory unavailable")?;
-        if metadata.file_type().is_symlink()
-            || !metadata.is_dir()
-            || metadata.permissions().mode() & 0o7777 != 0o700
-            || metadata.uid() != nix::unistd::geteuid().as_raw()
-        {
-            return Err("answer handoff directory unsafe".into());
-        }
-        Ok(())
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        Err("answer handoff private checks unsupported on this platform".into())
-    }
-}
-
-fn read_pinned_file(
-    path: &Path,
-    pin: &str,
-    limit: usize,
-    private: bool,
-) -> Result<Vec<u8>, String> {
-    if !is_digest(pin) || path.as_os_str().is_empty() {
-        return Err("answer stage input pin invalid".into());
-    }
-    let bytes = read_private_file(path, limit, private)?;
-    if sha256(&bytes) != pin {
-        return Err("answer stage input digest or size invalid".into());
-    }
-    Ok(bytes)
-}
-
-pub(super) fn read_private_file(
-    path: &Path,
-    limit: usize,
-    private: bool,
-) -> Result<Vec<u8>, String> {
-    if path.as_os_str().is_empty() {
-        return Err("answer stage input unavailable".into());
-    }
-    let before = fs::symlink_metadata(path).map_err(|_| "answer stage input unavailable")?;
-    if before.file_type().is_symlink() || !before.is_file() || before.len() > limit as u64 {
-        return Err("answer stage input file type or size invalid".into());
-    }
-    #[cfg(unix)]
-    if private {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        if before.permissions().mode() & 0o7777 != 0o600
-            || before.uid() != nix::unistd::geteuid().as_raw()
-        {
-            return Err("answer stage private input ownership or mode invalid".into());
-        }
-    }
-    #[cfg(not(unix))]
-    if private {
-        return Err("answer stage private file checks unsupported on this platform".into());
-    }
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(nix::fcntl::OFlag::O_NOFOLLOW.bits());
-    }
-    let file = options
-        .open(path)
-        .map_err(|_| "answer stage input open failed")?;
-    let opened = file
-        .metadata()
-        .map_err(|_| "answer stage input unavailable")?;
-    #[cfg(unix)]
-    use std::os::unix::fs::MetadataExt;
-    #[cfg(unix)]
-    if (opened.dev(), opened.ino()) != (before.dev(), before.ino()) {
-        return Err("answer stage input changed while opening".into());
-    }
-    #[cfg(unix)]
-    if private {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        if opened.permissions().mode() & 0o7777 != 0o600
-            || opened.uid() != nix::unistd::geteuid().as_raw()
-        {
-            return Err("answer stage private input ownership or mode invalid".into());
-        }
-    }
-    if !opened.is_file() || opened.len() > limit as u64 {
-        return Err("answer stage input file type or size invalid".into());
-    }
-    let mut bytes = Vec::new();
-    file.take(limit as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| "answer stage input read failed")?;
-    if bytes.len() > limit {
-        return Err("answer stage input digest or size invalid".into());
-    }
-    Ok(bytes)
-}
-
 fn pinned_artifact(root: &Path, name: &str, pin: &str, limit: usize) -> Result<Vec<u8>, String> {
     if name.is_empty()
         || name.len() > 64
@@ -811,7 +712,7 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
     let pool_mode = protocol["pool_input_mode"]
         .as_str()
         .unwrap_or("live-acquisition/1");
-    match pool_mode {
+    let retained_capture_manifest = match pool_mode {
         "frozen-pool/1" | "saved-corpus/1" => {
             let reference_raw = artifacts
                 .get("answer-source-reference")
@@ -850,26 +751,68 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
             {
                 return Err("answer source reference binding mismatch".into());
             }
+            Some(capture_root.join("source-manifest.json"))
         }
         "live-acquisition/1" => {
             if artifacts.contains_key("answer-source-reference") {
                 return Err("answer source reference unexpected for live mode".into());
             }
+            None
         }
         _ => return Err("answer stage pool input mode unsupported".into()),
-    }
+    };
     let active_registration = &artifacts["active-registration"];
-    super::capture_schedule::validate_unique_json_keys(active_registration)
-        .map_err(|_| "answer handoff registered input duplicate key")?;
-    let active_value: Value = serde_json::from_slice(active_registration)
-        .map_err(|_| "answer handoff registered input invalid")?;
-    if canonical_value(&active_value)? != *active_registration
-        || (config["stage_kind"] == "development"
-            && active_registration != &artifacts["initial-registration"])
-    {
-        return Err("answer handoff active registration invalid".into());
-    }
-    let registration = active_value;
+    let initial_registration = &artifacts["initial-registration"];
+    let registration = if let Some(pin) = locator.active_registration_sha256.as_deref() {
+        if locator.native.is_none() || pool_mode != "frozen-pool/1" {
+            return Err(
+                "independent late registration requires native frozen answer handoff".into(),
+            );
+        }
+        let late_scope = stage_root.join("late-registration");
+        private_directory(&late_scope)?;
+        let late_responses = late_scope.join("responses");
+        private_directory(&late_responses)?;
+        let late = read_pinned_file(
+            &late_responses.join("registration-1.receipt"),
+            pin,
+            MAX_ARTIFACT_BYTES,
+            true,
+        )
+        .map_err(|_| "independent late registration pin mismatch or receipt unavailable")?;
+        if &late != active_registration {
+            return Err(
+                "answer late registration differs from independently pinned issuer receipt".into(),
+            );
+        }
+        let capture_path = retained_capture_manifest.ok_or("answer capture manifest missing")?;
+        let capture = read_private_file(&capture_path, 2_000_000, true)?;
+        if artifacts.get("capture-manifest") != Some(&capture) {
+            return Err("answer late registration capture manifest binding mismatch".into());
+        }
+        let tasks = artifacts
+            .get("task-input-manifest")
+            .ok_or("answer late registration task manifest missing")?;
+        super::late_registration::verify(
+            initial_registration,
+            active_registration,
+            pin,
+            tasks,
+            &capture,
+        )?
+    } else {
+        super::capture_schedule::validate_unique_json_keys(active_registration)
+            .map_err(|_| "answer handoff registered input duplicate key")?;
+        let active_value: Value = serde_json::from_slice(active_registration)
+            .map_err(|_| "answer handoff registered input invalid")?;
+        if canonical_value(&active_value)? != *active_registration
+            || ((config["stage_kind"] == "development" || locator.native.is_some())
+                && active_registration != initial_registration)
+        {
+            return Err("answer handoff active registration invalid".into());
+        }
+        active_value
+    };
     let source_closure = registered
         .get("source-closure")
         .ok_or("answer handoff source closure missing")?;
@@ -1087,6 +1030,7 @@ pub(super) async fn cli(args: &[std::ffi::OsString], execute: bool) -> Result<()
     let mut answer_pair_input_sha256 = None;
     let mut native_request_sha256 = None;
     let mut native_executable_sha256 = None;
+    let mut active_registration_sha256 = None;
     let mut iter = args.iter();
     while let Some(flag) = iter.next() {
         let value = iter.next().ok_or(usage)?;
@@ -1123,6 +1067,16 @@ pub(super) async fn cli(args: &[std::ffi::OsString], execute: bool) -> Result<()
                     .ok_or(usage)?
                     .to_owned(),
             );
+        } else if flag == std::ffi::OsStr::new("--active-registration-sha256")
+            && active_registration_sha256.is_none()
+        {
+            active_registration_sha256 = Some(
+                value
+                    .to_str()
+                    .filter(|pin| is_digest(pin))
+                    .ok_or(usage)?
+                    .to_owned(),
+            );
         } else {
             return Err(usage.into());
         }
@@ -1142,6 +1096,7 @@ pub(super) async fn cli(args: &[std::ffi::OsString], execute: bool) -> Result<()
         answer_pair_input: answer_pair_input.ok_or(usage)?,
         answer_pair_input_sha256: answer_pair_input_sha256.ok_or(usage)?,
         native,
+        active_registration_sha256,
     };
     let result = inspect_handoff(&locator)?;
     #[cfg(target_os = "linux")]

@@ -1987,66 +1987,10 @@ fn write_pinned_archive_response(
 }
 
 #[cfg(unix)]
-fn selector_success_response(request: &Value, w0: bool) -> Vec<u8> {
-    if w0 {
-        let candidates = request["candidate_source_ids"].as_array().unwrap();
-        let answers = candidates
-            .iter()
-            .enumerate()
-            .map(|(index, _)| {
-                (
-                    format!("c{index}"),
-                    json!({"type": "score", "score": 9 - index % 10}),
-                )
-            })
-            .collect::<serde_json::Map<_, _>>();
-        return serde_json::to_vec(&json!({
-            "model": "jev-1.13.0",
-            "answers": answers,
-            "usage": {"input_tokens": 12, "output_tokens": 3},
-        }))
-        .unwrap();
-    }
-    let compiled: Value = serde_json::from_str(request["request_json"].as_str().unwrap()).unwrap();
-    let question_ids = compiled["questions"].as_object().unwrap().keys();
-    let candidate_ids = question_ids
-        .filter_map(|key| key.strip_prefix("score:"))
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    let mut answers = serde_json::Map::new();
-    for id in candidate_ids {
-        let legend = compiled["questions"][format!("score:{id}")]["criteria"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .enumerate()
-            .map(|(index, text)| (index.to_string(), text.clone()))
-            .collect::<serde_json::Map<_, _>>();
-        let probabilities = (0..10)
-            .map(|index| (index.to_string(), json!(usize::from(index == 5))))
-            .collect::<serde_json::Map<_, _>>();
-        answers.insert(
-            format!("score:{id}"),
-            json!({"type":"score","score":5,"legend":legend,"probabilities":probabilities,"confidence":1}),
-        );
-        let profile_options = compiled["questions"][format!("profile:{id}")]["criteria"]
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(|key| (key.clone(), json!(usize::from(key == "none"))))
-            .collect::<serde_json::Map<_, _>>();
-        answers.insert(
-            format!("profile:{id}"),
-            json!({"type":"choice","choice":"none","probabilities":profile_options,"confidence":1}),
-        );
-    }
-    serde_json::to_vec(&json!({
-        "model": compiled["model"],
-        "answers": answers,
-        "usage": {"input_tokens": 12, "output_tokens": 3},
-    }))
-    .unwrap()
-}
+#[path = "fixtures/coverage_selector_success.rs"]
+mod selection_fixture;
+#[cfg(unix)]
+use selection_fixture::selector_success_response;
 
 #[cfg(unix)]
 fn compile_registered_selector_request(
@@ -4375,14 +4319,21 @@ fn coverage_replay_help_lists_operator_commands_once() {
     );
     assert_eq!(
         help.matches(
-            "ssx-coverage-replay inspect-answer-stage-handoff --config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 [--native-request-sha256 SHA256 --native-executable-sha256 SHA256] (Linux; read-only)"
+            "ssx-coverage-replay inspect-answer-stage-handoff --config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 [--native-request-sha256 SHA256 --native-executable-sha256 SHA256 [--active-registration-sha256 SHA256]] (Linux; read-only)"
         )
         .count(),
         1
     );
     assert_eq!(
         help.matches(
-            "ssx-coverage-replay execute-registered-answer-stage --config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 [--native-request-sha256 SHA256 --native-executable-sha256 SHA256] (Linux)"
+            "ssx-coverage-replay execute-registered-answer-stage --config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 [--native-request-sha256 SHA256 --native-executable-sha256 SHA256 [--active-registration-sha256 SHA256]] (Linux)"
+        )
+        .count(),
+        1
+    );
+    assert_eq!(
+        help.matches(
+            "ssx-coverage-replay prepare-registered-frozen-pairs --config PATH --config-sha256 SHA256 --checkout PATH --retained-input PATH --retained-input-sha256 SHA256 --output-directory PATH (Unix)"
         )
         .count(),
         1
@@ -4729,7 +4680,39 @@ fn check_registered_answer_handoff(native: bool) {
             fs::read(&artifacts[name]).unwrap(),
         );
     }
-    phase.insert("active-registration".into(), registration_bytes.clone());
+    let active_registration_pin = if native {
+        let capture_manifest = br#"{"fixture":"native late capture"}"#;
+        let task_manifest = br#"{"fixture":"native late tasks"}"#;
+        let capture_path = Path::new(config["directories"]["capture_receipts"].as_str().unwrap())
+            .join(&stage)
+            .join("source-manifest.json");
+        fs::write(&capture_path, capture_manifest).unwrap();
+        set_private_file_mode(&capture_path);
+        phase.insert("capture-manifest".into(), capture_manifest.to_vec());
+        phase.insert("task-input-manifest".into(), task_manifest.to_vec());
+        let mut active: Value = serde_json::from_slice(&registration_bytes).unwrap();
+        active["pins"]["source_capture_manifest"] = json!(sha256(capture_manifest));
+        active["pins"]["task_input_manifest"] = json!(sha256(task_manifest));
+        let active = serde_json::to_vec(&active).unwrap();
+        let pin = sha256(&active);
+        assert_ne!(pin, sha256(&registration_bytes));
+        let late_scope = Path::new(config["directories"]["operator_handoff"].as_str().unwrap())
+            .join(&stage)
+            .join("late-registration");
+        let responses = late_scope.join("responses");
+        fs::create_dir_all(&responses).unwrap();
+        for path in [&late_scope, &responses] {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let late = responses.join("registration-1.receipt");
+        fs::write(&late, &active).unwrap();
+        set_private_file_mode(&late);
+        phase.insert("active-registration".into(), active);
+        pin
+    } else {
+        phase.insert("active-registration".into(), registration_bytes.clone());
+        sha256(&registration_bytes)
+    };
     phase.insert("acquisition-plan".into(), acquisition_plan);
     phase.insert("answer-request-manifest".into(), operation_manifest.clone());
     phase.insert("answer-task-material".into(), task_material);
@@ -4853,7 +4836,9 @@ fn check_registered_answer_handoff(native: bool) {
     fs::write(&config_path, &config_bytes).unwrap();
     set_private_file_mode(&config_path);
     let pin = sha256(&config_bytes);
-    let invoke = |command: &str, native_pins: Option<(&str, &str)>, independent_pair_pin: &str| {
+    let invoke = |command: &str,
+                  native_pins: Option<(&str, &str, Option<&str>)>,
+                  independent_pair_pin: &str| {
         let mut child = Command::new(binary);
         child
             .env_clear()
@@ -4865,19 +4850,26 @@ fn check_registered_answer_handoff(native: bool) {
             .arg("--answer-pair-input")
             .arg(&pair_input)
             .args(["--answer-pair-input-sha256", independent_pair_pin]);
-        if let Some((request, executable)) = native_pins {
+        if let Some((request, executable, active)) = native_pins {
             child.args([
                 "--native-request-sha256",
                 request,
                 "--native-executable-sha256",
                 executable,
             ]);
+            if let Some(active) = active {
+                child.args(["--active-registration-sha256", active]);
+            }
         }
         child.output().unwrap()
     };
     let inspector = "inspect-answer-stage-handoff";
     let executor = "execute-registered-answer-stage";
-    let native_pins = native.then_some((request_pin.as_str(), executable_pin.as_str()));
+    let native_pins = native.then_some((
+        request_pin.as_str(),
+        executable_pin.as_str(),
+        Some(active_registration_pin.as_str()),
+    ));
     if native {
         let should_refuse = |out: Output, reason: &str| {
             assert!(!out.status.success());
@@ -4899,6 +4891,22 @@ fn check_registered_answer_handoff(native: bool) {
         for command in [inspector, executor] {
             should_refuse(invoke(command, None, &pair_pin), "request binding invalid");
             should_refuse(
+                invoke(
+                    command,
+                    Some((&request_pin, &executable_pin, None)),
+                    &pair_pin,
+                ),
+                "answer handoff active registration invalid",
+            );
+            should_refuse(
+                invoke(
+                    command,
+                    Some((&request_pin, &executable_pin, Some(&wrong_digest))),
+                    &pair_pin,
+                ),
+                "independent late registration pin mismatch",
+            );
+            should_refuse(
                 invoke(command, native_pins, &wrong_digest),
                 "runtime or pair input binding mismatch",
             );
@@ -4912,14 +4920,22 @@ fn check_registered_answer_handoff(native: bool) {
                 "input digest or size invalid",
             );
             should_refuse(
-                invoke(command, Some((&mixed_pin, &executable_pin)), &pair_pin),
+                invoke(
+                    command,
+                    Some((&mixed_pin, &executable_pin, Some(&active_registration_pin))),
+                    &pair_pin,
+                ),
                 "binding field set invalid",
             );
             let mut changed = handoff.clone();
             changed["schema"] = json!("coverage-operator-phase-handoff/1");
             let legacy_pin = reseal(changed);
             should_refuse(
-                invoke(command, Some((&legacy_pin, &executable_pin)), &pair_pin),
+                invoke(
+                    command,
+                    Some((&legacy_pin, &executable_pin, Some(&active_registration_pin))),
+                    &pair_pin,
+                ),
                 "request binding invalid",
             );
             let mut changed = handoff.clone();
@@ -4928,7 +4944,11 @@ fn check_registered_answer_handoff(native: bool) {
             should_refuse(
                 invoke(
                     command,
-                    Some((&executable_tamper_pin, &wrong_digest)),
+                    Some((
+                        &executable_tamper_pin,
+                        &wrong_digest,
+                        Some(&active_registration_pin),
+                    )),
                     &pair_pin,
                 ),
                 "running executable digest mismatch",
