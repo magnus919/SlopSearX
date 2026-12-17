@@ -1,0 +1,247 @@
+//! Scoped G04 private-store rehearsal and explicit remaining migration coverage.
+use crate::{Result, command, load_json};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{collections::BTreeMap, env, fs, path::Path};
+
+const BASELINE: &str = "577973146b9c78c212dc6005a603156eb9cd65d7";
+const LEGACY_SOURCE: &str = "slopsearx/research_store.py";
+pub(super) const INCOMPLETE: &str =
+    "G04 remains incomplete. Scoped private research rollback rehearsal passed.";
+const LEGACY_SCRIPT: &str =
+    "crates/ssx-infra/src/valkey/scripts/research_idempotent_create_script.lua";
+const CASES: [(&str, &str); 2] = [
+    (
+        "g04_research_snapshot_handoff_and_rollback",
+        "research_snapshot_handoff_and_rollback",
+    ),
+    (
+        "g04_refuses_unrepresentable_or_incomplete_rollback",
+        "refuses_unrepresentable_or_incomplete_rollback",
+    ),
+];
+
+fn digest(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn legacy_pin(root: &Path, records: &mut Vec<Value>) -> Result<String> {
+    let source = command(
+        root,
+        "git",
+        &["show", &format!("{BASELINE}:{LEGACY_SOURCE}")],
+        records,
+    )?;
+    let current = fs::read(root.join(LEGACY_SOURCE)).map_err(|error| error.to_string())?;
+    if source.as_bytes() != current {
+        return Err("G04 pinned legacy research admission source changed".into());
+    }
+    let marker = "_IDEMPOTENT_CREATE_SCRIPT = \"\"\"";
+    let (_, tail) = source
+        .split_once(marker)
+        .ok_or("G04 legacy script missing")?;
+    let (legacy, _) = tail
+        .split_once("\"\"\"")
+        .ok_or("G04 legacy script incomplete")?;
+    let script = fs::read(root.join(LEGACY_SCRIPT)).map_err(|error| error.to_string())?;
+    if legacy.as_bytes() != script {
+        return Err("G04 fixture does not use the exact legacy admission script".into());
+    }
+    let source_sha = digest(&current);
+    records.push(json!({
+        "role":"g04-legacy-admission-source",
+        "baseline":BASELINE,
+        "python_source_sha256":source_sha,
+        "lua_sha256":digest(&script),
+    }));
+    Ok(source_sha)
+}
+
+fn valkey_pin(root: &Path, records: &mut Vec<Value>) -> Result<()> {
+    let path = env::var("SLOPSEARX_TEST_VALKEY_SERVER")
+        .map_err(|_| "G04 requires an explicit pinned private Valkey executable")?;
+    let path = Path::new(&path);
+    if !path.is_absolute()
+        || !fs::symlink_metadata(path)
+            .map_err(|error| error.to_string())?
+            .is_file()
+    {
+        return Err("G04 requires a regular absolute private Valkey executable".into());
+    }
+    let actual = digest(&fs::read(path).map_err(|error| error.to_string())?);
+    if env::var("SLOPSEARX_TEST_VALKEY_SERVER_SHA256").as_deref() != Ok(actual.as_str()) {
+        return Err("G04 private Valkey executable digest mismatch".into());
+    }
+    let version = command(
+        root,
+        path.to_str()
+            .ok_or("G04 Valkey executable path is not UTF-8")?,
+        &["--version"],
+        records,
+    )?;
+    if !version.starts_with("Valkey server v=8.1.10 ") {
+        return Err("G04 requires pinned Valkey 8.1.10".into());
+    }
+    records.push(json!({"role":"g04-private-valkey","version":version.trim(),"sha256":actual}));
+    Ok(())
+}
+
+fn scope(root: &Path) -> Result<Value> {
+    let inventory = load_json(&root.join("docs/rust-rewrite/inventory/core-contracts.json"))?;
+    let records = inventory["records"]
+        .as_array()
+        .ok_or("G04 missing F01 inventory")?;
+    let mut rows = BTreeMap::new();
+    for record in records {
+        let Some(id) = record["id"].as_str().filter(|id| id.starts_with("state.")) else {
+            continue;
+        };
+        let owner = record["owner"].as_str().ok_or("G04 missing state owner")?;
+        let stage = match id {
+            "state.research_job"
+            | "state.research_budget"
+            | "state.research_indexes"
+            | "state.research_lease"
+            | "state.research_idempotency"
+            | "state.snapshot" => "scoped_fixture_only",
+            "state.oauth_client_file" | "state.portal_membership" => "separate_non_valkey_owner",
+            _ => "rehearsal_open",
+        };
+        if rows
+            .insert(id, json!({"id":id,"owner":owner,"stage":stage}))
+            .is_some()
+        {
+            return Err(format!("duplicate G04 state record {id}"));
+        }
+    }
+    if rows.len() != 33 {
+        return Err("G04 state inventory needs reviewed reconciliation".into());
+    }
+    Ok(json!({
+        "role":"g04-namespace-coverage",
+        "completion":"incomplete",
+        "state_records":rows.into_values().collect::<Vec<_>>(),
+        "remaining":[
+            "full representative authority, expiry and cross-index reconciliation",
+            "production operator commands and persistent restore/restart drill",
+            "approved handling for legacy alias collisions and unresolved authority",
+            "saved definitions/reports/events/staged jobs and receipt recovery",
+            "OAuth reauthorization and browser relogin under exclusive writer handoff",
+            "remaining quota and observation evidence, exact rollback image and timed rehearsal"
+        ]
+    }))
+}
+
+fn executed(stdout: &str) -> Result<Value> {
+    let lines: Vec<_> = stdout
+        .lines()
+        .filter(|line| line.starts_with("test ") && !line.starts_with("test result:"))
+        .collect();
+    if lines.len() != CASES.len()
+        || !stdout
+            .lines()
+            .any(|line| line.starts_with("test result: ok. 2 passed; 0 failed; 0 ignored;"))
+    {
+        return Err("G04 requires two completed scoped private-store cases".into());
+    }
+    let mut evidence = BTreeMap::new();
+    for payload in stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("G04_REHEARSAL "))
+    {
+        let report: Value = serde_json::from_str(payload).map_err(|error| error.to_string())?;
+        let case = report["case"]
+            .as_str()
+            .ok_or("G04 evidence missing case identity")?
+            .to_owned();
+        if evidence.insert(case, report).is_some() {
+            return Err("G04 duplicate scoped evidence".into());
+        }
+    }
+    if evidence.len() != CASES.len()
+        || CASES.iter().any(|(test, id)| {
+            !lines.contains(&format!("test {test} ... ok").as_str()) || !evidence.contains_key(*id)
+        })
+    {
+        return Err("G04 missing scoped test or evidence".into());
+    }
+    let lifecycle = &evidence[CASES[0].1];
+    let refusal = &evidence[CASES[1].1];
+    let expiry = lifecycle["native_alias_expiry_ms"]
+        .as_i64()
+        .filter(|value| *value > 0);
+    let inputs = &lifecycle["synthetic_reverse_reader_inputs"];
+    if lifecycle["rollback"] != "legacy_admission_replayed"
+        || expiry.is_none()
+        || expiry != lifecycle["legacy_alias_expiry_ms"].as_i64()
+        || lifecycle["unknown_attempt_preserved"] != true
+        || lifecycle["charged_attempts"] != 2
+        || lifecycle["legacy_duplicate_created"] != false
+        || lifecycle["migration_restart_writes"] != 0
+        || lifecycle["recent_members"] != 2
+        || lifecycle["ready_members"] != 1
+        || lifecycle["snapshot_retention_margin_ms"]
+            .as_u64()
+            .is_none_or(|margin| !(300_000..=301_000).contains(&margin))
+        || lifecycle["provider_calls"] != 0
+        || !valid_input(lifecycle, inputs, "job")
+        || !valid_input(lifecycle, inputs, "snapshot")
+        || !valid_input(lifecycle, inputs, "legacy_alias")
+        || refusal["rollback"] != "refused"
+        || refusal["legacy_publications"] != 0
+        || refusal["provider_calls"] != 0
+        || refusal["controls"]
+            != json!([
+                "legacy_conflict",
+                "unbound_legacy_alias",
+                "active_lease",
+                "changed_absolute_expiry",
+                "missing_native_alias",
+                "delimiter_collision"
+            ])
+    {
+        return Err("G04 private-store evidence did not demonstrate the required outcomes".into());
+    }
+    Ok(json!({"role":"g04-executed-research-rehearsal","cases":evidence}))
+}
+
+fn valid_input(report: &Value, records: &Value, name: &str) -> bool {
+    records[name].as_str().is_some_and(|input| {
+        !input.is_empty()
+            && input.len() <= 1_048_576
+            && report[format!("{name}_sha256")] == digest(input.as_bytes())
+    })
+}
+
+pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
+    let legacy_sha = legacy_pin(root, records)?;
+    valkey_pin(root, records)?;
+    records.push(scope(root)?);
+    let stdout = command(
+        root,
+        "cargo",
+        &[
+            "test",
+            "--locked",
+            "-p",
+            "ssx-infra",
+            "--test",
+            "g04_research",
+            "g04_",
+            "--",
+            "--show-output",
+            "--include-ignored",
+            "--test-threads=1",
+        ],
+        records,
+    )?;
+    let legacy = fs::read(root.join(LEGACY_SOURCE)).map_err(|error| error.to_string())?;
+    if digest(&legacy) != legacy_sha {
+        return Err("G04 legacy research source changed during the rehearsal".into());
+    }
+    crate::partial_evidence::defer(executed(&stdout)?, records);
+    Ok(())
+}
