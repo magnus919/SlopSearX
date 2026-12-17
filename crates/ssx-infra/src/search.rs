@@ -15,7 +15,7 @@ use ssx_domain::{
     WallClockTimestamp,
 };
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -169,6 +169,8 @@ pub struct SearchConfig {
     pub max_selected_engines: usize,
     pub ranking_strategy: String,
     pub empty_scrape_diagnostics: bool,
+    /// Search results from these selected engines depend on current upstream authorization.
+    pub uncached_engines: BTreeSet<String>,
     /// Backstop for injected optional ports; native implementations also carry
     /// their accepted per-operation bounds. This is separate from dispatch time.
     pub optional_port_timeout: Duration,
@@ -182,6 +184,7 @@ impl Default for SearchConfig {
             max_selected_engines: 128,
             ranking_strategy: "presence".into(),
             empty_scrape_diagnostics: false,
+            uncached_engines: BTreeSet::new(),
             optional_port_timeout: Duration::from_secs(30),
         }
     }
@@ -1026,9 +1029,14 @@ impl SearchService {
         let query_id: String = random.iter().map(|b| format!("{b:02x}")).collect();
         let key = cache_key(&self.0, &request, &policy, &scope);
         let fresh = request.freshness == "prefer_fresh";
+        let skip_cache = scope
+            .selected_engines
+            .iter()
+            .any(|name| self.0.config.uncached_engines.contains(name));
+        let cache = self.0.deps.cache.clone().filter(|_| !skip_cache);
         let expected_date_proof = publication_date_proof(&request, &scope)?;
         let cache_categories = request_categories(&request).to_vec();
-        if let Some(cache) = &self.0.deps.cache {
+        if let Some(cache) = &cache {
             let entry = tokio::select! { biased; _ = cancelled(&mut stop) => return Err(SearchError::Closed), _ = cancelled(&mut preflight_cancel) => return Err(SearchError::Cancelled), entry = tokio::time::timeout(self.0.config.optional_port_timeout, cache.read(&key, fresh)) => entry.ok().flatten() };
             let cache_observation = if fresh {
                 None
@@ -1092,7 +1100,7 @@ impl SearchService {
             identities,
             &scope.jev_scores,
             &request.execution_isolation_key,
-            fresh.then_some(&query_id),
+            (fresh || skip_cache).then_some(&query_id),
         ))
         .expect("closed identity primitives");
         let flight = {
@@ -1147,7 +1155,7 @@ impl SearchService {
                     )
                     .await;
                     if let Ok((canonical, admission)) = &result
-                        && let Some(cache) = &owner.deps.cache
+                        && let Some(cache) = cache
                     {
                         let write = cache.write(&key, canonical, &cache_categories, *admission);
                         // Optional persistence cannot outlive cancellation indefinitely.

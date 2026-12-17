@@ -1,12 +1,12 @@
 //! Valkey-backed search composition for native executable roots.
 use crate::{
     adapters::{
-        BiomedicalSettings, BroadApiConfig, CatalogMediaSettings, CommunityConfig, CratesConfig,
-        DockerHubConfig, F10Admission, GitHubConfig, HtmlConfig, NpmConfig, PackageConfig,
-        PilotConfig, PyPIConfig, RegulatorySettings, RubyGemsConfig, VulnerabilitySettings,
-        WikipediaConfig, arxiv_expat::AtomPool, nvd::NvdAdapter, openalex_runtime,
-        register_biomedical, register_broad_api, register_catalog_media, register_community,
-        register_packages, register_pilots, register_regulatory,
+        BiomedicalSettings, BraveConfig, BroadApiConfig, CatalogMediaSettings, CommunityConfig,
+        CommunitySettings, CratesConfig, DockerHubConfig, F10Admission, HtmlConfig, NpmConfig,
+        PackageConfig, PilotConfig, PyPIConfig, RedditConfig, RegulatorySettings, RubyGemsConfig,
+        VulnerabilitySettings, WikipediaConfig, arxiv_expat::AtomPool, nvd::NvdAdapter,
+        openalex_runtime, register_biomedical, register_broad_api, register_catalog_media,
+        register_community, register_packages, register_pilots, register_regulatory,
         scholarly_runtime::ScholarlySettings,
     },
     http::{AdapterHttp, Cancellation},
@@ -45,7 +45,7 @@ use jev_startup::prepare_jev;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 /// Adapters whose typed settings are projected by this runtime constructor.
-pub const CONFIGURED_SEARCH_ENGINES: [&str; 25] = [
+pub const CONFIGURED_SEARCH_ENGINES: [&str; 30] = [
     "wikipedia",
     "npm",
     "crates",
@@ -71,6 +71,11 @@ pub const CONFIGURED_SEARCH_ENGINES: [&str; 25] = [
     "tmdb",
     "nominatim",
     "internetarchive",
+    "brave",
+    "reddit",
+    "stackexchange",
+    "hackernews",
+    "huggingface",
 ];
 /// Native HTTP default set, held constant as newly bound adapters are admitted.
 pub const DEFAULT_SEARCH_ENGINES: [&str; 8] = [
@@ -307,10 +312,11 @@ pub async fn assemble_search(
         &mut registry,
         http.clone(),
         admission.clone(),
-        BroadApiConfig {
-            wikipedia: wikipedia(&config)?,
-            ..Default::default()
-        },
+        broad_adapters(
+            &config,
+            engine_names,
+            settings.search.brave_category_routing,
+        )?,
     )?;
     register_pilots(
         &mut registry,
@@ -334,15 +340,15 @@ pub async fn assemble_search(
         }
         register_packages(&mut registry, http.clone(), admission.clone(), packages)?;
     }
-    if engine_names.contains("github") {
+    if ["github", "stackexchange", "hackernews", "huggingface"]
+        .iter()
+        .any(|name| engine_names.contains(*name))
+    {
         register_community(
             &mut registry,
             http.clone(),
             admission.clone(),
-            CommunityConfig {
-                github: github(&config)?,
-                ..Default::default()
-            },
+            community_adapters(&config, engine_names)?,
         )?;
     }
     if engine_names.contains("nvd") {
@@ -502,8 +508,20 @@ pub async fn assemble_search(
     let routing_extension = suggestions
         .as_ref()
         .map(|_| "suggestions:brave-ddg:v1".into());
+    let mut execution = settings.search.execution;
+    execution.uncached_engines = ["brave", "reddit", "stackexchange", "huggingface"]
+        .into_iter()
+        .filter(|name| {
+            engine_names.contains(*name)
+                && config
+                    .engines
+                    .get(*name)
+                    .is_some_and(|entry| entry.api_key.is_configured())
+        })
+        .map(str::to_owned)
+        .collect();
     let search = SearchService::new(
-        settings.search.execution,
+        execution,
         SearchDependencies {
             policy: policy.clone(),
             engines: engine_bindings,
@@ -558,6 +576,43 @@ pub async fn assemble_search(
         clock,
         metrics,
         jev_routing_enabled,
+    })
+}
+
+fn broad_adapters(
+    config: &Config,
+    engine_names: &BTreeSet<String>,
+    category_routing: bool,
+) -> Result<BroadApiConfig> {
+    let mut brave = BraveConfig {
+        category_routing,
+        ..Default::default()
+    };
+    if engine_names.contains("brave")
+        && let Some(entry) = config.engines.get("brave")
+    {
+        if !entry.base_url.is_empty() {
+            brave.base_url.clone_from(&entry.base_url);
+        }
+        brave.timeout_ms = u64::try_from(entry.timeout_ms.effective_i64()?)?;
+        brave.max_results = usize::try_from(entry.max_results.effective_i64()?)?;
+        brave.api_key = entry.api_key.expose().unwrap_or_default().to_owned();
+    }
+    let mut reddit = RedditConfig::default();
+    if engine_names.contains("reddit")
+        && let Some(entry) = config.engines.get("reddit")
+    {
+        if !entry.base_url.is_empty() {
+            reddit.base_url.clone_from(&entry.base_url);
+        }
+        reddit.timeout_ms = u64::try_from(entry.timeout_ms.effective_i64()?)?;
+        reddit.max_results = usize::try_from(entry.max_results.effective_i64()?)?;
+        reddit.api_key = entry.api_key.expose().unwrap_or_default().to_owned();
+    }
+    Ok(BroadApiConfig {
+        brave,
+        wikipedia: wikipedia(config)?,
+        reddit,
     })
 }
 
@@ -689,19 +744,39 @@ fn google(config: &Config) -> Result<crate::adapters::GoogleConfig> {
     Ok(engine)
 }
 
-fn github(config: &Config) -> Result<GitHubConfig> {
-    let GitHubConfig(mut engine) = GitHubConfig::default();
-    if let Some(entry) = config.engines.get("github") {
-        if !entry.base_url.is_empty() {
-            engine.base_url.clone_from(&entry.base_url);
+fn community_adapters(config: &Config, engine_names: &BTreeSet<String>) -> Result<CommunityConfig> {
+    let mut adapters = CommunityConfig::default();
+    for (name, settings) in [
+        ("github", &mut adapters.github.0),
+        ("stackexchange", &mut adapters.stackexchange.0),
+        ("hackernews", &mut adapters.hackernews.0),
+        ("huggingface", &mut adapters.huggingface.0),
+    ] {
+        if engine_names.contains(name)
+            && let Some(entry) = config.engines.get(name)
+        {
+            project_community_settings(name, settings, entry)?;
         }
-        engine.timeout_ms = u64::try_from(entry.timeout_ms.effective_i64()?)? as f64;
-        engine.max_results = usize::try_from(entry.max_results.effective_i64()?)?;
+    }
+    Ok(adapters)
+}
+
+fn project_community_settings(
+    name: &str,
+    engine: &mut CommunitySettings,
+    entry: &ssx_config::EngineConfig,
+) -> Result<()> {
+    if !entry.base_url.is_empty() {
+        engine.base_url.clone_from(&entry.base_url);
+    }
+    engine.timeout_ms = u64::try_from(entry.timeout_ms.effective_i64()?)? as f64;
+    engine.max_results = usize::try_from(entry.max_results.effective_i64()?)?;
+    if name != "hackernews" {
         engine.api_key = entry
             .api_key
             .expose()
             .map(|key| ssx_domain::oauth::Secret::new(key.to_owned()))
             .transpose()?;
     }
-    Ok(GitHubConfig(engine))
+    Ok(())
 }

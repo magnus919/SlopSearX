@@ -400,6 +400,26 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
             },
         ),
     );
+    let reddit_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let provider_reddit_calls = reddit_calls.clone();
+    let provider = provider.route(
+        "/reddit/search",
+        axum::routing::get(
+            move |headers: axum::http::HeaderMap, axum::extract::RawQuery(query)| {
+                let calls = provider_reddit_calls.clone();
+                async move {
+                    assert!(query.unwrap_or_default().contains("q=installed-package"));
+                    assert!(headers["authorization"] == "Bearer installed-reddit-fixture");
+                    calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    axum::Json(json!({"data": {"children": [{"data": {
+                        "title": "Installed Reddit fixture",
+                        "url": "https://example.invalid/installed-reddit",
+                        "permalink": "/r/fixture/1",
+                    }}]}}))
+                }
+            },
+        ),
+    );
     let provider_stop = CancellationToken::new();
     let provider = ssx_mcp::harness::Host::start(provider, provider_stop).await?;
     let registry = ssx_registry::Registry::builtins()?;
@@ -512,6 +532,7 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         .env("NO_PROXY", "127.0.0.1")
         .env("ENGINE_NVD_API_KEY", "fixture-nvd")
         .env("ENGINE_GITHUB_API_KEY", "fixture-github")
+        .env("ENGINE_REDDIT_API_KEY", "installed-reddit-fixture")
         .env("MCP_GRANT_SECURITY", "1")
         .env("MCP_GRANT_DEPENDENCY_DOSSIER", "1")
         .env("MCP_OAUTH_ISSUER_URL", issuer)
@@ -564,7 +585,14 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         String::from_utf8_lossy(&disabled.stderr)
             .contains("selected adapter is disabled by configuration")
     );
-    let expected_engines = ["wikipedia", "pypi", "nvd", "github", "openlibrary"];
+    let expected_engines = [
+        "wikipedia",
+        "pypi",
+        "nvd",
+        "github",
+        "openlibrary",
+        "reddit",
+    ];
     command
         .env("MCP_NATIVE_ENGINES", expected_engines.join(","))
         .env("MCP_STAGED_MAX_ENGINE_CALLS", "2")
@@ -628,6 +656,7 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         ("nvd", "CVE-2025-12345"),
         ("github", "acme/installed-package"),
         ("openlibrary", "Installed Open Library"),
+        ("reddit", "Installed Reddit fixture"),
     ] {
         let response = call(
             &client,
@@ -635,6 +664,7 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
             json!({"query":"installed-package","engines":[engine],"include":["results","engine_status"]}),
         )
         .await;
+        assert!(!response.to_string().contains("installed-reddit-fixture"));
         let results = response["results"]
             .as_array()
             .unwrap_or_else(|| panic!("{engine}: {response}"));
@@ -652,6 +682,7 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         );
     }
     assert_eq!(book_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(reddit_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     let result = call(
         &client,
         "slopsearx_search",
@@ -1241,13 +1272,14 @@ async fn verify_legacy_tool_catalog(
 }
 
 #[cfg(unix)]
-const INSTALLED_TARGETS: [(&str, &str); 6] = [
+const INSTALLED_TARGETS: [(&str, &str); 7] = [
     ("wikipedia", "/w/api.php"),
     ("pypi", ""),
     ("nvd", "/nvd"),
     ("github", ""),
     ("openlibrary", "/openlibrary"),
     ("europepmc", "/europepmc"),
+    ("reddit", "/reddit"),
 ];
 
 #[cfg(unix)]

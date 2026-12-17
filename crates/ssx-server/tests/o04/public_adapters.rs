@@ -1,4 +1,4 @@
-//! Real A07–A09 requests through the installed O04 HTTP process.
+//! Real installed O04 HTTP adapter requests and credential isolation.
 use super::{
     IO_TIMEOUT, PROCESS_TIMEOUT, Scratch, bounded_output, http_get, private_valkey,
     start_fixture_process, stop_server,
@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::{
     fs,
     io::{BufRead, BufReader, ErrorKind, Write},
-    net::{SocketAddr, TcpListener},
+    net::{SocketAddr, TcpListener, TcpStream},
     path::Path,
     process::{Command, Stdio},
     thread,
@@ -21,6 +21,46 @@ struct Case {
 }
 
 const CASES: &[Case] = &[
+    Case {
+        engine: "brave",
+        title: "Private Brave fixture",
+        replies: &[(
+            "/res/v1/web/search?q=aspirin&count=1&safesearch=off",
+            r#"{"web":{"results":[{"title":"Private Brave fixture","url":"https://example.invalid/brave"}]}}"#,
+        )],
+    },
+    Case {
+        engine: "reddit",
+        title: "Private Reddit fixture",
+        replies: &[(
+            "/reddit/search?q=aspirin&limit=1&",
+            r#"{"data":{"children":[{"data":{"title":"Private Reddit fixture","url":"https://example.invalid/reddit","permalink":"/r/fixture/1"}}]}}"#,
+        )],
+    },
+    Case {
+        engine: "stackexchange",
+        title: "Private Stack Exchange fixture",
+        replies: &[(
+            "/stackexchange/search?order=desc&sort=relevance&intitle=aspirin&site=stackoverflow&pagesize=1",
+            r#"{"items":[{"title":"Private Stack Exchange fixture","link":"https://example.invalid/stackexchange","score":5}]}"#,
+        )],
+    },
+    Case {
+        engine: "hackernews",
+        title: "Private Hacker News fixture",
+        replies: &[(
+            "/hackernews?query=aspirin&hitsPerPage=1&tags=story",
+            r#"{"hits":[{"objectID":"1","title":"Private Hacker News fixture","url":"https://example.invalid/hackernews"}]}"#,
+        )],
+    },
+    Case {
+        engine: "huggingface",
+        title: "fixture/private-model",
+        replies: &[(
+            "/huggingface/models?search=aspirin&limit=1",
+            r#"[{"modelId":"fixture/private-model","description":"Private model fixture"}]"#,
+        )],
+    },
     Case {
         engine: "clinicaltrials",
         title: "Study of heart disease prevention",
@@ -149,61 +189,106 @@ const CASES: &[Case] = &[
 
 const FRED_KEY: &str = "o04-private-fred";
 const TMDB_KEY: &str = "o04-private-tmdb";
+const BRAVE_KEY: &str = "o04-private-brave";
+const REDDIT_KEY: &str = "o04-private-reddit";
+const ROTATED_REDDIT_KEY: &str = "o04-rotated-reddit";
+const STACKEXCHANGE_KEY: &str = "o04-private-stackexchange";
+const HF_KEY: &str = "o04-private-huggingface";
+
+fn read_request(listener: &TcpListener) -> (String, String, TcpStream) {
+    let end = Instant::now() + PROCESS_TIMEOUT;
+    let stream = loop {
+        assert!(Instant::now() < end, "missing private provider request");
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => panic!("loopback fixture accept failed: {error}"),
+        }
+    };
+    stream.set_nonblocking(false).unwrap();
+    stream.set_read_timeout(Some(IO_TIMEOUT)).unwrap();
+    stream.set_write_timeout(Some(IO_TIMEOUT)).unwrap();
+    let mut reader = BufReader::new(&stream);
+    let mut request = String::new();
+    reader.read_line(&mut request).unwrap();
+    let mut headers = String::new();
+    loop {
+        let mut line = String::new();
+        assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+        if line == "\r\n" {
+            break;
+        }
+        headers.push_str(&line);
+    }
+    (request, headers, stream)
+}
+
+fn header<'a>(headers: &'a str, name: &str) -> Option<&'a str> {
+    headers.lines().find_map(|line| {
+        let (actual, value) = line.split_once(':')?;
+        actual.eq_ignore_ascii_case(name).then(|| value.trim())
+    })
+}
+
+fn reply(mut stream: TcpStream, status: &str, body: &str) {
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+}
 
 fn answer(listener: TcpListener) {
     for case in CASES {
         for &(target, body) in case.replies {
-            let end = Instant::now() + PROCESS_TIMEOUT;
-            let mut stream = loop {
-                assert!(Instant::now() < end, "missing request for {target}");
-                match listener.accept() {
-                    Ok((stream, _)) => break stream,
-                    Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                        thread::sleep(Duration::from_millis(5));
-                    }
-                    Err(error) => panic!("loopback fixture accept failed: {error}"),
-                }
-            };
-            stream.set_nonblocking(false).unwrap();
-            stream.set_read_timeout(Some(IO_TIMEOUT)).unwrap();
-            stream.set_write_timeout(Some(IO_TIMEOUT)).unwrap();
-            let mut reader = BufReader::new(&stream);
-            let mut request = String::new();
-            reader.read_line(&mut request).unwrap();
+            let (request, headers, stream) = read_request(&listener);
             assert!(
                 request.starts_with(&format!("GET {target}")),
-                "expected private fixture target {target}, received {request:?}"
+                "unexpected private fixture request for {}",
+                case.engine,
             );
-            let mut headers = String::new();
-            loop {
-                let mut line = String::new();
-                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
-                if line == "\r\n" {
-                    break;
-                }
-                headers.push_str(&line);
+            let credential = match case.engine {
+                "brave" => Some(("x-subscription-token", BRAVE_KEY.to_owned())),
+                "reddit" => Some(("authorization", format!("Bearer {REDDIT_KEY}"))),
+                "stackexchange" => Some(("x-api-key", STACKEXCHANGE_KEY.to_owned())),
+                "huggingface" => Some(("authorization", format!("Bearer {HF_KEY}"))),
+                "tmdb" => Some(("authorization", format!("Bearer {TMDB_KEY}"))),
+                _ => None,
+            };
+            if let Some((name, value)) = credential {
+                assert!(header(&headers, name) == Some(value.as_str()));
+                assert!(!request.contains(value.rsplit(' ').next().unwrap()));
             }
             if case.engine == "fred" {
                 assert!(request.contains(&format!("api_key={FRED_KEY}")));
             }
-            if case.engine == "tmdb" {
-                assert!(headers.lines().any(|line| {
-                    line.split_once(':').is_some_and(|(name, value)| {
-                        name.eq_ignore_ascii_case("authorization")
-                            && value.trim() == format!("Bearer {TMDB_KEY}")
-                    })
-                }));
-                assert!(!request.contains(TMDB_KEY));
+            if case.engine == "hackernews" {
+                assert!(header(&headers, "authorization").is_none());
             }
-            write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            )
-            .unwrap();
+            reply(stream, "200 OK", body);
         }
     }
     assert!(matches!(listener.accept(), Err(error) if error.kind() == ErrorKind::WouldBlock));
+}
+
+fn assert_no_keys(body: &str) {
+    assert!(
+        [
+            FRED_KEY,
+            TMDB_KEY,
+            BRAVE_KEY,
+            REDDIT_KEY,
+            ROTATED_REDDIT_KEY,
+            STACKEXCHANGE_KEY,
+            HF_KEY,
+        ]
+        .into_iter()
+        .all(|key| !body.contains(key)),
+        "response exposed a synthetic provider key"
+    );
 }
 
 fn command(executable: &Path, config: &Path, socket: &Path, fixture: SocketAddr) -> Command {
@@ -226,8 +311,8 @@ fn search(address: SocketAddr, engine: &str, expected_status: u16) -> Value {
         address,
         &format!("/search?q=aspirin&engines={engine}&format=json"),
     );
+    assert_no_keys(&body);
     assert_eq!(status, expected_status, "{engine}: {body}");
-    assert!(!body.contains(FRED_KEY) && !body.contains(TMDB_KEY));
     serde_json::from_str(&body).unwrap()
 }
 
@@ -261,14 +346,24 @@ pub(super) fn qualify(scratch: &Scratch, executable: &Path) {
     }
     fs::write(
         &config,
-        serde_json::to_vec(&serde_json::json!({"engines": engines})).unwrap(),
+        serde_json::to_vec(&serde_json::json!({"engines": engines, "enable_suggestions": false}))
+            .unwrap(),
     )
     .unwrap();
 
-    for engine in ["europepmc", "internetarchive"] {
+    assert!(
+        super::packaged_loopback::verify_bindings(
+            &serde_json::json!({"enable_suggestions": true}),
+            &[],
+        )
+        .is_err()
+    );
+
+    for engine in ["europepmc", "internetarchive", "hackernews"] {
         let mut refused = command(executable, &config, &socket, fixture);
         refused
             .args(["--engine", engine])
+            .env("ENGINE_HACKERNEWS_ENABLED", "false")
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
         super::packaged_loopback::verify_config(&endpoints, &refused).unwrap();
@@ -280,10 +375,10 @@ pub(super) fn qualify(scratch: &Scratch, executable: &Path) {
         );
     }
     let mut no_keys = command(executable, &config, &socket, fixture);
-    no_keys.args(["--engine", "fred", "--engine", "tmdb"]);
+    no_keys.args(["--engine", "fred", "--engine", "tmdb", "--engine", "brave"]);
     super::packaged_loopback::verify_config(&endpoints, &no_keys).unwrap();
     let (mut server, address) = start_fixture_process(no_keys, "address");
-    for engine in ["fred", "tmdb"] {
+    for engine in ["fred", "tmdb", "brave"] {
         let output = search(address, engine, 503);
         assert_eq!(output["results"], serde_json::json!([]));
         assert_eq!(output["meta"]["engine_status"][engine]["status"], "error");
@@ -307,7 +402,11 @@ pub(super) fn qualify(scratch: &Scratch, executable: &Path) {
         .env("ENGINE_EUROPEPMC_ENABLED", "true")
         .env("ENGINE_INTERNETARCHIVE_ENABLED", "true")
         .env("ENGINE_FRED_API_KEY", FRED_KEY)
-        .env("ENGINE_TMDB_API_KEY", TMDB_KEY);
+        .env("ENGINE_TMDB_API_KEY", TMDB_KEY)
+        .env("ENGINE_BRAVE_API_KEY", BRAVE_KEY)
+        .env("ENGINE_REDDIT_API_KEY", REDDIT_KEY)
+        .env("ENGINE_STACKEXCHANGE_API_KEY", STACKEXCHANGE_KEY)
+        .env("HF_TOKEN", HF_KEY);
     super::packaged_loopback::verify_config(&endpoints, &authorized).unwrap();
     let (mut server, address) = start_fixture_process(authorized, "address");
     for case in CASES {
@@ -325,6 +424,112 @@ pub(super) fn qualify(scratch: &Scratch, executable: &Path) {
     let (status, page) = http_get(address, "/search?q=aspirin&engines=openlibrary");
     assert_eq!(status, 200);
     assert!(page.contains("O04 Fixture Book"), "{page}");
+    assert_no_keys(&page);
+    let (status, page) = http_get(address, "/search?q=aspirin&engines=hackernews");
+    assert_eq!(status, 200);
+    assert!(page.contains("Private Hacker News fixture"), "{page}");
+    assert_no_keys(&page);
+    let (status, discovery) = http_get(address, "/config");
+    assert_eq!(status, 200);
+    assert_no_keys(&discovery);
+    let discovery: Value = serde_json::from_str(&discovery).unwrap();
+    let active: std::collections::BTreeSet<_> = discovery["engines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        active,
+        CASES
+            .iter()
+            .map(|case| case.engine)
+            .collect::<std::collections::BTreeSet<_>>(),
+    );
     stop_server(&mut server, address);
     worker.join().unwrap();
+    qualify_credential_rotation(&fixture_dir, executable, &socket);
+}
+
+fn qualify_credential_rotation(dir: &Path, executable: &Path, socket: &Path) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let provider = listener.local_addr().unwrap();
+    let config = dir.join("rotation.yml");
+    fs::write(
+        &config,
+        serde_json::to_vec(&serde_json::json!({
+            "engines": {"reddit": {"base_url": format!("http://{provider}/reddit")}},
+            "enable_suggestions": false
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let variants = [
+        (None, Some("Public Reddit result")),
+        (Some(REDDIT_KEY), Some("First credential result")),
+        (Some(ROTATED_REDDIT_KEY), Some("Rotated credential result")),
+        (Some(ROTATED_REDDIT_KEY), None),
+    ];
+    let upstream = thread::spawn(move || {
+        for (key, title) in variants {
+            let (request, headers, stream) = read_request(&listener);
+            let path = if key.is_some() {
+                "/reddit/search"
+            } else {
+                "/reddit/search.json"
+            };
+            assert!(request.starts_with(&format!("GET {path}?q=permission-audit&")));
+            let expected_header = key.map(|key| format!("Bearer {key}"));
+            assert!(header(&headers, "authorization") == expected_header.as_deref());
+            assert_no_keys(&request);
+            if let Some(title) = title {
+                let body = serde_json::json!({"data": {"children": [{"data": {
+                    "title": title, "url": "https://example.invalid/reddit-rotation",
+                    "permalink": "/r/fixture/2"
+                }}]}});
+                reply(stream, "200 OK", &body.to_string());
+            } else {
+                reply(stream, "401 Unauthorized", "{}");
+            }
+        }
+        // Keep listening so an erroneous cache miss produces a fixture failure instead of
+        // falling through to a real origin.
+        listener
+    });
+    let run = |key: Option<&str>, expected: Option<&str>, cached: bool| {
+        let mut process = command(executable, &config, socket, provider);
+        process.args(["--engine", "reddit"]);
+        if let Some(key) = key {
+            process.env("ENGINE_REDDIT_API_KEY", key);
+        }
+        super::packaged_loopback::verify_config(&[("reddit", provider, "/reddit")], &process)
+            .unwrap();
+        let (mut server, address) = start_fixture_process(process, "address");
+        let (status, body) = http_get(
+            address,
+            "/search?q=permission-audit&engines=reddit&format=json",
+        );
+        assert_no_keys(&body);
+        let value: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(value["meta"]["cached"], cached);
+        if let Some(title) = expected {
+            assert_eq!(status, 200);
+            assert_eq!(value["results"][0]["title"], title);
+        } else {
+            assert_eq!(status, 503);
+            assert_eq!(value["results"], serde_json::json!([]));
+            assert_eq!(
+                value["meta"]["engine_status"]["reddit"]["status"],
+                "unavailable"
+            );
+        }
+        stop_server(&mut server, address);
+    };
+    for (key, expected) in variants {
+        run(key, expected, false);
+    }
+    let listener = upstream.join().unwrap();
+    run(None, Some("Public Reddit result"), true);
+    assert!(matches!(listener.accept(), Err(error) if error.kind() == ErrorKind::WouldBlock));
 }
