@@ -70,6 +70,12 @@ pub fn verify_bindings(
     value: &serde_json::Value,
     expected: &[(&str, SocketAddr, &str)],
 ) -> Result<(), String> {
+    if value
+        .get("enable_suggestions")
+        .is_some_and(|enabled| enabled.as_bool() != Some(false))
+    {
+        return Err("packaged adapter fixture requires suggestions to stay off".into());
+    }
     for &(engine, endpoint, path) in expected {
         if !endpoint.ip().is_loopback() || endpoint.port() == 0 {
             return Err(format!(

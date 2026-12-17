@@ -98,6 +98,7 @@ fn private_valkey(dir: &Path) -> (Process, PathBuf) {
 
 fn upstream_fixture(
     bodies: &'static [&'static str],
+    bearer: Option<&'static str>,
 ) -> (SocketAddr, thread::JoinHandle<Vec<String>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -126,12 +127,24 @@ fn upstream_fixture(
             let mut request = String::new();
             reader.read_line(&mut request).unwrap();
             requests.push(request);
+            let mut authorized = false;
+            let expected = bearer.map(|key| format!("Bearer {key}"));
             loop {
                 let mut line = String::new();
                 if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
                     break;
                 }
+                if let Some((name, value)) = line.split_once(':')
+                    && name.eq_ignore_ascii_case("authorization")
+                {
+                    authorized = expected.as_deref() == Some(value.trim());
+                }
             }
+            assert_eq!(
+                authorized,
+                bearer.is_some(),
+                "private fixture authorization placement"
+            );
             write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
         }
         requests
@@ -219,13 +232,23 @@ async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm
     }
     let scratch = Scratch::create();
     let (_valkey_process, socket) = private_valkey(&scratch.0);
-    let (upstream, fixture) = upstream_fixture(&[
-        r#"["fixture query",["O04 article"],[],[]]"#,
-        r#"{"query":{"pages":{"1":{"title":"O04 article","extract":"private fixture result"}}}}"#,
-    ]);
-    let (library, library_fixture) = upstream_fixture(&[
-        r#"{"docs":[{"key":"/works/OL1W","title":"Packaged Worker Library"}]}"#,
-    ]);
+    let (upstream, fixture) = upstream_fixture(
+        &[
+            r#"["fixture query",["O04 article"],[],[]]"#,
+            r#"{"query":{"pages":{"1":{"title":"O04 article","extract":"private fixture result"}}}}"#,
+        ],
+        None,
+    );
+    let (library, library_fixture) = upstream_fixture(
+        &[r#"{"docs":[{"key":"/works/OL1W","title":"Packaged Worker Library"}]}"#],
+        None,
+    );
+    let (reddit, reddit_fixture) = upstream_fixture(
+        &[
+            r#"{"data":{"children":[{"data":{"title":"Packaged Worker Reddit","url":"https://example.invalid/worker-reddit","permalink":"/r/fixture/1"}}]}}"#,
+        ],
+        Some("worker-reddit-fixture"),
+    );
     let backend = std::sync::Arc::new(
         Valkey::new(
             &format!("unix://{}", socket.display()),
@@ -244,6 +267,9 @@ async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm
     let mut library_job = seed("worker-owner", "job-worker-library");
     library_job.queries[0].engines = vec!["openlibrary".into()];
     jobs.create(&library_job).await.unwrap();
+    let mut reddit_job = seed("worker-owner", "job-worker-reddit");
+    reddit_job.queries[0].engines = vec!["reddit".into()];
+    jobs.create(&reddit_job).await.unwrap();
     foreign_jobs
         .create(&seed("foreign-owner", "job-foreign-owned"))
         .await
@@ -253,6 +279,7 @@ async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm
         ("wikipedia", upstream, "/w/api.php"),
         ("openlibrary", library, "/openlibrary"),
         ("europepmc", library, "/europepmc"),
+        ("reddit", reddit, "/reddit"),
     ];
     let mut engines = serde_json::Map::new();
     for &(engine, endpoint, path) in &endpoints {
@@ -321,13 +348,19 @@ async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm
         diagnostics.contains("selected adapter is disabled by configuration"),
         "{diagnostics}"
     );
-    for id in ["job-worker-owned", "job-worker-library"] {
+    let owned_jobs = [
+        "job-worker-owned",
+        "job-worker-library",
+        "job-worker-reddit",
+    ];
+    for id in owned_jobs {
         assert_eq!(load(&jobs, id).await.state, "queued");
     }
 
     let mut worker = Process(
-        checked_worker_command("wikipedia,openlibrary")
+        checked_worker_command("wikipedia,openlibrary,reddit")
             .env("MCP_GRANT_RESEARCH", "true")
+            .env("ENGINE_REDDIT_API_KEY", "worker-reddit-fixture")
             .stdout(Stdio::piped())
             .spawn()
             .expect("start packaged worker"),
@@ -348,7 +381,7 @@ async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm
         "{ready}"
     );
     let end = Instant::now() + DEADLINE;
-    for id in ["job-worker-owned", "job-worker-library"] {
+    for id in owned_jobs {
         let completed = loop {
             let owned = load(&jobs, id).await;
             if matches!(
@@ -379,6 +412,10 @@ async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm
     assert!(requests[0].contains("action=opensearch"));
     assert!(requests[1].contains("action=query"));
     let library_requests = library_fixture.join().unwrap();
+    let reddit_requests = reddit_fixture.join().unwrap();
+    assert_eq!(reddit_requests.len(), 1);
+    assert!(reddit_requests[0].starts_with("GET /reddit/search?q=fixture+query&"));
+    assert!(!reddit_requests[0].contains("worker-reddit-fixture"));
     assert_eq!(library_requests.len(), 1);
     assert!(
         library_requests[0].starts_with("GET /openlibrary?")
