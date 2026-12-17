@@ -452,12 +452,16 @@ pub(super) fn qualify(scratch: &Scratch, executable: &Path) {
     );
     stop_server(&mut server, address);
     worker.join().unwrap();
-    for engine in ["reddit", "github"] {
-        qualify_credential_rotation(&fixture_dir, executable, &socket, engine);
+    for (engine, subdir) in [("reddit", "r"), ("github", "g")] {
+        let dir = scratch.0.join(subdir);
+        fs::create_dir(&dir).unwrap();
+        qualify_credential_rotation(&dir, executable, engine);
     }
 }
 
-fn qualify_credential_rotation(dir: &Path, executable: &Path, socket: &Path, engine: &'static str) {
+fn qualify_credential_rotation(dir: &Path, executable: &Path, engine: &'static str) {
+    // Keep each provider's cache and per-client quota separate from the other scenarios.
+    let (_store, socket) = private_valkey(dir);
     let (key_var, first_key, rotated_key, anonymous_path, authenticated_path) = match engine {
         "reddit" => (
             "ENGINE_REDDIT_API_KEY",
@@ -527,7 +531,7 @@ fn qualify_credential_rotation(dir: &Path, executable: &Path, socket: &Path, eng
         listener
     });
     let run = |key: Option<&str>, expected: Option<&str>, cached: bool| {
-        let mut process = command(executable, &config, socket, provider);
+        let mut process = command(executable, &config, &socket, provider);
         process.args(["--engine", engine]);
         if let Some(key) = key {
             process.env(key_var, key);
@@ -540,13 +544,16 @@ fn qualify_credential_rotation(dir: &Path, executable: &Path, socket: &Path, eng
             &format!("/search?q=permission-audit&engines={engine}&format=json"),
         );
         assert_no_keys(&body);
+        let expected_status = if expected.is_some() { 200 } else { 503 };
+        assert_eq!(
+            status, expected_status,
+            "{engine} rotation response: {body}"
+        );
         let value: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(value["meta"]["cached"], cached);
         if let Some(title) = expected {
-            assert_eq!(status, 200);
             assert_eq!(value["results"][0]["title"], title);
         } else {
-            assert_eq!(status, 503);
             assert_eq!(value["results"], serde_json::json!([]));
             assert_eq!(
                 value["meta"]["engine_status"][engine]["status"],
