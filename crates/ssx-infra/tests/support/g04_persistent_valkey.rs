@@ -25,6 +25,10 @@ fn checkpoint_bytes(bytes: &[u8]) -> bool {
         && (bytes.starts_with(b"REDIS") || bytes.starts_with(b"VALKEY"))
 }
 
+pub fn checkpoint_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 pub fn sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()

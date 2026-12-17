@@ -6,7 +6,7 @@ mod persistence;
 #[path = "support/g04_saved_projection.rs"]
 mod projection;
 
-use persistence::{Binary, Store, server_ms, sha256};
+use persistence::{Binary, Store, checkpoint_hex, server_ms, sha256};
 use projection::{Inventory, Plan, Refusal, StreamRows};
 use redis::Connection;
 use ssx_application::{
@@ -184,10 +184,6 @@ async fn native_read(server: &Store<'_>, expected: &Cursor, next: &Cursor) {
 
 fn elapsed_us(since: Instant) -> u64 {
     u64::try_from(since.elapsed().as_micros()).unwrap()
-}
-
-fn checkpoint_hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn wait_for_expiry(remaining_ms: i64) {

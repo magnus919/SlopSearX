@@ -155,7 +155,7 @@ pub(super) fn execute(root: &Path, records: &mut Vec<Value>) -> Result<Value> {
     Ok(json!({"role":"g04-executed-saved-event-rehearsal","cases":cases}))
 }
 
-fn sha(value: &Value) -> bool {
+pub(super) fn sha(value: &Value) -> bool {
     value.as_str().is_some_and(|s| {
         s.len() == 64
             && s.bytes()
@@ -172,7 +172,7 @@ fn cursor(value: &Value) -> Option<(u64, u64)> {
         .then_some((first, second))
 }
 
-fn valid_checkpoint(reader: &Value) -> bool {
+pub(super) fn valid_checkpoint(reader: &Value) -> bool {
     let Some(hex) = reader["checkpoint_hex"].as_str() else {
         return false;
     };
