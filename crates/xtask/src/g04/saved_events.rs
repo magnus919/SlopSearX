@@ -172,7 +172,7 @@ fn cursor(value: &Value) -> Option<(u64, u64)> {
         .then_some((first, second))
 }
 
-fn valid_checkpoint(reader: &Value) -> bool {
+pub(super) fn valid_checkpoint(reader: &Value) -> bool {
     let Some(hex) = reader["checkpoint_hex"].as_str() else {
         return false;
     };
