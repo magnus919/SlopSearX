@@ -220,6 +220,8 @@ const REQUIRED_TESTS: &[&str] = &[
     #[cfg(unix)]
     "inspect_saved_origin_cli_refuses_missing_and_substituted_public_archive",
     #[cfg(unix)]
+    "saved_import::tests::saved_development_refuses_confirmation_self_origin_and_other_receipts",
+    #[cfg(unix)]
     "saved_package::tests::registered_saved_origin_pin_matches_the_checked_in_public_protocol",
     #[cfg(unix)]
     "saved_package::tests::registered_saved_origin_protocol_matches_its_public_registration_snapshots",
