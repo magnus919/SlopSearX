@@ -483,7 +483,7 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => O07_OPERATOR_CATALOG_BYTES,
+        (PATH, PRIOR_BYTES) => O04_ATOM_CATALOG_BYTES,
         (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CONSTRAINED_CI_WORKFLOW_BYTES,
         _ => expected,
     }
@@ -1274,10 +1274,7 @@ pub(super) fn controls(root: &std::path::Path) {
     ] {
         assert!(project(PATH, PRIOR_BYTES, mutant).is_err());
     }
-    assert_eq!(
-        physical_bytes(PATH, PRIOR_BYTES),
-        O07_OPERATOR_CATALOG_BYTES
-    );
+    assert_eq!(physical_bytes(PATH, PRIOR_BYTES), raw.len());
     assert_eq!(physical_bytes("unlisted", 7), 7);
     let mut ci_workflow = std::fs::read(root.join(CI_WORKFLOW_PATH)).unwrap();
     let audit_workflow = project(
