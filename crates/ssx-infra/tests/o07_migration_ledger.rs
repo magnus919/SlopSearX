@@ -41,7 +41,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_stage.rs",
         "Stage::run",
-        "6fc27f7599552e79c3050f2095486ccd7b75ed0436f50ce109fba306cc4219c6",
+        "8600fa96d1dfc22e74c4c41af3f5d30627df636d5dcccd3cf5d6ff3c44fc7001",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_operator.rs",

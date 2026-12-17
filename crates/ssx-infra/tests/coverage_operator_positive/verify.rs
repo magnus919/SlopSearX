@@ -121,7 +121,34 @@ pub(super) fn complete(issuer: &FixtureCustodian, stdout: &Path, scenarios: &[Va
         acquire_evidence["physical_search_requests"],
         acquisition.len()
     );
-    assert_eq!(acquire_evidence["terminal_status"], "complete");
+    let collection = issuer.stage_root().join("collection");
+    let frozen_path = collection.join("frozen-pool-evidence.json");
+    let frozen_raw = fs::read(&frozen_path).unwrap();
+    let frozen: Value = serde_json::from_slice(&frozen_raw).unwrap();
+    assert_eq!(frozen["schema"], "coverage-frozen-pool-evidence/1");
+    assert_eq!(
+        acquire_evidence["frozen_pool_evidence_sha256"],
+        sha256(&frozen_raw)
+    );
+    let collector_path = collection.join("collector-receipt.json");
+    let collector_raw = fs::read(&collector_path).unwrap();
+    let collector: Value = serde_json::from_slice(&collector_raw).unwrap();
+    assert_eq!(
+        collector["schema"],
+        "coverage-frozen-pool-collection-receipt/1"
+    );
+    assert_eq!(frozen["collector_receipt_sha256"], sha256(&collector_raw));
+    assert_eq!(collector["stage_uuid"], stage);
+    assert_eq!(
+        collector["source_revision"],
+        issuer.config["source_revision"]
+    );
+    assert_eq!(
+        collector["admission_sha256"],
+        acquire_evidence["admission_sha256"]
+    );
+    assert_eq!(collector["status"], "complete");
+    assert_eq!(acquire_evidence["terminal_status"], collector["status"]);
     let expected = scenarios
         .iter()
         .map(|row| (row["scenario_id"].as_str().unwrap(), row))
@@ -170,9 +197,13 @@ pub(super) fn complete(issuer: &FixtureCustodian, stdout: &Path, scenarios: &[Va
             .all(|window| window[0] <= window[1])
     );
 
-    let collection = issuer.stage_root().join("collection");
     let ledger_path = collection.join("request-ledger-index.json");
-    let ledger = json_at(&ledger_path);
+    let ledger_raw = fs::read(&ledger_path).unwrap();
+    assert_eq!(
+        collector["request_ledger_index_sha256"],
+        sha256(&ledger_raw)
+    );
+    let ledger: Value = serde_json::from_slice(&ledger_raw).unwrap();
     assert_eq!(ledger["stage_uuid"], stage);
     let entries = ledger["entries"].as_array().unwrap();
     assert_eq!(entries.len(), acquisition.len());
@@ -300,6 +331,7 @@ pub(super) fn complete(issuer: &FixtureCustodian, stdout: &Path, scenarios: &[Va
     let answer_schedule = answer_schedule.as_array().unwrap();
     let answer_receipts = answer_terminal["operations"].as_array().unwrap();
     assert_eq!(answer.len(), 18);
+    assert_eq!(answer_schedule.len(), answer.len());
     assert_eq!(answer_receipts.len(), answer.len());
     for (index, ((actual, planned), receipt)) in answer
         .iter()
@@ -327,12 +359,8 @@ pub(super) fn complete(issuer: &FixtureCustodian, stdout: &Path, scenarios: &[Va
     for (name, path) in [
         ("operator-execution.json", report_path),
         ("wire.jsonl", trace_path),
-        (
-            "frozen-pool-evidence.json",
-            issuer
-                .stage_root()
-                .join("collection/frozen-pool-evidence.json"),
-        ),
+        ("frozen-pool-evidence.json", frozen_path),
+        ("collector-receipt.json", collector_path),
         ("capture-terminal.json", capture_path),
         ("selector-terminal.json", selector_path),
         ("answer-terminal.json", answer_path),

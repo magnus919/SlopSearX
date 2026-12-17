@@ -320,7 +320,7 @@ impl<'a> Stage<'a> {
         let shutdown = parser.shutdown().await;
         let output = result?;
         shutdown.map_err(|error| error.to_string())?;
-        let (evidence, raw) = private_json(
+        let (_, raw) = private_json(
             &collection_root.join("frozen-pool-evidence.json"),
             JSON_LIMIT,
         )?;
@@ -339,7 +339,7 @@ impl<'a> Stage<'a> {
                 "admission_sha256":output.admission_sha256,
                 "frozen_pool_evidence_sha256":evidence_pin,
                 "physical_search_requests":output.provider_requests,
-                "terminal_status":evidence["status"],
+                "terminal_status":output.pools.status,
             }),
             projection.is_ok(),
         )?;
