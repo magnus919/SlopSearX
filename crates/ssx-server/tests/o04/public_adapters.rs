@@ -192,6 +192,8 @@ const TMDB_KEY: &str = "o04-private-tmdb";
 const BRAVE_KEY: &str = "o04-private-brave";
 const REDDIT_KEY: &str = "o04-private-reddit";
 const ROTATED_REDDIT_KEY: &str = "o04-rotated-reddit";
+const GITHUB_KEY: &str = "o04-private-github";
+const ROTATED_GITHUB_KEY: &str = "o04-rotated-github";
 const STACKEXCHANGE_KEY: &str = "o04-private-stackexchange";
 const HF_KEY: &str = "o04-private-huggingface";
 
@@ -282,6 +284,8 @@ fn assert_no_keys(body: &str) {
             BRAVE_KEY,
             REDDIT_KEY,
             ROTATED_REDDIT_KEY,
+            GITHUB_KEY,
+            ROTATED_GITHUB_KEY,
             STACKEXCHANGE_KEY,
             HF_KEY,
         ]
@@ -448,67 +452,92 @@ pub(super) fn qualify(scratch: &Scratch, executable: &Path) {
     );
     stop_server(&mut server, address);
     worker.join().unwrap();
-    qualify_credential_rotation(&fixture_dir, executable, &socket);
+    for engine in ["reddit", "github"] {
+        qualify_credential_rotation(&fixture_dir, executable, &socket, engine);
+    }
 }
 
-fn qualify_credential_rotation(dir: &Path, executable: &Path, socket: &Path) {
+fn qualify_credential_rotation(dir: &Path, executable: &Path, socket: &Path, engine: &'static str) {
+    let (key_var, first_key, rotated_key, anonymous_path, authenticated_path) = match engine {
+        "reddit" => (
+            "ENGINE_REDDIT_API_KEY",
+            REDDIT_KEY,
+            ROTATED_REDDIT_KEY,
+            "/reddit/search.json",
+            "/reddit/search",
+        ),
+        "github" => (
+            "ENGINE_GITHUB_API_KEY",
+            GITHUB_KEY,
+            ROTATED_GITHUB_KEY,
+            "/github/search/repositories",
+            "/github/search/repositories",
+        ),
+        _ => panic!("no credential rotation fixture for {engine}"),
+    };
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let provider = listener.local_addr().unwrap();
-    let config = dir.join("rotation.yml");
+    let config = dir.join(format!("{engine}-rotation.yml"));
+    let base_path = format!("/{engine}");
     fs::write(
         &config,
         serde_json::to_vec(&serde_json::json!({
-            "engines": {"reddit": {"base_url": format!("http://{provider}/reddit")}},
+            "engines": {(engine): {"base_url": format!("http://{provider}{base_path}")}},
             "enable_suggestions": false
         }))
         .unwrap(),
     )
     .unwrap();
     let variants = [
-        (None, Some("Public Reddit result")),
-        (Some(REDDIT_KEY), Some("First credential result")),
-        (Some(ROTATED_REDDIT_KEY), Some("Rotated credential result")),
-        (Some(ROTATED_REDDIT_KEY), None),
+        (None, Some("public/fixture")),
+        (Some(first_key), Some("private/first-fixture")),
+        (Some(rotated_key), Some("private/rotated-fixture")),
+        (Some(rotated_key), None),
     ];
     let upstream = thread::spawn(move || {
         for (key, title) in variants {
             let (request, headers, stream) = read_request(&listener);
             let path = if key.is_some() {
-                "/reddit/search"
+                authenticated_path
             } else {
-                "/reddit/search.json"
+                anonymous_path
             };
             assert!(request.starts_with(&format!("GET {path}?q=permission-audit&")));
             let expected_header = key.map(|key| format!("Bearer {key}"));
             assert!(header(&headers, "authorization") == expected_header.as_deref());
             assert_no_keys(&request);
             if let Some(title) = title {
-                let body = serde_json::json!({"data": {"children": [{"data": {
-                    "title": title, "url": "https://example.invalid/reddit-rotation",
-                    "permalink": "/r/fixture/2"
-                }}]}});
+                let body = if engine == "github" {
+                    serde_json::json!({"items": [{
+                        "full_name": title, "html_url": "https://example.invalid/github-rotation",
+                    }]})
+                } else {
+                    serde_json::json!({"data": {"children": [{"data": {
+                        "title": title, "url": "https://example.invalid/reddit-rotation",
+                        "permalink": "/r/fixture/2"
+                    }}]}})
+                };
                 reply(stream, "200 OK", &body.to_string());
             } else {
                 reply(stream, "401 Unauthorized", "{}");
             }
         }
-        // Keep listening so an erroneous cache miss produces a fixture failure instead of
-        // falling through to a real origin.
+        // Keep the fixture bound during the final anonymous cache read.
         listener
     });
     let run = |key: Option<&str>, expected: Option<&str>, cached: bool| {
         let mut process = command(executable, &config, socket, provider);
-        process.args(["--engine", "reddit"]);
+        process.args(["--engine", engine]);
         if let Some(key) = key {
-            process.env("ENGINE_REDDIT_API_KEY", key);
+            process.env(key_var, key);
         }
-        super::packaged_loopback::verify_config(&[("reddit", provider, "/reddit")], &process)
+        super::packaged_loopback::verify_config(&[(engine, provider, &base_path)], &process)
             .unwrap();
         let (mut server, address) = start_fixture_process(process, "address");
         let (status, body) = http_get(
             address,
-            "/search?q=permission-audit&engines=reddit&format=json",
+            &format!("/search?q=permission-audit&engines={engine}&format=json"),
         );
         assert_no_keys(&body);
         let value: Value = serde_json::from_str(&body).unwrap();
@@ -520,7 +549,7 @@ fn qualify_credential_rotation(dir: &Path, executable: &Path, socket: &Path) {
             assert_eq!(status, 503);
             assert_eq!(value["results"], serde_json::json!([]));
             assert_eq!(
-                value["meta"]["engine_status"]["reddit"]["status"],
+                value["meta"]["engine_status"][engine]["status"],
                 "unavailable"
             );
         }
@@ -530,6 +559,6 @@ fn qualify_credential_rotation(dir: &Path, executable: &Path, socket: &Path) {
         run(key, expected, false);
     }
     let listener = upstream.join().unwrap();
-    run(None, Some("Public Reddit result"), true);
+    run(None, Some("public/fixture"), true);
     assert!(matches!(listener.accept(), Err(error) if error.kind() == ErrorKind::WouldBlock));
 }

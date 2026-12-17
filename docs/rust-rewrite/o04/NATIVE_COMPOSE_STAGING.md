@@ -62,13 +62,14 @@ does not use a credential. The packaged configuration does not support
 Reddit's legacy `access_token` YAML field or Brave's adapter-internal
 `_feature_brave_category_routing` field.
 
-A search selecting a credentialed Brave, Reddit, Stack Exchange, or Hugging
-Face adapter goes to the provider on each request. These searches do not read
-or populate the shared response cache or join a concurrent search. Removing
-or rotating a token therefore does not serve a prior credentialed response
-from cache. The configured provider credentials stay out of discovery,
-provider URLs where header authentication applies, and returned search
-results.
+A search selecting a credentialed Brave, GitHub, Reddit, Stack Exchange, or
+Hugging Face adapter goes to the provider on each request. These searches bypass
+shared response caching and concurrent search reuse. Anonymous GitHub searches
+use a new cache generation on upgrade so they cannot read entries captured
+under pre-upgrade GitHub credentials. Removing or rotating a token therefore
+does not serve a prior credentialed response from cache. The configured
+provider credentials stay out of discovery, provider URLs where header
+authentication applies, and returned search results.
 
 Packaged adapter tests require OS-enforced loopback networking. Linux fixtures
 use an isolated namespace with no non-loopback interfaces or effective

@@ -434,11 +434,18 @@ pub async fn assemble_search(
                 .iter()
                 .map(|byte| format!("{byte:02x}"))
                 .collect();
+            // Old GitHub cache entries may have been captured with a bearer token.
+            // Even an anonymous GitHub binding must use a new generation.
+            let cache_epoch = if name == "github" {
+                ":authorization-v1"
+            } else {
+                ""
+            };
             Ok((
                 name.clone(),
                 EngineBinding {
                     engine: Arc::from(binding),
-                    generation: format!("{}:{config_sha}", env!("CARGO_PKG_VERSION")),
+                    generation: format!("{}:{config_sha}{cache_epoch}", env!("CARGO_PKG_VERSION")),
                     timeout: Duration::from_millis(timeout),
                     scrape: matches!(name.as_str(), "duckduckgo" | "google"),
                 },
@@ -509,7 +516,7 @@ pub async fn assemble_search(
         .as_ref()
         .map(|_| "suggestions:brave-ddg:v1".into());
     let mut execution = settings.search.execution;
-    execution.uncached_engines = ["brave", "reddit", "stackexchange", "huggingface"]
+    execution.uncached_engines = ["brave", "github", "reddit", "stackexchange", "huggingface"]
         .into_iter()
         .filter(|name| {
             engine_names.contains(*name)
