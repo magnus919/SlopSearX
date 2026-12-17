@@ -283,14 +283,25 @@ pub(super) fn prepare_registered_stage(
     admission_pin: &str,
     evidence_pin: &str,
 ) -> Result<Value, String> {
-    prepare_collection_output(
+    let mut prepared = prepare_collection_output(
         root,
         manifest_pin,
         admission_pin,
         evidence_pin,
         true,
         Some(Pipeline::default()),
-    )
+    )?;
+    // The pipeline has consumed the capture metadata. The registered request
+    // compiler accepts the same closed selector input as prepare().
+    for row in prepared["operations"]
+        .as_array_mut()
+        .expect("prepared operation inventory")
+    {
+        if let Some(input) = row["selector_input"].as_object_mut() {
+            input.remove("capture_bindings");
+        }
+    }
+    Ok(prepared)
 }
 
 fn prepare_collection_output(

@@ -1000,6 +1000,64 @@ class FrozenPipelineDifferentialTests(unittest.TestCase):
             assert not refused.stdout
             assert b"source order or provenance mismatch" in refused.stderr
 
+    def test_retained_registered_pairs_match_python_orchestration(self):
+        fixture = os.environ.get("SSX_RETAINED_PAIRS_DIFFERENTIAL_DIR")
+        if not fixture:
+            self.skipTest("native retained-pairs fixture not configured")
+        import asyncio
+        from types import SimpleNamespace
+
+        from scripts import coverage_assessment_packets as packets
+        from scripts import coverage_consumer_inputs as consumer
+        from scripts import coverage_operator_runner as runner
+        from scripts import coverage_stage_orchestration as orchestration
+
+        root = Path(fixture)
+        pipeline = json.loads((root / "production-pipeline.json").read_bytes())
+        cohort = json.loads((root / "production-cohort.json").read_bytes())
+        orders = json.loads((root / "production-selector-orders.json").read_bytes())
+        raw_inventory = (root / "production-inventory.json").read_bytes()
+        stage = pipeline["stage_uuid"]
+        artifacts = {path.name: path.read_bytes() for path in root.glob("context-*.json")}
+        task_contexts = {}
+        task_checks = {}
+        task_metadata = {}
+        research_orders = {}
+        for task, case, selected in zip(pipeline["tasks"], cohort, orders, strict=True):
+            task_id = task["task_id"]
+            assert task_id == case["task_id"]
+            task_contexts[task_id] = consumer.task_capture_contexts(
+                task_id=task_id,
+                stage_uuid=stage,
+                source_ids=list(task["source_id_by_card_id"].values()),
+                capture_inventory_bytes=raw_inventory,
+                expected_capture_inventory_sha256=hashlib.sha256(raw_inventory).hexdigest(),
+                context_artifacts=artifacts,
+            )
+            _, task_checks[task_id] = packets._facet_and_check_contract(case, task)
+            task_metadata[task_id] = {"query": task["query"], "purpose": task["purpose"]}
+            w0 = selected["w0"]
+            research_orders[task_id] = {
+                "w0": w0 + [card for card in task["native_order"] if card not in w0],
+                "candidate": selected["candidate"],
+            }
+
+        async def compare_and_compile(requests):
+            assert consumer._canonical(requests) == (root / "answer-pairs-input.json").read_bytes()
+            return {request["task_id"]: consumer.prepare_pair(**request) for request in requests}
+
+        tasks, _ = asyncio.run(
+            orchestration._prepare_answer_tasks(
+                SimpleNamespace(stage_uuid=stage),
+                pipeline,
+                SimpleNamespace(task_contexts=task_contexts, task_checks=task_checks, task_metadata=task_metadata),
+                SimpleNamespace(research_orders=research_orders),
+                json.loads(raw_inventory),
+                compile_pairs=compare_and_compile,
+            )
+        )
+        assert runner._answer_task_artifact_bytes(stage, tasks) == (root / "answer-task-material.json").read_bytes()
+
 
 if __name__ == "__main__":
     unittest.main()

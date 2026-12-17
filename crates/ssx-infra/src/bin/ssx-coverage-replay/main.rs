@@ -31,7 +31,8 @@ mod answer_stage;
 #[cfg(all(unix, any(target_os = "linux", test)))]
 mod answer_wire;
 mod capture_artifacts;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod capture_authority;
 #[cfg(target_os = "linux")]
 mod capture_body;
@@ -59,14 +60,20 @@ mod frozen_pools;
 mod frozen_request_ledger;
 mod guarded_driver;
 mod intent_replay;
+#[cfg(unix)]
+mod late_registration;
 mod offline_stage;
 mod operator_checkout;
 mod operator_frozen_data;
 mod operator_inputs;
 #[cfg(any(target_os = "linux", test))]
 mod owned_wire;
+#[cfg(unix)]
+mod private_artifacts;
 mod registered_stage;
 mod response_archive;
+#[cfg(unix)]
+mod retained_pairs;
 #[cfg(unix)]
 mod saved_package;
 mod selector_inputs;
@@ -116,8 +123,9 @@ const OFFLINE_STAGE_USAGE: &str = concat!(
     "--checkout PATH --fixture PATH --fixture-sha256 SHA256 --output-directory PATH"
 );
 const REGISTERED_STAGE_USAGE: &str = "ssx-coverage-replay run-registered-stage --config PATH --config-sha256 SHA256 --checkout PATH --offline-input PATH --offline-input-sha256 SHA256 --output-directory PATH";
-const ANSWER_EXECUTION_USAGE: &str = "ssx-coverage-replay execute-registered-answer-stage --config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 [--native-request-sha256 SHA256 --native-executable-sha256 SHA256] (Linux)";
-const ANSWER_STAGE_USAGE: &str = "ssx-coverage-replay inspect-answer-stage-handoff --config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 [--native-request-sha256 SHA256 --native-executable-sha256 SHA256] (Linux; read-only)";
+const RETAINED_PAIRS_USAGE: &str = "ssx-coverage-replay prepare-registered-frozen-pairs --config PATH --config-sha256 SHA256 --checkout PATH --retained-input PATH --retained-input-sha256 SHA256 --output-directory PATH (Unix)";
+const ANSWER_EXECUTION_USAGE: &str = "ssx-coverage-replay execute-registered-answer-stage --config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 [--native-request-sha256 SHA256 --native-executable-sha256 SHA256 [--active-registration-sha256 SHA256]] (Linux)";
+const ANSWER_STAGE_USAGE: &str = "ssx-coverage-replay inspect-answer-stage-handoff --config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 [--native-request-sha256 SHA256 --native-executable-sha256 SHA256 [--active-registration-sha256 SHA256]] (Linux; read-only)";
 const MAX_DISPATCHES: usize = 32;
 const PLAN_DEADLINE: Duration = Duration::from_secs(30);
 
@@ -454,9 +462,15 @@ async fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() == 1 && args[0] == OsStr::new("--help") {
         println!(
-            "{USAGE}\n       {OFFLINE_STAGE_USAGE}\n       {REGISTERED_STAGE_USAGE}\n       {ANSWER_STAGE_USAGE}\n       {ANSWER_EXECUTION_USAGE}\n       {GUARDED_DRIVER_USAGE}\n       {SAVED_ORIGIN_USAGE}\n       ssx-coverage-replay preflight-study INPUT SHA256"
+            "{USAGE}\n       {OFFLINE_STAGE_USAGE}\n       {REGISTERED_STAGE_USAGE}\n       {RETAINED_PAIRS_USAGE}\n       {ANSWER_STAGE_USAGE}\n       {ANSWER_EXECUTION_USAGE}\n       {GUARDED_DRIVER_USAGE}\n       {SAVED_ORIGIN_USAGE}\n       ssx-coverage-replay preflight-study INPUT SHA256"
         );
         return Ok(());
+    }
+    #[cfg(unix)]
+    if let [command, options @ ..] = args.as_slice()
+        && command == OsStr::new("prepare-registered-frozen-pairs")
+    {
+        return retained_pairs::cli(options).await;
     }
     if let [command, options @ ..] = args.as_slice()
         && command == OsStr::new("run-registered-stage")

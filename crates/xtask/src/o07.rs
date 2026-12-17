@@ -82,6 +82,10 @@ const REQUIRED_TESTS: &[&str] = &[
     "answer_stage::tests::native_answer_handoff_accepts_issuer_shaped_request_and_manifest",
     #[cfg(unix)]
     "answer_stage::tests::native_answer_handoff_refuses_digest_scope_duplicate_and_shape_drift",
+    #[cfg(unix)]
+    "late_registration::tests::late_registration_preserves_lineage_and_binds_both_derived_bytes",
+    #[cfg(unix)]
+    "selector_stage::retained::tests::retained_usage_accepts_the_producers_exact_integer_and_decimal_string_forms",
     "answer_pairs::tests::native_answer_request_schedule_preserves_python_wire_bytes",
     "answer_replay::tests::answer_replay_restores_only_delivered_citations_and_counts_words",
     "answer_replay::tests::answer_replay_classifies_readiness_and_nested_duplicate_keys",

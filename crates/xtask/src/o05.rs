@@ -18,6 +18,70 @@ const SAVED_SOURCE_CASE: &str = "tests/test_workflow_recent_indexes.py::test_con
 pub(super) const REVOKED_SAVED_CASE: &str =
     "w10_saved::index::w10_saved_index_skips_policy_revoked_definitions";
 
+struct ReviewedTestSource<'a> {
+    path: &'a str,
+    baseline_blob: &'a str,
+    current_blob: &'a str,
+    current_sha256: &'a str,
+    current_bytes: usize,
+}
+
+const RETAINED_PAIR_ORACLE: ReviewedTestSource<'static> = {
+    let (path, current_sha256, current_bytes) =
+        crate::snapshot_fixture_amendment::o07_study_test_afterimage();
+    ReviewedTestSource {
+        path,
+        baseline_blob: "a963c31cf430b13f996aa80c7fc4ee5092ded336",
+        current_blob: "81e0d5a37dc689ce1b2f764ffbd7bae5e5227d40",
+        current_sha256,
+        current_bytes,
+    }
+};
+
+fn verify_test_successor(
+    root: &Path,
+    baseline_ref: &str,
+    source: &ReviewedTestSource<'_>,
+    records: &mut Vec<Value>,
+) -> Result<Value> {
+    let path = source.path;
+    let baseline = command(
+        root,
+        "git",
+        &["ls-tree", "-z", baseline_ref, "--", path],
+        records,
+    )?;
+    if baseline != format!("100644 blob {}\t{path}\0", source.baseline_blob) {
+        return Err(format!("O05 reviewed baseline source differs: {path}"));
+    }
+    let index = command(
+        root,
+        "git",
+        &["ls-files", "--stage", "-z", "--", path],
+        records,
+    )?;
+    if index != format!("100644 {} 0\t{path}\0", source.current_blob) {
+        return Err(format!(
+            "O05 reviewed test successor differs in index: {path}"
+        ));
+    }
+    let raw =
+        crate::snapshot_fixture_amendment::regular_with_bound(root, path, source.current_bytes)?;
+    if raw.len() != source.current_bytes || sha256(&raw) != source.current_sha256 {
+        return Err(format!(
+            "O05 reviewed test successor differs in worktree: {path}"
+        ));
+    }
+    Ok(json!({
+        "path":path,
+        "baseline_git_blob":source.baseline_blob,
+        "current_git_blob":source.current_blob,
+        "current_sha256":source.current_sha256,
+        "current_bytes":source.current_bytes,
+        "mode":"0644",
+    }))
+}
+
 fn python_source(path: &str) -> bool {
     path.ends_with(".py") || path.ends_with(".pyi") || path.ends_with(".pyw")
 }
@@ -32,6 +96,7 @@ fn path_set(output: &str) -> BTreeSet<&str> {
 fn test_inventory(
     root: &Path,
     baseline_ref: &str,
+    reviewed_sources: &[ReviewedTestSource<'_>],
     records: &mut Vec<Value>,
 ) -> Result<BTreeSet<String>> {
     let baseline = command(
@@ -126,6 +191,20 @@ fn test_inventory(
         .union(&missing_in_worktree)
         .copied()
         .collect();
+    let mut reviewed_successors = Vec::new();
+    let mut unreviewed_changed = changed.clone();
+    let mut successor_errors = BTreeMap::new();
+    for source in reviewed_sources {
+        match verify_test_successor(root, baseline_ref, source, records) {
+            Ok(successor) => {
+                unreviewed_changed.remove(source.path);
+                reviewed_successors.push(successor);
+            }
+            Err(error) => {
+                successor_errors.insert(source.path, error);
+            }
+        }
+    }
     records.push(json!({
         "role":"o05-current-python-test-inventory",
         "baseline":baseline_ref,
@@ -135,8 +214,16 @@ fn test_inventory(
         "missing_in_index":missing_in_index,
         "missing_in_worktree":missing_in_worktree,
         "changed":changed,
+        "reviewed_successors":reviewed_successors,
+        "unreviewed_changed":unreviewed_changed,
+        "reviewed_successor_errors":successor_errors,
     }));
-    if baseline.is_empty() || !added.is_empty() || !missing.is_empty() || !changed.is_empty() {
+    if baseline.is_empty()
+        || !added.is_empty()
+        || !missing.is_empty()
+        || !unreviewed_changed.is_empty()
+        || !successor_errors.is_empty()
+    {
         return Err("O05 Python test source drift requires a reviewed successor map".into());
     }
     Ok(actual.into_iter().map(str::to_owned).collect())
@@ -356,19 +443,24 @@ fn exact_case(stdout: &str) -> Result<()> {
     Ok(())
 }
 
-fn sha(image: &Path) -> Result<String> {
-    let raw = fs::read(image).map_err(|e| format!("O05 image {}: {e}", image.display()))?;
-    Ok(Sha256::digest(&raw)
+fn sha256(raw: &[u8]) -> String {
+    Sha256::digest(raw)
         .iter()
         .map(|byte| format!("{byte:02x}"))
-        .collect())
+        .collect()
+}
+
+fn sha(image: &Path) -> Result<String> {
+    let raw = fs::read(image).map_err(|e| format!("O05 image {}: {e}", image.display()))?;
+    Ok(sha256(&raw))
 }
 
 pub(super) const INCOMPLETE: &str =
     "O05 remains incomplete. The scoped native replacement passed and unresolved rows remain.";
 
 pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
-    let inventory = |records: &mut Vec<Value>| test_inventory(root, BASE, records);
+    let inventory =
+        |records: &mut Vec<Value>| test_inventory(root, BASE, &[RETAINED_PAIR_ORACLE], records);
     let live = inventory(records)?;
     source_check(root, "F01", records)?;
     let f01 = load_json(&root.join(F01_DISPOSITIONS))?;
@@ -500,13 +592,13 @@ mod tests {
         let baseline = git(&["rev-parse", "HEAD"]);
         let baseline = baseline.trim();
         assert_eq!(
-            test_inventory(&root, baseline, &mut vec![]).unwrap(),
+            test_inventory(&root, baseline, &[], &mut vec![]).unwrap(),
             BTreeSet::from([deleted_path.into()])
         );
         let expect_missing = |indexed: bool, present: bool| {
             let mut records = Vec::new();
             assert_eq!(
-                test_inventory(&root, baseline, &mut records).unwrap_err(),
+                test_inventory(&root, baseline, &[], &mut records).unwrap_err(),
                 "O05 Python test source drift requires a reviewed successor map"
             );
             let record = records.last().unwrap();
@@ -540,6 +632,122 @@ mod tests {
         );
         expect_missing(false, true);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn admits_only_the_exact_reviewed_python_test_successor() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = env::temp_dir().join(format!("ssx-o05-successor-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        struct Scratch(PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let scratch = Scratch(root);
+        let root = &scratch.0;
+        let git = |args: &[&str]| command(root, "git", args, &mut vec![]).unwrap();
+        git(&["init", "-q"]);
+        fs::create_dir(root.join("tests")).unwrap();
+        let path = "tests/test_reviewed.py";
+        let file = root.join(path);
+        let original = b"def test_original(): pass\n";
+        let current = b"def test_original(): pass\ndef test_differential(): pass\n";
+        fs::write(&file, original).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        git(&["add", "--", path]);
+        git(&[
+            "-c",
+            "user.name=O05 test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=.git/no-hooks",
+            "commit",
+            "-qm",
+            "test baseline",
+        ]);
+        let baseline = git(&["rev-parse", "HEAD"]);
+        let baseline = baseline.trim();
+        let baseline_blob = git(&["rev-parse", &format!("{baseline}:{path}")]);
+        fs::write(&file, current).unwrap();
+        let current_blob = git(&["hash-object", "--", path]);
+        let current_sha256 = sha256(current);
+        let reviewed = [ReviewedTestSource {
+            path,
+            baseline_blob: baseline_blob.trim(),
+            current_blob: current_blob.trim(),
+            current_sha256: &current_sha256,
+            current_bytes: current.len(),
+        }];
+        let require_drift = |key: &str, expected: Value| {
+            let mut records = Vec::new();
+            assert_eq!(
+                test_inventory(root, baseline, &reviewed, &mut records).unwrap_err(),
+                "O05 Python test source drift requires a reviewed successor map",
+            );
+            let record = records.pop().unwrap();
+            assert_eq!(record[key], expected);
+            record
+        };
+
+        require_drift("unreviewed_changed", json!([path]));
+        git(&["add", "--", path]);
+        let mut records = Vec::new();
+        assert_eq!(
+            test_inventory(root, baseline, &reviewed, &mut records).unwrap(),
+            BTreeSet::from([path.to_owned()]),
+        );
+        let record = records.last().unwrap();
+        assert_eq!(record["changed"], json!([path]));
+        assert_eq!(record["unreviewed_changed"], json!([]));
+        assert_eq!(
+            record["reviewed_successors"],
+            json!([{
+                "path":path,
+                "baseline_git_blob":baseline_blob.trim(),
+                "current_git_blob":current_blob.trim(),
+                "current_sha256":current_sha256,
+                "current_bytes":current.len(),
+                "mode":"0644",
+            }]),
+        );
+
+        // An approved index cannot authenticate different physical bytes or mode.
+        let mut changed = current.to_vec();
+        changed[0] ^= 1;
+        fs::write(&file, changed).unwrap();
+        require_drift("unreviewed_changed", json!([path]));
+        fs::write(&file, current).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        require_drift("unreviewed_changed", json!([path]));
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+
+        let extra = "tests/test_unreviewed.py";
+        fs::write(root.join(extra), current).unwrap();
+        require_drift("added", json!([extra]));
+        fs::remove_file(root.join(extra)).unwrap();
+
+        // Restoring the reviewed predecessor removes both Git diff entries.
+        fs::write(&file, original).unwrap();
+        git(&["add", "--", path]);
+        let reverted = require_drift("changed", json!([]));
+        assert_eq!(reverted["reviewed_successors"], json!([]));
+        assert_eq!(reverted["unreviewed_changed"], json!([]));
+        assert_eq!(
+            reverted["reviewed_successor_errors"][path],
+            format!("O05 reviewed test successor differs in index: {path}"),
+        );
+        fs::write(&file, current).unwrap();
+        git(&["add", "--", path]);
+
+        git(&["rm", "--cached", "-f", "--", path]);
+        require_drift("missing_in_index", json!([path]));
     }
 
     #[test]
