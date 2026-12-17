@@ -4,6 +4,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, env, fs, path::Path};
 
+mod saved_events;
+
 const BASELINE: &str = "577973146b9c78c212dc6005a603156eb9cd65d7";
 const LEGACY_SOURCE: &str = "slopsearx/research_store.py";
 pub(super) const INCOMPLETE: &str =
@@ -89,7 +91,44 @@ fn valkey_pin(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     Ok(())
 }
 
+const STATE_OWNERS: [(&str, &str); 33] = [
+    ("state.answer_cache", "F13"),
+    ("state.canonical_search_cache", "F13"),
+    ("state.engine_rate_window", "F10"),
+    ("state.engine_stats", "O01"),
+    ("state.oauth_access", "T04"),
+    ("state.oauth_client", "T04"),
+    ("state.oauth_client_file", "T07"),
+    ("state.oauth_code", "T04"),
+    ("state.oauth_refresh", "T04"),
+    ("state.portal_audit", "T09"),
+    ("state.portal_membership", "T09"),
+    ("state.portal_mutation", "W10"),
+    ("state.portal_oidc_transaction", "T09"),
+    ("state.portal_rate_limit", "T09"),
+    ("state.portal_session", "T09"),
+    ("state.query_audit", "O01"),
+    ("state.research_budget", "W01"),
+    ("state.research_idempotency", "W01"),
+    ("state.research_indexes", "W02"),
+    ("state.research_job", "W01"),
+    ("state.research_lease", "W02"),
+    ("state.retrieval_receipt", "W07"),
+    ("state.saved_definition", "W00"),
+    ("state.saved_events", "W05"),
+    ("state.saved_report_baseline", "W04"),
+    ("state.saved_schedule_lease", "W04"),
+    ("state.saved_tombstone", "W00"),
+    ("state.snapshot", "F13"),
+    ("state.staged_admission_index", "W11"),
+    ("state.staged_lease_budget", "W11"),
+    ("state.staged_record", "W11"),
+    ("state.suggestion_cache", "F13"),
+    ("state.upstream_cooldown", "F10"),
+];
+
 fn scope(root: &Path) -> Result<Value> {
+    let expected = BTreeMap::from(STATE_OWNERS);
     let inventory = load_json(&root.join("docs/rust-rewrite/inventory/core-contracts.json"))?;
     let records = inventory["records"]
         .as_array()
@@ -100,13 +139,19 @@ fn scope(root: &Path) -> Result<Value> {
             continue;
         };
         let owner = record["owner"].as_str().ok_or("G04 missing state owner")?;
+        if expected.get(id) != Some(&owner) {
+            return Err(format!(
+                "G04 state inventory needs reviewed reconciliation for {id}"
+            ));
+        }
         let stage = match id {
             "state.research_job"
             | "state.research_budget"
             | "state.research_indexes"
             | "state.research_lease"
             | "state.research_idempotency"
-            | "state.snapshot" => "scoped_fixture_only",
+            | "state.snapshot"
+            | "state.saved_events" => "scoped_fixture_only",
             "state.oauth_client_file" | "state.portal_membership" => "separate_non_valkey_owner",
             _ => "rehearsal_open",
         };
@@ -117,7 +162,7 @@ fn scope(root: &Path) -> Result<Value> {
             return Err(format!("duplicate G04 state record {id}"));
         }
     }
-    if rows.len() != 33 {
+    if rows.len() != expected.len() {
         return Err("G04 state inventory needs reviewed reconciliation".into());
     }
     Ok(json!({
@@ -126,9 +171,10 @@ fn scope(root: &Path) -> Result<Value> {
         "state_records":rows.into_values().collect::<Vec<_>>(),
         "remaining":[
             "full representative authority, expiry and cross-index reconciliation",
-            "production operator commands and persistent restore/restart drill",
+            "production operator commands and restore drills for remaining namespaces",
             "approved handling for legacy alias collisions and unresolved authority",
-            "saved definitions/reports/events/staged jobs and receipt recovery",
+            "saved definitions, scheduling, reports, tombstones, staged jobs and receipt recovery",
+            "saved-event reverse readers from the exact rollback image and unsupported cursor projections",
             "OAuth reauthorization and browser relogin under exclusive writer handoff",
             "remaining quota and observation evidence, exact rollback image and timed rehearsal"
         ]
@@ -219,7 +265,8 @@ fn valid_input(report: &Value, records: &Value, name: &str) -> bool {
 pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     let legacy_sha = legacy_pin(root, records)?;
     valkey_pin(root, records)?;
-    records.push(scope(root)?);
+    let census = scope(root)?;
+    let saved_pins = saved_events::LegacyPins::capture(root, records)?;
     let stdout = command(
         root,
         "cargo",
@@ -238,10 +285,13 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
         ],
         records,
     )?;
+    let research = executed(&stdout)?;
+    let saved = saved_events::execute(root, records)?;
     let legacy = fs::read(root.join(LEGACY_SOURCE)).map_err(|error| error.to_string())?;
     if digest(&legacy) != legacy_sha {
         return Err("G04 legacy research source changed during the rehearsal".into());
     }
-    crate::partial_evidence::defer(executed(&stdout)?, records);
+    saved_pins.revalidate(root)?;
+    crate::partial_evidence::defer_all([census, research, saved], records);
     Ok(())
 }

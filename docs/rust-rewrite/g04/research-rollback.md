@@ -63,9 +63,10 @@ receipts for both cases, plus unchanged source after execution.
 nonzero while that work remains. A build, execution or evidence failure
 gets no successful rehearsal receipt.
 
-This stage restarts workers and the migration process while the same
-disposable Valkey instance remains authoritative. A persistent Valkey
-restart and timed backup restore, other namespaces, exact rollback-image
-readers, and full controlled cutover and rollback timing remain open.
-OAuth reauthorization, browser relogin, saved acknowledgement history,
-staged state, and retrieval receipts keep their existing obligations.
+The research stage restarts workers and the migration process while the
+same disposable Valkey instance remains authoritative. The separate
+[saved-event rehearsal](saved-events-rollback.md) covers real Valkey
+restart and timed checkpoint restore for its fixture. The research
+persistence drill, exact rollback-image readers, and full cutover timing
+remain open. OAuth reauthorization, browser relogin, staged state, and
+retrieval receipts keep their existing obligations.
