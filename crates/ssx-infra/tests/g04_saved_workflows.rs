@@ -5,7 +5,7 @@
 mod persistence;
 
 use persistence::{Binary, Store, checkpoint_hex, server_ms, sha256};
-use serde_json::{Value, json};
+use serde_json::json;
 use ssx_application::{
     policy::{PolicyService, SearchPolicy},
     saved::{
@@ -225,19 +225,14 @@ async fn g04_saved_workflows_checkpoint_restart_restore() {
             .unwrap()
     );
     assert_eq!(legacy_writer_tombstone_check(&primary), Ok(()));
-    assert_eq!(
-        store
-            .update(
-                &deleted,
-                1,
-                &ssx_json::json!({"query":"revised fixture"}),
-                &policy
-            )
-            .await
-            .unwrap()
-            .revision,
-        2
-    );
+    // Change the retained report count without moving the due observation window.
+    let revised = store
+        .update(&deleted, 1, &ssx_json::json!({"max_reports": 1}), &policy)
+        .await
+        .unwrap();
+    assert_eq!(revised.revision, 2);
+    assert_eq!(revised.max_reports, 1);
+    assert_eq!(revised.next_due.get(), create_time);
     let old = store.claim_fresh(&deleted).await.unwrap().unwrap();
     let (old_report, old_baseline, old_next) = proposal(&old, store.now().await.unwrap());
     let old_run = old_report["run_id"].as_str().unwrap();
