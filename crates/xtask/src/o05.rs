@@ -455,8 +455,13 @@ fn sha(image: &Path) -> Result<String> {
     Ok(sha256(&raw))
 }
 
+pub(super) const INCOMPLETE: &str =
+    "O05 remains incomplete. The scoped native replacement passed and unresolved rows remain.";
+
 pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
-    let live = test_inventory(root, BASE, &[RETAINED_PAIR_ORACLE], records)?;
+    let inventory =
+        |records: &mut Vec<Value>| test_inventory(root, BASE, &[RETAINED_PAIR_ORACLE], records);
+    let live = inventory(records)?;
     source_check(root, "F01", records)?;
     let f01 = load_json(&root.join(F01_DISPOSITIONS))?;
     let paths = classified_paths(&f01, &live)?;
@@ -476,16 +481,19 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
             }
         }
     }
-    let identities = [
-        A06_HANDOFFS,
-        W00_COVERAGE,
-        SAVED_SOURCE,
-        "ssx",
-        "tests/test_native_html_theme_browser.py",
-    ]
-    .into_iter()
-    .map(|path| unchanged_source(root, path, records).map(|id| (path, id)))
-    .collect::<Result<BTreeMap<_, _>>>()?;
+    let source_identities = |records: &mut Vec<Value>| {
+        [
+            A06_HANDOFFS,
+            W00_COVERAGE,
+            SAVED_SOURCE,
+            "ssx",
+            "tests/test_native_html_theme_browser.py",
+        ]
+        .into_iter()
+        .map(|path| unchanged_source(root, path, records).map(|id| (path, id)))
+        .collect::<Result<BTreeMap<_, _>>>()
+    };
+    let identities = source_identities(records)?;
     records.push(json!({
         "role":"o05-coverage-reconciliation", "completion":"incomplete",
         "current_source_identities":identities,
@@ -538,16 +546,19 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     exact_case(&test)?;
     let image = artifact(&test, "t09", "test")?;
     t08a::runtime_audit(root, &image, records)?;
-    records.push(json!({
-        "role":"o05-executed-native-replacement",
-        "source_case":SAVED_SOURCE_CASE, "native_case":REVOKED_SAVED_CASE,
-        "scope":"real direct TLS, private Valkey, current policy over sixty retained revoked definitions",
-        "server_executable_sha256":sha(&server)?, "test_executable_sha256":sha(&image)?,
-    }));
-    Err(
-        "O05 remains incomplete. The scoped native replacement passed and unresolved rows remain."
-            .into(),
-    )
+    if inventory(records)? != live || source_identities(records)? != identities {
+        return Err("O05 source identities changed during native execution".into());
+    }
+    crate::partial_evidence::defer(
+        json!({
+            "role":"o05-executed-native-replacement",
+            "source_case":SAVED_SOURCE_CASE, "native_case":REVOKED_SAVED_CASE,
+            "scope":"real direct TLS, private Valkey, current policy over sixty retained revoked definitions",
+            "server_executable_sha256":sha(&server)?, "test_executable_sha256":sha(&image)?,
+        }),
+        records,
+    );
+    Ok(())
 }
 
 #[cfg(test)]
