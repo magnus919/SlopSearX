@@ -356,7 +356,16 @@ fn terminal_row(row: &mut Value, failure: &'static str) {
     row["failure_code"] = json!(failure);
 }
 
-pub(super) async fn cli(inputs: Inputs<'_>) -> Result<(), String> {
+pub(super) struct CaptureOutcome {
+    pub(super) report: Value,
+    pub(super) complete: bool,
+}
+
+pub(super) async fn execute(
+    inputs: Inputs<'_>,
+    registered_clock_sha256: Option<&str>,
+    ca_bundle: Option<&[u8]>,
+) -> Result<CaptureOutcome, String> {
     let manifest = read_bounded(inputs.manifest, MAX_MANIFEST_BYTES)?;
     let protocol = read_bounded(inputs.protocol, MAX_PROTOCOL_BYTES)?;
     let identity = read_bounded(inputs.identity, MAX_PERMIT_BYTES)?;
@@ -368,6 +377,9 @@ pub(super) async fn cli(inputs: Inputs<'_>) -> Result<(), String> {
     )?;
     let descriptor = read_bounded(inputs.descriptor, MAX_ADMISSION_BYTES)?;
     let descriptor = validate_descriptor(&descriptor, &inputs)?;
+    if registered_clock_sha256.is_some_and(|pin| pin != descriptor.clock_sha256) {
+        return Err("capture admission does not bind the operator stage clock".into());
+    }
     let directory = inputs
         .descriptor
         .parent()
@@ -379,6 +391,7 @@ pub(super) async fn cli(inputs: Inputs<'_>) -> Result<(), String> {
     )?;
     let clock = read_bounded(&directory.join("clock.json"), MAX_ADMISSION_BYTES)?;
     let source_pin = source_sha256()?;
+    let ca_bundle_pin = ca_bundle.map(digest);
     let prepared = PreparedCaptureAdmission::verify(CaptureAdmissionInputs {
         schedule: &schedule,
         identity: &identity,
@@ -396,10 +409,11 @@ pub(super) async fn cli(inputs: Inputs<'_>) -> Result<(), String> {
             sha256: &descriptor.clock_sha256,
         },
         capture_source_sha256: &source_pin,
+        ca_bundle_sha256: ca_bundle_pin.as_deref(),
     })?;
     CaptureArchive::require_private_root(inputs.receipt_root)?;
     let token = inputs.token_file.map(read_token).transpose()?;
-    let http = OwnedCaptureHttp::new(token.as_deref())?;
+    let http = OwnedCaptureHttp::new(token.as_deref(), ca_bundle)?;
     let operations = schedule["operations"]
         .as_array()
         .ok_or("capture schedule inventory missing")?;
@@ -416,7 +430,7 @@ pub(super) async fn cli(inputs: Inputs<'_>) -> Result<(), String> {
         .chain(operations.iter().map(|row| row["operation_id"].clone()))
         .map(|id| json!({"operation_id":id, "timeout_seconds_applied":null, "transport_dispatch_count":0, "response_bytes_limit_applied":null}))
         .collect();
-    let state = json!({
+    let mut state = json!({
         "stage_uuid": schedule["stage_uuid"],
         "source_revision": schedule["source_revision"],
         "source_manifest_sha256": schedule["source_manifest_sha256"],
@@ -457,13 +471,17 @@ pub(super) async fn cli(inputs: Inputs<'_>) -> Result<(), String> {
             "transport_retry_policy": "reqwest-owned-retries-zero",
             "transport_configuration": {
                 "trust_env": false, "retries": 0, "max_connections": 1,
-                "max_keepalive_connections": 0, "tls_verification": "system-default",
-                "ca_bundle_sha256": null,
+                "max_keepalive_connections": 0,
+                "tls_verification": if ca_bundle.is_some() {"pinned-public-ca"} else {"system-default"},
             },
             "max_concurrent_requests_observed": 0,
             "operations": controls,
         },
     });
+    if let Some(pin) = ca_bundle_pin {
+        state["execution_control_attestation"]["transport_configuration"]["ca_bundle_sha256"] =
+            json!(pin);
+    }
     let rows = operations
         .iter()
         .map(|row| json!({"status":row["status"],"attempted":false}))
@@ -476,19 +494,24 @@ pub(super) async fn cli(inputs: Inputs<'_>) -> Result<(), String> {
         rows,
     };
     let (complete, inventory_pin) = stage.run(&requests).await?;
-    let mut stdout = std::io::stdout().lock();
-    serde_json::to_writer(
-        &mut stdout,
-        &json!({
+    Ok(CaptureOutcome {
+        report: json!({
             "stage_uuid": schedule["stage_uuid"],
             "status": stage.state["status"],
             "inventory_sha256": inventory_pin,
             "owned_http_calls": stage.state["owned_http_calls"],
         }),
-    )
-    .map_err(|error| error.to_string())?;
+        complete,
+    })
+}
+
+pub(super) async fn cli(inputs: Inputs<'_>) -> Result<(), String> {
+    let outcome = execute(inputs, None, None).await?;
+    let mut stdout = std::io::stdout().lock();
+    serde_json::to_writer(&mut stdout, &outcome.report).map_err(|error| error.to_string())?;
     stdout.write_all(b"\n").map_err(|error| error.to_string())?;
-    complete
+    outcome
+        .complete
         .then_some(())
         .ok_or_else(|| "capture stage terminated before completing its inventory".into())
 }
@@ -677,6 +700,7 @@ mod tests {
                     sha256: &clock_pin,
                 },
                 capture_source_sha256: &source_pin,
+                ca_bundle_sha256: None,
             })
             .unwrap()
         };

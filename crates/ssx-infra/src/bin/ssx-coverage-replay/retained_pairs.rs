@@ -25,7 +25,7 @@ const CAPTURE_RECEIPT_LIMIT: usize = 16_384;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct EvidencePins {
+pub(super) struct EvidencePins {
     schema: String,
     stage_uuid: String,
     source_revision: String,
@@ -41,7 +41,7 @@ struct EvidencePins {
 }
 
 impl EvidencePins {
-    fn read(path: &Path, pin: &str, config: &Value) -> Result<Self, String> {
+    pub(super) fn read(path: &Path, pin: &str, config: &Value) -> Result<Self, String> {
         let parent = path
             .parent()
             .ok_or("retained input has no private parent")?;
@@ -95,9 +95,9 @@ fn parse_json(raw: &[u8]) -> Result<Value, String> {
     serde_json::from_slice(raw).map_err(|_| "retained receipt JSON invalid".into())
 }
 
-fn check_reference_closure(
+pub(super) fn check_reference_closure(
     verified: &operator_inputs::VerifiedOperatorInputs,
-    pins: &EvidencePins,
+    reference_grade_receipt_sha256: &str,
 ) -> Result<(), String> {
     let packet_stage = verified.config["packet_stage_uuid"]
         .as_str()
@@ -108,7 +108,7 @@ fn check_reference_closure(
     )?;
     let raw = read_pinned_file(
         &root.join("grade-closure-receipt.json"),
-        &pins.reference_grade_receipt_sha256,
+        reference_grade_receipt_sha256,
         JSON_LIMIT,
         true,
     )?;
@@ -218,6 +218,17 @@ fn capture_context_projection(
         65_536,
         true,
     )?;
+    let qualification_document = parse_json(&qualification)?;
+    let ca_bundle_pin = match verified.config["private_paths"]["capture_ca_bundle"].as_str() {
+        Some(path) => {
+            let pin = qualification_document["bindings"]["ca_bundle_sha256"]
+                .as_str()
+                .ok_or("retained capture qualification CA pin missing")?;
+            read_pinned_file(Path::new(path), pin, 262_144, true)?;
+            Some(pin)
+        }
+        None => None,
+    };
     let qualification = capture_authority::verify_qualification(
         &schedule,
         &identity,
@@ -225,6 +236,7 @@ fn capture_context_projection(
         &pins.capture_producer_sha256,
         &qualification,
         &pins.capture_qualification_sha256,
+        ca_bundle_pin,
     )?;
     let raw = read_pinned_file(
         &root.join("inventory.json"),
@@ -271,6 +283,9 @@ fn capture_context_projection(
         || controls["operation_plan_sha256"] != manifest_pin
         || controls["producer_module_sha256"] != pins.capture_producer_sha256
         || controls["execution_controls_module_sha256"] != pins.capture_transport_sha256
+        || (ca_bundle_pin.is_some()
+            && (controls["transport_configuration"]["ca_bundle_sha256"] != json!(ca_bundle_pin)
+                || controls["transport_configuration"]["tls_verification"] != "pinned-public-ca"))
         || ![
             "stage_uuid",
             "source_revision",
@@ -457,14 +472,14 @@ async fn prepare_and_publish(
         .publish(dest, parent)
 }
 
-struct PairArtifacts {
-    pair_bytes: Vec<u8>,
-    material: Vec<u8>,
-    source_reference: Vec<u8>,
-    receipt: Vec<u8>,
+pub(super) struct PairArtifacts {
+    pub(super) pair_bytes: Vec<u8>,
+    pub(super) material: Vec<u8>,
+    pub(super) source_reference: Vec<u8>,
+    pub(super) receipt: Vec<u8>,
 }
 
-async fn prepare(
+pub(super) async fn prepare(
     verified: &operator_inputs::VerifiedOperatorInputs,
     pins: &EvidencePins,
     input_pin: &str,
@@ -513,7 +528,7 @@ async fn prepare(
         &manifest,
     )?;
     let contexts = capture_context_projection(verified, pins, &pipeline, &capture_root, &manifest)?;
-    check_reference_closure(verified, pins)?;
+    check_reference_closure(verified, &pins.reference_grade_receipt_sha256)?;
     let selector = selector_stage::replay_retained(
         &projected,
         &acquisition,

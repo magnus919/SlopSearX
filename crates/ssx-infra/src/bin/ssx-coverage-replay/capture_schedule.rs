@@ -376,11 +376,22 @@ pub(super) fn verify_capture_permit(
     receipt: &[u8],
     receipt_pin: &str,
 ) -> Result<Value, String> {
+    verify_capture_permit_with_trust(schedule, identity, receipt, receipt_pin, None)
+}
+
+pub(super) fn verify_capture_permit_with_trust(
+    schedule: &Value,
+    identity: &[u8],
+    receipt: &[u8],
+    receipt_pin: &str,
+    ca_bundle_sha256: Option<&str>,
+) -> Result<Value, String> {
     let identity = verify_candidate_identity(schedule, identity)?;
     if receipt.is_empty()
         || receipt.len() > MAX_AUTHORITY_BYTES
         || !is_digest(receipt_pin)
         || digest(receipt) != receipt_pin
+        || ca_bundle_sha256.is_some_and(|pin| !is_digest(pin))
     {
         return Err("capture permit receipt pin invalid".into());
     }
@@ -407,7 +418,7 @@ pub(super) fn verify_capture_permit(
             "timeout_seconds": REQUEST_TIMEOUT_SECONDS,
             "response_bytes": MAX_RESPONSE_BYTES,
             "source_context_characters": MAX_CONTEXT_CHARS,
-            "ca_bundle_sha256": null,
+            "ca_bundle_sha256": ca_bundle_sha256,
         },
     });
     if receipt != encoding(&expected)? {

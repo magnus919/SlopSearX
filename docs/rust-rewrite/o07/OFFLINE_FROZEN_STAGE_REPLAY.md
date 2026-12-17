@@ -74,6 +74,103 @@ nonzero. Invalid bindings refuse the command without a final handoff. An
 existing output directory is refused, including a retry against a prior
 partial or final directory.
 
+## Independently admitted profile-2 execution on Linux
+
+The native executor for a separately admitted profile-2 frozen registration
+uses the same command with a different input form.
+
+```text
+ssx-coverage-replay run-registered-stage \
+  --config CONFIG.json --config-sha256 CONFIG_SHA256 --checkout SOURCE_CHECKOUT \
+  --authority-directory INDEPENDENT_PRIVATE_DIRECTORY --authority-sha256 CONTROL_SHA256 \
+  --output-directory NEW_PRIVATE_OUTPUT_DIRECTORY
+```
+
+The operator checks the exact registered config, checkout and cohort before
+writing requests or claiming an execution. The existing C27 confirmation
+refusal applies here. Configure a native frozen collector, a fresh stage
+identity and disjoint private custody and output directories. The native
+binary requires no Python runtime. Existing registrations still verify their
+historical source bytes, including the legacy files named in their source
+closure. The independently recorded control pin
+binds `operator.json`, a canonical UTF-8 JSON file with a final newline.
+
+| Control field | Required value |
+| --- | --- |
+| `schema` | `coverage-native-operator-control/1` |
+| `stage_uuid`, `source_revision` | Exact registered stage and source |
+| `config_sha256`, `executable_sha256` | Exact config and measured replay executable digests |
+| `clock_sha256` | Exact existing same-host `clock.json` bytes under the authority directory |
+
+The independent custodian holds the control pin and supplies each response.
+The operator publishes each `<scope>.request.json` only once to its own
+`stage_inventory/<stage_uuid>/authority-requests` directory. The registered
+clock bounds how long it waits. Each scope directory under
+`--authority-directory` contains its exact evidence files and a restricted
+`response.json`. The response is canonical with a final newline and contains
+`schema: coverage-native-operator-response/1`, the exact `scope` and
+`stage_uuid`, `request_sha256` over the original request bytes, and an
+`artifacts` object mapping exactly the scope's file names to their SHA-256
+digests. Publish the one-line digest in `response.sha256` last.
+
+| Scope | Independently supplied files or bindings |
+| --- | --- |
+| `acquisition` | `descriptor.json` and its associated native manifest, plan, permit, candidate identity, and clock |
+| `late-registration` | `registration-1.receipt`, against the derived task and source capture manifests |
+| `source-capture` | `descriptor.json`, `qualification.json` and the existing native permit and clock artifacts |
+| `reference-closure` | `grade-closure-receipt.json` pin for the original O08 receipt in the registered grader root |
+| `selector` | `input-map.json`, `map-admission.json`, and `permits.json` binding one canonical permit per registered operation in order |
+| `answer-execution` | `request.json` and `permit.receipt` pins for the custodian's existing native answer handoff request and artifacts |
+
+The operator validates the authority response and then the underlying
+native admission or receipt contract. An outer response never substitutes
+for a permit, registration, grade closure, archive or exact request binding.
+The custodian stages the answer request, artifacts and permit under the
+registered `operator_handoff/<stage_uuid>/answer-execution` layout used by
+the [native answer executor](../../O07_ANSWER_STAGE.md#native-frozen-request).
+The directory and supplied control pin are the explicit custody boundary.
+This exchange does not authenticate a remote signer or create independent
+authority itself.
+
+The operator owns dispatch ordering and does not retry an already claimed
+selector operation. It derives the paired answer input by rereading the
+retained collection, capture and selector artifacts through the same
+verifiers as the standalone retained-pair command. Capture can use the
+system-default trust roots or exact private PEM certificate bytes bound to
+the approved capture qualification and permit. Custom roots are used only
+by the capture client. Its archive records the trust mode and pin.
+
+The final `operator-execution.json` records phase order, outcome, artifact
+digests, and the resulting pre-gate handoff. Missing phase authority and
+terminal-incomplete provider operations leave later work uninvoked. Ordinary
+capture source failures allow later structural evidence collection while the
+stage remains inconclusive. Assessment grading, final gate calculation and
+authority issuance remain #941 work. The historical `live-acquisition/1`
+profiles and the independently registered `saved-corpus/1` import retain their
+separate prospective contracts. Retained profile-2 collection replay uses the
+offline form above.
+
+### Hosted positive execution proof
+
+The Linux x64 Foundation runtime job starts the exact built CLI in a
+disposable loopback-only network namespace. It verifies IPv4 and IPv6 egress
+denial before starting any peer or adapter. The fixture binds the shipped
+provider authorities to loopback through a private hosts file, trusts the
+fixture CA for the command, and keeps the checkout read-only. The fixture
+custodian reads each exact phase request and publishes separate synthetic
+receipts. The acquisition peer serves the existing deterministic O07 adapter
+responses, and the capture, selector and answer peers verify the registered
+request bodies. The answer peer uses the existing permit-bound private HTTP
+destination.
+
+The runtime artifact `O07-operator` includes the exact source and executable
+pins, request and response digests, phase reports, observed operation counts,
+and the terminal receipt for each scheduled phase. The test requires all
+acquisition requests and 18 answer requests and reconciles the actual capture
+and selector wire results with the archived response receipts in registered
+order. The retained fixture evidence carries synthetic provenance, no
+production authority, and no semantic or terminal gate acceptance.
+
 ## Archived fixture replay invocation
 
 Build `ssx-coverage-replay` with the repository's locked Rust toolchain, then
