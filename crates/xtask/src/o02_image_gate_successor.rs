@@ -117,6 +117,21 @@ const CONSTRAINED_CI_WORKFLOW_SHA: &str =
 const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
+// Restore the pre-Atom-packaging workflow catalog before the existing custody chain.
+const O04_ATOM_CATALOG_BYTES: usize = 287217;
+const O04_ATOM_CATALOG_SHA: &str =
+    "c49298335574aadc856d0b80e70f8d019168c4fb69ac995d8d193ab665a82d12";
+const O04_ATOM_CATALOG_INSERTIONS: &[(usize, usize)] = &[
+    (102907, 90),
+    (153345, 90),
+    (164791, 90),
+    (164922, 42),
+    (214194, 22),
+    (214813, 70),
+    (215901, 73),
+    (216154, 25),
+];
+
 // Remove the isolated O07 step and its credential-free checkout setting.
 const O07_OPERATOR_CATALOG_BYTES: usize = 286715;
 const O07_OPERATOR_CATALOG_SHA: &str =
@@ -468,7 +483,7 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => O07_OPERATOR_CATALOG_BYTES,
+        (PATH, PRIOR_BYTES) => O04_ATOM_CATALOG_BYTES,
         (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CONSTRAINED_CI_WORKFLOW_BYTES,
         _ => expected,
     }
@@ -491,6 +506,17 @@ fn reverse_integration_edits(
         return Err("O02 CI successor: exact reconstructed predecessor required".into());
     }
     Ok(raw)
+}
+
+fn o04_atom_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
+    reverse_integration_edits(
+        raw,
+        O04_ATOM_CATALOG_BYTES,
+        O04_ATOM_CATALOG_SHA,
+        O07_OPERATOR_CATALOG_BYTES,
+        O07_OPERATOR_CATALOG_SHA,
+        O04_ATOM_CATALOG_INSERTIONS,
+    )
 }
 
 fn o07_operator_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
@@ -935,6 +961,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
+    let raw = o04_atom_catalog_prior(raw)?;
     let raw = o04_jev_catalog_prior(o07_operator_catalog_prior(raw)?)?;
     let raw = o04_image_promotion_catalog_prior(w10_acceptance_catalog_prior(raw)?)?;
     let raw = o04_image_release_identity_catalog_prior(raw)?;
@@ -1075,10 +1102,21 @@ pub(super) fn controls(root: &std::path::Path) {
     let raw = std::fs::read(root.join(PATH)).unwrap();
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
-    let before_o07 = o07_operator_catalog_prior(raw.clone()).unwrap();
+    let before_atom = o04_atom_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_atom), O07_OPERATOR_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_atom.clone()).is_err());
+    for &(start, _) in O04_ATOM_CATALOG_INSERTIONS {
+        let mut changed_atom = raw.clone();
+        changed_atom[start] ^= 1;
+        assert!(o04_atom_catalog_prior(changed_atom).is_err());
+    }
+    let mut changed_unrelated = raw.clone();
+    changed_unrelated[0] ^= 1;
+    assert!(o04_atom_catalog_prior(changed_unrelated).is_err());
+    let before_o07 = o07_operator_catalog_prior(before_atom.clone()).unwrap();
     assert_eq!(hash(&before_o07), O04_JEV_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_o07.clone()).is_err());
-    let mut changed_checkout = raw.clone();
+    let mut changed_checkout = before_atom.clone();
     let (start, bytes) = O07_OPERATOR_CATALOG_INSERTIONS[0];
     let credentials = b"false";
     let offset = changed_checkout[start..start + bytes]
@@ -1087,9 +1125,9 @@ pub(super) fn controls(root: &std::path::Path) {
         .unwrap();
     let start = start + offset;
     changed_checkout[start..start + credentials.len()].copy_from_slice(b"true ");
-    assert!(project(PATH, PRIOR_BYTES, changed_checkout).is_err());
+    assert!(o07_operator_catalog_prior(changed_checkout).is_err());
 
-    let mut changed_o07 = raw.clone();
+    let mut changed_o07 = before_atom;
     let (start, bytes) = O07_OPERATOR_CATALOG_INSERTIONS[1];
     let runner = b"X64";
     let offset = changed_o07[start..start + bytes]
@@ -1097,7 +1135,7 @@ pub(super) fn controls(root: &std::path::Path) {
         .position(|candidate| candidate == runner)
         .unwrap();
     changed_o07[start + offset] = b'x';
-    assert!(project(PATH, PRIOR_BYTES, changed_o07).is_err());
+    assert!(o07_operator_catalog_prior(changed_o07).is_err());
     let before_jev = o04_jev_catalog_prior(before_o07.clone()).unwrap();
     assert_eq!(hash(&before_jev), W10_ACCEPTANCE_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_jev.clone()).is_err());
@@ -1236,10 +1274,7 @@ pub(super) fn controls(root: &std::path::Path) {
     ] {
         assert!(project(PATH, PRIOR_BYTES, mutant).is_err());
     }
-    assert_eq!(
-        physical_bytes(PATH, PRIOR_BYTES),
-        O07_OPERATOR_CATALOG_BYTES
-    );
+    assert_eq!(physical_bytes(PATH, PRIOR_BYTES), raw.len());
     assert_eq!(physical_bytes("unlisted", 7), 7);
     let mut ci_workflow = std::fs::read(root.join(CI_WORKFLOW_PATH)).unwrap();
     let audit_workflow = project(
