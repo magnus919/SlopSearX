@@ -71,6 +71,24 @@ does not serve a prior credentialed response from cache. The configured
 provider credentials stay out of discovery, provider URLs where header
 authentication applies, and returned search results.
 
+Ashby, Greenhouse, Lever, arXiv, and Semantic Scholar are available through
+the same explicit selection. The three job boards need a company in the
+query, such as `engineer at example`. Job board requests use public endpoints
+and require no credentials. Semantic Scholar supports its anonymous path
+and the existing `ENGINE_SEMANTICSCHOLAR_API_KEY` setting. Configured keys
+authenticate by header and bypass shared response caching and concurrent
+search reuse. The existing search grants govern selection. HTTP keeps its
+eight default engines. MCP and worker default to Wikipedia.
+
+arXiv requires the executable private `ssx-atom-parser` beside the selected
+native binary. All three native images and the release archive install it.
+A missing or non-executable helper prevents startup when arXiv is selected.
+The runtime joins parser work during shutdown. The hosted image checks
+record the installed helper digest. Foundation records its digest and
+exercises actual Atom parsing through the packaged HTTP server and research
+worker. The installed authenticated MCP fixture exercises a company-scoped
+Greenhouse lookup.
+
 Packaged adapter tests require OS-enforced loopback networking. Linux fixtures
 use an isolated namespace with no non-loopback interfaces or effective
 capabilities. Local macOS executions require an inherited Seatbelt profile

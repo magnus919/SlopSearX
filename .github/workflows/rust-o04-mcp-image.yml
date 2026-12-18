@@ -122,6 +122,8 @@ jobs:
               test -s /etc/ssl/certs/ca-certificates.crt
               test -x /usr/local/bin/ssx-mcp
               test -x /usr/local/bin/ssx-html-parser
+              test -x /usr/local/bin/ssx-atom-parser
+              sha256sum /usr/local/bin/ssx-atom-parser
               sha256sum /usr/local/bin/ssx-mcp /usr/local/bin/ssx-html-parser
             ' > "$evidence/binaries.sha256"
           for name in ssx-mcp ssx-html-parser; do
