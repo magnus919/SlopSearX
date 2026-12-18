@@ -143,6 +143,15 @@ fn require_egress_denial() -> Result<(), String> {
     Ok(())
 }
 
+/// Audit an already sandboxed process before it or its children can use transport.
+pub fn verify_current_isolation() -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    if !loopback_namespace() {
+        return Err("packaged fixture requires a private loopback network namespace".into());
+    }
+    require_egress_denial()
+}
+
 /// Return true in the outer Linux harness after the exact case has passed in
 /// a private namespace. An environment marker can only prevent recursion.
 pub fn run_isolated(case: &str) -> Result<bool, String> {
@@ -154,7 +163,7 @@ pub fn run_isolated(case: &str) -> Result<bool, String> {
         return run_linux_isolated(case).map(|()| true);
     }
     let _ = case;
-    require_egress_denial()?;
+    verify_current_isolation()?;
     Ok(false)
 }
 

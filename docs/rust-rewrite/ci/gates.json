@@ -3793,6 +3793,12 @@
               "run": "mkdir \"$SLOPSEARX_TEST_TEMP_ROOT\"\ntrap 'rmdir \"$SLOPSEARX_TEST_TEMP_ROOT\" 2>/dev/null || true' EXIT\ncargo xtask check T02 --output target/rust-evidence/T02.json\n"
             },
             {
+              "name": "O05 Python-free native HTTP replacement evidence",
+              "if": "matrix.runner == 'ubuntu-24.04'",
+              "timeout-minutes": 20,
+              "run": "bash scripts/tests/run-o05-http.sh"
+            },
+            {
               "name": "Native CLI default and installed backend integration evidence",
               "env": {
                 "SLOPSEARX_TEST_TEMP_ROOT": "${{ runner.temp }}/t08-sockets",

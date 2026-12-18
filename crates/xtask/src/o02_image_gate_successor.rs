@@ -646,6 +646,22 @@ fn reverse_integration_edits(
     Ok(raw)
 }
 
+const O05_HTTP_CATALOG_BYTES: usize = 300953;
+const O05_HTTP_CATALOG_SHA: &str =
+    "dad76530b3ad4bc41f3fe10ce56a1eea931f9ace8bfa599715790af9634a01e5";
+const O05_HTTP_CATALOG_EDITS: &[(usize, usize)] = &[(235426, 253)];
+
+fn o05_http_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
+    reverse_integration_edits(
+        raw,
+        O05_HTTP_CATALOG_BYTES,
+        O05_HTTP_CATALOG_SHA,
+        O04_ARCHIVE_UPGRADE_CATALOG_BYTES,
+        O04_ARCHIVE_UPGRADE_CATALOG_SHA,
+        O05_HTTP_CATALOG_EDITS,
+    )
+}
+
 fn o04_archive_upgrade_catalog_prior(mut raw: Vec<u8>) -> Result<Vec<u8>> {
     if raw.len() != O04_ARCHIVE_UPGRADE_CATALOG_BYTES
         || hash(&raw) != O04_ARCHIVE_UPGRADE_CATALOG_SHA
@@ -1159,7 +1175,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
-    let raw = o04_archive_upgrade_catalog_prior(raw)?;
+    let raw = o04_archive_upgrade_catalog_prior(o05_http_catalog_prior(raw)?)?;
     let raw = o04_release_version_catalog_prior(o04_runtime_gate_prior(raw)?)?;
     let raw = o04_atom_catalog_prior(o04_archive_runtime_catalog_prior(raw)?)?;
     let raw = o04_jev_catalog_prior(o07_operator_catalog_prior(raw)?)?;
@@ -1302,6 +1318,15 @@ pub(super) fn controls(root: &std::path::Path) {
     let raw = std::fs::read(root.join(PATH)).unwrap();
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
+    let before_o05 = o05_http_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_o05), O04_ARCHIVE_UPGRADE_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_o05.clone()).is_err());
+    for position in std::iter::once(0).chain(O05_HTTP_CATALOG_EDITS.iter().map(|edit| edit.0)) {
+        let mut drift = raw.clone();
+        drift[position] ^= 1;
+        assert!(o05_http_catalog_prior(drift).is_err());
+    }
+    let raw = before_o05;
     let before_upgrade = o04_archive_upgrade_catalog_prior(raw.clone()).unwrap();
     assert_eq!(hash(&before_upgrade), O04_RUNTIME_GATE_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_upgrade.clone()).is_err());
