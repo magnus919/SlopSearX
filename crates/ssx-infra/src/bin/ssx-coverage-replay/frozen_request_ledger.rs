@@ -239,9 +239,10 @@ pub(super) fn read(dir: &Dir, name: &str, max_bytes: u64) -> Result<Vec<u8>, Str
 }
 
 #[cfg(any(target_os = "linux", test))]
-pub(super) fn canonical_document(value: &Value) -> Result<Vec<u8>, String> {
-    let mut bytes = canonical_json_text(&value.to_string(), JsonProfile::Utf8Compact)
-        .map_err(|error| error.to_string())?;
+pub(super) fn canonical_document(value: &impl serde::Serialize) -> Result<Vec<u8>, String> {
+    let raw = serde_json::to_string(value).map_err(|error| error.to_string())?;
+    let mut bytes =
+        canonical_json_text(&raw, JsonProfile::Utf8Compact).map_err(|error| error.to_string())?;
     bytes.push(b'\n');
     if bytes.len() > ssx_json::MAX_JSON_BYTES {
         return Err("native collection document exceeds its byte limit".into());

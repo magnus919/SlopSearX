@@ -23,15 +23,18 @@ preserves ownership and does not record an executed replacement. Signed
 source changes to the reviewed inventory require reconciliation before the
 next O05 run. This stage changes no shared CI workflow or frozen fixture.
 
-The retained-pairs differential adds one test to
-`tests/test_coverage_study_core.py`. O05 records this reviewed live source
-transition against the original baseline. The index must contain the exact
-reviewed stage-zero blob and the working-tree file must match its SHA-256,
+The retained-pairs and saved-development differentials add tests to
+`tests/test_coverage_study_core.py`. The selector-map fixture keeps attempted
+and unattempted source counts distinct in
+`tests/test_coverage_selector_map_saved_authority.py`. O05 records both
+reviewed live source transitions against the original baseline. The index must
+contain the exact reviewed stage-zero blob and the working-tree file must
+match its SHA-256,
 byte count and regular 0644 mode. O05 verifies the required successor even
 when both copies match the historical baseline and Git reports no change. The
-inventory still shows the accepted path in `changed` and records the transition
-in `reviewed_successors`.
-The differential adds evidence for #940. The 23 historical A06 coverage
+inventory still shows both accepted paths in `changed` and records their
+transitions in `reviewed_successors`.
+The differentials add evidence for #940. The 23 historical A06 coverage
 handoffs retain their current reconciliation status.
 
 The W00 case originally hid sixty retained definitions with a newly

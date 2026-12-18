@@ -397,8 +397,8 @@ const O07_OPERATOR_SCRIPTS: [SourceSuccessor; 14] = [
         old_blob: "aa54225377b6544d5bca6101e09dcd92346c075f",
         old_sha: "2eeb6ff6f5b3cac9a0b0131b71affc690c2b5cd2540312f19838c083d7577e28",
         old_size: 37051,
-        new_sha: "82b7fb4400f59809a71af3e659f0bde166d941ae5ec3ab4708d2928985b6e7a6",
-        new_size: 37435,
+        new_sha: "7a5bf3a02abedf52eda1b7093f972d3fdd6bc7572fd7c1c3600a39072c0b5773",
+        new_size: 37909,
     },
     SourceSuccessor {
         path: "scripts/coverage_jev_execution.py",
@@ -489,8 +489,8 @@ const O07_STUDY_TEST_SUCCESSOR: SourceSuccessor = SourceSuccessor {
     old_blob: "7b395d8cf40f2c581126e4b79f8a5b20bbd54d93",
     old_sha: "2f5f8b6c23779f8e930d91b7ae5a015a8ab1bd2b48fdae8c4341d4f8df1e1066",
     old_size: 29524,
-    new_sha: "899336e011a3364422c7a8084686b542f8be4983faa2d24fce68a1c4c43e11e9",
-    new_size: 48838,
+    new_sha: "e693420cd63351964baa87b7e833357930b7e2aff118cb02370f02bbcf03246e",
+    new_size: 67051,
 };
 
 pub(crate) const fn o07_study_test_afterimage() -> (&'static str, &'static str, usize) {
@@ -498,7 +498,22 @@ pub(crate) const fn o07_study_test_afterimage() -> (&'static str, &'static str, 
     (source.path, source.new_sha, source.new_size)
 }
 
-const O07_OPERATOR_TESTS: [SourceSuccessor; 5] = [
+const O07_SAVED_SELECTOR_TEST_SUCCESSOR: SourceSuccessor = SourceSuccessor {
+    path: "tests/test_coverage_selector_map_saved_authority.py",
+    old_blob: "9c036359650da34a3a63893008c920eb5799fe3c",
+    old_sha: "280e7ab18cf5763e9c9e45bf84dfa7932bf6eee2d28378607a00c8a2a73df53b",
+    old_size: 19359,
+    new_sha: "4ef7bba582b4645cb47069339e342dfff46a853d8d342d6ade5e3324851f8e5f",
+    new_size: 19951,
+};
+
+pub(crate) const fn o07_saved_selector_test_afterimage() -> (&'static str, &'static str, usize) {
+    let source = &O07_SAVED_SELECTOR_TEST_SUCCESSOR;
+    (source.path, source.new_sha, source.new_size)
+}
+
+const O07_OPERATOR_TESTS: [SourceSuccessor; 6] = [
+    O07_SAVED_SELECTOR_TEST_SUCCESSOR,
     O07_STUDY_TEST_SUCCESSOR,
     SourceSuccessor {
         path: "tests/test_coverage_jev_execution.py",
