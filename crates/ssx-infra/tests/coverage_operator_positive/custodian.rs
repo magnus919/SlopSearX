@@ -599,11 +599,22 @@ impl FixtureCustodian {
             ("answer-task-material".to_owned(), material),
             ("stage-clock".to_owned(), self.clock.clone()),
         ]);
+        let rerank = self.original("production_rerank_source");
+        assert_eq!(
+            self.active()["pins"]["production_rerank_source"],
+            sha256(&rerank),
+            "custodian reranker source must match the independent active registration"
+        );
         for input in self
             .artifacts
             .keys()
             .filter(|name| name.as_str() != "initial_registration")
         {
+            assert_eq!(
+                self.config["paths"][input],
+                json!(self.artifacts[input]),
+                "custodian artifact path differs from registered config: {input}"
+            );
             artifacts.insert(
                 format!("static-{}", input.replace('_', "-")),
                 self.original(input),

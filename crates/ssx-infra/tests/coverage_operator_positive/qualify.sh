@@ -8,6 +8,7 @@ test "$(id -u)" -ne 0
 case "$evidence" in target/rust-evidence/partitions/runtime/O07-operator) ;; *) exit 1 ;; esac
 mkdir -p "$evidence"
 test_name=positive::shipped_operator_executes_complete_registered_stage_with_synthetic_peers
+omission_case=saved_development_answer_commands_require_native_and_late_registration_pins
 composed_cases=(
   positive::shipped_operator_composes_both_live_profiles_through_answer_execution
   positive::shipped_operator_imports_saved_development_and_executes_fresh_selector_and_answers
@@ -50,12 +51,15 @@ timeout --kill-after=10s 25m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
   exec /usr/bin/setpriv --reuid "$uid" --regid "$gid" --clear-groups     --bounding-set=-all --inh-caps=-all --ambient-caps=-all -- /usr/bin/bwrap "$@"
 ' bash "$host_netns" "$uid" "$gid"   --unshare-user --unshare-pid --disable-userns --cap-drop ALL --clearenv   --new-session --die-with-parent --ro-bind / /   --proc /proc --dev /dev --bind "$test_root" "$test_root"   --ro-bind "$test_root/hosts" /etc/hosts --chdir "$PWD"   --setenv PATH /usr/bin:/bin   --setenv TMPDIR "$test_root/tmp"   --setenv SLOPSEARX_TEST_TEMP_ROOT "$test_root/tmp"   --setenv SSX_O07_EVIDENCE "$test_root/retained"   --setenv SSX_O07_HOST_NETNS "$host_netns"   --setenv SSX_O07_RUNNER_UID "$uid"   --setenv SSX_O07_NODE "$node" --   /bin/bash -ceu '
   test_bin=$1
-  shift
+  omission_case=$2
+  shift 2
+  "$test_bin" --exact "$omission_case" --test-threads=1 --show-output
   for name in "$@"; do
     "$test_bin" --exact "$name" --ignored --test-threads=1 --show-output
   done
-' bash "$test_bin" "$test_name" "${live_cases[@]}" "${composed_cases[@]}" |
+' bash "$test_bin" "$omission_case" "$test_name" "${live_cases[@]}" "${composed_cases[@]}" |
   tee "$evidence/test.log"
+test "$(grep -Fxc "test $omission_case ... ok" "$evidence/test.log")" = 1
 test "$(grep -Fxc "test $test_name ... ok" "$evidence/test.log")" = 1
 for name in "${live_cases[@]}" "${composed_cases[@]}"; do
   test "$(grep -Fxc "test $name ... ok" "$evidence/test.log")" = 1

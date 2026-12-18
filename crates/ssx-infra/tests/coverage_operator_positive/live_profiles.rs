@@ -20,7 +20,7 @@ pub(super) struct Fixture {
 }
 
 pub(super) fn from_fixture(scratch: &Scratch, profile: usize, checkout: &Path) -> Fixture {
-    let (config_path, _, paths) = registered_frozen_v4_config(scratch, "development");
+    let (config_path, _, mut paths) = registered_frozen_v4_config(scratch, "development");
     let mut config = json_at(&config_path);
     let mut protocol = json_at(&paths["protocol"]);
     let experiments = checkout.join("docs/experiments/evidence/coverage-first-study");
@@ -42,6 +42,7 @@ pub(super) fn from_fixture(scratch: &Scratch, profile: usize, checkout: &Path) -
     let rerank = checkout.join("slopsearx/rerank.py");
     let rerank_pin = sha256(&fs::read(&rerank).unwrap());
     config["paths"]["production_rerank_source"] = json!(rerank);
+    paths.insert("production_rerank_source".to_owned(), rerank);
     let mut closure = json_at(&paths["qualified_source_closure"]);
     closure["material_pins"]["production_rerank_source"] = json!(rerank_pin);
     let closure_pin = replace_json(&paths["qualified_source_closure"], &closure);
