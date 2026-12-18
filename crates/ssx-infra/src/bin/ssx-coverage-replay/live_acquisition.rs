@@ -624,31 +624,19 @@ pub(super) async fn run(
 mod tests {
     use super::*;
 
-    use std::{fs, os::unix::fs::DirBuilderExt, path::PathBuf, time::Duration};
+    use crate::frozen_pools::tests::{Scratch, scratch};
+    use std::{fs, os::unix::fs::DirBuilderExt, time::Duration};
 
-    struct FailureFixture(PathBuf);
-
-    impl FailureFixture {
-        fn new() -> Self {
-            let base = std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT")
-                .map(PathBuf::from)
-                .unwrap_or_else(std::env::temp_dir);
-            let root = base.join(format!("o07-live-failure-{}", uuid::Uuid::new_v4()));
-            fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
-            for name in ["collection", "output", "lease"] {
-                fs::DirBuilder::new()
-                    .mode(0o700)
-                    .create(root.join(name))
-                    .unwrap();
-            }
-            Self(root)
+    fn failure_fixture() -> Scratch {
+        let root = scratch();
+        fs::DirBuilder::new().mode(0o700).create(&root.0).unwrap();
+        for name in ["collection", "output", "lease"] {
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(root.0.join(name))
+                .unwrap();
         }
-    }
-
-    impl Drop for FailureFixture {
-        fn drop(&mut self) {
-            fs::remove_dir_all(&self.0).unwrap();
-        }
+        root
     }
 
     fn failure_operations() -> Vec<Value> {
@@ -695,7 +683,7 @@ mod tests {
 
     #[test]
     fn post_claim_dispatch_expiry_retains_admission_and_seals_uninvoked_slots() {
-        let fixture = FailureFixture::new();
+        let fixture = failure_fixture();
         let archive = fixture.0.join("collection");
         let output = fixture.0.join("output");
         let directory = open_output(&archive).unwrap();
@@ -737,7 +725,7 @@ mod tests {
 
     #[test]
     fn post_claim_evidence_write_failures_use_exclusive_output_and_unknown_counts() {
-        let fixture = FailureFixture::new();
+        let fixture = failure_fixture();
         let archive = fixture.0.join("collection");
         let output = fixture.0.join("output");
         let directory = open_output(&archive).unwrap();

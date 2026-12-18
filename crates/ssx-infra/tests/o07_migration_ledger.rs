@@ -36,12 +36,12 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/live_acquisition.rs",
         "pipeline_material",
-        "8d65d27695acdb1b980125433e13e23711566cc2ab089b567e3ac6bf6b279f0e",
+        "a9eca9de24029191535a3077bfaceafae2b14bb2bb550fc27bf7e6319bb314b9",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/live_acquisition.rs",
         "run",
-        "8d65d27695acdb1b980125433e13e23711566cc2ab089b567e3ac6bf6b279f0e",
+        "a9eca9de24029191535a3077bfaceafae2b14bb2bb550fc27bf7e6319bb314b9",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_stage.rs",
