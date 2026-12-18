@@ -4733,11 +4733,9 @@ fn answer_stage_fixture_material_has_complete_wire_inventory() {
     }
 }
 
-#[cfg(target_os = "linux")]
-#[test]
-fn saved_development_answer_commands_require_native_and_late_registration_pins() {
-    let scratch = Scratch::new();
-    let (config_path, _, artifacts) = registered_frozen_v4_config(&scratch, "development");
+#[cfg(unix)]
+fn saved_development_diagnostic_config(scratch: &Scratch) -> (PathBuf, String, Value) {
+    let (config_path, _, artifacts) = registered_frozen_v4_config(scratch, "development");
     let mut config: Value = serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
     let mut protocol: Value =
         serde_json::from_slice(&fs::read(&artifacts["protocol"]).unwrap()).unwrap();
@@ -4766,7 +4764,47 @@ fn saved_development_answer_commands_require_native_and_late_registration_pins()
         .remove("candidate_operator_token");
     let bytes = serde_json::to_vec(&config).unwrap();
     fs::write(&config_path, &bytes).unwrap();
-    let config_pin = sha256(&bytes);
+    (config_path, sha256(&bytes), config)
+}
+
+#[cfg(unix)]
+#[test]
+fn guarded_driver_inspection_refuses_saved_development_before_checkout() {
+    let scratch = Scratch::new();
+    let (config_path, config_pin, config) = saved_development_diagnostic_config(&scratch);
+    let diagnostic = invoke(&config_path, &config_pin);
+    assert!(
+        diagnostic.status.success(),
+        "{}",
+        String::from_utf8_lossy(&diagnostic.stderr)
+    );
+    let diagnostic: Value = serde_json::from_slice(&diagnostic.stdout).unwrap();
+    assert_eq!(
+        diagnostic["registered_plan"]["pool_input_mode"],
+        "saved-corpus/1"
+    );
+
+    let checkout = scratch.0.join("unopened-checkout");
+    let refusal = inspect_guarded_driver(&config_path, &config_pin, &checkout);
+    assert!(!refusal.status.success());
+    assert!(refusal.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&refusal.stderr);
+    assert!(
+        stderr.contains("guarded driver inspection does not support saved development"),
+        "{stderr}"
+    );
+    assert!(!checkout.exists());
+    for directory in config["directories"].as_object().unwrap().values() {
+        assert!(!Path::new(directory.as_str().unwrap()).exists());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn saved_development_answer_commands_require_native_and_late_registration_pins() {
+    let scratch = Scratch::new();
+    let (config_path, config_pin, config) = saved_development_diagnostic_config(&scratch);
+    let independent_pin = "a".repeat(64);
     let binary = env!("CARGO_BIN_EXE_ssx-coverage-replay");
     let registered = accepted_process(
         Command::new(binary)

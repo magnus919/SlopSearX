@@ -281,7 +281,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/guarded_driver.rs",
         "pub(super) fn inspect",
-        "cf3a37789c92333ad31391559fa7cefc0dd651a3c4b014bb423bf511f45c83d3",
+        "804e3a615506a7889c0bbbd1d6aa59d09f99265866c13003439c60862f12dfc1",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/intent_replay.rs",

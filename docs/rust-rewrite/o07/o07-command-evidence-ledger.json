@@ -1249,6 +1249,12 @@
           "platform": "unix"
         },
         {
+          "name": "guarded_driver_inspection_refuses_saved_development_before_checkout",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "unix"
+        },
+        {
           "name": "coverage_guarded_driver::tests::test_root_rejects_symlink_base_without_creating_child",
           "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/coverage_guarded_driver.rs",

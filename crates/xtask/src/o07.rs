@@ -276,6 +276,8 @@ const REQUIRED_TESTS: &[&str] = &[
     #[cfg(unix)]
     "guarded_driver_inspection_emits_registered_untrusted_facts",
     #[cfg(unix)]
+    "guarded_driver_inspection_refuses_saved_development_before_checkout",
+    #[cfg(unix)]
     "verify_operator_inputs_checkout_mode_rejects_unsafe_private_root_without_creation",
     #[cfg(unix)]
     "verify_operator_inputs_checkout_mode_rejects_wrong_revision_dirty_and_untracked",

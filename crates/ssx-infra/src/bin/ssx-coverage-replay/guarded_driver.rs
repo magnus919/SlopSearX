@@ -196,6 +196,11 @@ pub(super) fn inspect(
     checkout_path: &Path,
 ) -> Result<UntrustedStageFacts, String> {
     let verified = operator_inputs::verify(config_path, config_sha256)?;
+    // The guarded facts schema describes live/frozen plans with a health call.
+    // Saved development reuses historical captures and makes no current health call.
+    if verified.pool_mode == operator_inputs::PoolInputMode::SavedDevelopment {
+        return Err("guarded driver inspection does not support saved development".into());
+    }
     let checkout = operator_checkout::verify_checkout_sources_with_pins(
         checkout_path,
         &verified.checkout.source_revision,
