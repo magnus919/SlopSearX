@@ -314,6 +314,10 @@ def saved_corpus_import_reference(result: object, *, plan: object) -> bytes:
     ):
         raise LateRegistrationError("saved-corpus-import-reference-invalid")
     receipt = saved._strict(result.import_receipt_bytes, "saved-import-receipt")
+    # The receipt inventories the whole origin. The reference accounts for dispatches.
+    origin_capture = result.origin_capture_result
+    if origin_capture.source_count != result.historical_scrape_calls + origin_capture.unattempted_count:
+        raise LateRegistrationError("saved-corpus-import-source-count-mismatch")
     expected = {
         "schema": saved.SCHEMA,
         "origin_stage_uuid": plan.saved_origin.registration.stage_uuid,
@@ -326,7 +330,7 @@ def saved_corpus_import_reference(result: object, *, plan: object) -> bytes:
         "historical_capture_calls": result.historical_capture_calls,
         "historical_health_calls": result.historical_health_calls,
         "historical_scrape_calls": result.historical_scrape_calls,
-        "source_rows": result.historical_scrape_calls,
+        "source_rows": origin_capture.source_count,
         "captured_contexts": result.historical_captured_sources,
         "source_failures": result.historical_failed_sources,
         "import_authority_receipt_sha256": receipt.get("import_authority_receipt_sha256"),
@@ -341,6 +345,8 @@ def saved_corpus_import_reference(result: object, *, plan: object) -> bytes:
         or inventory.get("origin_stage_uuid") != plan.saved_origin.registration.stage_uuid
         or inventory.get("origin_inventory_sha256") != receipt.get("origin_capture_inventory_sha256")
         or inventory.get("import_receipt_sha256") != result.import_receipt_sha256
+        or inventory.get("source_count") != origin_capture.source_count
+        or inventory.get("unattempted_count") != origin_capture.unattempted_count
     ):
         raise LateRegistrationError("saved-corpus-capture-inventory-mismatch")
     return core._canonical(

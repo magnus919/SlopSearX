@@ -51,3 +51,38 @@ jq -e --arg source "$GITHUB_SHA"   --arg test_binary "$(sha256sum "$test_bin" | 
    and .acquisition > 0 and .capture > 1 and .selector > 0 and .answer == 18'   "$test_root/retained/summary.json" > /dev/null
 cp "$test_root"/retained/*.json "$test_root/retained/wire.jsonl" "$evidence/"
 cp -R "$test_root/retained/receipts" "$evidence/receipts"
+
+# The archive fixture and comparison use the existing Python oracle. The
+# shipped importer runs as a child with no PATH entries and no network routes.
+oracle_python=$(command -v python3.12)
+"$oracle_python" -c 'import sys; assert sys.version_info[:2] == (3, 12)'
+"$oracle_python" -m venv "$test_root/oracle-bootstrap"
+"$test_root/oracle-bootstrap/bin/python" -m pip install "uv==0.11.18"
+UV_CACHE_DIR="$test_root/uv-cache" \
+  UV_PROJECT_ENVIRONMENT="$test_root/oracle" \
+  UV_PYTHON_DOWNLOADS=never \
+  "$test_root/oracle-bootstrap/bin/uv" sync --locked --extra dev --no-install-project --python "$oracle_python"
+"$test_root/oracle/bin/python" -c 'import sys; assert sys.version_info[:2] == (3, 12)'
+saved_case=tests.test_coverage_study_core.SavedDevelopmentDifferentialTests.test_native_import_matches_historical_saved_development_contract
+timeout --kill-after=10s 2m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
+  host_netns=$1
+  uid=$2
+  gid=$3
+  shift 3
+  test "$host_netns" != "$(/usr/bin/readlink /proc/self/ns/net)"
+  test -z "$(/usr/sbin/ip -4 route show)"
+  test -z "$(/usr/sbin/ip -6 route show)"
+  exec /usr/bin/setpriv --reuid "$uid" --regid "$gid" --clear-groups \
+    --bounding-set=-all --inh-caps=-all --ambient-caps=-all -- /usr/bin/bwrap "$@"
+' bash "$host_netns" "$uid" "$gid" \
+  --unshare-user --unshare-pid --disable-userns --cap-drop ALL --clearenv \
+  --new-session --die-with-parent --ro-bind / / --proc /proc --dev /dev \
+  --bind "$test_root" "$test_root" --chdir "$PWD" \
+  --setenv PATH /usr/bin:/bin --setenv TMPDIR "$test_root/tmp" \
+  --setenv PYTHONDONTWRITEBYTECODE 1 \
+  --setenv SLOPSEARX_TEST_TEMP_ROOT "$test_root/tmp" \
+  --setenv SSX_SAVED_DEVELOPMENT_BINARY "$(realpath "$operator")" -- \
+  "$test_root/oracle/bin/python" -m unittest -v "$saved_case" 2>&1 |
+  tee "$evidence/saved-development-import.log"
+test "$(grep -Fxc "${saved_case##*.} ($saved_case) ... ok" "$evidence/saved-development-import.log")" = 1
+test "$(git rev-parse HEAD)" = "$GITHUB_SHA"

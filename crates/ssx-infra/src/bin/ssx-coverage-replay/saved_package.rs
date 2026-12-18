@@ -42,11 +42,11 @@ const FILE_FLAGS: OFlag = OFlag::O_RDONLY
 
 // Field order is part of the Python package digest, which uses sorted JSON keys.
 #[derive(Serialize)]
-struct FileRow {
-    bytes: u64,
-    name: String,
-    sha256: String,
-    tree: &'static str,
+pub(super) struct FileRow {
+    pub(super) bytes: u64,
+    pub(super) name: String,
+    pub(super) sha256: String,
+    pub(super) tree: &'static str,
 }
 
 #[derive(Clone)]
@@ -364,6 +364,19 @@ fn verify_registered_origin(
     expected: &str,
 ) -> Result<Vec<FileRow>, String> {
     verify_with_limits(collection, capture, Some(limits), expected)
+}
+
+pub(super) fn verify_import_package(
+    collection: &Path,
+    capture: &Path,
+    expected: &str,
+    plan: PlanPin<'_>,
+    runner: RunnerSourcePin<'_>,
+) -> Result<Vec<FileRow>, String> {
+    let rows = verify_registered_origin(collection, capture, REGISTERED_ORIGIN_LIMITS, expected)?;
+    verify_plan(collection, capture, &rows, plan)?;
+    verify_runner_source(collection, capture, runner)?;
+    Ok(rows)
 }
 
 fn verify(collection: &Path, capture: &Path, expected: &str) -> Result<Vec<FileRow>, String> {

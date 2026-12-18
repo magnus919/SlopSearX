@@ -360,10 +360,8 @@ impl PreparedLiveStage {
         let output = self
             .collect_admitted(&dir, wire, receipt, parser, &dispatch, &finalization)
             .await?;
-        let clock_document: Value = serde_json::from_slice(&self.clock_raw)
-            .map_err(|_| "invalid native acquisition stage clock")?;
         let clock = ClockRange::from_stage(
-            &clock_document,
+            &self.clock_raw,
             sample_seconds + output.started_at.duration_since(anchor).as_secs_f64(),
             sample_seconds + anchor.elapsed().as_secs_f64(),
         )?;
@@ -805,12 +803,19 @@ mod tests {
         use super::super::{acquisition_live_terminal, frozen_collection_receipts};
         let origin = clock["stage_started_monotonic"].as_f64().unwrap();
         let deadline = clock["stage_deadline_monotonic"].as_f64().unwrap();
-        let clocks =
-            acquisition_live_terminal::ClockRange::from_stage(&clock, origin + 1.25, origin + 1.5)
-                .unwrap();
+        let clocks = acquisition_live_terminal::ClockRange::from_stage(
+            &prepared.clock_raw,
+            origin + 1.25,
+            origin + 1.5,
+        )
+        .unwrap();
         assert!(
-            acquisition_live_terminal::ClockRange::from_stage(&clock, origin + 1.25, deadline)
-                .is_err()
+            acquisition_live_terminal::ClockRange::from_stage(
+                &prepared.clock_raw,
+                origin + 1.25,
+                deadline,
+            )
+            .is_err()
         );
         acquisition_live_terminal::write(
             &dir,
@@ -906,7 +911,16 @@ mod tests {
             },
         };
         let input = scratch();
-        let clock = collection_clock();
+        // The default serde_json float parser rounds this deadline one ULP up.
+        // It is a valid eight-hour bound and must survive terminal publication exactly.
+        let clock = json!({
+            "schema": "coverage-frozen-collection-stage-clock/1",
+            "clock_origin_sha256": "3".repeat(64),
+            "stage_started_monotonic": 11074.937681829,
+            "stage_deadline_monotonic": 39874.937681829004,
+            "stage_started_utc": "2026-12-11T00:00:00Z",
+            "stage_deadline_utc": "2026-12-11T08:00:00Z",
+        });
         let (_, pin) = create_inputs_with_clock(&input.0, &clock);
         let prepared = PreparedLiveStage::read(&input.0, &pin).unwrap();
         let manifest_pin = &prepared.descriptor.stage_manifest_sha256;
@@ -1035,9 +1049,12 @@ mod tests {
             },
         };
         let origin = clock["stage_started_monotonic"].as_f64().unwrap();
-        let clocks =
-            acquisition_live_terminal::ClockRange::from_stage(&clock, origin + 1.0, origin + 120.0)
-                .unwrap();
+        let clocks = acquisition_live_terminal::ClockRange::from_stage(
+            &prepared.clock_raw,
+            origin + 1.0,
+            origin + 120.0,
+        )
+        .unwrap();
         acquisition_live_terminal::write(
             &dir,
             &prepared.schedule,
@@ -1048,6 +1065,32 @@ mod tests {
             &finalization,
         )
         .unwrap();
+        let summary_raw = read(&dir, "collection-summary.json", 65_536).unwrap();
+        let summary: ssx_json::Value = ssx_json::from_slice(&summary_raw).unwrap();
+        let pinned_clock: ssx_json::Value = ssx_json::from_slice(&prepared.clock_raw).unwrap();
+        let field = "stage_deadline_monotonic";
+        assert_eq!(pinned_clock[field].to_string(), "39874.937681829004");
+        assert_eq!(summary[field].to_string(), pinned_clock[field].to_string());
+        #[cfg(target_os = "linux")]
+        {
+            let path = root.0.join("collection-summary.json");
+            let mut rounded = summary;
+            rounded[field] = ssx_json::from_str("39874.93768182901").unwrap();
+            fs::write(&path, canonical_document(&rounded).unwrap()).unwrap();
+            let mut publisher = Dir::open(&root.0, DIRECTORY_FLAGS, Mode::empty()).unwrap();
+            assert_eq!(
+                frozen_collection_receipts::publish_in_directory(
+                    &mut publisher,
+                    manifest_pin,
+                    &output.admission_sha256,
+                    &prepared.clock_raw,
+                ),
+                Err("frozen collection publication clock binding mismatch".into())
+            );
+            assert!(!root.0.join("collector-receipt.json").exists());
+            assert!(!root.0.join("frozen-pool-evidence.json").exists());
+            fs::write(path, &summary_raw).unwrap();
+        }
         let mut publisher = Dir::open(&root.0, DIRECTORY_FLAGS, Mode::empty()).unwrap();
         frozen_collection_receipts::publish_fixture(
             &mut publisher,

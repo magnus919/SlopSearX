@@ -121,13 +121,7 @@ impl Pipeline {
         Ok(())
     }
 
-    pub(super) fn finish(
-        self,
-        manifest: &Value,
-        admission_pin: &str,
-        registration: &Value,
-        evidence: &Value,
-    ) -> Result<Value, String> {
+    pub(super) fn finish_saved(self, manifest: &Value, evidence: &Value) -> Result<Value, String> {
         if self.tasks.len() != 8 || !(8..=640).contains(&self.sources.len()) {
             return Err("frozen pipeline task or source inventory mismatch".into());
         }
@@ -140,25 +134,41 @@ impl Pipeline {
             "candidate_endpoint_sha256":evidence["candidate_endpoint_sha256"],
             "sources":self.sources,
         });
-        let capture_bytes = canonical_line(&capture)?;
         Ok(json!({
             "schema":"coverage-pipeline-inputs/1", "stage":manifest["stage"], "stage_uuid":manifest["stage_uuid"],
+            "candidate_identity_sha256":evidence["candidate_identity_sha256"],
+            "candidate_endpoint_sha256":evidence["candidate_endpoint_sha256"],
+            "capture_manifest_sha256":digest(&canonical_line(&capture)?), "capture_manifest":capture,
+            "card_bindings_sha256":digest(&canonical_line(&json!(&self.bindings))?),
+            "tasks":self.tasks, "card_bindings":self.bindings,
+            "source_count":self.source_ids.len(), "card_count":self.sources.len(),
+            "quality_credit":false, "admission_created":false,
+        }))
+    }
+
+    pub(super) fn finish(
+        self,
+        manifest: &Value,
+        admission_pin: &str,
+        registration: &Value,
+        evidence: &Value,
+    ) -> Result<Value, String> {
+        let mut output = self.finish_saved(manifest, evidence)?;
+        let native = json!({
             "source_revision":manifest["source_revision"], "execution_profile":"coverage-acquisition-profile/2",
             "stage_manifest_sha256":registration["stage_manifest_sha256"],
             "admission_sha256":admission_pin,
             "snapshot_index_sha256":registration["snapshot_index_sha256"],
             "collector_receipt_sha256":registration["collector_receipt_sha256"],
             "frozen_pool_evidence_sha256":registration["frozen_pool_evidence_sha256"],
-            "candidate_identity_sha256":evidence["candidate_identity_sha256"],
-            "candidate_endpoint_sha256":evidence["candidate_endpoint_sha256"],
-            "capture_manifest_sha256":digest(&capture_bytes), "capture_manifest":capture,
             "task_input_manifest_json":registration["task_input_manifest_json"],
-            "card_bindings_sha256":digest(&canonical_line(&json!(&self.bindings))?),
-            "tasks":self.tasks, "card_bindings":self.bindings,
-            "source_count":self.source_ids.len(), "card_count":self.sources.len(),
-            "quality_credit":false, "admission_created":false, "fresh_execution_authorized":false,
-            "provider_requests":0,
-        }))
+            "fresh_execution_authorized":false, "provider_requests":0,
+        });
+        output
+            .as_object_mut()
+            .expect("pipeline object")
+            .extend(native.as_object().expect("native pipeline fields").clone());
+        Ok(output)
     }
 }
 

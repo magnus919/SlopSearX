@@ -144,7 +144,7 @@ fn project(pool: &Value, row: &Value, scheduled: &Value) -> Result<Value, String
     Ok(input)
 }
 
-fn capture_bindings(pool: &Value) -> Result<Vec<Value>, String> {
+pub(super) fn capture_bindings(pool: &Value) -> Result<Vec<Value>, String> {
     let results = pool["operation"]["canonical_response"]["results"]
         .as_array()
         .ok_or("missing verified capture results")?;
