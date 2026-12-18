@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/rust-o04-worker-image.yml'
       - 'scripts/rust-o04-image-release-identity.sh'
+      - 'scripts/rust-o04-audit-image-process.sh'
       - 'scripts/rust-o04-bundle-image.sh'
       - 'crates/*/Cargo.toml'
       - 'crates/ssx-application/**'
@@ -36,6 +37,7 @@ on:
     paths:
       - '.github/workflows/rust-o04-worker-image.yml'
       - 'scripts/rust-o04-image-release-identity.sh'
+      - 'scripts/rust-o04-audit-image-process.sh'
       - 'scripts/rust-o04-bundle-image.sh'
       - 'crates/*/Cargo.toml'
       - 'crates/ssx-application/**'
@@ -246,6 +248,10 @@ jobs:
           test "$ready" = true
           docker exec "$container" /usr/local/bin/ssx-worker check-readiness --address "$readiness_address"
           docker logs "$container" > "$evidence/worker-startup.log" 2>&1
+          expected_sha=$(awk '$2=="/usr/local/bin/ssx-worker" {print $1}' "$evidence/binaries.sha256")
+          docker exec -i "$container" /bin/sh -s -- ssx-worker "$expected_sha" \
+            < scripts/rust-o04-audit-image-process.sh \
+            > "$evidence/worker-process-audit.log"
           docker kill --signal=TERM "$container" > /dev/null
           status=$(timeout 30s docker wait "$container")
           test "$status" = 0

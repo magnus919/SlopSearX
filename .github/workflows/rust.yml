@@ -788,10 +788,12 @@ jobs:
             --arg server_sha256 "$(sha256sum "$server_bin" | cut -d ' ' -f 1)" \
             --arg test_sha256 "$(sha256sum "$test_bin" | cut -d ' ' -f 1)" \
             --arg atom_sha256 "$(sha256sum "$atom_bin" | cut -d ' ' -f 1)" \
+            --arg html_sha256 "$(sha256sum "${server_bin%/*}/ssx-html-parser" | cut -d ' ' -f 1)" \
+            --arg log_sha256 "$(sha256sum "$evidence/O04-process.log" | cut -d ' ' -f 1)" \
             --arg valkey_sha256 "$SLOPSEARX_TEST_VALKEY_SERVER_SHA256" \
             --arg test_name "$test_name" \
             '{source:$source,arch:$arch,server_sha256:$server_sha256,test_sha256:$test_sha256,atom_sha256:$atom_sha256,
-              valkey_sha256:$valkey_sha256,test:$test_name,status:"passed"}' > "$evidence/O04-process.json"
+              html_sha256:$html_sha256,valkey_sha256:$valkey_sha256,log_sha256:$log_sha256,test:$test_name,status:"passed"}' > "$evidence/O04-process.json"
 
       - name: O04 packaged native Jev process
         timeout-minutes: 10
@@ -852,7 +854,9 @@ jobs:
             tee "$evidence/O04-jev-process.log"
           test "$(grep -Fxc "test $jev_test ... ok" "$evidence/O04-jev-process.log")" = 1
           test "$(grep -Fxc O04_INSTALLED_JEV_ROUTING_RERANKING_COMPLETE "$evidence/O04-jev-process.log")" = 1
-          jq --arg test "$jev_test" '.test = $test' "$evidence/O04-process.json" > "$evidence/O04-jev-process.json"
+          jq --arg test "$jev_test" \
+            --arg log_sha256 "$(sha256sum "$evidence/O04-jev-process.log" | cut -d ' ' -f 1)" \
+            '.test = $test | .log_sha256 = $log_sha256' "$evidence/O04-process.json" > "$evidence/O04-jev-process.json"
 
       - name: Qualify the native coverage operator with isolated synthetic peers
         if: ${{ runner.arch == 'X64' }}
@@ -988,6 +992,9 @@ jobs:
             .plan_id == "W10" and .status == "passed" and .source.head == $head
             and any(.commands[]; .role == "w10-protected-workflow-acceptance")
           ' target/rust-evidence/W10.json
+      - name: O04 protected packaged runtime evidence
+        run: cargo xtask check O04 --output target/rust-evidence/O04.json
+
       - name: Verify runtime source and index unchanged
         if: always()
         shell: bash
@@ -1391,6 +1398,7 @@ jobs:
             target/rust-evidence/W08.json
             target/rust-evidence/W09.json
             target/rust-evidence/O03.json
+            target/rust-evidence/O04.json
             target/rust-evidence/O01.json
             target/rust-evidence/F08.json
             target/rust-evidence/F10.json
@@ -1451,7 +1459,12 @@ jobs:
               exit 1
             fi
           }
-          for plan in F03 F04 T04 T05 T06 T07 T01 F05 F06 F09 F12 F11 F13 F14 F15 T02 F07 W00 W01 W02 W03 W04 W05 W11 W06 W08 W09 O03 O01 F08 F10 T09 A01 A02 A03 A04 A05 A06 A07 A08 A09 A10 A11 A13 A14 A12; do test -s "target/rust-evidence/$plan.json"; done
+          for plan in F03 F04 T04 T05 T06 T07 T01 F05 F06 F09 F12 F11 F13 F14 F15 T02 F07 W00 W01 W02 W03 W04 W05 W11 W06 W08 W09 O03 O04 O01 F08 F10 T09 A01 A02 A03 A04 A05 A06 A07 A08 A09 A10 A11 A13 A14 A12; do test -s "target/rust-evidence/$plan.json"; done
+          jq -e --arg source "$GITHUB_SHA" \
+            --slurpfile runtime target/rust-evidence/partitions/runtime/identity.json '
+            .plan_id == "O04" and .status == "passed" and .source.head == $source
+            and ([.commands[] | select(.role == "o04-protected-runtime") | .partition] == $runtime)
+          ' target/rust-evidence/O04.json
           require_file target/rust-feature-graph.txt
           for partition in prerequisites core runtime adapters; do
             require_file "target/rust-evidence/partitions/$partition/workspace.jsonl"

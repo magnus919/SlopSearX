@@ -452,6 +452,11 @@ async fn packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm
     assert!(exit.success(), "worker exited unsuccessfully: {exit}");
     reader.join().unwrap();
     backend.close().await;
+    println!("W03_O04_WORKER_BINARY={WORKER}");
+    println!(
+        "W03_O04_WORKER_HARNESS={}",
+        std::env::current_exe().unwrap().display()
+    );
 }
 
 #[tokio::test]

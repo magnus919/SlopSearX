@@ -117,6 +117,31 @@ const CONSTRAINED_CI_WORKFLOW_SHA: &str =
 const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
+// Reverse only the O04 runtime evidence and image process audit changes.
+const O04_RUNTIME_GATE_BYTES: usize = 298464;
+const O04_RUNTIME_GATE_SHA: &str =
+    "902d3ddd0f7e8fac078396675380ace51cc13b670c1ad61389737623897061de";
+const O04_RUNTIME_GATE_EDITS: &[(usize, usize, &str)] = &[
+    (78096, 31, ""),
+    (80540, 4, ""),
+    (80667, 321, ""),
+    (97984, 59, ""),
+    (98776, 59, ""),
+    (105455, 258, ""),
+    (158752, 59, ""),
+    (159567, 59, ""),
+    (166255, 280, ""),
+    (170562, 59, ""),
+    (171913, 59, ""),
+    (182403, 267, ""),
+    (226685, 184, ""),
+    (227080, 25, ""),
+    (227126, 23, ""),
+    (230438, 98, ""),
+    (230550, 28, ""),
+    (239359, 178, ""),
+];
+
 // Reverse only the reviewed native release version witness workflow changes.
 const O04_RELEASE_VERSION_CATALOG_BYTES: usize = 296413;
 const O04_RELEASE_VERSION_CATALOG_SHA: &str =
@@ -588,6 +613,21 @@ fn reverse_integration_edits(
     }
     if raw.len() != prior_bytes || hash(&raw) != prior_sha {
         return Err("O02 CI successor: exact reconstructed predecessor required".into());
+    }
+    Ok(raw)
+}
+
+fn o04_runtime_gate_prior(mut raw: Vec<u8>) -> Result<Vec<u8>> {
+    if raw.len() != O04_RUNTIME_GATE_BYTES || hash(&raw) != O04_RUNTIME_GATE_SHA {
+        return Err("O02 CI successor: exact current O04 runtime gate catalog required".into());
+    }
+    for &(offset, length, prior) in O04_RUNTIME_GATE_EDITS.iter().rev() {
+        raw.splice(offset..offset + length, prior.bytes());
+    }
+    if raw.len() != O04_RELEASE_VERSION_CATALOG_BYTES
+        || hash(&raw) != O04_RELEASE_VERSION_CATALOG_SHA
+    {
+        return Err("O02 CI successor: exact pre-O04-runtime-gate catalog required".into());
     }
     Ok(raw)
 }
@@ -1075,7 +1115,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
-    let raw = o04_release_version_catalog_prior(raw)?;
+    let raw = o04_release_version_catalog_prior(o04_runtime_gate_prior(raw)?)?;
     let raw = o04_atom_catalog_prior(o04_archive_runtime_catalog_prior(raw)?)?;
     let raw = o04_jev_catalog_prior(o07_operator_catalog_prior(raw)?)?;
     let raw = o04_image_promotion_catalog_prior(w10_acceptance_catalog_prior(raw)?)?;
@@ -1217,6 +1257,15 @@ pub(super) fn controls(root: &std::path::Path) {
     let raw = std::fs::read(root.join(PATH)).unwrap();
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
+    let before_gate = o04_runtime_gate_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_gate), O04_RELEASE_VERSION_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_gate.clone()).is_err());
+    for position in std::iter::once(0).chain(O04_RUNTIME_GATE_EDITS.iter().map(|edit| edit.0)) {
+        let mut drift = raw.clone();
+        drift[position] ^= 1;
+        assert!(o04_runtime_gate_prior(drift).is_err());
+    }
+    let raw = before_gate;
     let before_release_version = o04_release_version_catalog_prior(raw.clone()).unwrap();
     assert_eq!(
         hash(&before_release_version),

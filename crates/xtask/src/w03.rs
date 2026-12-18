@@ -498,6 +498,7 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
                 target,
                 "--",
                 "--test-threads=1",
+                "--show-output",
             ],
             records,
         )?;
@@ -549,6 +550,7 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
                 case,
                 "--exact",
                 "--test-threads=1",
+                "--show-output",
             ],
             records,
         )?;

@@ -69,8 +69,8 @@
     },
     {
       "path": ".github/workflows/rust.yml",
-      "bytes": 77269,
-      "sha256": "e2f3949b89878242fcb331b66370d8c122b360371ab9817f86fcf8e043a41719",
+      "bytes": 78179,
+      "sha256": "a3dff1935e962839268c5e7013b037619ff8d317a017c999cb92c2030017efb3",
       "mode": 420,
       "unix_modes": [
         420
@@ -357,8 +357,8 @@
     },
     {
       "path": "crates/xtask/src/main.rs",
-      "bytes": 49520,
-      "sha256": "ec6835d4c3d59df39697a11ab0069f4fa34b0fabf4508aa64362843b6f3ac5cb",
+      "bytes": 49620,
+      "sha256": "5cb03d1c6856045fa25bbb2954ffc7218724dd1603c55e625c54b603765583ab",
       "mode": 420,
       "unix_modes": [
         420
@@ -411,8 +411,8 @@
     },
     {
       "path": "crates/xtask/src/o02_image_gate_successor.rs",
-      "bytes": 79001,
-      "sha256": "aaf783088ca1077ed5f2619bc97e8362e3249eb576c478017069556e57fe6eb6",
+      "bytes": 80794,
+      "sha256": "f1e923e1f2e6e92c663c58eb0d932a058aefa6db0d734bdc6d6f3833cce6820c",
       "mode": 420,
       "unix_modes": [
         420
@@ -514,8 +514,8 @@
       "unix_modes": [
         420
       ],
-      "bytes": 26527,
-      "sha256": "350ad9b1ea0fb80ab24339f57a13918e4e1d4648193a97721a756176bb820485"
+      "bytes": 26593,
+      "sha256": "2ee692dda7b733023c14f8c98e5b023ea26182999027c44e9978d88acb79908c"
     },
     {
       "path": "crates/xtask/src/w06.rs",
@@ -681,8 +681,8 @@
     },
     {
       "path": "docs/rust-rewrite/ci/gates.json",
-      "bytes": 296413,
-      "sha256": "8101a9d578146dc156678b6f7de5af191c6296cbd2ba176eb4f932d845f5e531",
+      "bytes": 298464,
+      "sha256": "902d3ddd0f7e8fac078396675380ace51cc13b670c1ad61389737623897061de",
       "mode": 420,
       "unix_modes": [
         420
@@ -735,8 +735,8 @@
     },
     {
       "path": "docs/rust-rewrite/o02/upstream-contracts-source-successor-v1.rs",
-      "bytes": 57255,
-      "sha256": "a849f08821e99a8b21849371bcc6b8dd7d34220f19517d0c14d357e41a9db38a",
+      "bytes": 58848,
+      "sha256": "6ac39df5d67033a1d811cf364caf35b88692fd02aa37b88ba9346496ef9fe22e",
       "mode": 420,
       "unix_modes": [
         420

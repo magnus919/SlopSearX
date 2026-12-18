@@ -198,3 +198,29 @@ The initial theme defaults to dark. Set `SLOPSEARX_PORTAL_DEFAULT_THEME=darker`
 in the server process environment for a darker initial page. Follow the
 [portal deployment runbook](../../PORTAL_DEPLOYMENT.md) for browser and proxy
 checks.
+
+## Protected packaged runtime evidence
+
+The Linux x86-64 and ARM64 Foundation runtime jobs run
+`cargo xtask check O04 --output target/rust-evidence/O04.json` after their
+existing packaged-process and workflow checks. The gate reads the receipts
+and executables from that job's clean checkout and pinned toolchain. It binds
+HTTP and private TLS Jev completion to the actual server, test harness, Valkey,
+and parser bytes. It checks the installed MCP and worker launch paths and
+hashes, exact W03 case completion, and W09's native workflow catalog and T01
+evidence binding. Each protected Foundation job requires the O04 receipt for
+its own runtime partition. The command needs those same-job inputs and runs
+without starting another service or repeating package builds.
+
+The server, MCP, and worker image jobs also read the live Linux process
+inventory and the service's PID 1 executable and mapped filenames in their
+existing isolated startup checks. The audit runs under the image's non-root
+UID and matches the live executable digest against that image's installed
+binary manifest. This complements each image's exported filesystem scan.
+The process audit covers those ready containers at the time of the check.
+
+See the [native release archive qualification](NATIVE_RELEASE_ARCHIVES.md)
+for installation and version evidence. Actual cross-version archive upgrade
+and rollback remain pending. Compose and Kubernetes staging, signed archive
+attestation, immutable promotion, and production rollout have their own
+procedures and evidence.
