@@ -37,7 +37,17 @@ struct HttpReceipt {
 }
 
 fn sha256(raw: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(raw))
+    let mut digest = Sha256::new();
+    digest.update(raw);
+    finish_sha256(digest)
+}
+
+fn finish_sha256(digest: Sha256) -> String {
+    digest
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn regular(path: &Path, limit: u64) -> Result<File> {
@@ -112,7 +122,7 @@ fn executable(path: &Path) -> Result<String> {
     {
         return Err("O04 executable changed during verification".into());
     }
-    Ok(format!("{:x}", digest.finalize()))
+    Ok(finish_sha256(digest))
 }
 
 fn only<T>(mut values: impl Iterator<Item = T>, name: &str) -> Result<T> {
@@ -419,6 +429,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn produces_canonical_sha256_for_complete_and_streamed_inputs() {
+        let expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert_eq!(sha256(b"abc"), expected);
+        let mut digest = Sha256::new();
+        digest.update(b"a");
+        digest.update(b"bc");
+        assert_eq!(finish_sha256(digest), expected);
+    }
+
+    #[test]
     fn http_receipt_requires_exact_artifacts_and_observed_jev_completion() {
         let log = format!("test {JEV_CASE} ... ok\nO04_INSTALLED_JEV_ROUTING_RERANKING_COMPLETE\n");
         let baseline = json!({"source":"head","arch":"X64","status":"passed","test":JEV_CASE,
@@ -469,8 +489,9 @@ mod tests {
     fn installed_worker_must_come_from_exact_successful_w03_command() {
         let baseline = json!({"program":"env","args":["TZ=America/New_York","cargo","test","--locked","-p","ssx-worker","--test","o04_process","--",WORKER_CASE,"--exact","--test-threads=1","--show-output"],
             "exit_code":0,"stdout":format!("test {WORKER_CASE} ... ok\n")});
-        let accepts =
-            |rows| w03_output(rows, "ssx-worker", "o04_process", WORKER_CASE, true).is_ok();
+        fn accepts(rows: &[Value]) -> bool {
+            w03_output(rows, "ssx-worker", "o04_process", WORKER_CASE, true).is_ok()
+        }
         assert!(accepts(std::slice::from_ref(&baseline)));
         assert!(!accepts(&[]));
         assert!(!accepts(&[baseline.clone(), baseline.clone()]));
