@@ -117,6 +117,12 @@ const CONSTRAINED_CI_WORKFLOW_SHA: &str =
 const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
+// Reverse the G04 identity qualification before the O04 archive gate.
+const G04_IDENTITY_CATALOG_BYTES: usize = 301088;
+const G04_IDENTITY_CATALOG_SHA: &str =
+    "8ab682f6fc190816616dd9449b389b3da82e63500cb1327d0469c385e8ed9956";
+const G04_IDENTITY_CATALOG_INSERTIONS: &[(usize, usize)] = &[(236410, 296), (243622, 92)];
+
 // Reverse the O04 real-archive upgrade qualification before the runtime gate.
 const O04_ARCHIVE_UPGRADE_CATALOG_BYTES: usize = 300700;
 const O04_ARCHIVE_UPGRADE_CATALOG_SHA: &str =
@@ -621,7 +627,7 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => O04_ARCHIVE_UPGRADE_CATALOG_BYTES,
+        (PATH, PRIOR_BYTES) => G04_IDENTITY_CATALOG_BYTES,
         (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CONSTRAINED_CI_WORKFLOW_BYTES,
         _ => expected,
     }
@@ -644,6 +650,17 @@ fn reverse_integration_edits(
         return Err("O02 CI successor: exact reconstructed predecessor required".into());
     }
     Ok(raw)
+}
+
+fn g04_identity_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
+    reverse_integration_edits(
+        raw,
+        G04_IDENTITY_CATALOG_BYTES,
+        G04_IDENTITY_CATALOG_SHA,
+        O04_ARCHIVE_UPGRADE_CATALOG_BYTES,
+        O04_ARCHIVE_UPGRADE_CATALOG_SHA,
+        G04_IDENTITY_CATALOG_INSERTIONS,
+    )
 }
 
 fn o04_archive_upgrade_catalog_prior(mut raw: Vec<u8>) -> Result<Vec<u8>> {
@@ -1159,6 +1176,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
+    let raw = g04_identity_catalog_prior(raw)?;
     let raw = o04_archive_upgrade_catalog_prior(raw)?;
     let raw = o04_release_version_catalog_prior(o04_runtime_gate_prior(raw)?)?;
     let raw = o04_atom_catalog_prior(o04_archive_runtime_catalog_prior(raw)?)?;
@@ -1302,6 +1320,18 @@ pub(super) fn controls(root: &std::path::Path) {
     let raw = std::fs::read(root.join(PATH)).unwrap();
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
+    let current_width = raw.len();
+    let before_identity = g04_identity_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_identity), O04_ARCHIVE_UPGRADE_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_identity.clone()).is_err());
+    for position in
+        std::iter::once(0).chain(G04_IDENTITY_CATALOG_INSERTIONS.iter().map(|edit| edit.0))
+    {
+        let mut drift = raw.clone();
+        drift[position] ^= 1;
+        assert!(g04_identity_catalog_prior(drift).is_err());
+    }
+    let raw = before_identity;
     let before_upgrade = o04_archive_upgrade_catalog_prior(raw.clone()).unwrap();
     assert_eq!(hash(&before_upgrade), O04_RUNTIME_GATE_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_upgrade.clone()).is_err());
@@ -1521,7 +1551,7 @@ pub(super) fn controls(root: &std::path::Path) {
     ] {
         assert!(project(PATH, PRIOR_BYTES, mutant).is_err());
     }
-    assert_eq!(physical_bytes(PATH, PRIOR_BYTES), raw.len());
+    assert_eq!(physical_bytes(PATH, PRIOR_BYTES), current_width);
     assert_eq!(physical_bytes("unlisted", 7), 7);
     let mut ci_workflow = std::fs::read(root.join(CI_WORKFLOW_PATH)).unwrap();
     let audit_workflow = project(
