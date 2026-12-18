@@ -118,9 +118,9 @@ const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
 // Reverse only the O04 runtime evidence and image process audit changes.
-const O04_RUNTIME_GATE_BYTES: usize = 298464;
+const O04_RUNTIME_GATE_BYTES: usize = 298490;
 const O04_RUNTIME_GATE_SHA: &str =
-    "902d3ddd0f7e8fac078396675380ace51cc13b670c1ad61389737623897061de";
+    "724ff4e7d7758e4ed7a005490d6879a9a3869654807f990fe6bcb31f4d15a72e";
 const O04_RUNTIME_GATE_EDITS: &[(usize, usize, &str)] = &[
     (78096, 31, ""),
     (80540, 4, ""),
@@ -133,13 +133,14 @@ const O04_RUNTIME_GATE_EDITS: &[(usize, usize, &str)] = &[
     (166255, 280, ""),
     (170562, 59, ""),
     (171913, 59, ""),
-    (182403, 267, ""),
-    (226685, 184, ""),
-    (227080, 25, ""),
-    (227126, 23, ""),
-    (230438, 98, ""),
-    (230550, 28, ""),
-    (239359, 178, ""),
+    (175311, 26, ""),
+    (182429, 267, ""),
+    (226711, 184, ""),
+    (227106, 25, ""),
+    (227152, 23, ""),
+    (230464, 98, ""),
+    (230576, 28, ""),
+    (239385, 178, ""),
 ];
 
 // Reverse only the reviewed native release version witness workflow changes.

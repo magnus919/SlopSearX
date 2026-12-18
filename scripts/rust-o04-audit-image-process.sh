@@ -6,7 +6,10 @@ case "${1:-}" in
   ssx-server|ssx-mcp|ssx-worker) service=$1 ;;
   *) exit 2 ;;
 esac
-[ "$#" = 2 ]
+if [ "$#" != 2 ] || ! printf '%s\n' "$2" | grep -Eq '^[0-9a-f]{64}$'; then
+  printf '%s\n' 'Missing or malformed service SHA-256 in the installed image manifest' >&2
+  exit 2
+fi
 [ "$(id -u)" = 65532 ]
 expected="/usr/local/bin/$service"
 [ "$(readlink /proc/1/exe)" = "$expected" ]
