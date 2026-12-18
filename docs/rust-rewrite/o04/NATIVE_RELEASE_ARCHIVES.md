@@ -2,8 +2,27 @@
 
 The **O04 native release archives** workflow builds and smoke-tests native
 archives on Linux x86-64, Linux ARM64, and Apple Silicon. Each qualification
-artifact includes the tarball, its digest, and a receipt for installing,
-reinstalling, and removing that exact release.
+artifact includes the tarball, its digest, and receipts for installing,
+reinstalling, running, and removing that exact release.
+
+The runtime smoke uses the managed `current/bin` installation on all three
+targets. It runs the installed CLI against the installed HTTP server, checks
+the version returned by discovery and OpenAPI, and retrieves private fixture
+results through the installed HTML and Atom parsers. It probes the server and
+worker, checks that the installed MCP service denies anonymous access, and
+observes one initialize request from the installed gateway reaching that MCP
+denial. The server, worker, MCP service, and disposable Valkey exit cleanly
+after SIGTERM. The test uses only the owned fixtures and a pinned Valkey build.
+The harness requires kernel-level denial of non-loopback IPv4 and IPv6
+connections before it starts any fixture or adapter process. Linux uses a
+private network namespace with an unprivileged child. Apple Silicon uses
+Seatbelt. A missing isolation prerequisite fails qualification.
+
+Release qualification reads the binary version from `/config` and
+`/openapi.json`. The T02-qualified `/health` payload still emits a literal
+`0.1.0`. Keeping that field aligned when the workspace version changes
+remains an open [#921](https://github.com/magnus919/SlopSearX/issues/921)
+packaging follow-up.
 
 Each archive also carries a CycloneDX SBOM sidecar and a receipt that binds the
 archive and SBOM digests to the source revision and target. Cargo Auditable
@@ -16,8 +35,10 @@ For an approved provenance rehearsal, dispatch that workflow on canonical
 `main` with `attest` enabled. After all three archive jobs pass, the provenance
 job takes the tarballs and SBOMs from that same run. It checks the version,
 target, source revision, and both digests against the archive metadata and
-SBOM receipt before requesting a GitHub Actions Sigstore attestation. The
-same bundle covers all three archives and their three SBOMs. The workflow
+SBOM receipt. It also requires the managed-install runtime receipt and matches
+the digest of each exercised binary against the manifest held inside the
+archive. It requests a GitHub Actions Sigstore attestation only after those
+checks pass. The same bundle covers all three archives and their three SBOMs. The workflow
 retains the bundle, digest bindings, and verification result for each file.
 
 Download an archive, its matching SBOM, and the provenance bundle from the
@@ -55,7 +76,9 @@ ssx --help
 
 To upgrade, verify and extract the newer archive, then run the same
 install command with the new release directory. The previous version
-stays available. Activate it by version if you need to roll back.
+stays available. Activate it by version if you need to roll back. The hosted
+archive smoke covers fresh installation and same-version reinstall. Installer
+fixtures cover cross-version activation and rollback with synthetic packages.
 
 ```sh
 ./scripts/install-native-release.sh activate "$prefix" "$previous_version"

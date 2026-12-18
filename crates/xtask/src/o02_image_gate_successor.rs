@@ -117,6 +117,22 @@ const CONSTRAINED_CI_WORKFLOW_SHA: &str =
 const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
+// Remove the exact managed archive runtime evidence projection.
+const O04_ARCHIVE_RUNTIME_CATALOG_BYTES: usize = 292052;
+const O04_ARCHIVE_RUNTIME_CATALOG_SHA: &str =
+    "3fab61ab41de21ea0ad694d91a0ead8efe70aa6b35487f7134aa2f8f91c06a03";
+const O04_ARCHIVE_RUNTIME_CATALOG_INSERTIONS: &[(usize, usize)] = &[
+    (130118, 169),
+    (130860, 169),
+    (135479, 533),
+    (138295, 59),
+    (139067, 1314),
+    (143542, 55),
+    (144392, 169),
+    (145134, 169),
+    (148982, 2198),
+];
+
 // Restore the pre-Atom-packaging workflow catalog before the existing custody chain.
 const O04_ATOM_CATALOG_BYTES: usize = 287217;
 const O04_ATOM_CATALOG_SHA: &str =
@@ -483,7 +499,7 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => O04_ATOM_CATALOG_BYTES,
+        (PATH, PRIOR_BYTES) => O04_ARCHIVE_RUNTIME_CATALOG_BYTES,
         (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CONSTRAINED_CI_WORKFLOW_BYTES,
         _ => expected,
     }
@@ -506,6 +522,17 @@ fn reverse_integration_edits(
         return Err("O02 CI successor: exact reconstructed predecessor required".into());
     }
     Ok(raw)
+}
+
+fn o04_archive_runtime_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
+    reverse_integration_edits(
+        raw,
+        O04_ARCHIVE_RUNTIME_CATALOG_BYTES,
+        O04_ARCHIVE_RUNTIME_CATALOG_SHA,
+        O04_ATOM_CATALOG_BYTES,
+        O04_ATOM_CATALOG_SHA,
+        O04_ARCHIVE_RUNTIME_CATALOG_INSERTIONS,
+    )
 }
 
 fn o04_atom_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
@@ -961,7 +988,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
-    let raw = o04_atom_catalog_prior(raw)?;
+    let raw = o04_atom_catalog_prior(o04_archive_runtime_catalog_prior(raw)?)?;
     let raw = o04_jev_catalog_prior(o07_operator_catalog_prior(raw)?)?;
     let raw = o04_image_promotion_catalog_prior(w10_acceptance_catalog_prior(raw)?)?;
     let raw = o04_image_release_identity_catalog_prior(raw)?;
@@ -1102,15 +1129,27 @@ pub(super) fn controls(root: &std::path::Path) {
     let raw = std::fs::read(root.join(PATH)).unwrap();
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
-    let before_atom = o04_atom_catalog_prior(raw.clone()).unwrap();
+    let before_runtime = o04_archive_runtime_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_runtime), O04_ATOM_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_runtime.clone()).is_err());
+    for &(start, _) in O04_ARCHIVE_RUNTIME_CATALOG_INSERTIONS {
+        let mut changed = raw.clone();
+        changed[start] ^= 1;
+        assert!(o04_archive_runtime_catalog_prior(changed).is_err());
+    }
+    let mut changed_unrelated = raw.clone();
+    changed_unrelated[0] ^= 1;
+    assert!(o04_archive_runtime_catalog_prior(changed_unrelated).is_err());
+
+    let before_atom = o04_atom_catalog_prior(before_runtime.clone()).unwrap();
     assert_eq!(hash(&before_atom), O07_OPERATOR_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_atom.clone()).is_err());
     for &(start, _) in O04_ATOM_CATALOG_INSERTIONS {
-        let mut changed_atom = raw.clone();
+        let mut changed_atom = before_runtime.clone();
         changed_atom[start] ^= 1;
         assert!(o04_atom_catalog_prior(changed_atom).is_err());
     }
-    let mut changed_unrelated = raw.clone();
+    let mut changed_unrelated = before_runtime;
     changed_unrelated[0] ^= 1;
     assert!(o04_atom_catalog_prior(changed_unrelated).is_err());
     let before_o07 = o07_operator_catalog_prior(before_atom.clone()).unwrap();
