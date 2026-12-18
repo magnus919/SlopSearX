@@ -117,6 +117,20 @@ const CONSTRAINED_CI_WORKFLOW_SHA: &str =
 const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
+// Reverse the O04 real-archive upgrade qualification before the runtime gate.
+const O04_ARCHIVE_UPGRADE_CATALOG_BYTES: usize = 300700;
+const O04_ARCHIVE_UPGRADE_CATALOG_SHA: &str =
+    "cf7e03c7c5d91be50ab2db1a3e19241d574bc380fceb3a021b38c58e2db1082d";
+const O04_ARCHIVE_UPGRADE_CATALOG_EDITS: &[(usize, usize, &str)] = &[
+    (131588, 131, ""),
+    (133061, 131, ""),
+    (134569, 1, "5"),
+    (146052, 310, ""),
+    (147225, 44, ""),
+    (148249, 131, ""),
+    (149722, 131, ""),
+];
+
 // Reverse only the O04 runtime evidence and image process audit changes.
 const O04_RUNTIME_GATE_BYTES: usize = 299822;
 const O04_RUNTIME_GATE_SHA: &str =
@@ -607,7 +621,7 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => O04_RUNTIME_GATE_BYTES,
+        (PATH, PRIOR_BYTES) => O04_ARCHIVE_UPGRADE_CATALOG_BYTES,
         (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CONSTRAINED_CI_WORKFLOW_BYTES,
         _ => expected,
     }
@@ -628,6 +642,21 @@ fn reverse_integration_edits(
     }
     if raw.len() != prior_bytes || hash(&raw) != prior_sha {
         return Err("O02 CI successor: exact reconstructed predecessor required".into());
+    }
+    Ok(raw)
+}
+
+fn o04_archive_upgrade_catalog_prior(mut raw: Vec<u8>) -> Result<Vec<u8>> {
+    if raw.len() != O04_ARCHIVE_UPGRADE_CATALOG_BYTES
+        || hash(&raw) != O04_ARCHIVE_UPGRADE_CATALOG_SHA
+    {
+        return Err("O02 CI successor: exact current O04 archive-upgrade catalog required".into());
+    }
+    for &(offset, length, prior) in O04_ARCHIVE_UPGRADE_CATALOG_EDITS.iter().rev() {
+        raw.splice(offset..offset + length, prior.bytes());
+    }
+    if raw.len() != O04_RUNTIME_GATE_BYTES || hash(&raw) != O04_RUNTIME_GATE_SHA {
+        return Err("O02 CI successor: exact pre-archive-upgrade catalog required".into());
     }
     Ok(raw)
 }
@@ -1130,6 +1159,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
+    let raw = o04_archive_upgrade_catalog_prior(raw)?;
     let raw = o04_release_version_catalog_prior(o04_runtime_gate_prior(raw)?)?;
     let raw = o04_atom_catalog_prior(o04_archive_runtime_catalog_prior(raw)?)?;
     let raw = o04_jev_catalog_prior(o07_operator_catalog_prior(raw)?)?;
@@ -1272,6 +1302,17 @@ pub(super) fn controls(root: &std::path::Path) {
     let raw = std::fs::read(root.join(PATH)).unwrap();
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
+    let before_upgrade = o04_archive_upgrade_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_upgrade), O04_RUNTIME_GATE_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_upgrade.clone()).is_err());
+    for position in
+        std::iter::once(0).chain(O04_ARCHIVE_UPGRADE_CATALOG_EDITS.iter().map(|edit| edit.0))
+    {
+        let mut drift = raw.clone();
+        drift[position] ^= 1;
+        assert!(o04_archive_upgrade_catalog_prior(drift).is_err());
+    }
+    let raw = before_upgrade;
     let before_gate = o04_runtime_gate_prior(raw.clone()).unwrap();
     assert_eq!(hash(&before_gate), O04_RELEASE_VERSION_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_gate.clone()).is_err());
