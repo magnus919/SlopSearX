@@ -8,6 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod identity;
 mod saved_events;
 mod saved_workflows;
 mod search_state;
@@ -16,7 +17,7 @@ mod staged;
 const BASELINE: &str = "577973146b9c78c212dc6005a603156eb9cd65d7";
 const LEGACY_SOURCE: &str = "slopsearx/research_store.py";
 pub(super) const INCOMPLETE: &str =
-    "G04 remains incomplete. Scoped private research rollback rehearsal passed.";
+    "G04 remains incomplete. Scoped private state rehearsals passed.";
 const LEGACY_SCRIPT: &str =
     "crates/ssx-infra/src/valkey/scripts/research_idempotent_create_script.lua";
 const CASES: [(&str, &str); 2] = [
@@ -158,6 +159,14 @@ fn scope(root: &Path) -> Result<Value> {
             }
             "state.engine_rate_window" => Some("controlled_fixture_drain"),
             "state.upstream_cooldown" => Some("shared_fixture_expiry"),
+            "state.oauth_access"
+            | "state.oauth_client"
+            | "state.oauth_code"
+            | "state.oauth_refresh"
+            | "state.portal_oidc_transaction"
+            | "state.portal_session" => Some("exclusive_fixture_drain_reissue"),
+            "state.portal_rate_limit" => Some("controlled_fixture_drain"),
+            "state.portal_audit" => Some("preserved_fixture_evidence"),
             _ => None,
         };
         let stage = match id {
@@ -202,7 +211,8 @@ fn scope(root: &Path) -> Result<Value> {
             "exact rollback image and exclusive writer recovery for retrieval receipts",
             "staged exclusive writer drain and reconciliation of unresolved external outcomes",
             "saved-event reverse readers from the exact rollback image and unsupported cursor projections",
-            "OAuth reauthorization and browser relogin under exclusive writer handoff",
+            "approved OAuth reauthorization and browser relogin with exact rollback images and writer shutdown proof",
+            "browser workflow admission reconciliation and old outcome recovery",
             "operator drain for legacy quota writers, unresolved bucket provenance and remaining quota evidence",
             "remaining observation evidence, exact rollback image and timed rehearsal"
         ]
@@ -328,6 +338,7 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     let staged_pins = staged::Pins::capture(root, records)?;
     let workflow_pins = saved_workflows::Pins::capture(root, records)?;
     let search_pins = search_state::Pins::capture(root, records)?;
+    let identity_pins = identity::Pins::capture(root, records)?;
     let stdout = command(
         root,
         "cargo",
@@ -351,6 +362,7 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     let staged = staged::execute(root, records)?;
     let workflows = saved_workflows::execute(root, records)?;
     let search = search_state::execute(root, records)?;
+    let identity = identity::execute(root, records)?;
     let legacy = fs::read(root.join(LEGACY_SOURCE)).map_err(|error| error.to_string())?;
     if digest(&legacy) != legacy_sha {
         return Err("G04 legacy research source changed during the rehearsal".into());
@@ -359,8 +371,9 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     staged_pins.revalidate(root)?;
     workflow_pins.revalidate(root)?;
     search_pins.revalidate(root)?;
+    identity_pins.revalidate(root)?;
     crate::partial_evidence::defer_all(
-        [census, research, saved, staged, workflows, search],
+        [census, research, saved, staged, workflows, search, identity],
         records,
     );
     Ok(())

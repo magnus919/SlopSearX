@@ -950,6 +950,12 @@ jobs:
       - name: Native Valkey ownership and lifecycle evidence
         run: cargo xtask check F07 --output target/rust-evidence/F07.json
 
+      - name: G04 private identity drain and rollback
+        if: ${{ runner.arch == 'X64' }}
+        timeout-minutes: 12
+        shell: bash
+        run: bash crates/ssx-infra/tests/support/g04_identity_qualify.sh
+
       - name: Saved definitions revisions and schedule claim evidence
         run: cargo xtask check W00 --output target/rust-evidence/W00.json
 
