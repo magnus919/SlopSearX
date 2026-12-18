@@ -10,6 +10,7 @@ use std::{
 
 mod saved_events;
 mod saved_workflows;
+mod search_state;
 mod staged;
 
 const BASELINE: &str = "577973146b9c78c212dc6005a603156eb9cd65d7";
@@ -150,6 +151,15 @@ fn scope(root: &Path) -> Result<Value> {
                 "G04 state inventory needs reviewed reconciliation for {id}"
             ));
         }
+        let disposition = match id {
+            "state.retrieval_receipt" => Some("durable_fixture_read"),
+            "state.canonical_search_cache" | "state.answer_cache" | "state.suggestion_cache" => {
+                Some("derived_fixture_recompute")
+            }
+            "state.engine_rate_window" => Some("controlled_fixture_drain"),
+            "state.upstream_cooldown" => Some("shared_fixture_expiry"),
+            _ => None,
+        };
         let stage = match id {
             "state.research_job"
             | "state.research_budget"
@@ -166,12 +176,14 @@ fn scope(root: &Path) -> Result<Value> {
             | "state.staged_admission_index"
             | "state.staged_lease_budget" => "scoped_fixture_only",
             "state.oauth_client_file" | "state.portal_membership" => "separate_non_valkey_owner",
+            _ if disposition.is_some() => "scoped_fixture_only",
             _ => "rehearsal_open",
         };
-        if rows
-            .insert(id, json!({"id":id,"owner":owner,"stage":stage}))
-            .is_some()
-        {
+        let mut row = json!({"id":id,"owner":owner,"stage":stage});
+        if let Some(disposition) = disposition {
+            row["fixture_disposition"] = json!(disposition);
+        }
+        if rows.insert(id, row).is_some() {
             return Err(format!("duplicate G04 state record {id}"));
         }
     }
@@ -187,11 +199,12 @@ fn scope(root: &Path) -> Result<Value> {
             "production operator commands and restore drills for remaining namespaces",
             "approved handling for legacy alias collisions and unresolved authority",
             "exclusive saved-workflow writer drain and same-ID admission safety with retained tombstones",
-            "independent W07 retrieval receipt recovery",
+            "exact rollback image and exclusive writer recovery for retrieval receipts",
             "staged exclusive writer drain and reconciliation of unresolved external outcomes",
             "saved-event reverse readers from the exact rollback image and unsupported cursor projections",
             "OAuth reauthorization and browser relogin under exclusive writer handoff",
-            "remaining quota and observation evidence, exact rollback image and timed rehearsal"
+            "operator drain for legacy quota writers, unresolved bucket provenance and remaining quota evidence",
+            "remaining observation evidence, exact rollback image and timed rehearsal"
         ]
     }))
 }
@@ -314,6 +327,7 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     let saved_pins = saved_events::LegacyPins::capture(root, records)?;
     let staged_pins = staged::Pins::capture(root, records)?;
     let workflow_pins = saved_workflows::Pins::capture(root, records)?;
+    let search_pins = search_state::Pins::capture(root, records)?;
     let stdout = command(
         root,
         "cargo",
@@ -336,6 +350,7 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     let saved = saved_events::execute(root, records)?;
     let staged = staged::execute(root, records)?;
     let workflows = saved_workflows::execute(root, records)?;
+    let search = search_state::execute(root, records)?;
     let legacy = fs::read(root.join(LEGACY_SOURCE)).map_err(|error| error.to_string())?;
     if digest(&legacy) != legacy_sha {
         return Err("G04 legacy research source changed during the rehearsal".into());
@@ -343,6 +358,10 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     saved_pins.revalidate(root)?;
     staged_pins.revalidate(root)?;
     workflow_pins.revalidate(root)?;
-    crate::partial_evidence::defer_all([census, research, saved, staged, workflows], records);
+    search_pins.revalidate(root)?;
+    crate::partial_evidence::defer_all(
+        [census, research, saved, staged, workflows, search],
+        records,
+    );
     Ok(())
 }
