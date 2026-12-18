@@ -97,8 +97,10 @@ install command with the new release directory. The previous version
 stays available. Activate it by version if you need to roll back.
 
 On each supported target, the hosted workflow also builds a private prerelease
-from the same source with only inherited Cargo workspace versions changed. It
-uses the two real archives on one dedicated prefix and runs private fixture
+from the same source with a version-only Cargo delta. It gives
+`ssx-owned-budget` its original explicit version in that fixture to satisfy
+libxml's exact dependency and preserve the corresponding lock row. It uses
+the two real archives on one dedicated prefix and runs private fixture
 journeys after the older install, upgrade, and rollback. It checks the installed
 versions and all eight binary digests at each transition, rejects an older
 install's attempted upgrade after corrupting the extracted candidate, and

@@ -77,11 +77,11 @@ node=$(command -v node)
   > "$qualification/fixture-versions.json"
 fixture_version=$(jq -er '.fixture_version' "$qualification/fixture-versions.json")
 [[ "$fixture_version" != "$version" ]]
-printf 'Cargo.lock\nCargo.toml\n' | cmp - <(git -C "$fixture_source" diff --name-only)
+printf 'Cargo.lock\nCargo.toml\ncrates/ssx-owned-budget/Cargo.toml\n' | cmp - <(git -C "$fixture_source" diff --name-only)
 source_date=$(git -C "$workspace" show -s --format=%aI "$revision")
 GIT_AUTHOR_DATE="$source_date" GIT_COMMITTER_DATE="$source_date" git -C "$fixture_source" \
   -c user.name='O04 archive fixture' -c user.email='archive-fixture@slopsearx.invalid' -c commit.gpgSign=false \
-  commit -q --signoff -m 'test: derive an unpublished O04 archive version' -- Cargo.toml Cargo.lock
+  commit -q --signoff -m 'test: derive an unpublished O04 archive version' -- Cargo.toml Cargo.lock crates/ssx-owned-budget/Cargo.toml
 fixture_revision=$(git -C "$fixture_source" rev-parse HEAD)
 fixture_tree=$(git -C "$fixture_source" rev-parse HEAD^{tree})
 [[ "$(git -C "$fixture_source" rev-parse HEAD^)" == "$revision" ]]

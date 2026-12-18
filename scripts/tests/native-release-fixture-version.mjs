@@ -1,6 +1,7 @@
 // Prepares an unpublished, version-only source fixture for the archive lifecycle.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 
@@ -24,7 +25,25 @@ function workspaceVersions() {
 }
 
 const before = workspaceVersions();
-const versions = new Map(before.filter(({ inherits }) => inherits).map(({ name, version }) => [name, version]));
+const budgetName = 'ssx-owned-budget';
+const budgetPath = 'crates/ssx-owned-budget/Cargo.toml';
+const budget = before.find(({ name }) => name === budgetName);
+assert.ok(budget?.inherits && budget.version === releaseVersion, 'original owned-budget version');
+const libxml = readFileSync(join(source, 'vendor/libxml/Cargo.toml'), 'utf8');
+const libxmlBudget = [
+  '[dependencies.ssx-owned-budget]',
+  'path = "../../crates/ssx-owned-budget"',
+  'version = "=' + budget.version + '"',
+  '',
+].join('\n');
+assert.ok(libxml.includes(libxmlBudget), 'keep the pinned vendored dependency on its original version');
+const budgetManifest = readFileSync(join(source, budgetPath), 'utf8');
+const inheritedBudgetVersion = /^version\.workspace = true$/m;
+assert.match(budgetManifest, inheritedBudgetVersion);
+const fixedBudgetManifest = budgetManifest.replace(inheritedBudgetVersion, 'version = "' + budget.version + '"');
+
+const versions = new Map(before.filter(({ inherits, name }) => inherits && name !== budgetName)
+  .map(({ name, version }) => [name, version]));
 assert.ok(versions.size > 0 && [...versions.values()].every((version) => version === releaseVersion));
 for (const name of ['ssx-cli', 'ssx-server', 'ssx-worker', 'ssx-mcp', 'ssx-gateway', 'ssx-healthcheck', 'ssx-infra', 'ssx-http']) {
   assert.ok(versions.has(name), name + ' must inherit the release version');
@@ -50,10 +69,27 @@ const fixtureLock = lock.split(separator).map((entry) => {
   selected.add(name);
   return 'name = "' + name + '"\nversion = "' + fixtureVersion + '"' + entry.slice(header.length);
 }).join(separator);
-assert.deepEqual([...selected].sort(), [...versions.keys()].sort(), 'all inherited workspace lock rows');
+assert.deepEqual([...selected].sort(), [...versions.keys()].sort(), 'all versioned workspace lock rows');
+const budgetRows = lock.split(separator).filter((row) => row.startsWith('name = "' + budgetName + '"\n'));
+assert.equal(budgetRows.length, 1, 'one original owned-budget lock row');
+const [budgetRow] = budgetRows;
+assert.ok(budgetRow.startsWith('name = "' + budgetName + '"\nversion = "' + budget.version + '"\n'));
+assert.ok(fixtureLock.split(separator).includes(budgetRow), 'owned-budget lock row must stay byte-identical');
 writeFileSync(manifestPath, replacement);
 writeFileSync(lockPath, fixtureLock);
+writeFileSync(join(source, budgetPath), fixedBudgetManifest);
 
-const expected = before.map((pkg) => pkg.inherits ? { ...pkg, version: fixtureVersion } : pkg);
+const expected = before.map((pkg) => {
+  if (pkg.name === budgetName) return { ...pkg, inherits: false };
+  return pkg.inherits ? { ...pkg, version: fixtureVersion } : pkg;
+});
 assert.deepEqual(workspaceVersions(), expected);
-console.log(JSON.stringify({ release_version: releaseVersion, fixture_version: fixtureVersion, packages: [...selected].sort() }));
+console.log(JSON.stringify({
+  release_version: releaseVersion,
+  fixture_version: fixtureVersion,
+  packages: [...selected].sort(),
+  retained_dependency: {
+    name: budgetName, version: budget.version, manifest: budgetPath,
+    lock_row_sha256: createHash('sha256').update(budgetRow).digest('hex'),
+  },
+}));
