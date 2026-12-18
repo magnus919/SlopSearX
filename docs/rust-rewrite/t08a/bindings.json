@@ -69,8 +69,8 @@
     },
     {
       "path": ".github/workflows/rust.yml",
-      "bytes": 77269,
-      "sha256": "e2f3949b89878242fcb331b66370d8c122b360371ab9817f86fcf8e043a41719",
+      "bytes": 77485,
+      "sha256": "21c90b3c556e9b9627e395bc3997b16850941f9bca962e12831cbc90c1af6403",
       "mode": 420,
       "unix_modes": [
         420
@@ -411,8 +411,8 @@
     },
     {
       "path": "crates/xtask/src/o02_image_gate_successor.rs",
-      "bytes": 79001,
-      "sha256": "aaf783088ca1077ed5f2619bc97e8362e3249eb576c478017069556e57fe6eb6",
+      "bytes": 80532,
+      "sha256": "ed4055e88e8a9ac7836a3066ecfc636df5d9682f96983a9aef18d91f0eb2ed97",
       "mode": 420,
       "unix_modes": [
         420
@@ -681,8 +681,8 @@
     },
     {
       "path": "docs/rust-rewrite/ci/gates.json",
-      "bytes": 296413,
-      "sha256": "8101a9d578146dc156678b6f7de5af191c6296cbd2ba176eb4f932d845f5e531",
+      "bytes": 296801,
+      "sha256": "92771e0eac3465c323bd87cbad1e409ffc0edd95678eb7968f053188dcd4c735",
       "mode": 420,
       "unix_modes": [
         420

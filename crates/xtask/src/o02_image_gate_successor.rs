@@ -559,6 +559,11 @@ const INTEGRATION_CATALOG_EDITS: &[(usize, usize)] = &[
     (183102, 1981),
 ];
 
+const G04_IDENTITY_CATALOG_BYTES: usize = 296801;
+const G04_IDENTITY_CATALOG_SHA: &str =
+    "92771e0eac3465c323bd87cbad1e409ffc0edd95678eb7968f053188dcd4c735";
+const G04_IDENTITY_CATALOG_INSERTIONS: &[(usize, usize)] = &[(232631, 296), (239335, 92)];
+
 fn hash(raw: &[u8]) -> String {
     Sha256::digest(raw)
         .iter()
@@ -567,7 +572,7 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => O04_RELEASE_VERSION_CATALOG_BYTES,
+        (PATH, PRIOR_BYTES) => G04_IDENTITY_CATALOG_BYTES,
         (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CONSTRAINED_CI_WORKFLOW_BYTES,
         _ => expected,
     }
@@ -590,6 +595,17 @@ fn reverse_integration_edits(
         return Err("O02 CI successor: exact reconstructed predecessor required".into());
     }
     Ok(raw)
+}
+
+fn g04_identity_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
+    reverse_integration_edits(
+        raw,
+        G04_IDENTITY_CATALOG_BYTES,
+        G04_IDENTITY_CATALOG_SHA,
+        O04_RELEASE_VERSION_CATALOG_BYTES,
+        O04_RELEASE_VERSION_CATALOG_SHA,
+        G04_IDENTITY_CATALOG_INSERTIONS,
+    )
 }
 
 fn o04_release_version_catalog_prior(mut raw: Vec<u8>) -> Result<Vec<u8>> {
@@ -1075,7 +1091,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
-    let raw = o04_release_version_catalog_prior(raw)?;
+    let raw = o04_release_version_catalog_prior(g04_identity_catalog_prior(raw)?)?;
     let raw = o04_atom_catalog_prior(o04_archive_runtime_catalog_prior(raw)?)?;
     let raw = o04_jev_catalog_prior(o07_operator_catalog_prior(raw)?)?;
     let raw = o04_image_promotion_catalog_prior(w10_acceptance_catalog_prior(raw)?)?;
@@ -1212,11 +1228,36 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     }
     Ok(prior)
 }
+#[test]
+fn g04_current_catalog_rejects_missing_or_mutated_layer() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let raw = std::fs::read(root.join(PATH)).unwrap();
+    assert_eq!(physical_bytes(PATH, PRIOR_BYTES), raw.len());
+    assert_eq!(
+        hash(&project(PATH, PRIOR_BYTES, raw.clone()).unwrap()),
+        PRIOR_SHA
+    );
+    let g04_prior = g04_identity_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&g04_prior), O04_RELEASE_VERSION_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, g04_prior.clone()).is_err());
+    for offset in [
+        0,
+        G04_IDENTITY_CATALOG_INSERTIONS[0].0,
+        G04_IDENTITY_CATALOG_INSERTIONS[1].0,
+    ] {
+        let mut changed = raw.clone();
+        changed[offset] ^= 1;
+        assert!(g04_identity_catalog_prior(changed).is_err());
+    }
+}
+
 #[cfg(test)]
 pub(super) fn controls(root: &std::path::Path) {
     let raw = std::fs::read(root.join(PATH)).unwrap();
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
+    let current_width = raw.len();
+    let raw = g04_identity_catalog_prior(raw).unwrap();
     let before_release_version = o04_release_version_catalog_prior(raw.clone()).unwrap();
     assert_eq!(
         hash(&before_release_version),
@@ -1416,7 +1457,7 @@ pub(super) fn controls(root: &std::path::Path) {
     ] {
         assert!(project(PATH, PRIOR_BYTES, mutant).is_err());
     }
-    assert_eq!(physical_bytes(PATH, PRIOR_BYTES), raw.len());
+    assert_eq!(physical_bytes(PATH, PRIOR_BYTES), current_width);
     assert_eq!(physical_bytes("unlisted", 7), 7);
     let mut ci_workflow = std::fs::read(root.join(CI_WORKFLOW_PATH)).unwrap();
     let audit_workflow = project(

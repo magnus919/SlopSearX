@@ -103,7 +103,7 @@ impl<'a> Store<'a> {
         store
     }
 
-    fn socket(&self) -> PathBuf {
+    pub fn socket(&self) -> PathBuf {
         self.directory.join("s.sock")
     }
 
