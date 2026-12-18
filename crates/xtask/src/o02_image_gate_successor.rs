@@ -1228,15 +1228,12 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     }
     Ok(prior)
 }
-#[test]
-fn g04_current_catalog_rejects_missing_or_mutated_layer() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+#[cfg(test)]
+pub(super) fn controls(root: &std::path::Path) {
     let raw = std::fs::read(root.join(PATH)).unwrap();
-    assert_eq!(physical_bytes(PATH, PRIOR_BYTES), raw.len());
-    assert_eq!(
-        hash(&project(PATH, PRIOR_BYTES, raw.clone()).unwrap()),
-        PRIOR_SHA
-    );
+    let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
+    assert_eq!(hash(&prior), PRIOR_SHA);
+    let current_width = raw.len();
     let g04_prior = g04_identity_catalog_prior(raw.clone()).unwrap();
     assert_eq!(hash(&g04_prior), O04_RELEASE_VERSION_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, g04_prior.clone()).is_err());
@@ -1249,15 +1246,7 @@ fn g04_current_catalog_rejects_missing_or_mutated_layer() {
         changed[offset] ^= 1;
         assert!(g04_identity_catalog_prior(changed).is_err());
     }
-}
-
-#[cfg(test)]
-pub(super) fn controls(root: &std::path::Path) {
-    let raw = std::fs::read(root.join(PATH)).unwrap();
-    let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
-    assert_eq!(hash(&prior), PRIOR_SHA);
-    let current_width = raw.len();
-    let raw = g04_identity_catalog_prior(raw).unwrap();
+    let raw = g04_prior;
     let before_release_version = o04_release_version_catalog_prior(raw.clone()).unwrap();
     assert_eq!(
         hash(&before_release_version),

@@ -10,7 +10,7 @@ mod native;
 mod persistence;
 
 use persistence::{Binary, Store, checkpoint_hex, query, server_ms, sha256};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
     os::unix::fs::FileTypeExt as _,
@@ -399,9 +399,11 @@ async fn g04_identity_handoff_restart_and_rollback() {
             .unwrap(),
         3
     );
-    assert_eq!(wins.into_iter().filter(|won| *won).count(), 1);
+    let promotion_winners = wins.into_iter().filter(|won| *won).count();
+    assert_eq!(promotion_winners, 1);
+    let winning_child = wins.iter().position(|won| *won).unwrap();
     let active_owner = owner(&source);
-    assert!(matches!(active_owner.as_str(), "native:a" | "native:b"));
+    assert_eq!(active_owner, candidates[winning_child]);
     let no_legacy_writes = image(&source);
     assert!(legacy::Legacy::seed(&source, false).is_none());
     assert_eq!(image(&source), no_legacy_writes);
@@ -474,7 +476,7 @@ async fn g04_identity_handoff_restart_and_rollback() {
             "schema":"g04-private-identity-handoff/1",
             "legacy_retired":legacy_keys.len(),
             "native_retired":native_keys.len(),
-            "independent_promotion_winners":1,
+            "independent_promotion_winners":promotion_winners,
             "old_checkpoint":{"sha256":sha256(&old_checkpoint),"elapsed_us":held_backup_us,"restart_us":held_restart_us},
             "rollback_checkpoint":{"sha256":sha256(&rollback_checkpoint),"elapsed_us":rollback_backup_us,"restore_us":rollback_restore_us},
             "legacy_audit_deadline_ms":held[legacy_audit].1,
