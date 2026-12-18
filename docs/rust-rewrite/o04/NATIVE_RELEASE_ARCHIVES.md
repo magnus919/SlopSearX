@@ -17,6 +17,15 @@ The harness requires kernel-level denial of non-loopback IPv4 and IPv6
 connections before it starts any fixture or adapter process. Linux uses a
 private network namespace with an unprivileged child. Apple Silicon uses
 Seatbelt. A missing isolation prerequisite fails qualification.
+Qualification checks the child PID that owns every service listener before
+probing it. The installed healthcheck has a fixed loopback address on port
+8080, so the smoke requires an exclusive bind there.
+
+Pull requests and pushes affecting packaging, build manifests, or archive
+test code trigger this qualification selectively. Before promoting any
+distribution candidate, run the archive workflow on canonical `main` and
+verify that its source revision is exactly the candidate SHA. An earlier
+successful run cannot qualify binaries built from a later source revision.
 
 Release qualification reads the binary version from `/config` and
 `/openapi.json`. The T02-qualified `/health` payload still emits a literal

@@ -118,19 +118,23 @@ const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
 // Remove the exact managed archive runtime evidence projection.
-const O04_ARCHIVE_RUNTIME_CATALOG_BYTES: usize = 292052;
+const O04_ARCHIVE_RUNTIME_CATALOG_BYTES: usize = 292459;
 const O04_ARCHIVE_RUNTIME_CATALOG_SHA: &str =
-    "3fab61ab41de21ea0ad694d91a0ead8efe70aa6b35487f7134aa2f8f91c06a03";
+    "b0d722c1d0b794fe4fa8b575f50d1f74001ee1ccf82b465a4a660f2fb7825cf7";
 const O04_ARCHIVE_RUNTIME_CATALOG_INSERTIONS: &[(usize, usize)] = &[
     (130118, 169),
-    (130860, 169),
-    (135479, 533),
-    (138295, 59),
-    (139067, 1314),
-    (143542, 55),
-    (144392, 169),
-    (145134, 169),
-    (148982, 2198),
+    (130347, 78),
+    (130938, 169),
+    (131167, 78),
+    (135635, 533),
+    (138451, 59),
+    (139223, 1314),
+    (143698, 55),
+    (144548, 169),
+    (144777, 78),
+    (145368, 169),
+    (145597, 78),
+    (149294, 2293),
 ];
 
 // Restore the pre-Atom-packaging workflow catalog before the existing custody chain.

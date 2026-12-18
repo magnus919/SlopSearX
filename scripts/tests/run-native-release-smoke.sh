@@ -20,7 +20,7 @@ case "$(/usr/bin/uname -s)" in
     # Trusted fixed system commands enter an owned namespace and configure lo.
     # Candidate code starts only after credentials and capabilities are dropped.
     exec /usr/bin/sudo -n /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
-      /usr/bin/unshare --net --pid --fork --kill-child -- /bin/bash --noprofile --norc -ceu '
+      /usr/bin/unshare --net --pid --fork --kill-child --mount-proc -- /bin/bash --noprofile --norc -ceu '
         host_netns=$1
         uid=$2
         gid=$3

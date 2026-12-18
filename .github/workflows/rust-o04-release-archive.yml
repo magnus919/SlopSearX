@@ -13,6 +13,8 @@ on:
       - 'scripts/rust-valkey-build.sh'
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - 'crates/**/Cargo.toml'
+      - 'crates/**/build.rs'
       - 'rust-toolchain.toml'
       - 'LICENSE'
       - '.cargo/**'
@@ -29,6 +31,8 @@ on:
       - 'scripts/rust-valkey-build.sh'
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - 'crates/**/Cargo.toml'
+      - 'crates/**/build.rs'
       - 'rust-toolchain.toml'
       - 'LICENSE'
       - '.cargo/**'
@@ -355,6 +359,7 @@ jobs:
                   (.isolation.uid | type == "number" and . > 0) and
                   (.isolation.ipv4 | denied) and (.isolation.ipv6 | denied) and
                   .owned_upstream_requests == ["wiki:opensearch","wiki:query","/html","/atom"] and
+                  .owned_listeners == ["ssx-server","ssx-worker","ssx-mcp","valkey-server"] and
                   .server == {health:"passed",readiness:"passed",release_version:$version,sigterm_exit:0} and
                   .worker == {readiness:"passed",sigterm_exit:0} and .mcp == {anonymous_status:401,sigterm_exit:0} and
                   .client == {wiki:"passed",native_html:"passed",native_atom:"passed"} and

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, readFile, readlink, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, readlink, realpath, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createConnection } from 'node:net';
 import { basename, isAbsolute, join } from 'node:path';
@@ -100,10 +100,28 @@ function start(path, args, env, keepInput = false) {
   return process;
 }
 
+function childDiagnostic(process) {
+  // Record fixed classifications and known argument names. Child output can
+  // contain endpoint URLs or credentials, so it does not belong in CI logs.
+  const diagnostic = [
+    ['unexpected argument', 'CLI rejected an argument'],
+    ['required arguments were not provided', 'CLI requires an argument'],
+    ['invalid value for', 'CLI rejected an argument value'],
+    ['VALKEY_URL is required for native search', 'HTTP server requires Valkey configuration'],
+    ['Valkey is unavailable', 'Valkey did not become usable'],
+    ['Could not connect to the remote MCP server', 'gateway could not establish an MCP session'],
+    ['Address already in use', 'configured loopback port is in use'],
+    ['requires the packaged Atom parser helper', 'the sibling Atom helper was unavailable'],
+  ].find(([message]) => process.stderr.includes(message))?.[1];
+  const flags = [...new Set(process.stderr.match(/--(?:address|readiness-listen|listen|engine|engines|remote|json)\b/g) ?? [])];
+  if (diagnostic) return ' (' + [diagnostic, ...flags].join(' ') + ')';
+  return process.stderr ? ' (child stderr redacted)' : '';
+}
+
 async function finish(process, expectedCode = 0) {
   const actual = await bounded(process.done, process.name);
   if (process.error) throw process.error;
-  assert.deepEqual(actual, { code: expectedCode, signal: null }, process.name + ' exit');
+  assert.deepEqual(actual, { code: expectedCode, signal: null }, process.name + ' exit' + childDiagnostic(process));
   return process.stdout;
 }
 
@@ -116,7 +134,7 @@ async function ready(process, predicate) {
   const deadline = Date.now() + 7000;
   while (Date.now() < deadline) {
     if (process.error) throw process.error;
-    assert.equal(process.completion, null, process.name + ' exited before readiness');
+    assert.equal(process.completion, null, process.name + ' exited before readiness' + childDiagnostic(process));
     const line = process.stdout.split('\n').slice(0, -1).find(predicate);
     if (line) return line;
     await delay(25);
@@ -129,22 +147,59 @@ function localUrl(address) {
   return new URL('http://' + address);
 }
 
-async function listen(handler) {
+async function listen(handler, port = 0) {
   const server = createServer(handler);
   listeners.add(server);
   await bounded(new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(0, loopback, resolve);
+    server.listen(port, loopback, resolve);
   }), 'loopback listener');
   return server;
 }
 
-async function freePort() {
-  const server = await listen((_, response) => response.end());
-  const port = server.address().port;
+async function freePort(port = 0) {
+  const server = await listen((_, response) => response.end(), port);
+  const ownedPort = server.address().port;
   await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   listeners.delete(server);
-  return port;
+  return ownedPort;
+}
+
+async function linuxListener(pid, port) {
+  const portHex = port.toString(16).toUpperCase().padStart(4, '0');
+  const listeners = (await readFile('/proc/net/tcp', 'utf8')).trim().split('\n').slice(1)
+    .map((line) => line.trim().split(/\s+/))
+    .filter((fields) => fields[1].endsWith(':' + portHex) && fields[3] === '0A');
+  assert.equal(listeners.length, 1, 'exclusive IPv4 listener');
+  const [listener] = listeners;
+  assert.equal(listener[1], '0100007F:' + portHex, 'listener bound to IPv4 loopback');
+  assert.equal(Number(listener[7]), process.getuid(), 'listener owner UID');
+  assert.match(listener[9], /^[1-9]\d*$/, 'listener socket inode');
+  const fdPath = '/proc/' + pid + '/fd';
+  for (const fd of await readdir(fdPath)) {
+    try {
+      if (await readlink(join(fdPath, fd)) === 'socket:[' + listener[9] + ']') return;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
+  throw new Error('loopback listener socket is not owned by the spawned child');
+}
+
+async function ownedListener(child, port, env) {
+  assert.equal(child.completion, null, child.name + ' is no longer running');
+  const pid = child.child.pid;
+  assert.ok(Number.isInteger(pid) && pid > 0, child.name + ' child identity');
+  if (process.platform === 'linux') {
+    await linuxListener(pid, port);
+    return;
+  }
+  const output = await finish(start('/usr/sbin/lsof', [
+    '-w', '-nP', '-a', '-p', String(pid), '-iTCP:' + port, '-sTCP:LISTEN', '-Fpn',
+  ], env));
+  const fields = output.trim().split('\n');
+  assert.deepEqual(fields.filter((line) => line.startsWith('p')), ['p' + pid], child.name + ' listener process');
+  assert.deepEqual(fields.filter((line) => line.startsWith('n')), ['n' + loopback + ':' + port], child.name + ' exclusive loopback listener');
 }
 
 async function request(base, path, options) {
@@ -216,8 +271,8 @@ async function gatewayDenial(mcp, env) {
   });
   const remote = localUrl(loopback + ':' + forwarding.address().port);
   const gateway = start(join(bin, 'ssx-gateway'), ['--remote', new URL('/mcp', remote).href], env, true);
-  assert.equal(await finish(gateway, 1), '');
-  assert.match(gateway.stderr, /Could not connect to the remote MCP server/);
+  assert.equal((await finish(gateway, 1)).length, 0, 'gateway emits no standard output on denial');
+  assert.ok(gateway.stderr.includes('Could not connect to the remote MCP server'), 'gateway connection diagnostic' + childDiagnostic(gateway));
   assert.equal(seen, 1, 'gateway sent one initialize to the owned peer');
   assert.equal(denial, 401, 'actual MCP denied missing authorization');
 }
@@ -238,10 +293,12 @@ async function smoke() {
   const home = join(scratch, 'home');
   await mkdir(home, { mode: 0o700 });
   const env = { PATH: bin, HOME: home, TMPDIR: scratch, XDG_CONFIG_HOME: home, LC_ALL: 'C' };
+  assert.equal(await freePort(8080), 8080, 'the actual healthcheck address must be available');
   const ownedValkeyPort = await freePort();
   const valkeyHash = await digest(valkey);
   const store = start(valkey, ['--bind', loopback, '--port', String(ownedValkeyPort), '--save', '', '--appendonly', 'no', '--dir', scratch], env);
   await ready(store, (line) => /Ready to accept connections/.test(line));
+  await ownedListener(store, ownedValkeyPort, env);
   const ownedUpstreamRequests = [];
   const fixture = await listen(upstream(ownedUpstreamRequests));
   const provider = localUrl(loopback + ':' + fixture.address().port);
@@ -266,13 +323,14 @@ async function smoke() {
   };
   const serverArgs = ['--listen', loopback + ':8080', '--engine', 'wikipedia', '--engine', 'google', '--engine', 'arxiv'];
   const refused = start(join(bin, 'ssx-server'), serverArgs, { ...env, SLOPSEARX_CONFIG: config });
-  assert.equal(await finish(refused, 1), '');
-  assert.match(refused.stderr, /VALKEY_URL is required for native search/);
+  assert.equal((await finish(refused, 1)).length, 0, 'server publishes no listener without Valkey');
+  assert.ok(refused.stderr.includes('VALKEY_URL is required for native search'), 'server startup diagnostic' + childDiagnostic(refused));
   assert.deepEqual(ownedUpstreamRequests, []);
   const httpServer = start(join(bin, 'ssx-server'), serverArgs, settingsEnv);
   const addressLine = await ready(httpServer, (line) => line.startsWith('{"address"'));
   const http = localUrl(JSON.parse(addressLine).address);
   assert.equal(http.port, '8080');
+  await ownedListener(httpServer, 8080, env);
   assert.equal(await (await request(http, '/healthz')).text(), 'OK');
   assert.equal((await json(http, '/health')).valkey_connected, true);
   assert.equal((await json(http, '/openapi.json')).info.version, version);
@@ -287,12 +345,14 @@ async function smoke() {
   const exactRequests = ['wiki:opensearch', 'wiki:query', '/html', '/atom'];
   assert.deepEqual(ownedUpstreamRequests, exactRequests, 'only the four owned fixture requests');
 
-  const workerAddress = loopback + ':' + await freePort();
+  const workerPort = await freePort();
+  const workerAddress = loopback + ':' + workerPort;
   const worker = start(join(bin, 'ssx-worker'), ['research', '--readiness-listen', workerAddress], {
     ...settingsEnv, MCP_GRANT_RESEARCH: '1',
   });
   await ready(worker, (line) => line.includes('"ready":true'));
-  await finish(start(join(bin, 'ssx-worker'), ['check-readiness', workerAddress], env));
+  await ownedListener(worker, workerPort, env);
+  await finish(start(join(bin, 'ssx-worker'), ['check-readiness', '--address', workerAddress], env));
 
   const mcpPort = await freePort();
   const mcp = localUrl(loopback + ':' + mcpPort);
@@ -305,6 +365,7 @@ async function smoke() {
   });
   const mcpLine = await ready(mcpServer, (line) => line.startsWith('{"address"'));
   assert.equal(JSON.parse(mcpLine).address, mcp.host);
+  await ownedListener(mcpServer, mcpPort, env);
   const unauthenticated = await request(mcp, '/mcp');
   assert.equal(unauthenticated.status, 401);
   await unauthenticated.arrayBuffer();
@@ -321,6 +382,7 @@ async function smoke() {
     archive: { name: basename(archive), sha256: await digest(archive) },
     binaries, valkey_sha256: valkeyHash, fixture_sha256: await digest(new URL(import.meta.url)),
     isolation: egress, owned_upstream_requests: ownedUpstreamRequests,
+    owned_listeners: ['ssx-server', 'ssx-worker', 'ssx-mcp', 'valkey-server'],
     server: { health: 'passed', readiness: 'passed', release_version: version, sigterm_exit: 0 },
     worker: { readiness: 'passed', sigterm_exit: 0 },
     mcp: { anonymous_status: 401, sigterm_exit: 0 },
