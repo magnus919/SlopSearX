@@ -19,6 +19,13 @@ use std::{
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
+fn executable_sha256(path: &Path) -> String {
+    Sha256::digest(fs::read(path).unwrap())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 struct Fixture {
     child: Child,
     address: SocketAddr,
@@ -480,7 +487,7 @@ async fn reviewed_http_cases_run_in_native_processes() {
     loopback::verify_current_isolation().unwrap();
     let binary = PathBuf::from(std::env::var_os("T02_NATIVE_SERVER_BINARY").unwrap());
     assert!(binary.is_absolute() && binary.is_file());
-    let sha256 = format!("{:x}", Sha256::digest(fs::read(&binary).unwrap()));
+    let sha256 = executable_sha256(&binary);
     let base = PathBuf::from(std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT").unwrap());
     let directory = base.join(format!("o05-http-{}", std::process::id()));
     fs::create_dir(&directory).unwrap();
@@ -667,10 +674,7 @@ async fn reviewed_http_cases_run_in_native_processes() {
     );
     assert!(restricted.calls().is_empty());
     let restricted_process = restricted.stop().await;
-    assert_eq!(
-        sha256,
-        format!("{:x}", Sha256::digest(fs::read(&binary).unwrap()))
-    );
+    assert_eq!(sha256, executable_sha256(&binary));
     println!(
         "O05_HTTP {}",
         json!({
