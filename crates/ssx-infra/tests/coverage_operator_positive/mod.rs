@@ -10,6 +10,7 @@ use std::{
 };
 
 mod custodian;
+mod live_profiles;
 mod verify;
 
 const BINARY: &str = env!("CARGO_BIN_EXE_ssx-coverage-replay");

@@ -15,7 +15,7 @@ use std::path::Path;
 
 use super::{
     acquisition_cooldown::StageCooldown,
-    acquisition_execution::{ExecutionControls, execute_live, uninvoked_live},
+    acquisition_execution::{ExecutionControls, OperationReceipt, execute_live, uninvoked_live},
     acquisition_guard::{LiveCapture, StageTimeBudget},
 };
 use ssx_infra::adapters::arxiv_expat::AtomPool;
@@ -230,18 +230,85 @@ async fn next_dispatch_window(
     }
 }
 
-struct OperationBatch {
-    operations: Vec<Value>,
-    invocations: Vec<Value>,
+pub(super) struct OperationBatch {
+    pub(super) operations: Vec<Value>,
+    pub(super) invocations: Vec<Value>,
 }
 
-async fn run_ordered(
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum DispatchPolicy {
+    Frozen,
+    Nonfrozen,
+}
+
+fn nonfrozen_may_continue(receipt: &OperationReceipt) -> bool {
+    let operation = &receipt.output;
+    let response = &operation["canonical_response"];
+    let timed_out = response.is_null()
+        && operation["failure_reasons"]
+            .as_array()
+            .is_some_and(|reasons| reasons.contains(&serde_json::json!("logical_query_timeout")));
+    let ordinary_reasons = operation["failure_reasons"]
+        .as_array()
+        .is_some_and(|reasons| {
+            reasons.iter().all(|reason| {
+                matches!(
+                    reason.as_str(),
+                    Some(
+                        "logical_query_timeout"
+                            | "natural_pool_band_mismatch"
+                            | "exact_target_not_rank1"
+                            | "search_deadline_exceeded"
+                    )
+                ) || reason.as_str().is_some_and(|reason| {
+                    reason.starts_with("engine_failure:") && reason.ends_with(":timeout")
+                })
+            })
+        });
+    let ordinary_response = timed_out
+        || response["engine_outcomes"]
+            .as_array()
+            .is_some_and(|outcomes| {
+                !outcomes.is_empty()
+                    && outcomes
+                        .iter()
+                        .all(|outcome| matches!(outcome["status"].as_str(), Some("ok" | "timeout")))
+                    && (response["deadline_exceeded"] == false
+                        || outcomes
+                            .iter()
+                            .any(|outcome| outcome["status"] == "timeout"))
+            });
+    let ordinary_transport = operation["physical_controls"]
+        .as_object()
+        .is_some_and(|controls| {
+            controls.values().all(|attempts| {
+                attempts.as_array().is_some_and(|attempts| {
+                    attempts.iter().all(|attempt| {
+                        matches!(
+                            attempt["outcome"].as_str(),
+                            Some(
+                                "complete" | "request_timeout" | "request_deadline_before_dispatch"
+                            )
+                        ) || timed_out
+                            && matches!(
+                                attempt["outcome"].as_str(),
+                                Some("cancelled_before_dispatch" | "cancelled_after_dispatch")
+                            )
+                    })
+                })
+            })
+        });
+    ordinary_reasons && ordinary_response && ordinary_transport
+}
+
+pub(super) async fn run_ordered(
     schedule: &Value,
     operations: &[Operation],
     capture: &Arc<LiveCapture>,
     parser: &AtomPool,
     dispatch: &StageTimeBudget,
     finalization: &StageTimeBudget,
+    policy: DispatchPolicy,
 ) -> Result<OperationBatch, String> {
     let spacing = Duration::from_micros(
         schedule["query_pacing_microseconds"]
@@ -264,7 +331,7 @@ async fn run_ordered(
                 Some(deadline) => {
                     let controls = ExecutionControls {
                         dispatch_deadline: Some(deadline),
-                        cooldowns: Some(&cooldowns),
+                        cooldowns: (policy == DispatchPolicy::Frozen).then_some(&cooldowns),
                         ..Default::default()
                     };
                     start_offset = Some(capture.stage_offset_us()?);
@@ -280,6 +347,13 @@ async fn run_ordered(
             }
         };
         stop_reason = stop_reason.or(receipt.stage_stop_reason);
+        if policy == DispatchPolicy::Nonfrozen
+            && !receipt.complete
+            && (schedule["continue_after_ordinary_failure"] != true
+                || !nonfrozen_may_continue(&receipt))
+        {
+            stop_reason = stop_reason.or(Some("prior_terminal_acquisition_failure"));
+        }
         output.push(receipt.output);
         invocations.push(serde_json::json!({
             "operation_id": operation.operation_id,
@@ -308,7 +382,7 @@ pub(super) struct NativeStageOutput {
     pub(super) dispatch_evidence: super::frozen_request_ledger::DispatchEvidence,
 }
 
-fn open_output(root: &Path) -> Result<Dir, String> {
+pub(super) fn open_output(root: &Path) -> Result<Dir, String> {
     let mut dir =
         Dir::open(root, DIRECTORY_FLAGS, Mode::empty()).map_err(|error| error.to_string())?;
     if directory_stat(&dir)?.st_uid != nix::unistd::geteuid().as_raw() {
@@ -428,6 +502,7 @@ impl PreparedLiveStage {
             parser,
             dispatch,
             finalization,
+            DispatchPolicy::Frozen,
         )
         .await?;
         let (attempts, provider_requests) = capture.inventory_counts();
@@ -632,6 +707,7 @@ mod tests {
             &parser,
             &dispatch,
             &finalization,
+            DispatchPolicy::Frozen,
         )
         .await
         .unwrap();

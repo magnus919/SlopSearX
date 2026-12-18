@@ -156,6 +156,24 @@ pub(super) fn consume_source_capture_lease(
     )
 }
 
+/// Consume the legacy acquisition slot shared by the native and Python operators.
+#[cfg(target_os = "linux")]
+pub(super) fn consume_source_acquisition_lease(
+    lease_root: &std::path::Path,
+    stage_uuid: &str,
+    verified_permit_sha256: &str,
+) -> Result<String, &'static str> {
+    if !valid_stage_uuid(stage_uuid) || !valid_digest(verified_permit_sha256) {
+        return Err("source acquisition lease bindings invalid");
+    }
+    consume_stage_lease(
+        lease_root,
+        "acquisition",
+        stage_uuid,
+        verified_permit_sha256,
+    )
+}
+
 // Match the legacy runner's durable stage slot using a fixed scope and
 // already verified claims.
 #[cfg(unix)]

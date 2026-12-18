@@ -79,22 +79,59 @@ the same fixture directory. It runs both CLI commands and compares capture
 manifests, card bindings, catalogs, and answer-body bytes against the Python
 projection and consumer logic.
 
-Current frozen registrations use acquisition profile 2. The Python runner
-still routes `live-acquisition/1` through the general pipeline builder,
-including legacy ten-second profile 1 when the protocol omits an execution
-profile. The live frozen-stage Python caller also remains in place. The two
-offline commands preserve the existing collection and answer authority
-boundaries. Saved-development import has a separate native entry point below.
+Current frozen registrations use acquisition profile 2. The native
+`run-registered-stage` command composes frozen acquisition, selector, capture
+and answer phases and publishes digest-bound pre-gate evidence for #941. It
+accepts separately typed synthetic fixtures and verified retained native
+collections. See [offline registered frozen-stage replay](OFFLINE_FROZEN_STAGE_REPLAY.md#native-registered-operator).
+Synthetic success and retained collection evidence cover the registered fixture
+and archive contracts. Live provider qualification, terminal gate acceptance
+and Python retirement remain open.
 
-The native `run-registered-stage` entry composes the verified profile-2
-acquisition, selector, capture and answer phases and publishes digest-bound
-pre-gate evidence for #941. It accepts separately typed synthetic fixtures
-and verified retained native collections. See
-[Offline registered frozen-stage replay](OFFLINE_FROZEN_STAGE_REPLAY.md#native-registered-operator)
-for the command, proof boundaries and required retained artifacts. Synthetic
-end-to-end success and the retained collection contract do not qualify live
-providers or establish authority, Python retirement, or terminal gate
-acceptance. The profile-1 and other live caller boundaries remain open.
+## Registered nonfrozen acquisition and late-registration inputs
+
+```text
+ssx-coverage-replay run-registered-live-acquisition --config PATH --config-sha256 SHA256 --checkout PATH --authority-directory PATH --authority-sha256 SHA256 --output-directory PATH
+```
+
+The Linux command accepts pinned `live-acquisition/1` registrations. It checks
+the exact clean source checkout, registration and defined plan before requesting
+the existing `source-acquisition` permit from the independent native operator
+authority directory. The control binds the executable, config, revision and
+same-host stage clock. The permit binds the full acquisition manifest and plan
+and uses the existing one-shot `acquisition` lease slot shared with the Python
+runner. The custodian can fulfill the file protocol programmatically. The
+command consumes an independently pinned response and permit. #941 owns
+authority issuance and acceptance.
+
+Profile 1 keeps the ten-second request/query bound and stops after the first
+incomplete operation. Nonfrozen profile 2 keeps the thirty-second request/query
+bound, continues after eligible ordinary outcomes, and stops after terminal
+transport, admission, or provider failures. Both preserve the registered
+eight research and five navigation operations, natural pool bands, rank-one
+navigation targets, request pacing and caps. The native operator uses the
+300-second evidence finalization window of its independently pinned same-host
+clock. This is an additional dispatch cutoff for this native entry point.
+
+The acquisition directory holds the native admission, physical HTTP receipts
+and responses, ordered operation files and the terminal
+`coverage-native-registered-live-acquisition/1` receipt. The receipt identifies
+each operation and distinguishes observed requests from attempts. Successful
+acquisition publishes the capture manifest, task input manifest and ordered
+pipeline inputs to the output directory for independent late registration.
+Incomplete acquisition retains the failure evidence and leaves no usable
+pipeline or downstream admission. Historical Python archive schemas remain
+immutable. The current native receipt is a separate schema.
+
+The hosted Linux x64 proof runs the shipped executable with no Python on its
+PATH, under verified IPv4 and IPv6 denial of off-loopback traffic. A synthetic
+custodian binds each request to its separate permit and a synthetic HTTP peer
+provides deterministic result pools. The cases cover complete execution under
+both profiles, wrong rank-one navigation with the profile-specific stop or
+continue behavior, terminal rate limiting, permit tampering, prior lease
+consumption and a stale host clock. The existing CLI proof and O07 gate link the
+tested source anchors. End-to-end nonfrozen late registration, capture,
+selector, answer orchestration and #941 acceptance remain separate.
 
 ## Saved-development import
 
@@ -167,8 +204,8 @@ This replaces the paired-material preparation branch of
 `coverage_stage_orchestration._prepare_answer_tasks`, the associated
 `coverage_consumer_inputs` projections, and the retained selector
 reconstruction needed by that branch in the native profile-2 operator path.
-The full Python live coordinator, its live selector dispatcher, profile-1
-acquisition, post-import saved-development orchestration and #941 authority remain open. The current
+The live selector dispatcher, orchestration after nonfrozen acquisition or
+saved-development import, and #941 authority remain open. The current
 registered confirmation cohort with one check per facet still fails the
 existing check-count contract.
 

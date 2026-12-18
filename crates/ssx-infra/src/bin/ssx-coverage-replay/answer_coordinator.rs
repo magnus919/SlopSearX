@@ -71,6 +71,7 @@ pub(super) fn source_sha256() -> Result<String, String> {
         "guarded_driver.rs",
         "intent_replay.rs",
         "late_registration.rs",
+        "live_acquisition.rs",
         "main.rs",
         "offline_stage.rs",
         "operator_authority.rs",
