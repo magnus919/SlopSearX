@@ -168,7 +168,7 @@ pub fn run_isolated(case: &str) -> Result<bool, String> {
         return run_linux_isolated(case).map(|()| true);
     }
     let _ = case;
-    require_egress_denial()?;
+    verify_current_isolation()?;
     Ok(false)
 }
 

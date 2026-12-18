@@ -52,16 +52,18 @@ stored definitions and ordering unchanged.
 The O05 map covers both `tests/test_server.py` and
 `tests/test_searxng_api_contract.py`. Every covered node names either a
 distinct case in a new native test or the exact reviewed T02 completion
-IDs. The gate checks the retained source identities, reruns the full T02
-corpus, and joins the current receipts. The verifier rejects missing,
-duplicate and wrongly associated T02 witnesses. A deferred row retains a
+IDs. The gate checks the retained source identities and the committed
+stage-zero map before and after running the full T02 corpus. The receipt
+includes the digest of the exact parsed map. The verifier rejects missing,
+duplicate or wrongly associated T02 witnesses, including a different request
+method or route from the same frozen group. A deferred row retains a
 specific reason and original owner.
 
 | Cases | Executed proof |
 | --- | --- |
-| 77 | Independent client and counted synthetic Rust HTTP server. This covers all 24 absolute-date denials and 24 date-forwarding rows, repeated or lossy filter inputs, the strict SafeSearch policy, input errors, and per-request counter and histogram deltas. |
-| 41 | Real packaged `ssx-server` startups and private Valkey. The suite varies the saved search, event, receipt, dossier and research flags using an isolated npm fixture. It checks the pinned response matrix in both research states, required result fields and the format allowlist. The audited OpenAlex date-window denial must finish without dispatch. The T02 receipt supplies the original literal parsed-URL fixture. |
-| 36 | Individually selected raw T02 receipts captured and verified in the same no-Python execution. Paired cache cases use the exact cold and warm responses for each format order. |
+| 79 | Independent client and counted synthetic Rust HTTP server. This covers all 24 absolute-date denials and 24 date-forwarding rows, repeated or lossy filter inputs, the strict SafeSearch policy, input errors, and per-request counter and histogram deltas. |
+| 42 | Real packaged `ssx-server` startups and private Valkey. The suite varies the saved search, event, receipt, dossier and research flags using an isolated npm fixture. It checks the pinned response matrix in both research states, required result fields and the format allowlist. The audited OpenAlex date-window denial must finish without dispatch. The T02 receipt supplies the original literal parsed-URL fixture. |
+| 33 | Individually selected raw T02 receipts captured and verified in the same no-Python execution. The verifier checks top-level health status and version, the exact plain-text healthz body, and the cold/warm cache markers, stable URLs and dispatch count for each format order. |
 | 8 deferred | Portal controls, actual OpenAlex publication filtering, credential propagation, startup budget, mixed surrogate input, and separate per-outcome failure accounting for panic and cancellation. Earlier issue-specific proofs remain available for a future O05 join. |
 
 The packaged fixture checks live process behavior with cleared environments

@@ -53,12 +53,17 @@ if [[ "$status" != 1 || ! -f "$evidence" ]]; then
     printf '%s\n' "O05 did not produce its expected scoped incomplete receipt (exit $status)" >&2
     exit 1
 fi
-if ! jq -e --arg sha "$GITHUB_SHA" '
+assignment=docs/rust-rewrite/o05/http-successors.json
+map_blob="$(git rev-parse "$GITHUB_SHA:$assignment")"
+map_sha="$(sha256sum "$assignment" | cut -d ' ' -f 1)"
+if ! jq -e --arg sha "$GITHUB_SHA" --arg map_blob "$map_blob" --arg map_sha "$map_sha" '
   .plan_id == "O05" and .source.head == $sha and .status == "failed"
   and .error == "O05 remains incomplete. The scoped native replacement passed and unresolved rows remain."
   and ([.commands[] | select(.role == "o05-python-free-path")] | length) == 1
   and ([.commands[] | select(.role == "o05-executed-native-replacement")] | length) == 1
   and ([.commands[] | select(.role == "o05-executed-native-http-replacements"
+    and .assignment_map.git_blob == $map_blob and .assignment_map.sha256 == $map_sha
+    and .assignment_map.index_stage == 0
     and .case_scope.source_case_count == 162 and (.case_scope.completed | length) == 154
     and (.case_scope.deferred | length) == 8)] | length) == 1
 ' "$evidence" >/dev/null; then

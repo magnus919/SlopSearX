@@ -80,8 +80,9 @@ fn matrix(address: SocketAddr, research: bool) -> serde_json::Map<String, Value>
             json!({"status":status,"media_type":media_type,"error":error,"method":method,
                 "path":path,"params":case["params"],"research_enabled":research}));
     }
-    let (status, body) = http_get(address, "/healthz");
+    let (status, health_media_type, body) = http_get_with_content_type(address, "/healthz");
     assert_eq!((status, body.as_str()), (200, "OK"));
+    assert!(health_media_type.starts_with("text/plain"));
     let (status, body) = http_get(address, "/config");
     assert_eq!(status, 200);
     let config: Value = serde_json::from_str(&body).unwrap();
@@ -98,7 +99,7 @@ fn matrix(address: SocketAddr, research: bool) -> serde_json::Map<String, Value>
     }
     assert!(first.get("api_key").is_none());
     records.insert(format!("tests/test_searxng_api_contract.py::test_healthz_and_config_shape_match_reference[{row}]"),
-        json!({"healthz":"OK","config":config,"research_enabled":research}));
+        json!({"healthz":"OK","healthz_media_type":health_media_type,"config":config,"research_enabled":research}));
     records
 }
 
@@ -332,6 +333,15 @@ fn public_search_is_independent_of_workflow_grants() {
         observed.push(reference);
         let row = u8::from(research);
         let (denials, date_window) = disabled_formats(&scratch.0, 100 + usize::from(row), research);
+        if !research {
+            let csv = &denials["formats"]["csv"];
+            assert_eq!(csv["status"], 403);
+            assert!(csv["media_type"].as_str().unwrap().contains("text/csv"));
+            records.insert(
+                "tests/test_server.py::TestSearchEndpoint::test_disabled_format_returns_403".into(),
+                csv.clone(),
+            );
+        }
         records.insert(format!("tests/test_searxng_api_contract.py::test_disabled_formats_fail_closed_like_reference[{row}]"),denials);
         if let Some(date_window) = date_window {
             records.insert(
@@ -385,7 +395,7 @@ fn public_search_is_independent_of_workflow_grants() {
             assert_eq!(case["response"], observed[0]["response"]);
         }
     }
-    assert_eq!(records.len(), 41);
+    assert_eq!(records.len(), 42);
     println!(
         "O05_GRANTS {}",
         json!({"records":records,"distinct_startups":observed.len() + disabled_startups,"server_binary":SERVER})

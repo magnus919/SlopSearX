@@ -310,6 +310,42 @@ async fn ordinary_controls(
     client: &Client,
     records: &mut serde_json::Map<String, Value>,
 ) {
+    let query = [("q", "test"), ("format", "html")];
+    let (status, media_type, body) = fixture
+        .request_with_media(client, &Method::GET, "/search", &query)
+        .await;
+    assert_eq!(status, 200);
+    assert!(media_type.contains("text/html"));
+    assert!(body.contains("Search results for test"));
+    records.insert(
+        "TestSearchEndpoint::test_supported_formats[html-text/html-Search results for test]".into(),
+        json!({"status":status,"media_type":media_type,"params":query,"body":body}),
+    );
+    let params = [
+        ("q", "test"),
+        ("language", "fr"),
+        ("pageno", "2"),
+        ("safesearch", "1"),
+        ("time_range", "month"),
+        ("categories", "news,tech"),
+    ];
+    let before = fixture.calls();
+    let (status, media_type, _) = fixture
+        .request_with_media(client, &Method::GET, "/search", &params)
+        .await;
+    assert_eq!(status, 200);
+    assert!(media_type.contains("text/html"));
+    let after = fixture.calls();
+    assert_eq!(after.len(), before.len() + 1);
+    let forwarded = after.last().unwrap();
+    assert_eq!(forwarded["query"], "test");
+    assert_eq!(forwarded["language"], "fr");
+    assert_eq!(forwarded["pageno"], 2);
+    assert_eq!(forwarded["safesearch"], 1);
+    assert_eq!(forwarded["time_range"], "month");
+    assert_eq!(forwarded["categories"], json!(["news", "tech"]));
+    records.insert("TestSearchEndpoint::test_query_params_preserved".into(),
+        json!({"status":status,"media_type":media_type,"params":params,"forwarded":forwarded,"engine_call_delta":1}));
     let (status, media_type, body) = fixture
         .request_with_media(
             client,
