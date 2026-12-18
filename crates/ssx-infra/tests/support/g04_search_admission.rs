@@ -69,7 +69,7 @@ async fn g04_search_admission_drain_and_cooldown() {
 
     // Keep the exact legacy deadline when restarting the writer-free fixture.
     let first_generation = primary.run_id();
-    let checkpoint = primary.checkpoint();
+    drop(primary.checkpoint());
     primary.stop();
     primary.launch();
     assert_ne!(primary.run_id(), first_generation);
