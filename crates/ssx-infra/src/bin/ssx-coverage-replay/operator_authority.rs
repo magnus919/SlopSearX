@@ -17,6 +17,7 @@ use std::{
     io,
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 
@@ -89,7 +90,7 @@ impl GrantedArtifacts {
 pub(super) struct Authority {
     control: Control,
     root: PathBuf,
-    clock: FrozenStageClock,
+    clock: Arc<FrozenStageClock>,
     pub(super) clock_document: Value,
 }
 
@@ -192,7 +193,7 @@ impl Authority {
         let authority = Self {
             control,
             root: root.to_path_buf(),
-            clock,
+            clock: Arc::new(clock),
             clock_document: serde_json::from_slice(&raw)
                 .map_err(|_| "operator clock JSON invalid")?,
         };
@@ -202,6 +203,20 @@ impl Authority {
 
     pub(super) fn remaining(&self) -> Result<Duration, String> {
         self.clock.dispatch_remaining().map_err(str::to_owned)
+    }
+
+    pub(super) fn acquisition_windows(
+        &self,
+    ) -> (
+        super::acquisition_guard::StageTimeBudget,
+        super::acquisition_guard::StageTimeBudget,
+    ) {
+        let dispatch = self.clock.clone();
+        let finalization = self.clock.clone();
+        (
+            Arc::new(move || dispatch.dispatch_remaining()),
+            Arc::new(move || finalization.finalization_remaining()),
+        )
     }
 
     pub(super) fn clock_sha256(&self) -> &str {

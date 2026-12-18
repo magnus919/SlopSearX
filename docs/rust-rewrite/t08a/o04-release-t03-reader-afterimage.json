@@ -1,0 +1,39 @@
+{
+  "path": "docs/rust-rewrite/t03/source-successor-v1.rs",
+  "current_bytes": 57500,
+  "current_sha256": "a918266caf5c8fcfd6f3f07cccd2d82a84b1e8bfcb1efcd8505d2fa5a8b8eb20",
+  "prior_bytes": 56216,
+  "prior_sha256": "6bc8685ec52e2186186d9447ad22bd0e0d5d0d0a8725c70d4e5860c4935ae55e",
+  "spans": [
+    {
+      "at": 1247,
+      "current": "const O04_RELEASE_HTTP_PATH: &str = \"crates/ssx-http/src/native.rs\";\nconst O04_RELEASE_HTTP_BYTES: usize = 36822;\nconst O04_RELEASE_HTTP_SOURCE: &str = include_str!(\"o04-release-http-afterimage.json\");\nconst O04_RELEASE_HTTP_SHA: &str =\n    \"8868393ab84973691bd79e1b4fb870bc535aceff82a34d0fc750ddffbd20c9f0\";\nconst O04_RELEASE_BASE: &str = \"b5ec2226c9e6c1698ea6545f2c5dab2c2ba49cd9\";\n\n",
+      "prior": ""
+    },
+    {
+      "at": 19469,
+      "current": "        O04_RELEASE_HTTP_PATH => rmcp_source_afterimage::prior(\n            O04_RELEASE_HTTP_SOURCE,\n            O04_RELEASE_HTTP_SHA,\n            path,\n            physical,\n            mode,\n        )?,\n",
+      "prior": ""
+    },
+    {
+      "at": 20197,
+      "current": "        O04_RELEASE_HTTP_PATH => O04_RELEASE_HTTP_BYTES,\n",
+      "prior": ""
+    },
+    {
+      "at": 52177,
+      "current": "                    O04_RELEASE_HTTP_PATH | RMCP_SEARCH_PATH | T09_RATE_PATH | W10_HTTP_MANIFEST\n",
+      "prior": "                    RMCP_SEARCH_PATH | T09_RATE_PATH | W10_HTTP_MANIFEST\n"
+    },
+    {
+      "at": 52745,
+      "current": "            O04_RELEASE_HTTP_PATH | RMCP_SEARCH_PATH | T09_RATE_PATH | W10_HTTP_MANIFEST\n",
+      "prior": "            RMCP_SEARCH_PATH | T09_RATE_PATH | W10_HTTP_MANIFEST\n"
+    },
+    {
+      "at": 53053,
+      "current": "            )?;\n        }\n        if pin.path == O04_RELEASE_HTTP_PATH {\n            need(\n                logical == git(root, &[\"show\", &format!(\"{O04_RELEASE_BASE}:{}\", pin.path)])?,\n                \"O04 release version predecessor matches protected Git bytes\",\n            )?;\n            let mut changed = physical.clone();\n            changed[physical.len() / 2] ^= 1;\n            need(\n                frame(pin.path, &changed, 0o644).is_err()\n                    && frame(pin.path, &physical, 0o755).is_err(),\n                \"O04 release version rejects altered source and mode\",\n",
+      "prior": ""
+    }
+  ]
+}

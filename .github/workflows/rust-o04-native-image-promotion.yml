@@ -7,9 +7,11 @@ on:
       - '.github/workflows/rust-o04-native-image-promotion.yml'
       - 'scripts/rust-o04-rehearse-image-promotion.sh'
       - 'scripts/rust-o04-bundle-image.sh'
+      - 'scripts/rust-o04-verify-image-bundle.mjs'
+      - 'scripts/tests/rust-o04-verify-image-bundle.test.mjs'
       - 'scripts/rust-o04-image-release-identity.sh'
       - 'Cargo.toml'
-      - 'crates/ssx-cli/Cargo.toml'
+      - 'crates/**/Cargo.toml'
   workflow_dispatch:
     inputs:
       server_run:
@@ -68,6 +70,10 @@ jobs:
           download_bundles server "$SERVER_RUN"
           download_bundles worker "$WORKER_RUN"
           download_bundles mcp "$MCP_RUN"
+      - name: Reject image bundle identity substitutions
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: node --test scripts/tests/rust-o04-verify-image-bundle.test.mjs
       - name: Create synthetic two-platform image bundles for the pull request
         if: github.event_name == 'pull_request'
         shell: bash
@@ -90,14 +96,18 @@ jobs:
               jq -n --arg source "$GITHUB_SHA" --arg arch "$arch" \
                 --arg image "$(docker image inspect --format '{{.Id}}' "$image")" \
                 '{source_sha:$source,architecture:$arch,image_id:$image}' > "$fixture/source.json"
-              bash scripts/rust-o04-bundle-image.sh "$image" "$fixture/source.json" "$input/$service/$arch"
+              bash scripts/rust-o04-bundle-image.sh "$image" "$fixture/source.json" "$input/$service/$arch" fixture
+              docker image rm "$image" >/dev/null
             done
           done
       - name: Promote qualified digests and read back each index
         shell: bash
         run: |
+          set -euo pipefail
+          mode=native
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then mode=fixture; fi
           bash scripts/rust-o04-rehearse-image-promotion.sh \
-            "$RUNNER_TEMP/native-promotion-input" "$RUNNER_TEMP/native-promotion-evidence"
+            "$RUNNER_TEMP/native-promotion-input" "$RUNNER_TEMP/native-promotion-evidence" "$mode"
       - name: Retain digest rehearsal evidence
         uses: actions/upload-artifact@v7
         with:

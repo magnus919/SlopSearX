@@ -5,7 +5,7 @@ use std::process::ExitCode;
 mod stdio;
 
 #[derive(Parser)]
-#[command(about = "Proxy MCP over stdio to a remote SlopSearX server")]
+#[command(version, about = "Proxy MCP over stdio to a remote SlopSearX server")]
 struct Args {
     #[arg(long, env = "MCP_REMOTE_URL", hide_env_values = true)]
     remote: String,

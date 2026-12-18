@@ -1291,6 +1291,12 @@ const RAW_GATEWAY_ADDITIVE_ROOTS: &str =
 const RAW_GATEWAY_ADDITIVE_ROOTS_SHA: &str =
     "8c15451331aed9f892bb950a0d38212758e0818255c72dd4e74480340269706a";
 
+const RAW_GATEWAY_RELEASE: &str =
+    include_str!("../../t07/release-version-opaque-successor-v1.json");
+const RAW_GATEWAY_RELEASE_SHA: &str =
+    "bb905d03854526a7abf11f650bb5f0ed78229a41bb32a80408e0d7c52abc4d66";
+const RAW_GATEWAY_RELEASE_BASE: &str = "b5ec2226c9e6c1698ea6545f2c5dab2c2ba49cd9";
+
 fn auth_source(root: &Path, raw: &[u8], mode: u32) -> Result<Vec<u8>> {
     need(
         digest(RAW_GATEWAY_ADDITIVE_ROOTS.as_bytes()) == RAW_GATEWAY_ADDITIVE_ROOTS_SHA,
@@ -1303,7 +1309,29 @@ fn auth_source(root: &Path, raw: &[u8], mode: u32) -> Result<Vec<u8>> {
         roots.path == RAW_GATEWAY && roots.prior.sha256 == row.current.sha256,
         "T07 raw gateway additive-root predecessor differs",
     )?;
-    let authorizer_source = inverse(&roots, raw, mode)?;
+    need(
+        digest(RAW_GATEWAY_RELEASE.as_bytes()) == RAW_GATEWAY_RELEASE_SHA,
+        "O04 raw gateway release source record identity",
+    )?;
+    let release: Row =
+        serde_json::from_str(RAW_GATEWAY_RELEASE).map_err(|error| error.to_string())?;
+    need(
+        release.path == RAW_GATEWAY && release.prior.sha256 == roots.current.sha256,
+        "O04 raw gateway release predecessor differs",
+    )?;
+    let before_release = inverse(&release, raw, mode)?;
+    let release_tree = Command::new("git")
+        .args(["ls-tree", RAW_GATEWAY_RELEASE_BASE, "--", RAW_GATEWAY])
+        .current_dir(root)
+        .output()
+        .map_err(|error| error.to_string())?;
+    need(
+        release_tree.status.success()
+            && release_tree.stdout
+                == format!("100644 blob {}\t{RAW_GATEWAY}\n", release.prior_git_blob).as_bytes(),
+        "O04 raw gateway release predecessor Git identity differs",
+    )?;
+    let authorizer_source = inverse(&roots, &before_release, mode)?;
     let prior = inverse(&row, &authorizer_source, mode)?;
     need(
         row.path == RAW_GATEWAY,
