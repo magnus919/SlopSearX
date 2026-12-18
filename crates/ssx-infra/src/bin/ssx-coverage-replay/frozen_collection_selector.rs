@@ -210,6 +210,83 @@ pub(super) fn navigation_task_input(pool: &Value, scheduled: &Value) -> Result<V
     }))
 }
 
+#[derive(Default)]
+pub(super) struct RegisteredSelectorMaterial {
+    operations: Vec<Value>,
+    research: Vec<Value>,
+    navigation: Vec<Value>,
+}
+
+impl RegisteredSelectorMaterial {
+    pub(super) fn push(
+        &mut self,
+        pool: &Value,
+        scheduled: &Value,
+        input: &Value,
+        snapshot_pin: &Value,
+    ) -> Result<(), String> {
+        if scheduled["kind"] == "research" {
+            self.research.push(json!({
+                "task_id": scheduled["operation_id"],
+                "query": input["query"],
+                "purpose": input["purpose"],
+                "facets": input["facets"],
+                "candidates": input["candidates"],
+                "incumbent_order": input["incumbent_order"],
+                "compiled_request_sha256": coverage_request::request_sha256(input)?,
+            }));
+        } else {
+            self.navigation
+                .push(navigation_task_input(pool, scheduled)?);
+        }
+        self.operations.push(json!({
+            "operation_id": scheduled["operation_id"],
+            "kind": scheduled["kind"],
+            "snapshot_sha256": snapshot_pin,
+            "status": pool["operation"]["status"],
+            "pool_status": "complete",
+            "selector_input": input,
+        }));
+        Ok(())
+    }
+
+    pub(super) fn task_manifest(&self, stage: &Value) -> Value {
+        json!({
+            "schema": "coverage-study-input-manifest/1",
+            "stage_uuid": stage,
+            "research_tasks": self.research,
+            "navigation_tasks": self.navigation,
+        })
+    }
+
+    pub(super) fn finish(
+        self,
+        pipeline: Value,
+        acquisition_pin: &str,
+        snapshot_pin: &str,
+        origin: Value,
+    ) -> Result<Value, String> {
+        let manifest = self.task_manifest(&pipeline["stage_uuid"]);
+        let tasks = super::intent_replay::canonical(&manifest)?;
+        Ok(json!({
+            "schema": "slopsearx-coverage-collected-selector-inputs/1",
+            "stage_uuid": pipeline["stage_uuid"],
+            "source_revision": pipeline["capture_manifest"]["source_revision"],
+            "stage_manifest_sha256": acquisition_pin,
+            "snapshot_index_sha256": snapshot_pin,
+            "origin": origin,
+            "status": "complete",
+            "operations": self.operations,
+            "task_input_manifest_json": String::from_utf8(tasks)
+                .map_err(|_| "invalid canonical task manifest UTF-8")?,
+            "pipeline": pipeline,
+            "provider_requests": 0,
+            "fresh_execution_authorized": false,
+            "quality_credit": false,
+        }))
+    }
+}
+
 fn checked_availability(pool: &Value, scheduled: &Value) -> Result<Value, String> {
     let row = availability_row(&pool["operation"])?;
     let engines = row["engines"].as_array().ok_or("missing engine outcomes")?;

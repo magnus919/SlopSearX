@@ -8,6 +8,10 @@ test "$(id -u)" -ne 0
 case "$evidence" in target/rust-evidence/partitions/runtime/O07-operator) ;; *) exit 1 ;; esac
 mkdir -p "$evidence"
 test_name=positive::shipped_operator_executes_complete_registered_stage_with_synthetic_peers
+composed_cases=(
+  positive::shipped_operator_composes_both_live_profiles_through_answer_execution
+  positive::shipped_operator_imports_saved_development_and_executes_fresh_selector_and_answers
+)
 live_cases=(
   positive::live_profiles::profile_one_acquires_complete_inputs_and_stops_on_an_ordinary_failure
   positive::live_profiles::profile_two_acquires_complete_inputs_and_continues_only_after_ordinary_failure
@@ -35,7 +39,7 @@ node=$(command -v node)
 test -x "$node"
 # The runtime job already installs the guarded bwrap setup used by O04.
 # Root changes only the disposable network before dropping all capabilities.
-timeout --kill-after=10s 15m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
+timeout --kill-after=10s 25m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
   host_netns=$1
   uid=$2
   gid=$3
@@ -50,10 +54,10 @@ timeout --kill-after=10s 15m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
   for name in "$@"; do
     "$test_bin" --exact "$name" --ignored --test-threads=1 --show-output
   done
-' bash "$test_bin" "$test_name" "${live_cases[@]}" |
+' bash "$test_bin" "$test_name" "${live_cases[@]}" "${composed_cases[@]}" |
   tee "$evidence/test.log"
 test "$(grep -Fxc "test $test_name ... ok" "$evidence/test.log")" = 1
-for name in "${live_cases[@]}"; do
+for name in "${live_cases[@]}" "${composed_cases[@]}"; do
   test "$(grep -Fxc "test $name ... ok" "$evidence/test.log")" = 1
 done
 for profile in 1 2; do
@@ -79,6 +83,18 @@ jq -e --arg source "$GITHUB_SHA"   --arg test_binary "$(sha256sum "$test_bin" | 
 cp "$test_root"/retained/*.json "$test_root/retained/wire.jsonl" "$evidence/"
 cp -R "$test_root/retained/receipts" "$evidence/receipts"
 cp -R "$test_root"/retained/live-profile-* "$evidence/"
+for label in composed-live-profile-1 composed-live-profile-2 composed-saved-development; do
+  jq -e --arg source "$GITHUB_SHA" --arg operator "$(sha256sum "$operator" | cut -d ' ' -f 1)" --arg label "$label" '
+    .status == "passed" and .source_revision == $source and .operator_sha256 == $operator
+    and .operation_count == 13 and .selector > 0 and .answer == 18
+    and .non_loopback_ipv4_denied and .non_loopback_ipv6_denied
+    and (.production_authority | not) and (.quality_credit | not)
+    and (if $label == "composed-saved-development" then
+      .pool_input_mode == "saved-corpus/1" and .acquisition == 0 and .capture == 0
+    else .pool_input_mode == "live-acquisition/1" and .acquisition > 0 and .capture > 1 end)
+  ' "$test_root/retained/$label/summary.json" > /dev/null
+  cp -R "$test_root/retained/$label" "$evidence/"
+done
 
 # The archive fixture and comparison use the existing Python oracle. The
 # shipped importer runs as a child with no PATH entries and no network routes.

@@ -56,9 +56,23 @@ impl FixtureCustodian {
         fs::rename(ready, directory.join("response.sha256")).unwrap();
     }
 
+    pub(super) fn scopes(&self) -> &'static [&'static str] {
+        if self.config["saved_origin"].is_object() {
+            &[
+                "saved-corpus-import",
+                "late-registration",
+                "reference-closure",
+                "selector",
+                "answer-execution",
+            ]
+        } else {
+            SCOPES
+        }
+    }
+
     pub(super) fn respond_to_all(&mut self, child: &mut Child, stderr: &Path) {
         let directory = self.stage_root().join("authority-requests");
-        for scope in SCOPES {
+        for scope in self.scopes() {
             let request_path = directory.join(format!("{scope}.request.json"));
             let deadline = Instant::now() + Duration::from_secs(300);
             let bytes = loop {
@@ -85,6 +99,7 @@ impl FixtureCustodian {
             let bindings = &request["bindings"];
             let files = match *scope {
                 "acquisition" => self.acquisition(&raw_dir, bindings),
+                "saved-corpus-import" => self.saved_permit(&raw_dir, bindings),
                 "late-registration" => self.late_registration(&raw_dir, bindings),
                 "source-capture" => self.capture(&raw_dir, bindings),
                 "reference-closure" => self.reference(&raw_dir, bindings),
@@ -96,9 +111,86 @@ impl FixtureCustodian {
         }
     }
 
+    fn saved_permit(&self, dir: &Path, bindings: &Value) -> BTreeMap<&'static str, String> {
+        let expected = json!({
+            "stage_uuid":self.stage(), "packet_stage_uuid":self.config["packet_stage_uuid"],
+            "source_revision":self.config["source_revision"],
+            "source_closure_sha256":sha256(&self.original("qualified_source_closure")),
+            "protocol_sha256":sha256(&self.original("protocol")),
+            "cohorts_sha256":sha256(&self.original("cohorts")),
+            "candidate_identity_sha256":sha256(&self.original("candidate_identity")),
+            "candidate_endpoint_sha256":sha256(self.config["candidate_base_url"].as_str().unwrap().as_bytes()),
+            "origin_package_sha256":self.config["saved_origin"]["expected_package_sha256"],
+        });
+        assert_eq!(
+            bindings,
+            &json!({"pool_input_mode":"saved-corpus/1","permit_bindings":expected})
+        );
+        let permit = canonical(&json!({
+            "schema":"coverage-operator-authority-receipt/1","scope":"saved-corpus-import","decision":"allow",
+            "bindings":expected,
+        }));
+        BTreeMap::from([(
+            "permit.json",
+            write_private(&dir.join("permit.json"), &permit),
+        )])
+    }
+
+    fn check_origin(&self, bindings: &Value) {
+        let (name, path) = if self.config["saved_origin"].is_object() {
+            assert_eq!(bindings["pool_input_mode"], "saved-corpus/1");
+            (
+                "import_receipt_sha256",
+                self.output.join("saved-corpus-import/import-receipt.json"),
+            )
+        } else if self.config["native_frozen_collection"].is_object() {
+            assert!(bindings.get("pool_input_mode").is_none());
+            (
+                "frozen_pool_evidence_sha256",
+                self.stage_root()
+                    .join("collection/frozen-pool-evidence.json"),
+            )
+        } else {
+            assert_eq!(bindings["pool_input_mode"], "live-acquisition/1");
+            (
+                "acquisition_execution_sha256",
+                self.output
+                    .join("live-acquisition-inputs/acquisition-execution.json"),
+            )
+        };
+        assert_eq!(bindings[name], sha256(&fs::read(path).unwrap()));
+    }
+
     fn acquisition(&self, dir: &Path, bindings: &Value) -> BTreeMap<&'static str, String> {
         let manifest = fs::read(&self.manifest).unwrap();
         let manifest_document: Value = serde_json::from_slice(&manifest).unwrap();
+        if !self.config["native_frozen_collection"].is_object() {
+            let mut expected = json!({
+                "stage_manifest_sha256":sha256(&manifest),
+                "stage_uuid":self.stage(),"source_revision":self.config["source_revision"],
+                "source_closure_sha256":manifest_document["source_closure_sha256"],
+                "protocol_sha256":manifest_document["protocol_sha256"],
+                "cohorts_sha256":manifest_document["cohorts_sha256"],
+                "input_manifest_sha256":manifest_document["input_manifest_sha256"],
+                "acquisition_plan_sha256":sha256(&fs::read(&self.plan).unwrap()),
+            });
+            if let Some(profile) = manifest_document.get("execution_profile") {
+                expected["execution_profile"] = profile.clone();
+            }
+            assert_eq!(
+                bindings,
+                &json!({"pool_input_mode":"live-acquisition/1","permit_bindings":expected})
+            );
+            let permit = canonical(&json!({
+                "schema":"coverage-operator-authority-receipt/1","scope":"source-acquisition",
+                "decision":"allow","bindings":expected,
+            }));
+            return BTreeMap::from([(
+                "permit.json",
+                write_private(&dir.join("permit.json"), &permit),
+            )]);
+        }
+
         let manifest_pin = write_private(&dir.join("acquisition-manifest.json"), &manifest);
         let plan_pin = write_private(
             &dir.join("acquisition-plan.json"),
@@ -151,13 +243,7 @@ impl FixtureCustodian {
     ) -> BTreeMap<&'static str, String> {
         let initial = self.original("initial_registration");
         assert_eq!(bindings["initial_registration_sha256"], sha256(&initial));
-        let pool = self
-            .stage_root()
-            .join("collection/frozen-pool-evidence.json");
-        assert_eq!(
-            bindings["frozen_pool_evidence_sha256"],
-            sha256(&fs::read(pool).unwrap())
-        );
+        self.check_origin(bindings);
         let mut registration: Value = serde_json::from_slice(&initial).unwrap();
         for (pin, file, field) in [
             (
@@ -317,6 +403,7 @@ impl FixtureCustodian {
         let active = self.active();
         let active_pin = sha256(&canonical(active));
         assert_eq!(bindings["active_registration_sha256"], active_pin);
+        self.check_origin(bindings);
         let inputs_raw = fs::read(self.output.join("selector-stage-inputs.json")).unwrap();
         assert_eq!(
             bindings["selector_stage_inputs_sha256"],
@@ -360,28 +447,37 @@ impl FixtureCustodian {
                     (tasks[index + 8].as_str().unwrap(), "base")
                 }
             };
-            let rebuilt = accepted_process(
-                Command::new(BINARY)
-                    .arg("compile-collected-selector-request")
-                    .arg(&collection)
-                    .args([
-                        inputs["stage_manifest_sha256"].as_str().unwrap(),
-                        acquisition["admission_sha256"].as_str().unwrap(),
-                        inputs["frozen_pool_evidence_sha256"].as_str().unwrap(),
-                        task,
-                        if w0 { "w0" } else { "coverage" },
-                        variant,
-                    ]),
-                id,
-            );
-            assert_eq!(
-                row["operation_input_sha256"], rebuilt["operation_input_sha256"],
-                "{id}"
-            );
-            assert_eq!(
-                row["request_body_sha256"], rebuilt["request_sha256"],
-                "{id}"
-            );
+            if self.config["native_frozen_collection"].is_object() {
+                let rebuilt = accepted_process(
+                    Command::new(BINARY)
+                        .arg("compile-collected-selector-request")
+                        .arg(&collection)
+                        .args([
+                            inputs["stage_manifest_sha256"].as_str().unwrap(),
+                            acquisition["admission_sha256"].as_str().unwrap(),
+                            inputs["frozen_pool_evidence_sha256"].as_str().unwrap(),
+                            task,
+                            if w0 { "w0" } else { "coverage" },
+                            variant,
+                        ]),
+                    id,
+                );
+                assert_eq!(
+                    row["operation_input_sha256"], rebuilt["operation_input_sha256"],
+                    "{id}"
+                );
+                assert_eq!(
+                    row["request_body_sha256"], rebuilt["request_sha256"],
+                    "{id}"
+                );
+            } else {
+                assert_eq!(row["operation_id"], id);
+                for key in ["operation_input_sha256", "request_body_sha256"] {
+                    let pin = row[key].as_str().unwrap();
+                    assert_eq!(pin.len(), 64, "{id} {key}");
+                    assert!(pin.bytes().all(|byte| byte.is_ascii_hexdigit()));
+                }
+            }
             let receipt = canonical(&json!({
                 "schema":"coverage-jev-operation-permit/1","status":"verified-admitted",
                 "stage_uuid":self.stage(),"source_revision":self.config["source_revision"],
