@@ -504,6 +504,11 @@ async fn main() -> ExitCode {
             .error(clap::error::ErrorKind::UnknownArgument, message)
             .exit()
     });
+    // Keep the existing subcommand grammar and inferred flags unchanged.
+    if argv.len() == 2 && argv[1] == "--version" {
+        println!("ssx {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     let args = Args::parse_from(argv);
     if matches!(&args.command,Commands::Search{query,..} if query.join(" ").trim_matches(python_space).is_empty())
     {

@@ -2244,7 +2244,7 @@
                 "compose.native-mcp.yml",
                 "scripts/check-native-staging-mcp.sh",
                 "Cargo.toml",
-                "crates/ssx-cli/Cargo.toml",
+                "crates/**/Cargo.toml",
                 "Cargo.lock",
                 "rust-toolchain.toml"
               ]
@@ -2264,7 +2264,7 @@
                 "compose.native-mcp.yml",
                 "scripts/check-native-staging-mcp.sh",
                 "Cargo.toml",
-                "crates/ssx-cli/Cargo.toml",
+                "crates/**/Cargo.toml",
                 "Cargo.lock",
                 "rust-toolchain.toml"
               ]
@@ -2392,9 +2392,11 @@
                 ".github/workflows/rust-o04-native-image-promotion.yml",
                 "scripts/rust-o04-rehearse-image-promotion.sh",
                 "scripts/rust-o04-bundle-image.sh",
+                "scripts/rust-o04-verify-image-bundle.py",
+                "scripts/tests/rust-o04-verify-image-bundle.test.py",
                 "scripts/rust-o04-image-release-identity.sh",
                 "Cargo.toml",
-                "crates/ssx-cli/Cargo.toml"
+                "crates/**/Cargo.toml"
               ]
             },
             "workflow_dispatch": {
@@ -2447,15 +2449,21 @@
               "run": "set -euo pipefail\ntest \"$(git rev-parse HEAD)\" = \"$GITHUB_SHA\"\ninput=\"$RUNNER_TEMP/native-promotion-input\"\ndownload_bundles() {\n  local service=$1 run=$2 arch\n  local workflow=\".github/workflows/rust-o04-$service-image.yml\"\n  [[ \"$run\" =~ ^[0-9]+$ ]]\n  gh api \"repos/$GITHUB_REPOSITORY/actions/runs/$run\" | jq -e \\\n    --arg sha \"$GITHUB_SHA\" --arg workflow \"$workflow\" --arg repo \"$GITHUB_REPOSITORY\" '\n    .status==\"completed\" and .conclusion==\"success\" and .event==\"workflow_dispatch\" and\n    .head_sha==$sha and .path==$workflow and .head_branch==\"main\" and .head_repository.full_name==$repo\n  ' >/dev/null\n  for arch in amd64 arm64; do\n    gh run download \"$run\" --repo \"$GITHUB_REPOSITORY\" \\\n      --name \"o04-$service-image-bundle-$arch-$GITHUB_SHA\" --dir \"$input/$service/$arch\"\n  done\n}\ndownload_bundles server \"$SERVER_RUN\"\ndownload_bundles worker \"$WORKER_RUN\"\ndownload_bundles mcp \"$MCP_RUN\"\n"
             },
             {
+              "name": "Reject image bundle identity substitutions",
+              "if": "github.event_name == 'pull_request'",
+              "shell": "bash",
+              "run": "python3 -B scripts/tests/rust-o04-verify-image-bundle.test.py"
+            },
+            {
               "name": "Create synthetic two-platform image bundles for the pull request",
               "if": "github.event_name == 'pull_request'",
               "shell": "bash",
-              "run": "set -euo pipefail\ntest \"$(git rev-parse HEAD)\" = \"$GITHUB_SHA\"\nfixture=\"$RUNNER_TEMP/native-promotion-fixture\"\ninput=\"$RUNNER_TEMP/native-promotion-input\"\nmkdir \"$fixture\"\nprintf 'FROM scratch\\nCOPY identity /identity\\n' > \"$fixture/Dockerfile\"\nversion=$(bash scripts/rust-o04-image-release-identity.sh version)\nfor service in server worker mcp; do\n  mkdir -p \"$input/$service\"\n  for arch in amd64 arm64; do\n    image=\"ssx-$service:$GITHUB_SHA\"\n    printf '%s\\n' \"$service $arch\" > \"$fixture/identity\"\n    docker build --platform \"linux/$arch\" --tag \"$image\" \\\n      --label \"org.opencontainers.image.revision=$GITHUB_SHA\" \\\n      --label \"org.opencontainers.image.version=$version\" \"$fixture\"\n    jq -n --arg source \"$GITHUB_SHA\" --arg arch \"$arch\" \\\n      --arg image \"$(docker image inspect --format '{{.Id}}' \"$image\")\" \\\n      '{source_sha:$source,architecture:$arch,image_id:$image}' > \"$fixture/source.json\"\n    bash scripts/rust-o04-bundle-image.sh \"$image\" \"$fixture/source.json\" \"$input/$service/$arch\"\n  done\ndone\n"
+              "run": "set -euo pipefail\ntest \"$(git rev-parse HEAD)\" = \"$GITHUB_SHA\"\nfixture=\"$RUNNER_TEMP/native-promotion-fixture\"\ninput=\"$RUNNER_TEMP/native-promotion-input\"\nmkdir \"$fixture\"\nprintf 'FROM scratch\\nCOPY identity /identity\\n' > \"$fixture/Dockerfile\"\nversion=$(bash scripts/rust-o04-image-release-identity.sh version)\nfor service in server worker mcp; do\n  mkdir -p \"$input/$service\"\n  for arch in amd64 arm64; do\n    image=\"ssx-$service:$GITHUB_SHA\"\n    printf '%s\\n' \"$service $arch\" > \"$fixture/identity\"\n    docker build --platform \"linux/$arch\" --tag \"$image\" \\\n      --label \"org.opencontainers.image.revision=$GITHUB_SHA\" \\\n      --label \"org.opencontainers.image.version=$version\" \"$fixture\"\n    jq -n --arg source \"$GITHUB_SHA\" --arg arch \"$arch\" \\\n      --arg image \"$(docker image inspect --format '{{.Id}}' \"$image\")\" \\\n      '{source_sha:$source,architecture:$arch,image_id:$image}' > \"$fixture/source.json\"\n    bash scripts/rust-o04-bundle-image.sh \"$image\" \"$fixture/source.json\" \"$input/$service/$arch\" fixture\n    docker image rm \"$image\" >/dev/null\n  done\ndone\n"
             },
             {
               "name": "Promote qualified digests and read back each index",
               "shell": "bash",
-              "run": "bash scripts/rust-o04-rehearse-image-promotion.sh \\\n  \"$RUNNER_TEMP/native-promotion-input\" \"$RUNNER_TEMP/native-promotion-evidence\"\n"
+              "run": "set -euo pipefail\nmode=native\nif [[ \"$GITHUB_EVENT_NAME\" == pull_request ]]; then mode=fixture; fi\nbash scripts/rust-o04-rehearse-image-promotion.sh \\\n  \"$RUNNER_TEMP/native-promotion-input\" \"$RUNNER_TEMP/native-promotion-evidence\" \"$mode\"\n"
             },
             {
               "name": "Retain digest rehearsal evidence",
@@ -2665,6 +2673,7 @@
               "paths": [
                 ".github/workflows/rust-o04-release-archive.yml",
                 "scripts/package-native-release.sh",
+                "scripts/rust-o04-image-release-identity.sh",
                 "scripts/install-native-release.sh",
                 "scripts/tests/package-native-release.test.sh",
                 "scripts/tests/native-release-runtime.mjs",
@@ -2674,6 +2683,15 @@
                 "Cargo.lock",
                 "crates/**/Cargo.toml",
                 "crates/**/build.rs",
+                "crates/ssx-cli/src/main.rs",
+                "crates/ssx-gateway/src/main.rs",
+                "crates/ssx-http/src/native.rs",
+                "crates/ssx-mcp/src/bin/ssx-mcp.rs",
+                "crates/ssx-mcp/src/opaque.rs",
+                "crates/ssx-mcp/src/workflow_runtime.rs",
+                "crates/ssx-server/src/main.rs",
+                "crates/ssx-server/src/native_search.rs",
+                "crates/ssx-worker/src/main.rs",
                 "rust-toolchain.toml",
                 "LICENSE",
                 ".cargo/**",
@@ -2687,6 +2705,7 @@
               "paths": [
                 ".github/workflows/rust-o04-release-archive.yml",
                 "scripts/package-native-release.sh",
+                "scripts/rust-o04-image-release-identity.sh",
                 "scripts/install-native-release.sh",
                 "scripts/tests/package-native-release.test.sh",
                 "scripts/tests/native-release-runtime.mjs",
@@ -2696,6 +2715,15 @@
                 "Cargo.lock",
                 "crates/**/Cargo.toml",
                 "crates/**/build.rs",
+                "crates/ssx-cli/src/main.rs",
+                "crates/ssx-gateway/src/main.rs",
+                "crates/ssx-http/src/native.rs",
+                "crates/ssx-mcp/src/bin/ssx-mcp.rs",
+                "crates/ssx-mcp/src/opaque.rs",
+                "crates/ssx-mcp/src/workflow_runtime.rs",
+                "crates/ssx-server/src/main.rs",
+                "crates/ssx-server/src/native_search.rs",
+                "crates/ssx-worker/src/main.rs",
                 "rust-toolchain.toml",
                 "LICENSE",
                 ".cargo/**",
@@ -2804,7 +2832,7 @@
                 "SYFT": "${{ steps.syft.outputs.cmd }}",
                 "SYFT_CHECK_FOR_APP_UPDATE": "false"
               },
-              "run": "set -euo pipefail\nevidence=\"$RUNNER_TEMP/o04-native-archive-evidence\"\nextract=\"$RUNNER_TEMP/o04-native-archive-install\"\nmkdir -p \"$evidence\" \"$extract\"\nchecksum=(sha256sum)\ncheck_flags=(--strict --check)\nif [[ \"$RUNNER_OS\" == macOS ]]; then\n  checksum=(shasum -a 256)\n  check_flags=(--check)\nfi\nversion=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name==\"ssx-cli\") | .version')\nbasename=\"slopsearx-$version-$NATIVE_TARGET\"\narchive=\"$basename.tar.gz\"\nscripts/package-native-release.sh --source-root \"$GITHUB_WORKSPACE\" \\\n  --binary-dir \"$RUNNER_TEMP/o04-native-archive-target/$NATIVE_TARGET/release\" \\\n  --output-dir \"$evidence\" --version \"$version\" --revision \"$GITHUB_SHA\" --target \"$NATIVE_TARGET\"\ntar -xzf \"$evidence/$archive\" -C \"$extract\"\ninstalled=\"$extract/$basename\"\nprefix=\"$extract/managed\"\nscripts/install-native-release.sh install \"$prefix\" \"$installed\"\ninstalled=$(cd \"$prefix/current\" && pwd -P)\n(\n  cd \"$installed\"\n  \"${checksum[@]}\" \"${check_flags[@]}\" SHA256SUMS\n  grep -Fx \"source_revision=$GITHUB_SHA\" RELEASE-INFO\n  grep -Fx \"target=$NATIVE_TARGET\" RELEASE-INFO\n)\nfor bin in ssx ssx-server ssx-worker ssx-mcp ssx-gateway ssx-healthcheck ssx-html-parser ssx-atom-parser; do\n  executable=\"$installed/bin/$bin\"\n  test -x \"$executable\"\n  if [[ \"$RUNNER_OS\" == macOS ]]; then\n    test \"$(lipo -archs \"$executable\")\" = arm64\n    otool -L \"$executable\" > \"$evidence/$bin.dylibs.txt\"\n    awk 'NR > 1 && (tolower($1) ~ /libpython|python\\.framework/ ||\n        $1 !~ /^\\/(usr\\/lib|System\\/Library)\\//) { print; bad=1 }\n        END { exit bad }' \"$evidence/$bin.dylibs.txt\"\n  else\n    readelf -l \"$executable\" > \"$extract/$bin.elf\"\n    if grep -Fq 'Requesting program interpreter:' \"$extract/$bin.elf\"; then\n      env -i PATH=/usr/bin:/bin LC_ALL=C ldd \"$executable\" > \"$extract/$bin.ldd\"\n      cp \"$extract/$bin.ldd\" \"$evidence/$bin.ldd.txt\"\n      if grep -Ei 'not found|libpython' \"$extract/$bin.ldd\"; then\n        printf 'Unusable runtime dependency for %s\\n' \"$bin\" >&2\n        exit 1\n      fi\n    fi\n  fi\ndone\nfor bin in ssx ssx-server ssx-worker ssx-gateway; do\n  if [[ \"$RUNNER_OS\" == macOS ]]; then\n    env -i PATH=\"$installed/bin\" LC_ALL=C \"$installed/bin/$bin\" --help > \"$evidence/$bin-help.txt\"\n  else\n    timeout 10s env -i PATH=\"$installed/bin\" LC_ALL=C \"$installed/bin/$bin\" --help > \"$evidence/$bin-help.txt\"\n  fi\n  test -s \"$evidence/$bin-help.txt\"\ndone\n(\n  cd \"$evidence\"\n  \"${checksum[@]}\" \"$archive\" > \"$archive.sha256\"\n)\ncp \"$installed/RELEASE-INFO\" \"$installed/SHA256SUMS\" \"$evidence/\"\nfixture=\"$RUNNER_TEMP/o04-native-archive-fixture\"\nmkdir -m 700 \"$fixture/run\"\nnode=$(command -v node)\ntest -x \"$node\"\nbash scripts/tests/run-native-release-smoke.sh \"$node\" \\\n  \"$GITHUB_WORKSPACE/scripts/tests/native-release-runtime.mjs\" \"$prefix/current\" \"$fixture/run\" \\\n  \"$fixture/valkey-server\" \"$GITHUB_SHA\" \"$NATIVE_TARGET\" \"$version\" \"$evidence/$archive\" \\\n  > \"$evidence/$archive.runtime-evidence.json\"\nread -r archive_sha256 _ < \"$evidence/$archive.sha256\"\njq -es --arg revision \"$GITHUB_SHA\" --arg target \"$NATIVE_TARGET\" --arg version \"$version\" \\\n  --arg archive \"$archive\" --arg archive_sha256 \"$archive_sha256\" \\\n  --arg fixture_sha256 \"$(\"${checksum[@]}\" scripts/tests/native-release-runtime.mjs | awk '{print $1}')\" \\\n  --arg valkey_sha256 \"$(\"${checksum[@]}\" \"$fixture/valkey-server\" | awk '{print $1}')\" \\\n  'length == 1 and .[0].status == \"passed\" and .[0].source_revision == $revision and\n    .[0].target == $target and .[0].version == $version and\n    .[0].archive == {name:$archive,sha256:$archive_sha256} and\n    .[0].fixture_sha256 == $fixture_sha256 and .[0].valkey_sha256 == $valkey_sha256' \\\n  \"$evidence/$archive.runtime-evidence.json\" >/dev/null\ncp \"$fixture/source.txt\" \"$evidence/valkey-source.txt\"\nsbom=\"$archive.cdx.json\"\n\"$SYFT\" scan \"dir:$installed/bin\" \\\n  --override-default-catalogers cargo-auditable-binary-cataloger \\\n  --output \"cyclonedx-json=$evidence/$sbom\" --output \"syft-json=$extract/sbom-scan.json\"\nbinaries='[\"ssx\",\"ssx-atom-parser\",\"ssx-gateway\",\"ssx-healthcheck\",\"ssx-html-parser\",\"ssx-mcp\",\"ssx-server\",\"ssx-worker\"]'\njq -e --argjson binaries \"$binaries\" '\n  ([.artifacts[] | select(.type == \"rust-crate\" and .foundBy == \"cargo-auditable-binary-cataloger\") |\n    .locations[].accessPath | split(\"/\") | last] | unique | sort) == $binaries\n' \"$extract/sbom-scan.json\" >/dev/null\njq -e '.bomFormat == \"CycloneDX\" and (.components | length > 0) and (.dependencies | length > 0)' \\\n  \"$evidence/$sbom\" >/dev/null\njq -n --arg revision \"$GITHUB_SHA\" --arg target \"$NATIVE_TARGET\" \\\n  --arg archive \"$archive\" --arg sbom \"$sbom\" \\\n  --arg archive_sha256 \"$(\"${checksum[@]}\" \"$evidence/$archive\" | awk '{print $1}')\" \\\n  --arg sbom_sha256 \"$(\"${checksum[@]}\" \"$evidence/$sbom\" | awk '{print $1}')\" \\\n  --argjson binaries \"$binaries\" \\\n  '{source_revision:$revision,target:$target,archive:{name:$archive,sha256:$archive_sha256},\n    sbom:{name:$sbom,sha256:$sbom_sha256},binaries:$binaries}' > \"$evidence/$archive.sbom-evidence.json\"\nscripts/install-native-release.sh install \"$prefix\" \"$extract/$basename\"\ntest \"$(readlink \"$prefix/current\")\" = \"releases/$version\"\nscripts/install-native-release.sh uninstall \"$prefix\" \"$version\"\n[[ ! -e \"$prefix/current\" && ! -L \"$prefix/current\" ]]\ntest ! -e \"$prefix/releases/$version\"\njq -n --arg revision \"$GITHUB_SHA\" --arg target \"$NATIVE_TARGET\" \\\n  --arg archive \"$archive\" --arg version \"$version\" \\\n  --arg archive_sha256 \"$(\"${checksum[@]}\" \"$evidence/$archive\" | awk '{print $1}')\" \\\n  '{source_revision:$revision,target:$target,archive:$archive,version:$version,\n    archive_sha256:$archive_sha256,fresh_install:\"passed\",\n    same_version_reinstall:\"passed\",uninstall:\"passed\"}' > \"$evidence/$archive.install-evidence.json\"\nrustc --version --verbose > \"$evidence/toolchain.txt\"\nif [[ \"$RUNNER_OS\" == macOS ]]; then\n  sw_vers > \"$evidence/platform.txt\"\nelse\n  ldd --version > \"$evidence/libc.txt\"\nfi\n"
+              "run": "set -euo pipefail\nevidence=\"$RUNNER_TEMP/o04-native-archive-evidence\"\nextract=\"$RUNNER_TEMP/o04-native-archive-install\"\nmkdir -p \"$evidence\" \"$extract\"\nchecksum=(sha256sum)\ncheck_flags=(--strict --check)\nif [[ \"$RUNNER_OS\" == macOS ]]; then\n  checksum=(shasum -a 256)\n  check_flags=(--check)\nfi\nversion=$(bash scripts/rust-o04-image-release-identity.sh version)\ncargo metadata --locked --no-deps --format-version 1 | jq -e --arg version \"$version\" '\n  [\"ssx-cli\",\"ssx-gateway\",\"ssx-healthcheck\",\"ssx-http\",\"ssx-infra\",\"ssx-mcp\",\"ssx-server\",\"ssx-worker\"] as $release |\n  [.packages[] | select(.name as $name | $release | index($name))] |\n  (map(.name) | sort) == $release and all(.[]; .version == $version)\n' >/dev/null\nbasename=\"slopsearx-$version-$NATIVE_TARGET\"\narchive=\"$basename.tar.gz\"\nscripts/package-native-release.sh --source-root \"$GITHUB_WORKSPACE\" \\\n  --binary-dir \"$RUNNER_TEMP/o04-native-archive-target/$NATIVE_TARGET/release\" \\\n  --output-dir \"$evidence\" --version \"$version\" --revision \"$GITHUB_SHA\" --target \"$NATIVE_TARGET\"\ntar -xzf \"$evidence/$archive\" -C \"$extract\"\ninstalled=\"$extract/$basename\"\nprefix=\"$extract/managed\"\nscripts/install-native-release.sh install \"$prefix\" \"$installed\"\ninstalled=$(cd \"$prefix/current\" && pwd -P)\n(\n  cd \"$installed\"\n  \"${checksum[@]}\" \"${check_flags[@]}\" SHA256SUMS\n  grep -Fx \"source_revision=$GITHUB_SHA\" RELEASE-INFO\n  grep -Fx \"target=$NATIVE_TARGET\" RELEASE-INFO\n)\nfor bin in ssx ssx-server ssx-worker ssx-mcp ssx-gateway ssx-healthcheck ssx-html-parser ssx-atom-parser; do\n  executable=\"$installed/bin/$bin\"\n  test -x \"$executable\"\n  if [[ \"$RUNNER_OS\" == macOS ]]; then\n    test \"$(lipo -archs \"$executable\")\" = arm64\n    otool -L \"$executable\" > \"$evidence/$bin.dylibs.txt\"\n    awk 'NR > 1 && (tolower($1) ~ /libpython|python\\.framework/ ||\n        $1 !~ /^\\/(usr\\/lib|System\\/Library)\\//) { print; bad=1 }\n        END { exit bad }' \"$evidence/$bin.dylibs.txt\"\n  else\n    readelf -l \"$executable\" > \"$extract/$bin.elf\"\n    if grep -Fq 'Requesting program interpreter:' \"$extract/$bin.elf\"; then\n      env -i PATH=/usr/bin:/bin LC_ALL=C ldd \"$executable\" > \"$extract/$bin.ldd\"\n      cp \"$extract/$bin.ldd\" \"$evidence/$bin.ldd.txt\"\n      if grep -Ei 'not found|libpython' \"$extract/$bin.ldd\"; then\n        printf 'Unusable runtime dependency for %s\\n' \"$bin\" >&2\n        exit 1\n      fi\n    fi\n  fi\ndone\nfor bin in ssx ssx-server ssx-worker ssx-gateway; do\n  if [[ \"$RUNNER_OS\" == macOS ]]; then\n    env -i PATH=\"$installed/bin\" LC_ALL=C \"$installed/bin/$bin\" --help > \"$evidence/$bin-help.txt\"\n  else\n    timeout 10s env -i PATH=\"$installed/bin\" LC_ALL=C \"$installed/bin/$bin\" --help > \"$evidence/$bin-help.txt\"\n  fi\n  test -s \"$evidence/$bin-help.txt\"\ndone\n(\n  cd \"$evidence\"\n  \"${checksum[@]}\" \"$archive\" > \"$archive.sha256\"\n)\ncp \"$installed/RELEASE-INFO\" \"$installed/SHA256SUMS\" \"$evidence/\"\nfixture=\"$RUNNER_TEMP/o04-native-archive-fixture\"\nmkdir -m 700 \"$fixture/run\"\nnode=$(command -v node)\ntest -x \"$node\"\nbash scripts/tests/run-native-release-smoke.sh \"$node\" \\\n  \"$GITHUB_WORKSPACE/scripts/tests/native-release-runtime.mjs\" \"$prefix/current\" \"$fixture/run\" \\\n  \"$fixture/valkey-server\" \"$GITHUB_SHA\" \"$NATIVE_TARGET\" \"$version\" \"$evidence/$archive\" \\\n  > \"$evidence/$archive.runtime-evidence.json\"\nread -r archive_sha256 _ < \"$evidence/$archive.sha256\"\njq -es --arg revision \"$GITHUB_SHA\" --arg target \"$NATIVE_TARGET\" --arg version \"$version\" \\\n  --arg archive \"$archive\" --arg archive_sha256 \"$archive_sha256\" \\\n  --arg fixture_sha256 \"$(\"${checksum[@]}\" scripts/tests/native-release-runtime.mjs | awk '{print $1}')\" \\\n  --arg valkey_sha256 \"$(\"${checksum[@]}\" \"$fixture/valkey-server\" | awk '{print $1}')\" \\\n  'length == 1 and .[0].status == \"passed\" and .[0].source_revision == $revision and\n    .[0].target == $target and .[0].version == $version and\n    .[0].archive == {name:$archive,sha256:$archive_sha256} and\n    .[0].release_versions == {binaries:{ssx:$version,\"ssx-gateway\":$version,\n      \"ssx-mcp\":$version,\"ssx-server\":$version,\"ssx-worker\":$version},health:$version,\n      discovery:$version,openapi:$version,gateway_initialize:$version} and\n    .[0].fixture_sha256 == $fixture_sha256 and .[0].valkey_sha256 == $valkey_sha256' \\\n  \"$evidence/$archive.runtime-evidence.json\" >/dev/null\ncp \"$fixture/source.txt\" \"$evidence/valkey-source.txt\"\nsbom=\"$archive.cdx.json\"\n\"$SYFT\" scan \"dir:$installed/bin\" \\\n  --override-default-catalogers cargo-auditable-binary-cataloger \\\n  --output \"cyclonedx-json=$evidence/$sbom\" --output \"syft-json=$extract/sbom-scan.json\"\nbinaries='[\"ssx\",\"ssx-atom-parser\",\"ssx-gateway\",\"ssx-healthcheck\",\"ssx-html-parser\",\"ssx-mcp\",\"ssx-server\",\"ssx-worker\"]'\njq -e --argjson binaries \"$binaries\" '\n  ([.artifacts[] | select(.type == \"rust-crate\" and .foundBy == \"cargo-auditable-binary-cataloger\") |\n    .locations[].accessPath | split(\"/\") | last] | unique | sort) == $binaries\n' \"$extract/sbom-scan.json\" >/dev/null\njq -e '.bomFormat == \"CycloneDX\" and (.components | length > 0) and (.dependencies | length > 0)' \\\n  \"$evidence/$sbom\" >/dev/null\njq -n --arg revision \"$GITHUB_SHA\" --arg target \"$NATIVE_TARGET\" \\\n  --arg archive \"$archive\" --arg sbom \"$sbom\" \\\n  --arg archive_sha256 \"$(\"${checksum[@]}\" \"$evidence/$archive\" | awk '{print $1}')\" \\\n  --arg sbom_sha256 \"$(\"${checksum[@]}\" \"$evidence/$sbom\" | awk '{print $1}')\" \\\n  --argjson binaries \"$binaries\" \\\n  '{source_revision:$revision,target:$target,archive:{name:$archive,sha256:$archive_sha256},\n    sbom:{name:$sbom,sha256:$sbom_sha256},binaries:$binaries}' > \"$evidence/$archive.sbom-evidence.json\"\nscripts/install-native-release.sh install \"$prefix\" \"$extract/$basename\"\ntest \"$(readlink \"$prefix/current\")\" = \"releases/$version\"\nscripts/install-native-release.sh uninstall \"$prefix\" \"$version\"\n[[ ! -e \"$prefix/current\" && ! -L \"$prefix/current\" ]]\ntest ! -e \"$prefix/releases/$version\"\njq -n --arg revision \"$GITHUB_SHA\" --arg target \"$NATIVE_TARGET\" \\\n  --arg archive \"$archive\" --arg version \"$version\" \\\n  --arg archive_sha256 \"$(\"${checksum[@]}\" \"$evidence/$archive\" | awk '{print $1}')\" \\\n  '{source_revision:$revision,target:$target,archive:$archive,version:$version,\n    archive_sha256:$archive_sha256,fresh_install:\"passed\",\n    same_version_reinstall:\"passed\",uninstall:\"passed\"}' > \"$evidence/$archive.install-evidence.json\"\nrustc --version --verbose > \"$evidence/toolchain.txt\"\nif [[ \"$RUNNER_OS\" == macOS ]]; then\n  sw_vers > \"$evidence/platform.txt\"\nelse\n  ldd --version > \"$evidence/libc.txt\"\nfi\n"
             },
             {
               "name": "Retain exact native archive and qualification evidence",
@@ -2841,6 +2869,7 @@
               "paths": [
                 ".github/workflows/rust-o04-release-archive.yml",
                 "scripts/package-native-release.sh",
+                "scripts/rust-o04-image-release-identity.sh",
                 "scripts/install-native-release.sh",
                 "scripts/tests/package-native-release.test.sh",
                 "scripts/tests/native-release-runtime.mjs",
@@ -2850,6 +2879,15 @@
                 "Cargo.lock",
                 "crates/**/Cargo.toml",
                 "crates/**/build.rs",
+                "crates/ssx-cli/src/main.rs",
+                "crates/ssx-gateway/src/main.rs",
+                "crates/ssx-http/src/native.rs",
+                "crates/ssx-mcp/src/bin/ssx-mcp.rs",
+                "crates/ssx-mcp/src/opaque.rs",
+                "crates/ssx-mcp/src/workflow_runtime.rs",
+                "crates/ssx-server/src/main.rs",
+                "crates/ssx-server/src/native_search.rs",
+                "crates/ssx-worker/src/main.rs",
                 "rust-toolchain.toml",
                 "LICENSE",
                 ".cargo/**",
@@ -2863,6 +2901,7 @@
               "paths": [
                 ".github/workflows/rust-o04-release-archive.yml",
                 "scripts/package-native-release.sh",
+                "scripts/rust-o04-image-release-identity.sh",
                 "scripts/install-native-release.sh",
                 "scripts/tests/package-native-release.test.sh",
                 "scripts/tests/native-release-runtime.mjs",
@@ -2872,6 +2911,15 @@
                 "Cargo.lock",
                 "crates/**/Cargo.toml",
                 "crates/**/build.rs",
+                "crates/ssx-cli/src/main.rs",
+                "crates/ssx-gateway/src/main.rs",
+                "crates/ssx-http/src/native.rs",
+                "crates/ssx-mcp/src/bin/ssx-mcp.rs",
+                "crates/ssx-mcp/src/opaque.rs",
+                "crates/ssx-mcp/src/workflow_runtime.rs",
+                "crates/ssx-server/src/main.rs",
+                "crates/ssx-server/src/native_search.rs",
+                "crates/ssx-worker/src/main.rs",
                 "rust-toolchain.toml",
                 "LICENSE",
                 ".cargo/**",
@@ -2905,6 +2953,12 @@
           },
           "steps": [
             {
+              "uses": "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+              "with": {
+                "persist-credentials": false
+              }
+            },
+            {
               "name": "Download qualified archives from this run",
               "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
               "with": {
@@ -2915,7 +2969,7 @@
             {
               "name": "Validate exact archive subjects",
               "shell": "bash",
-              "run": "set -euo pipefail\nshopt -s nullglob\ninputs=\"$RUNNER_TEMP/o04-provenance-inputs\"\nsubjects=\"$RUNNER_TEMP/o04-provenance-subjects\"\nevidence=\"$RUNNER_TEMP/o04-provenance-evidence\"\nmkdir \"$subjects\" \"$evidence\"\nrelease_version=\nfor target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-darwin; do\n  platform=linux\n  if [[ \"$target\" == aarch64-apple-darwin ]]; then platform=macos; fi\n  input=\"$inputs/o04-$platform-archive-$target-$GITHUB_SHA\"\n  archives=(\"$input\"/slopsearx-*.tar.gz)\n  test \"${#archives[@]}\" -eq 1\n  archive=${archives[0]##*/}\n  info=\"$input/RELEASE-INFO\"\n  grep -Fx 'format=slopsearx-native-release/1' \"$info\"\n  grep -Fx \"source_revision=$GITHUB_SHA\" \"$info\"\n  grep -Fx \"target=$target\" \"$info\"\n  version=$(sed -n 's/^version=//p' \"$info\")\n  [[ \"$version\" =~ ^[0-9]+\\.[0-9]+\\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]\n  release_version=${release_version:-$version}\n  test \"$version\" = \"$release_version\"\n  basename=\"slopsearx-$version-$target\"\n  test \"$archive\" = \"$basename.tar.gz\"\n  (\n    cd \"$input\"\n    sha256sum \"$archive\" | cmp - \"$archive.sha256\"\n    tar -xOzf \"$archive\" -- \"$basename/RELEASE-INFO\" | cmp - RELEASE-INFO\n    sbom=\"$archive.cdx.json\"\n    binding=\"$archive.sbom-evidence.json\"\n    read -r archive_sha256 _ < \"$archive.sha256\"\n    sbom_sha256=$(sha256sum \"$sbom\" | cut -d ' ' -f 1)\n    jq -es --arg revision \"$GITHUB_SHA\" --arg target \"$target\" \\\n      --arg archive \"$archive\" --arg archive_sha256 \"$archive_sha256\" \\\n      --arg sbom \"$sbom\" --arg sbom_sha256 \"$sbom_sha256\" '\n      length == 1 and .[0].source_revision == $revision and .[0].target == $target and\n      .[0].archive == {name:$archive,sha256:$archive_sha256} and\n      .[0].sbom == {name:$sbom,sha256:$sbom_sha256}\n    ' \"$binding\" >/dev/null\n    jq -es 'length == 1 and .[0].bomFormat == \"CycloneDX\" and (.[0].components | length > 0)' \"$sbom\" >/dev/null\n    cp \"$archive\" \"$sbom\" \"$subjects/\"\n    cp \"$binding\" \"$evidence/\"\n    tar -xOzf \"$archive\" -- \"$basename/SHA256SUMS\" | cmp - SHA256SUMS\n    manifest_binaries=$(jq -Rsc '\n      split(\"\\n\") | map(select(test(\"^[a-f0-9]{64}  bin/[a-z0-9-]+$\")) |\n        split(\"  bin/\") | {key:.[1],value:.[0]}) | from_entries\n    ' SHA256SUMS)\n    runtime=\"$archive.runtime-evidence.json\"\n    jq -es --arg revision \"$GITHUB_SHA\" --arg target \"$target\" --arg version \"$version\" \\\n      --arg archive \"$archive\" --arg archive_sha256 \"$archive_sha256\" \\\n      --argjson binaries \"$manifest_binaries\" '\n      def digest: type == \"string\" and test(\"^[a-f0-9]{64}$\");\n      def denied:\n        . == \"EPERM\" or . == \"EACCES\" or\n          (($target | endswith(\"-linux-gnu\")) and . == \"ENETUNREACH\");\n      length == 1 and (.[0] |\n        .status == \"passed\" and .source_revision == $revision and .target == $target and .version == $version and\n        .archive == {name:$archive,sha256:$archive_sha256} and .binaries == $binaries and\n        ($binaries | keys) == [\"ssx\",\"ssx-atom-parser\",\"ssx-gateway\",\"ssx-healthcheck\",\n          \"ssx-html-parser\",\"ssx-mcp\",\"ssx-server\",\"ssx-worker\"] and\n        (.valkey_sha256 | digest) and (.fixture_sha256 | digest) and\n        .isolation.policy == (if $target | endswith(\"-darwin\") then \"macos-seatbelt\"\n          else \"private-linux-network-namespace\" end) and\n        (.isolation.uid | type == \"number\" and . > 0) and\n        (.isolation.ipv4 | denied) and (.isolation.ipv6 | denied) and\n        .owned_upstream_requests == [\"wiki:opensearch\",\"wiki:query\",\"/html\",\"/atom\"] and\n        .owned_listeners == [\"ssx-server\",\"ssx-worker\",\"ssx-mcp\",\"valkey-server\"] and\n        .server == {health:\"passed\",readiness:\"passed\",release_version:$version,sigterm_exit:0} and\n        .worker == {readiness:\"passed\",sigterm_exit:0} and .mcp == {anonymous_status:401,sigterm_exit:0} and\n        .client == {wiki:\"passed\",native_html:\"passed\",native_atom:\"passed\"} and\n        .gateway == {initialize_requests:1,unauthenticated_status:401,exit:1})\n    ' \"$runtime\" >/dev/null\n    grep -Fx 'official-source-sha256=c74e50cd83f6d398a3dc570e04ac2fe538249585d021f76ee2449bbf9ebd04ed' valkey-source.txt\n    cp \"$runtime\" \"$evidence/\"\n    cp \"$archive.sha256\" \"$evidence/\"\n  )\ndone\n"
+              "run": "set -euo pipefail\nshopt -s nullglob\ninputs=\"$RUNNER_TEMP/o04-provenance-inputs\"\nsubjects=\"$RUNNER_TEMP/o04-provenance-subjects\"\nevidence=\"$RUNNER_TEMP/o04-provenance-evidence\"\nmkdir \"$subjects\" \"$evidence\"\ntest \"$(git rev-parse HEAD)\" = \"$GITHUB_SHA\"\nrelease_version=$(bash scripts/rust-o04-image-release-identity.sh version)\nfixture_sha256=$(sha256sum scripts/tests/native-release-runtime.mjs | cut -d ' ' -f 1)\nfor target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-darwin; do\n  platform=linux\n  if [[ \"$target\" == aarch64-apple-darwin ]]; then platform=macos; fi\n  input=\"$inputs/o04-$platform-archive-$target-$GITHUB_SHA\"\n  archives=(\"$input\"/slopsearx-*.tar.gz)\n  test \"${#archives[@]}\" -eq 1\n  archive=${archives[0]##*/}\n  info=\"$input/RELEASE-INFO\"\n  grep -Fx 'format=slopsearx-native-release/1' \"$info\"\n  grep -Fx \"source_revision=$GITHUB_SHA\" \"$info\"\n  grep -Fx \"target=$target\" \"$info\"\n  version=$(sed -n 's/^version=//p' \"$info\")\n  [[ \"$version\" =~ ^[0-9]+\\.[0-9]+\\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]\n  test \"$version\" = \"$release_version\"\n  basename=\"slopsearx-$version-$target\"\n  test \"$archive\" = \"$basename.tar.gz\"\n  (\n    cd \"$input\"\n    sha256sum \"$archive\" | cmp - \"$archive.sha256\"\n    tar -xOzf \"$archive\" -- \"$basename/RELEASE-INFO\" | cmp - RELEASE-INFO\n    sbom=\"$archive.cdx.json\"\n    binding=\"$archive.sbom-evidence.json\"\n    read -r archive_sha256 _ < \"$archive.sha256\"\n    sbom_sha256=$(sha256sum \"$sbom\" | cut -d ' ' -f 1)\n    jq -es --arg revision \"$GITHUB_SHA\" --arg target \"$target\" \\\n      --arg archive \"$archive\" --arg archive_sha256 \"$archive_sha256\" \\\n      --arg sbom \"$sbom\" --arg sbom_sha256 \"$sbom_sha256\" '\n      length == 1 and .[0].source_revision == $revision and .[0].target == $target and\n      .[0].archive == {name:$archive,sha256:$archive_sha256} and\n      .[0].sbom == {name:$sbom,sha256:$sbom_sha256}\n    ' \"$binding\" >/dev/null\n    jq -es 'length == 1 and .[0].bomFormat == \"CycloneDX\" and (.[0].components | length > 0)' \"$sbom\" >/dev/null\n    cp \"$archive\" \"$sbom\" \"$subjects/\"\n    cp \"$binding\" \"$evidence/\"\n    tar -xOzf \"$archive\" -- \"$basename/SHA256SUMS\" | cmp - SHA256SUMS\n    manifest_binaries=$(jq -Rsc '\n      split(\"\\n\") | map(select(test(\"^[a-f0-9]{64}  bin/[a-z0-9-]+$\")) |\n        split(\"  bin/\") | {key:.[1],value:.[0]}) | from_entries\n    ' SHA256SUMS)\n    runtime=\"$archive.runtime-evidence.json\"\n    jq -es --arg revision \"$GITHUB_SHA\" --arg target \"$target\" --arg version \"$version\" \\\n      --arg archive \"$archive\" --arg archive_sha256 \"$archive_sha256\" \\\n      --argjson binaries \"$manifest_binaries\" --arg fixture_sha256 \"$fixture_sha256\" '\n      def digest: type == \"string\" and test(\"^[a-f0-9]{64}$\");\n      def denied:\n        . == \"EPERM\" or . == \"EACCES\" or\n          (($target | endswith(\"-linux-gnu\")) and . == \"ENETUNREACH\");\n      length == 1 and (.[0] |\n        .status == \"passed\" and .source_revision == $revision and .target == $target and .version == $version and\n        .archive == {name:$archive,sha256:$archive_sha256} and .binaries == $binaries and\n        .release_versions == {binaries:{ssx:$version,\"ssx-gateway\":$version,\n          \"ssx-mcp\":$version,\"ssx-server\":$version,\"ssx-worker\":$version},health:$version,\n          discovery:$version,openapi:$version,gateway_initialize:$version} and\n        ($binaries | keys) == [\"ssx\",\"ssx-atom-parser\",\"ssx-gateway\",\"ssx-healthcheck\",\n          \"ssx-html-parser\",\"ssx-mcp\",\"ssx-server\",\"ssx-worker\"] and\n        (.valkey_sha256 | digest) and .fixture_sha256 == $fixture_sha256 and\n        .isolation.policy == (if $target | endswith(\"-darwin\") then \"macos-seatbelt\"\n          else \"private-linux-network-namespace\" end) and\n        (.isolation.uid | type == \"number\" and . > 0) and\n        (.isolation.ipv4 | denied) and (.isolation.ipv6 | denied) and\n        .owned_upstream_requests == [\"wiki:opensearch\",\"wiki:query\",\"/html\",\"/atom\"] and\n        .owned_listeners == [\"ssx-server\",\"ssx-worker\",\"ssx-mcp\",\"valkey-server\"] and\n        .server == {health:\"passed\",readiness:\"passed\",release_version:$version,sigterm_exit:0} and\n        .worker == {readiness:\"passed\",sigterm_exit:0} and .mcp == {anonymous_status:401,sigterm_exit:0} and\n        .client == {wiki:\"passed\",native_html:\"passed\",native_atom:\"passed\"} and\n        .gateway == {initialize_requests:1,unauthenticated_status:401,exit:1})\n    ' \"$runtime\" >/dev/null\n    grep -Fx 'official-source-sha256=c74e50cd83f6d398a3dc570e04ac2fe538249585d021f76ee2449bbf9ebd04ed' valkey-source.txt\n    cp \"$runtime\" \"$evidence/\"\n    cp \"$archive.sha256\" \"$evidence/\"\n  )\ndone\n"
             },
             {
               "name": "Attest the qualified archives and SBOMs",
@@ -2965,12 +3019,13 @@
                 "scripts/rust-o04-image-release-identity.sh",
                 "scripts/rust-o04-bundle-image.sh",
                 "crates/ssx-server/**",
+                "crates/ssx-http/src/native.rs",
                 "crates/ssx-healthcheck/**",
                 "scripts/rust-valkey-build.sh",
                 "compose.native-staging.yml",
                 "scripts/check-native-staging-compose.sh",
                 "Cargo.toml",
-                "crates/ssx-cli/Cargo.toml",
+                "crates/**/Cargo.toml",
                 "Cargo.lock",
                 "rust-toolchain.toml"
               ]
@@ -2984,12 +3039,13 @@
                 "scripts/rust-o04-image-release-identity.sh",
                 "scripts/rust-o04-bundle-image.sh",
                 "crates/ssx-server/**",
+                "crates/ssx-http/src/native.rs",
                 "crates/ssx-healthcheck/**",
                 "scripts/rust-valkey-build.sh",
                 "compose.native-staging.yml",
                 "scripts/check-native-staging-compose.sh",
                 "Cargo.toml",
-                "crates/ssx-cli/Cargo.toml",
+                "crates/**/Cargo.toml",
                 "Cargo.lock",
                 "rust-toolchain.toml"
               ]

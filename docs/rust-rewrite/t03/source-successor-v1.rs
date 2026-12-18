@@ -30,6 +30,13 @@ const ISSUE903_NATIVE_SOURCE: &str =
     reason = "Independent proof roots share the same stateless inverse"
 )]
 mod rmcp_source_afterimage;
+const O04_RELEASE_HTTP_PATH: &str = "crates/ssx-http/src/native.rs";
+const O04_RELEASE_HTTP_BYTES: usize = 36822;
+const O04_RELEASE_HTTP_SOURCE: &str = include_str!("o04-release-http-afterimage.json");
+const O04_RELEASE_HTTP_SHA: &str =
+    "8868393ab84973691bd79e1b4fb870bc535aceff82a34d0fc750ddffbd20c9f0";
+const O04_RELEASE_BASE: &str = "b5ec2226c9e6c1698ea6545f2c5dab2c2ba49cd9";
+
 const RMCP_SEARCH_PATH: &str = "crates/ssx-infra/src/search.rs";
 const O04_SEARCH_BYTES: usize = 92063;
 const O04_SEARCH_SOURCE: &str = include_str!("o04-credentialed-search-afterimage.json");
@@ -468,6 +475,13 @@ fn logical_material<'a>(
                 mode,
             )?
         }
+        O04_RELEASE_HTTP_PATH => rmcp_source_afterimage::prior(
+            O04_RELEASE_HTTP_SOURCE,
+            O04_RELEASE_HTTP_SHA,
+            path,
+            physical,
+            mode,
+        )?,
         W10_HTTP_MANIFEST => w10_prior(path, physical, mode)?,
         T09_RATE_PATH => {
             let rate_frame = w10_prior(path, physical, mode)?;
@@ -480,6 +494,7 @@ fn logical_material<'a>(
 }
 fn current_source_size(pin: &Pin<'_>) -> usize {
     match pin.path {
+        O04_RELEASE_HTTP_PATH => O04_RELEASE_HTTP_BYTES,
         RMCP_SEARCH_PATH => O04_SEARCH_BYTES,
         T09_RATE_PATH => W10_T09_BYTES,
         W10_HTTP_MANIFEST => W10_HTTP_MANIFEST_BYTES,
@@ -1282,7 +1297,7 @@ pub(crate) fn controls(root: &Path) -> Result<()> {
                 pin.path,
                 if matches!(
                     pin.path,
-                    RMCP_SEARCH_PATH | T09_RATE_PATH | W10_HTTP_MANIFEST
+                    O04_RELEASE_HTTP_PATH | RMCP_SEARCH_PATH | T09_RATE_PATH | W10_HTTP_MANIFEST
                 ) {
                     &physical
                 } else {
@@ -1299,12 +1314,25 @@ pub(crate) fn controls(root: &Path) -> Result<()> {
         )?;
         if matches!(
             pin.path,
-            RMCP_SEARCH_PATH | T09_RATE_PATH | W10_HTTP_MANIFEST
+            O04_RELEASE_HTTP_PATH | RMCP_SEARCH_PATH | T09_RATE_PATH | W10_HTTP_MANIFEST
         ) {
             need(
                 frame(pin.path, &logical, 0o644).is_err()
                     && prior(root, pin.path, &logical).is_err(),
                 "predecessor bytes rejected as physical current",
+            )?;
+        }
+        if pin.path == O04_RELEASE_HTTP_PATH {
+            need(
+                logical == git(root, &["show", &format!("{O04_RELEASE_BASE}:{}", pin.path)])?,
+                "O04 release version predecessor matches protected Git bytes",
+            )?;
+            let mut changed = physical.clone();
+            changed[physical.len() / 2] ^= 1;
+            need(
+                frame(pin.path, &changed, 0o644).is_err()
+                    && frame(pin.path, &physical, 0o755).is_err(),
+                "O04 release version rejects altered source and mode",
             )?;
         }
         if pin.path == RMCP_SEARCH_PATH {

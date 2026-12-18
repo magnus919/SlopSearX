@@ -78,6 +78,9 @@ const OAUTH_MCP_SHA: &str = "0d5fc70fe07b34019f0a0aeffd9843bafd1c5e5ea831a922f89
 const T07_IDNA_EDGE: usize = 70349;
 const T07_TEXT_EDGE: usize = 70373;
 const T03_READER_PATH: &str = "docs/rust-rewrite/t03/source-successor-v1.rs";
+const O04_RELEASE_T03_READER_SOURCE: &str = include_str!("o04-release-t03-reader-afterimage.json");
+const O04_RELEASE_T03_READER_SHA: &str =
+    "188cf265d204f4c8cee9288b7e933bc002bc4a810f6832b4a7e1a7e04c26bf65";
 const O04_T03_READER_SOURCE: &str = include_str!("o04-credentialed-search-reader-afterimage.json");
 const O04_T03_READER_SHA: &str = "9bcc84ccd044bb70604dcb61d58a55585e64ec009dbd879ab783ea6298951c56";
 const W10_FINAL_T03_READER_SOURCE: &str = include_str!("w10-final-t03-reader-afterimage.json");
@@ -475,11 +478,18 @@ fn project_row(row: &Row, current: &[u8]) -> Result<Vec<u8>> {
             Some(a11_replay_source::prior(&row.path, current)?)
         }
         T03_READER_PATH => {
+            let pre_release = source_afterimage::prior(
+                O04_RELEASE_T03_READER_SOURCE,
+                O04_RELEASE_T03_READER_SHA,
+                &row.path,
+                current,
+                0o644,
+            )?;
             let pre_o04 = source_afterimage::prior(
                 O04_T03_READER_SOURCE,
                 O04_T03_READER_SHA,
                 &row.path,
-                current,
+                &pre_release,
                 0o644,
             )?;
             let compose_console = source_afterimage::prior(
