@@ -516,6 +516,20 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
         }
     }
     #[cfg(unix)]
+    command(
+        root,
+        "cargo",
+        &[
+            "build",
+            "--locked",
+            "-p",
+            "ssx-infra",
+            "--bin",
+            "ssx-atom-parser",
+        ],
+        records,
+    )?;
+    #[cfg(unix)]
     for case in [
         "packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm",
         "packaged_inspect_state_saved_definitions_is_scoped_redacted_and_read_only",

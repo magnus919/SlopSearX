@@ -104,6 +104,8 @@ jobs:
               test -s /etc/ssl/certs/ca-certificates.crt
               test -x /usr/local/bin/ssx-server
               test -x /usr/local/bin/ssx-html-parser
+              test -x /usr/local/bin/ssx-atom-parser
+              sha256sum /usr/local/bin/ssx-atom-parser
               test -x /usr/local/bin/ssx-healthcheck
               sha256sum /usr/local/bin/ssx-server /usr/local/bin/ssx-html-parser /usr/local/bin/ssx-healthcheck
             ' > "$evidence/binaries.sha256"

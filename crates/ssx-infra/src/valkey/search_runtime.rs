@@ -2,12 +2,13 @@
 use crate::{
     adapters::{
         BiomedicalSettings, BraveConfig, BroadApiConfig, CatalogMediaSettings, CommunityConfig,
-        CommunitySettings, CratesConfig, DockerHubConfig, F10Admission, HtmlConfig, NpmConfig,
-        PackageConfig, PilotConfig, PyPIConfig, RedditConfig, RegulatorySettings, RubyGemsConfig,
-        VulnerabilitySettings, WikipediaConfig, arxiv_expat::AtomPool, nvd::NvdAdapter,
-        openalex_runtime, register_biomedical, register_broad_api, register_catalog_media,
-        register_community, register_packages, register_pilots, register_regulatory,
-        scholarly_runtime::ScholarlySettings,
+        CommunitySettings, CratesConfig, DockerHubConfig, F10Admission, HtmlConfig, JobsConfig,
+        NpmConfig, PackageConfig, PilotConfig, PyPIConfig, RedditConfig, RegulatorySettings,
+        RubyGemsConfig, VulnerabilitySettings, WikipediaConfig, arxiv_expat::AtomPool,
+        arxiv_runtime, nvd::NvdAdapter, openalex_runtime, register_biomedical, register_broad_api,
+        register_catalog_media, register_community, register_jobs, register_packages,
+        register_pilots, register_regulatory, scholarly_runtime::ScholarlySettings,
+        semantic_runtime,
     },
     http::{AdapterHttp, Cancellation},
     jev::JevConfig,
@@ -34,6 +35,7 @@ use ssx_registry::{AuthClass, Registry};
 use std::{
     collections::{BTreeMap, BTreeSet},
     num::NonZeroU64,
+    path::PathBuf,
     sync::Arc,
     time::Duration,
 };
@@ -45,7 +47,7 @@ use jev_startup::prepare_jev;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 /// Adapters whose typed settings are projected by this runtime constructor.
-pub const CONFIGURED_SEARCH_ENGINES: [&str; 30] = [
+pub const CONFIGURED_SEARCH_ENGINES: [&str; 35] = [
     "wikipedia",
     "npm",
     "crates",
@@ -76,6 +78,11 @@ pub const CONFIGURED_SEARCH_ENGINES: [&str; 30] = [
     "stackexchange",
     "hackernews",
     "huggingface",
+    "ashby",
+    "greenhouse",
+    "lever",
+    "arxiv",
+    "semanticscholar",
 ];
 /// Native HTTP default set, held constant as newly bound adapters are admitted.
 pub const DEFAULT_SEARCH_ENGINES: [&str; 8] = [
@@ -160,7 +167,7 @@ impl RuntimeSearchSettings {
 pub struct SearchRuntime {
     pub search: SearchService,
     html_parser: Option<Arc<crate::html::ParserPool>>,
-    openalex_lifecycle: Option<AtomPool>,
+    scholarly_lifecycle: Option<AtomPool>,
     pub registry: Arc<Registry>,
     pub config: Arc<Config>,
     pub policy: PolicyService,
@@ -179,7 +186,7 @@ impl SearchRuntime {
     /// Join adapter and HTML helpers after an outer transport has drained search.
     pub async fn shutdown_helpers(&self) -> std::result::Result<(), String> {
         let mut failures = Vec::new();
-        if let Some(lifecycle) = &self.openalex_lifecycle
+        if let Some(lifecycle) = &self.scholarly_lifecycle
             && let Err(error) = lifecycle.shutdown().await
         {
             failures.push(error.to_string());
@@ -195,6 +202,19 @@ impl SearchRuntime {
             Err(failures.join("; "))
         }
     }
+}
+
+fn packaged_helper(binary: &str) -> Result<PathBuf> {
+    let executable = std::env::current_exe()?;
+    let mut directory = executable
+        .parent()
+        .ok_or("native executable has no containing directory")?;
+    if directory.file_name().is_some_and(|name| name == "deps") {
+        directory = directory
+            .parent()
+            .ok_or("native test executable has no target directory")?;
+    }
+    Ok(directory.join(format!("{binary}{}", std::env::consts::EXE_SUFFIX)))
 }
 
 /// Assemble the selected native adapters with owned HTTP, a canonical Valkey
@@ -223,11 +243,29 @@ pub async fn assemble_search(
     }) {
         return Err("selected adapter is disabled by configuration".into());
     }
-    // OpenAlex uses AtomPool only for operation admission and draining. Its JSON
-    // response path is in process and never reads this absolute helper path.
-    let openalex_lifecycle = if engine_names.contains("openalex") {
-        let helper = std::env::current_exe()?
-            .with_file_name(format!("ssx-atom-parser{}", std::env::consts::EXE_SUFFIX));
+    let scholarly_lifecycle = if ["arxiv", "openalex", "semanticscholar"]
+        .iter()
+        .any(|name| engine_names.contains(*name))
+    {
+        let helper = packaged_helper("ssx-atom-parser")?;
+        // The JSON adapters use AtomPool only for operation admission and draining.
+        if engine_names.contains("arxiv") {
+            if !helper.is_file() {
+                return Err(format!(
+                    "selected arxiv adapter requires the packaged Atom parser helper at {}",
+                    helper.display()
+                )
+                .into());
+            }
+            #[cfg(unix)]
+            if std::os::unix::fs::PermissionsExt::mode(&helper.metadata()?.permissions()) & 0o111
+                == 0
+            {
+                return Err(
+                    format!("Atom parser helper is not executable: {}", helper.display()).into(),
+                );
+            }
+        }
         Some(AtomPool::new(helper, std::num::NonZeroUsize::MIN)?)
     } else {
         None
@@ -245,16 +283,7 @@ pub async fn assemble_search(
         .filter(|name| engine_names.contains(*name))
         .collect();
     let html_parser = if !html_engines.is_empty() {
-        let executable = std::env::current_exe()?;
-        let mut directory = executable
-            .parent()
-            .ok_or("native executable has no containing directory")?;
-        if directory.file_name().is_some_and(|name| name == "deps") {
-            directory = directory
-                .parent()
-                .ok_or("native test executable has no target directory")?;
-        }
-        let helper = directory.join(format!("ssx-html-parser{}", std::env::consts::EXE_SUFFIX));
+        let helper = packaged_helper("ssx-html-parser")?;
         if !helper.is_file() {
             return Err(format!(
                 "selected HTML engine(s) {} require the packaged HTML parser helper at {}",
@@ -366,14 +395,45 @@ pub async fn assemble_search(
             }),
         )?;
     }
-    if let Some(lifecycle) = &openalex_lifecycle {
+    if let Some(lifecycle) = &scholarly_lifecycle {
         let settings = ScholarlySettings::from_resolved(&config);
-        openalex_runtime::register(
+        if engine_names.contains("arxiv") {
+            arxiv_runtime::register(
+                &mut registry,
+                http.clone(),
+                admission.clone(),
+                settings.arxiv,
+                lifecycle.clone(),
+            )?;
+        }
+        if engine_names.contains("openalex") {
+            openalex_runtime::register(
+                &mut registry,
+                http.clone(),
+                admission.clone(),
+                settings.openalex,
+                lifecycle.clone(),
+            )?;
+        }
+        if engine_names.contains("semanticscholar") {
+            semantic_runtime::register(
+                &mut registry,
+                http.clone(),
+                admission.clone(),
+                settings.semanticscholar,
+                lifecycle.clone(),
+            )?;
+        }
+    }
+    if ["ashby", "greenhouse", "lever"]
+        .iter()
+        .any(|name| engine_names.contains(*name))
+    {
+        register_jobs(
             &mut registry,
             http.clone(),
             admission.clone(),
-            settings.openalex,
-            lifecycle.clone(),
+            JobsConfig::from_resolved(&config),
         )?;
     }
     if [
@@ -516,17 +576,24 @@ pub async fn assemble_search(
         .as_ref()
         .map(|_| "suggestions:brave-ddg:v1".into());
     let mut execution = settings.search.execution;
-    execution.uncached_engines = ["brave", "github", "reddit", "stackexchange", "huggingface"]
-        .into_iter()
-        .filter(|name| {
-            engine_names.contains(*name)
-                && config
-                    .engines
-                    .get(*name)
-                    .is_some_and(|entry| entry.api_key.is_configured())
-        })
-        .map(str::to_owned)
-        .collect();
+    execution.uncached_engines = [
+        "brave",
+        "github",
+        "reddit",
+        "stackexchange",
+        "huggingface",
+        "semanticscholar",
+    ]
+    .into_iter()
+    .filter(|name| {
+        engine_names.contains(*name)
+            && config
+                .engines
+                .get(*name)
+                .is_some_and(|entry| entry.api_key.is_configured())
+    })
+    .map(str::to_owned)
+    .collect();
     let search = SearchService::new(
         execution,
         SearchDependencies {
@@ -576,7 +643,7 @@ pub async fn assemble_search(
     Ok(SearchRuntime {
         search,
         html_parser,
-        openalex_lifecycle,
+        scholarly_lifecycle,
         registry: Arc::new(registry),
         config: Arc::new(config),
         policy,
