@@ -15,7 +15,7 @@ use std::path::Path;
 
 use super::{
     acquisition_cooldown::StageCooldown,
-    acquisition_execution::{ExecutionControls, execute_live, uninvoked_live},
+    acquisition_execution::{ExecutionControls, OperationReceipt, execute_live, uninvoked_live},
     acquisition_guard::{LiveCapture, StageTimeBudget},
 };
 use ssx_infra::adapters::arxiv_expat::AtomPool;
@@ -230,32 +230,106 @@ async fn next_dispatch_window(
     }
 }
 
-struct OperationBatch {
-    operations: Vec<Value>,
-    invocations: Vec<Value>,
+#[derive(Default)]
+pub(super) struct OperationBatch {
+    pub(super) operations: Vec<Value>,
+    pub(super) invocations: Vec<Value>,
 }
 
-async fn run_ordered(
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum DispatchPolicy {
+    Frozen,
+    Nonfrozen,
+}
+
+fn nonfrozen_may_continue(receipt: &OperationReceipt) -> bool {
+    let operation = &receipt.output;
+    let response = &operation["canonical_response"];
+    let timed_out = response.is_null()
+        && operation["failure_reasons"]
+            .as_array()
+            .is_some_and(|reasons| reasons.contains(&serde_json::json!("logical_query_timeout")));
+    let ordinary_reasons = operation["failure_reasons"]
+        .as_array()
+        .is_some_and(|reasons| {
+            reasons.iter().all(|reason| {
+                matches!(
+                    reason.as_str(),
+                    Some(
+                        "logical_query_timeout"
+                            | "natural_pool_band_mismatch"
+                            | "exact_target_not_rank1"
+                            | "search_deadline_exceeded"
+                    )
+                ) || reason.as_str().is_some_and(|reason| {
+                    reason.starts_with("engine_failure:") && reason.ends_with(":timeout")
+                })
+            })
+        });
+    let ordinary_response = timed_out
+        || response["engine_outcomes"]
+            .as_array()
+            .is_some_and(|outcomes| {
+                !outcomes.is_empty()
+                    && outcomes
+                        .iter()
+                        .all(|outcome| matches!(outcome["status"].as_str(), Some("ok" | "timeout")))
+                    && (response["deadline_exceeded"] == false
+                        || outcomes
+                            .iter()
+                            .any(|outcome| outcome["status"] == "timeout"))
+            });
+    let ordinary_transport = operation["physical_controls"]
+        .as_object()
+        .is_some_and(|controls| {
+            controls.values().all(|attempts| {
+                attempts.as_array().is_some_and(|attempts| {
+                    attempts.iter().all(|attempt| {
+                        matches!(
+                            attempt["outcome"].as_str(),
+                            Some(
+                                "complete" | "request_timeout" | "request_deadline_before_dispatch"
+                            )
+                        ) || timed_out
+                            && matches!(
+                                attempt["outcome"].as_str(),
+                                Some("cancelled_before_dispatch" | "cancelled_after_dispatch")
+                            )
+                    })
+                })
+            })
+        });
+    ordinary_reasons && ordinary_response && ordinary_transport
+}
+
+pub(super) async fn run_ordered(
     schedule: &Value,
     operations: &[Operation],
     capture: &Arc<LiveCapture>,
     parser: &AtomPool,
-    dispatch: &StageTimeBudget,
-    finalization: &StageTimeBudget,
-) -> Result<OperationBatch, String> {
+    windows: (&StageTimeBudget, &StageTimeBudget),
+    policy: DispatchPolicy,
+    batch: &mut OperationBatch,
+) -> Result<(), String> {
+    let (dispatch, finalization) = windows;
     let spacing = Duration::from_micros(
         schedule["query_pacing_microseconds"]
             .as_u64()
             .ok_or("native acquisition pacing missing")?,
     );
     let cooldowns = Arc::new(StageCooldown::default());
-    let mut output = Vec::with_capacity(operations.len());
-    let mut invocations = Vec::with_capacity(operations.len());
+    batch.operations.reserve(operations.len());
+    batch.invocations.reserve(operations.len());
     let mut stop_reason = None;
     for (index, operation) in operations.iter().enumerate() {
         finalization()?;
-        let mut start_offset = None;
-        let mut end_offset = None;
+        batch.invocations.push(serde_json::json!({
+            "operation_id": operation.operation_id,
+            "sequence": index + 1,
+            "start_offset_us": null,
+            "end_offset_us": null,
+        }));
+        let invocation = &mut batch.invocations[index];
         let receipt = if let Some(reason) = stop_reason {
             uninvoked_live(operation, schedule, reason)
         } else {
@@ -264,13 +338,13 @@ async fn run_ordered(
                 Some(deadline) => {
                     let controls = ExecutionControls {
                         dispatch_deadline: Some(deadline),
-                        cooldowns: Some(&cooldowns),
+                        cooldowns: (policy == DispatchPolicy::Frozen).then_some(&cooldowns),
                         ..Default::default()
                     };
-                    start_offset = Some(capture.stage_offset_us()?);
+                    invocation["start_offset_us"] = serde_json::json!(capture.stage_offset_us()?);
                     let receipt =
                         execute_live(operation, schedule, capture, parser, &controls).await?;
-                    end_offset = Some(capture.stage_offset_us()?);
+                    invocation["end_offset_us"] = serde_json::json!(capture.stage_offset_us()?);
                     receipt
                 }
                 None => {
@@ -280,19 +354,17 @@ async fn run_ordered(
             }
         };
         stop_reason = stop_reason.or(receipt.stage_stop_reason);
-        output.push(receipt.output);
-        invocations.push(serde_json::json!({
-            "operation_id": operation.operation_id,
-            "sequence": index + 1,
-            "start_offset_us": start_offset,
-            "end_offset_us": end_offset,
-        }));
+        if policy == DispatchPolicy::Nonfrozen
+            && !receipt.complete
+            && (schedule["continue_after_ordinary_failure"] != true
+                || !nonfrozen_may_continue(&receipt))
+        {
+            stop_reason = stop_reason.or(Some("prior_terminal_acquisition_failure"));
+        }
+        batch.operations.push(receipt.output);
     }
     finalization()?;
-    Ok(OperationBatch {
-        operations: output,
-        invocations,
-    })
+    Ok(())
 }
 
 pub(super) struct NativeStageOutput {
@@ -308,7 +380,7 @@ pub(super) struct NativeStageOutput {
     pub(super) dispatch_evidence: super::frozen_request_ledger::DispatchEvidence,
 }
 
-fn open_output(root: &Path) -> Result<Dir, String> {
+pub(super) fn open_output(root: &Path) -> Result<Dir, String> {
     let mut dir =
         Dir::open(root, DIRECTORY_FLAGS, Mode::empty()).map_err(|error| error.to_string())?;
     if directory_stat(&dir)?.st_uid != nix::unistd::geteuid().as_raw() {
@@ -418,18 +490,21 @@ impl PreparedLiveStage {
             started_at,
             dispatch.clone(),
         )?);
-        let OperationBatch {
-            operations,
-            invocations,
-        } = run_ordered(
+        let mut batch = OperationBatch::default();
+        run_ordered(
             &self.schedule,
             &self.operations,
             &capture,
             parser,
-            dispatch,
-            finalization,
+            (dispatch, finalization),
+            DispatchPolicy::Frozen,
+            &mut batch,
         )
         .await?;
+        let OperationBatch {
+            operations,
+            invocations,
+        } = batch;
         let (attempts, provider_requests) = capture.inventory_counts();
         let ledger = index_in_directory(
             &mut index_dir,
@@ -622,19 +697,22 @@ mod tests {
             .unwrap(),
         );
         let parser = AtomPool::new("unused-parser".into(), NonZeroUsize::MIN).unwrap();
-        let OperationBatch {
-            operations,
-            invocations,
-        } = run_ordered(
+        let mut batch = OperationBatch::default();
+        run_ordered(
             &prepared.schedule,
             &prepared.operations,
             &capture,
             &parser,
-            &dispatch,
-            &finalization,
+            (&dispatch, &finalization),
+            DispatchPolicy::Frozen,
+            &mut batch,
         )
         .await
         .unwrap();
+        let OperationBatch {
+            operations,
+            invocations,
+        } = batch;
         assert_eq!(operations.len(), 13);
         for (row, expected) in operations.iter().zip(&prepared.operations) {
             assert_eq!(row["operation_id"], expected.operation_id);

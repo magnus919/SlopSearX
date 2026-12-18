@@ -25,9 +25,9 @@ function requestKey(url) {
   return JSON.stringify([url.hostname, url.pathname, query]);
 }
 
-function result(response, value) {
+function result(response, value, status = 200) {
   const data = Buffer.isBuffer(value) ? value : Buffer.from(JSON.stringify(value));
-  response.writeHead(200, {
+  response.writeHead(status, {
     'Content-Type': 'application/json',
     'Content-Length': data.length,
     Connection: 'close',
@@ -41,10 +41,10 @@ function record(phase, id, request, response, requestUrl) {
   }) + '\n', { mode: 0o600 });
 }
 
-function exchange(response, phase, id, request, value, requestUrl) {
+function exchange(response, phase, id, request, value, requestUrl, status = 200) {
   const raw = Buffer.isBuffer(value) ? value : Buffer.from(JSON.stringify(value));
   record(phase, id, request, raw, requestUrl);
-  result(response, raw);
+  result(response, raw, status);
 }
 
 async function body(request) {
@@ -130,7 +130,7 @@ async function secure(request, response) {
     assert.ok(scenario, `unexpected acquisition request to ${url.hostname}`);
     scenarios.delete(key);
     exchange(response, 'acquisition', scenario.row.scenario_id,
-      Buffer.from(url.href), scenario.body, url.href);
+      Buffer.from(url.href), scenario.body, url.href, scenario.row.outcome.status_code);
   }
 }
 
