@@ -156,24 +156,6 @@ pub(super) fn consume_source_capture_lease(
     )
 }
 
-/// Consume the legacy acquisition slot shared by the native and Python operators.
-#[cfg(target_os = "linux")]
-pub(super) fn consume_source_acquisition_lease(
-    lease_root: &std::path::Path,
-    stage_uuid: &str,
-    verified_permit_sha256: &str,
-) -> Result<String, &'static str> {
-    if !valid_stage_uuid(stage_uuid) || !valid_digest(verified_permit_sha256) {
-        return Err("source acquisition lease bindings invalid");
-    }
-    consume_stage_lease(
-        lease_root,
-        "acquisition",
-        stage_uuid,
-        verified_permit_sha256,
-    )
-}
-
 // Match the legacy runner's durable stage slot using a fixed scope and
 // already verified claims.
 #[cfg(unix)]
@@ -183,6 +165,25 @@ fn consume_stage_lease(
     stage_uuid: &str,
     receipt_sha256: &str,
 ) -> Result<String, &'static str> {
+    consume_stage_lease_recording_open(
+        lease_root,
+        scope,
+        stage_uuid,
+        receipt_sha256,
+        |_| Ok(()),
+        || {},
+    )
+}
+
+#[cfg(unix)]
+pub(super) fn consume_stage_lease_recording_open(
+    lease_root: &std::path::Path,
+    scope: &str,
+    stage_uuid: &str,
+    receipt_sha256: &str,
+    before_open: impl FnOnce(&str) -> Result<(), &'static str>,
+    on_opened: impl FnOnce(),
+) -> Result<String, &'static str> {
     use nix::{
         errno::Errno,
         fcntl::{OFlag, open, openat},
@@ -191,6 +192,9 @@ fn consume_stage_lease(
     };
     use std::{fs::File, io::Write};
 
+    if !valid_stage_uuid(stage_uuid) || !valid_digest(receipt_sha256) {
+        return Err("stage lease bindings invalid");
+    }
     let root = open(
         lease_root,
         OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
@@ -219,6 +223,8 @@ fn consume_stage_lease(
         ssx_json::canonical::JsonProfile::Utf8Compact,
     )
     .map_err(|_| "cannot encode frozen collection lease receipt")?;
+    let pin = digest(&bytes);
+    before_open(&pin)?;
     let mut file = File::from(
         openat(
             &root,
@@ -231,11 +237,12 @@ fn consume_stage_lease(
             _ => "cannot create frozen collection lease",
         })?,
     );
+    on_opened();
     file.write_all(&bytes)
         .and_then(|()| file.sync_all())
         .and_then(|()| File::from(root).sync_all())
         .map_err(|_| "cannot persist frozen collection lease")?;
-    Ok(digest(&bytes))
+    Ok(pin)
 }
 
 /// The same-host collection window and consumed lease for the registered stage.

@@ -31,17 +31,17 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_live_stage.rs",
         "run_ordered",
-        "9739a81a0874c5e1fa4bc6961b28ec212b9f7ef6f7e5a18c5e584edcd762b17f",
+        "eff7c4cee0d39d84860fa1683ce816ea9944f94b38f1ec13efe228622f954761",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/live_acquisition.rs",
         "pipeline_material",
-        "47e655f17eff8b4fce8050a0119ac346e5b458d324a952bd9858944b7ba09bd8",
+        "8d65d27695acdb1b980125433e13e23711566cc2ab089b567e3ac6bf6b279f0e",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/live_acquisition.rs",
         "run",
-        "47e655f17eff8b4fce8050a0119ac346e5b458d324a952bd9858944b7ba09bd8",
+        "8d65d27695acdb1b980125433e13e23711566cc2ab089b567e3ac6bf6b279f0e",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_stage.rs",
@@ -201,7 +201,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_live_stage.rs",
         "PreparedLiveStage",
-        "9739a81a0874c5e1fa4bc6961b28ec212b9f7ef6f7e5a18c5e584edcd762b17f",
+        "eff7c4cee0d39d84860fa1683ce816ea9944f94b38f1ec13efe228622f954761",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_stage.rs",

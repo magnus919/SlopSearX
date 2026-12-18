@@ -1836,6 +1836,18 @@
           "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/live_acquisition.rs",
           "platform": "linux"
+        },
+        {
+          "name": "live_acquisition::tests::post_claim_dispatch_expiry_retains_admission_and_seals_uninvoked_slots",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/live_acquisition.rs",
+          "platform": "linux"
+        },
+        {
+          "name": "live_acquisition::tests::post_claim_evidence_write_failures_use_exclusive_output_and_unknown_counts",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/live_acquisition.rs",
+          "platform": "linux"
         }
       ],
       "parity_boundary": "tested-subset-only",

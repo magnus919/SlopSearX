@@ -119,8 +119,13 @@ and responses, ordered operation files and the terminal
 each operation and distinguishes observed requests from attempts. Successful
 acquisition publishes the capture manifest, task input manifest and ordered
 pipeline inputs to the output directory for independent late registration.
-Incomplete acquisition retains the failure evidence and leaves no usable
-pipeline or downstream admission. Historical Python archive schemas remain
+Incomplete acquisition leaves no usable pipeline or downstream admission.
+The operator retains admission after the one-use lease is created, before
+rechecking the dispatch window. Post-claim errors seal a terminal receipt with
+the phase, known operation state and verified artifact pins. If execution
+started and no complete request ledger was sealed, exact counts stay null.
+The receipt can still carry observed attempt and dispatch counts as lower
+bounds. The collection and output evidence paths use exclusive writes. Historical Python archive schemas remain
 immutable. The current native receipt is a separate schema.
 
 The hosted Linux x64 proof runs the shipped executable with no Python on its

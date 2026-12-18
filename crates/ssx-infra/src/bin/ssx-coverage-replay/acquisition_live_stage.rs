@@ -230,6 +230,7 @@ async fn next_dispatch_window(
     }
 }
 
+#[derive(Default)]
 pub(super) struct OperationBatch {
     pub(super) operations: Vec<Value>,
     pub(super) invocations: Vec<Value>,
@@ -306,23 +307,29 @@ pub(super) async fn run_ordered(
     operations: &[Operation],
     capture: &Arc<LiveCapture>,
     parser: &AtomPool,
-    dispatch: &StageTimeBudget,
-    finalization: &StageTimeBudget,
+    windows: (&StageTimeBudget, &StageTimeBudget),
     policy: DispatchPolicy,
-) -> Result<OperationBatch, String> {
+    batch: &mut OperationBatch,
+) -> Result<(), String> {
+    let (dispatch, finalization) = windows;
     let spacing = Duration::from_micros(
         schedule["query_pacing_microseconds"]
             .as_u64()
             .ok_or("native acquisition pacing missing")?,
     );
     let cooldowns = Arc::new(StageCooldown::default());
-    let mut output = Vec::with_capacity(operations.len());
-    let mut invocations = Vec::with_capacity(operations.len());
+    batch.operations.reserve(operations.len());
+    batch.invocations.reserve(operations.len());
     let mut stop_reason = None;
     for (index, operation) in operations.iter().enumerate() {
         finalization()?;
-        let mut start_offset = None;
-        let mut end_offset = None;
+        batch.invocations.push(serde_json::json!({
+            "operation_id": operation.operation_id,
+            "sequence": index + 1,
+            "start_offset_us": null,
+            "end_offset_us": null,
+        }));
+        let invocation = &mut batch.invocations[index];
         let receipt = if let Some(reason) = stop_reason {
             uninvoked_live(operation, schedule, reason)
         } else {
@@ -334,10 +341,10 @@ pub(super) async fn run_ordered(
                         cooldowns: (policy == DispatchPolicy::Frozen).then_some(&cooldowns),
                         ..Default::default()
                     };
-                    start_offset = Some(capture.stage_offset_us()?);
+                    invocation["start_offset_us"] = serde_json::json!(capture.stage_offset_us()?);
                     let receipt =
                         execute_live(operation, schedule, capture, parser, &controls).await?;
-                    end_offset = Some(capture.stage_offset_us()?);
+                    invocation["end_offset_us"] = serde_json::json!(capture.stage_offset_us()?);
                     receipt
                 }
                 None => {
@@ -354,19 +361,10 @@ pub(super) async fn run_ordered(
         {
             stop_reason = stop_reason.or(Some("prior_terminal_acquisition_failure"));
         }
-        output.push(receipt.output);
-        invocations.push(serde_json::json!({
-            "operation_id": operation.operation_id,
-            "sequence": index + 1,
-            "start_offset_us": start_offset,
-            "end_offset_us": end_offset,
-        }));
+        batch.operations.push(receipt.output);
     }
     finalization()?;
-    Ok(OperationBatch {
-        operations: output,
-        invocations,
-    })
+    Ok(())
 }
 
 pub(super) struct NativeStageOutput {
@@ -492,19 +490,21 @@ impl PreparedLiveStage {
             started_at,
             dispatch.clone(),
         )?);
-        let OperationBatch {
-            operations,
-            invocations,
-        } = run_ordered(
+        let mut batch = OperationBatch::default();
+        run_ordered(
             &self.schedule,
             &self.operations,
             &capture,
             parser,
-            dispatch,
-            finalization,
+            (dispatch, finalization),
             DispatchPolicy::Frozen,
+            &mut batch,
         )
         .await?;
+        let OperationBatch {
+            operations,
+            invocations,
+        } = batch;
         let (attempts, provider_requests) = capture.inventory_counts();
         let ledger = index_in_directory(
             &mut index_dir,
@@ -697,20 +697,22 @@ mod tests {
             .unwrap(),
         );
         let parser = AtomPool::new("unused-parser".into(), NonZeroUsize::MIN).unwrap();
-        let OperationBatch {
-            operations,
-            invocations,
-        } = run_ordered(
+        let mut batch = OperationBatch::default();
+        run_ordered(
             &prepared.schedule,
             &prepared.operations,
             &capture,
             &parser,
-            &dispatch,
-            &finalization,
+            (&dispatch, &finalization),
             DispatchPolicy::Frozen,
+            &mut batch,
         )
         .await
         .unwrap();
+        let OperationBatch {
+            operations,
+            invocations,
+        } = batch;
         assert_eq!(operations.len(), 13);
         for (row, expected) in operations.iter().zip(&prepared.operations) {
             assert_eq!(row["operation_id"], expected.operation_id);

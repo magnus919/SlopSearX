@@ -58,6 +58,10 @@ const REQUIRED_TESTS: &[&str] = &[
     #[cfg(target_os = "linux")]
     "live_acquisition::tests::historical_nonfrozen_profiles_and_exact_permits_reject_resealed_drift",
     #[cfg(target_os = "linux")]
+    "live_acquisition::tests::post_claim_dispatch_expiry_retains_admission_and_seals_uninvoked_slots",
+    #[cfg(target_os = "linux")]
+    "live_acquisition::tests::post_claim_evidence_write_failures_use_exclusive_output_and_unknown_counts",
+    #[cfg(target_os = "linux")]
     "native_operator_reads_a_separate_custodians_bound_response_before_claiming",
     #[cfg(target_os = "linux")]
     "operator_authority::tests::independent_authority_response_binds_exact_ordered_phase_request",
