@@ -901,7 +901,7 @@ async fn health(State(state): State<HttpState>) -> Response {
     reply(
         200,
         "json",
-        json!({"status":overall,"version":"0.1.0","valkey_connected":connected,"engines":engines})
+        json!({"status":overall,"version":env!("CARGO_PKG_VERSION"),"valkey_connected":connected,"engines":engines})
             .to_string(),
     )
 }

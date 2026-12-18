@@ -7,8 +7,9 @@ reinstalling, running, and removing that exact release.
 
 The runtime smoke uses the managed `current/bin` installation on all three
 targets. It runs the installed CLI against the installed HTTP server, checks
-the version returned by discovery and OpenAPI, and retrieves private fixture
-results through the installed HTML and Atom parsers. It probes the server and
+the release version returned by health, discovery, OpenAPI, and the gateway's
+MCP initialize request, and retrieves private fixture results through the
+installed HTML and Atom parsers. It probes the server and
 worker, checks that the installed MCP service denies anonymous access, and
 observes one initialize request from the installed gateway reaching that MCP
 denial. The server, worker, MCP service, and disposable Valkey exit cleanly
@@ -27,11 +28,19 @@ distribution candidate, run the archive workflow on canonical `main` and
 verify that its source revision is exactly the candidate SHA. An earlier
 successful run cannot qualify binaries built from a later source revision.
 
-Release qualification reads the binary version from `/config` and
-`/openapi.json`. The T02-qualified `/health` payload still emits a literal
-`0.1.0`. Keeping that field aligned when the workspace version changes
-remains an open [#921](https://github.com/magnus919/SlopSearX/issues/921)
-packaging follow-up.
+The native release version comes from `[workspace.package].version`
+in `Cargo.toml`. The archive workflow checks that every packaged crate and
+the HTTP API inherit that exact version. The installed `ssx`,
+`ssx-server`, `ssx-worker`, `ssx-mcp`, and `ssx-gateway` each support
+`--version` before loading runtime configuration. Qualification compares
+all five outputs and the HTTP and MCP release fields to the managed
+`RELEASE-INFO`. The fixed healthcheck and private parser helpers keep
+their existing invocation contracts. The MCP wire protocol version is
+independent of the release version.
+
+The Python package still uses Release Please and the version recorded in
+`.release-please-manifest.json`. The native archive workflow uses its own
+Cargo version and does not publish either package.
 
 Each archive also carries a CycloneDX SBOM sidecar and a receipt that binds the
 archive and SBOM digests to the source revision and target. Cargo Auditable
@@ -110,9 +119,15 @@ platform, and archive digest in `bundle.json`.
 
 The **O04 native image digest promotion rehearsal** accepts three successful
 component workflow run IDs from canonical `main`, with staging export
-enabled and all three runs at the same commit. It loads their verified image
-bundles into a disposable runner-local registry. It checks each registry
-manifest against the qualified image config, then assembles and reads back a
-versioned OCI index for each service. The evidence records the index, child
-manifest, image config, and staging archive digests. Production publication
-requires its own approval and repository destination.
+enabled and all three runs at the same commit. Before loading the six
+bundles, the rehearsal verifies their source and archive digests, version
+witnesses, tags, platforms, and image configs. It checks both Docker and OCI
+archive selectors when both are present. It then loads the images into a
+disposable runner-local registry, checks each registry manifest against the
+qualified image config, and reads back each versioned OCI index by tag and
+digest. Evidence records the index, child manifest, image config, and staging
+archive digests.
+
+Pull requests exercise the preflight and registry readback with synthetic
+images. Their fixture evidence cannot qualify a native component bundle.
+Production publication requires its own approval and repository destination.

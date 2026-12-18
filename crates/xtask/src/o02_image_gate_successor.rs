@@ -117,6 +117,70 @@ const CONSTRAINED_CI_WORKFLOW_SHA: &str =
 const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
+// Reverse only the reviewed native release version witness workflow changes.
+const O04_RELEASE_VERSION_CATALOG_BYTES: usize = 296413;
+const O04_RELEASE_VERSION_CATALOG_SHA: &str =
+    "8101a9d578146dc156678b6f7de5af191c6296cbd2ba176eb4f932d845f5e531";
+const O04_RELEASE_VERSION_CATALOG_EDITS: &[(usize, usize, &str)] = &[
+    (
+        97977,
+        40,
+        "                \"crates/ssx-cli/Cargo.toml\",\n",
+    ),
+    (
+        98710,
+        40,
+        "                \"crates/ssx-cli/Cargo.toml\",\n",
+    ),
+    (110519, 131, ""),
+    (
+        110742,
+        39,
+        "                \"crates/ssx-cli/Cargo.toml\"\n",
+    ),
+    (113663, 274, ""),
+    (115222, 69, "\\n  done\\ndone\\n\"\n"),
+    (115427, 126, "              \"run\": \""),
+    (115691, 14, "\\n\"\n"),
+    (130556, 62, ""),
+    (131042, 460, ""),
+    (131898, 62, ""),
+    (132384, 460, ""),
+    (138404, 58, ""),
+    (
+        138522,
+        319,
+        "r '.packages[] | select(.name==\\\"ssx-cli\\\") | .version')",
+    ),
+    (142258, 250, ""),
+    (146601, 62, ""),
+    (147087, 460, ""),
+    (147943, 62, ""),
+    (148429, 460, ""),
+    (149959, 197, ""),
+    (150847, 212, "release_version="),
+    (
+        151718,
+        0,
+        "\\n  release_version=${release_version:-$version}",
+    ),
+    (153396, 41, ""),
+    (153896, 258, ""),
+    (154359, 34, "(.fixture_sha256 | digest)"),
+    (158112, 49, ""),
+    (
+        158389,
+        40,
+        "                \"crates/ssx-cli/Cargo.toml\",\n",
+    ),
+    (158868, 49, ""),
+    (
+        159145,
+        40,
+        "                \"crates/ssx-cli/Cargo.toml\",\n",
+    ),
+];
+
 // Remove the exact managed archive runtime evidence projection.
 const O04_ARCHIVE_RUNTIME_CATALOG_BYTES: usize = 292459;
 const O04_ARCHIVE_RUNTIME_CATALOG_SHA: &str =
@@ -503,7 +567,7 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => O04_ARCHIVE_RUNTIME_CATALOG_BYTES,
+        (PATH, PRIOR_BYTES) => O04_RELEASE_VERSION_CATALOG_BYTES,
         (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CONSTRAINED_CI_WORKFLOW_BYTES,
         _ => expected,
     }
@@ -524,6 +588,25 @@ fn reverse_integration_edits(
     }
     if raw.len() != prior_bytes || hash(&raw) != prior_sha {
         return Err("O02 CI successor: exact reconstructed predecessor required".into());
+    }
+    Ok(raw)
+}
+
+fn o04_release_version_catalog_prior(mut raw: Vec<u8>) -> Result<Vec<u8>> {
+    if raw.len() != O04_RELEASE_VERSION_CATALOG_BYTES
+        || hash(&raw) != O04_RELEASE_VERSION_CATALOG_SHA
+    {
+        return Err(
+            "O02 CI successor: exact current native release version catalog required".into(),
+        );
+    }
+    for &(offset, length, prior) in O04_RELEASE_VERSION_CATALOG_EDITS.iter().rev() {
+        raw.splice(offset..offset + length, prior.bytes());
+    }
+    if raw.len() != O04_ARCHIVE_RUNTIME_CATALOG_BYTES
+        || hash(&raw) != O04_ARCHIVE_RUNTIME_CATALOG_SHA
+    {
+        return Err("O02 CI successor: exact pre-release-version catalog required".into());
     }
     Ok(raw)
 }
@@ -992,6 +1075,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
+    let raw = o04_release_version_catalog_prior(raw)?;
     let raw = o04_atom_catalog_prior(o04_archive_runtime_catalog_prior(raw)?)?;
     let raw = o04_jev_catalog_prior(o07_operator_catalog_prior(raw)?)?;
     let raw = o04_image_promotion_catalog_prior(w10_acceptance_catalog_prior(raw)?)?;
@@ -1133,6 +1217,21 @@ pub(super) fn controls(root: &std::path::Path) {
     let raw = std::fs::read(root.join(PATH)).unwrap();
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
+    let before_release_version = o04_release_version_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(
+        hash(&before_release_version),
+        O04_ARCHIVE_RUNTIME_CATALOG_SHA
+    );
+    assert!(project(PATH, PRIOR_BYTES, before_release_version.clone()).is_err());
+    for &(start, _, _) in O04_RELEASE_VERSION_CATALOG_EDITS {
+        let mut changed = raw.clone();
+        changed[start] ^= 1;
+        assert!(o04_release_version_catalog_prior(changed).is_err());
+    }
+    let mut changed_unrelated = raw;
+    changed_unrelated[0] ^= 1;
+    assert!(o04_release_version_catalog_prior(changed_unrelated).is_err());
+    let raw = before_release_version;
     let before_runtime = o04_archive_runtime_catalog_prior(raw.clone()).unwrap();
     assert_eq!(hash(&before_runtime), O04_ATOM_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_runtime.clone()).is_err());

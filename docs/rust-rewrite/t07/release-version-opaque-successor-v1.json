@@ -1,0 +1,21 @@
+{
+  "path": "crates/ssx-mcp/src/opaque.rs",
+  "prior": {
+    "sha256": "dcb312fe433cd8fd1935cc56686f230621e76ea9447d07c517507c885e90cf33",
+    "bytes": 101627,
+    "mode": 420
+  },
+  "prior_git_blob": "aa4bb835d8ec4af74c2d8734e02299d833048354",
+  "current": {
+    "sha256": "9a723d28d08e5d5202f7aab73a9f6455f49ba329cc6e36c4f416ef524586e0c0",
+    "bytes": 101645,
+    "mode": 420
+  },
+  "edits": [
+    {
+      "current_offset": 54386,
+      "old": "\"name\":\"ssx-native-proxy\",\"version\":\"0.1.0\"",
+      "new": "\"name\":\"ssx-native-proxy\",\"version\":env!(\"CARGO_PKG_VERSION\")"
+    }
+  ]
+}
