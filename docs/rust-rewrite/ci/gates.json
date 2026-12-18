@@ -2680,6 +2680,8 @@
                 "scripts/tests/package-native-release.test.sh",
                 "scripts/tests/native-release-runtime.mjs",
                 "scripts/tests/run-native-release-smoke.sh",
+                "scripts/tests/native-release-fixture-version.mjs",
+                "scripts/tests/run-native-release-upgrade.sh",
                 "scripts/rust-valkey-build.sh",
                 "Cargo.toml",
                 "Cargo.lock",
@@ -2712,6 +2714,8 @@
                 "scripts/tests/package-native-release.test.sh",
                 "scripts/tests/native-release-runtime.mjs",
                 "scripts/tests/run-native-release-smoke.sh",
+                "scripts/tests/native-release-fixture-version.mjs",
+                "scripts/tests/run-native-release-upgrade.sh",
                 "scripts/rust-valkey-build.sh",
                 "Cargo.toml",
                 "Cargo.lock",
@@ -2749,7 +2753,7 @@
         "job": {
           "name": "Native ${{ matrix.platform }} release archive (${{ matrix.target }})",
           "runs-on": "${{ matrix.runner }}",
-          "timeout-minutes": 55,
+          "timeout-minutes": 75,
           "strategy": {
             "fail-fast": false,
             "matrix": {
@@ -2837,6 +2841,12 @@
               "run": "set -euo pipefail\nevidence=\"$RUNNER_TEMP/o04-native-archive-evidence\"\nextract=\"$RUNNER_TEMP/o04-native-archive-install\"\nmkdir -p \"$evidence\" \"$extract\"\nchecksum=(sha256sum)\ncheck_flags=(--strict --check)\nif [[ \"$RUNNER_OS\" == macOS ]]; then\n  checksum=(shasum -a 256)\n  check_flags=(--check)\nfi\nversion=$(bash scripts/rust-o04-image-release-identity.sh version)\ncargo metadata --locked --no-deps --format-version 1 | jq -e --arg version \"$version\" '\n  [\"ssx-cli\",\"ssx-gateway\",\"ssx-healthcheck\",\"ssx-http\",\"ssx-infra\",\"ssx-mcp\",\"ssx-server\",\"ssx-worker\"] as $release |\n  [.packages[] | select(.name as $name | $release | index($name))] |\n  (map(.name) | sort) == $release and all(.[]; .version == $version)\n' >/dev/null\nbasename=\"slopsearx-$version-$NATIVE_TARGET\"\narchive=\"$basename.tar.gz\"\nscripts/package-native-release.sh --source-root \"$GITHUB_WORKSPACE\" \\\n  --binary-dir \"$RUNNER_TEMP/o04-native-archive-target/$NATIVE_TARGET/release\" \\\n  --output-dir \"$evidence\" --version \"$version\" --revision \"$GITHUB_SHA\" --target \"$NATIVE_TARGET\"\ntar -xzf \"$evidence/$archive\" -C \"$extract\"\ninstalled=\"$extract/$basename\"\nprefix=\"$extract/managed\"\nscripts/install-native-release.sh install \"$prefix\" \"$installed\"\ninstalled=$(cd \"$prefix/current\" && pwd -P)\n(\n  cd \"$installed\"\n  \"${checksum[@]}\" \"${check_flags[@]}\" SHA256SUMS\n  grep -Fx \"source_revision=$GITHUB_SHA\" RELEASE-INFO\n  grep -Fx \"target=$NATIVE_TARGET\" RELEASE-INFO\n)\nfor bin in ssx ssx-server ssx-worker ssx-mcp ssx-gateway ssx-healthcheck ssx-html-parser ssx-atom-parser; do\n  executable=\"$installed/bin/$bin\"\n  test -x \"$executable\"\n  if [[ \"$RUNNER_OS\" == macOS ]]; then\n    test \"$(lipo -archs \"$executable\")\" = arm64\n    otool -L \"$executable\" > \"$evidence/$bin.dylibs.txt\"\n    awk 'NR > 1 && (tolower($1) ~ /libpython|python\\.framework/ ||\n        $1 !~ /^\\/(usr\\/lib|System\\/Library)\\//) { print; bad=1 }\n        END { exit bad }' \"$evidence/$bin.dylibs.txt\"\n  else\n    readelf -l \"$executable\" > \"$extract/$bin.elf\"\n    if grep -Fq 'Requesting program interpreter:' \"$extract/$bin.elf\"; then\n      env -i PATH=/usr/bin:/bin LC_ALL=C ldd \"$executable\" > \"$extract/$bin.ldd\"\n      cp \"$extract/$bin.ldd\" \"$evidence/$bin.ldd.txt\"\n      if grep -Ei 'not found|libpython' \"$extract/$bin.ldd\"; then\n        printf 'Unusable runtime dependency for %s\\n' \"$bin\" >&2\n        exit 1\n      fi\n    fi\n  fi\ndone\nfor bin in ssx ssx-server ssx-worker ssx-gateway; do\n  if [[ \"$RUNNER_OS\" == macOS ]]; then\n    env -i PATH=\"$installed/bin\" LC_ALL=C \"$installed/bin/$bin\" --help > \"$evidence/$bin-help.txt\"\n  else\n    timeout 10s env -i PATH=\"$installed/bin\" LC_ALL=C \"$installed/bin/$bin\" --help > \"$evidence/$bin-help.txt\"\n  fi\n  test -s \"$evidence/$bin-help.txt\"\ndone\n(\n  cd \"$evidence\"\n  \"${checksum[@]}\" \"$archive\" > \"$archive.sha256\"\n)\ncp \"$installed/RELEASE-INFO\" \"$installed/SHA256SUMS\" \"$evidence/\"\nfixture=\"$RUNNER_TEMP/o04-native-archive-fixture\"\nmkdir -m 700 \"$fixture/run\"\nnode=$(command -v node)\ntest -x \"$node\"\nbash scripts/tests/run-native-release-smoke.sh \"$node\" \\\n  \"$GITHUB_WORKSPACE/scripts/tests/native-release-runtime.mjs\" \"$prefix/current\" \"$fixture/run\" \\\n  \"$fixture/valkey-server\" \"$GITHUB_SHA\" \"$NATIVE_TARGET\" \"$version\" \"$evidence/$archive\" \\\n  > \"$evidence/$archive.runtime-evidence.json\"\nread -r archive_sha256 _ < \"$evidence/$archive.sha256\"\njq -es --arg revision \"$GITHUB_SHA\" --arg target \"$NATIVE_TARGET\" --arg version \"$version\" \\\n  --arg archive \"$archive\" --arg archive_sha256 \"$archive_sha256\" \\\n  --arg fixture_sha256 \"$(\"${checksum[@]}\" scripts/tests/native-release-runtime.mjs | awk '{print $1}')\" \\\n  --arg valkey_sha256 \"$(\"${checksum[@]}\" \"$fixture/valkey-server\" | awk '{print $1}')\" \\\n  'length == 1 and .[0].status == \"passed\" and .[0].source_revision == $revision and\n    .[0].target == $target and .[0].version == $version and\n    .[0].archive == {name:$archive,sha256:$archive_sha256} and\n    .[0].release_versions == {binaries:{ssx:$version,\"ssx-gateway\":$version,\n      \"ssx-mcp\":$version,\"ssx-server\":$version,\"ssx-worker\":$version},health:$version,\n      discovery:$version,openapi:$version,gateway_initialize:$version} and\n    .[0].fixture_sha256 == $fixture_sha256 and .[0].valkey_sha256 == $valkey_sha256' \\\n  \"$evidence/$archive.runtime-evidence.json\" >/dev/null\ncp \"$fixture/source.txt\" \"$evidence/valkey-source.txt\"\nsbom=\"$archive.cdx.json\"\n\"$SYFT\" scan \"dir:$installed/bin\" \\\n  --override-default-catalogers cargo-auditable-binary-cataloger \\\n  --output \"cyclonedx-json=$evidence/$sbom\" --output \"syft-json=$extract/sbom-scan.json\"\nbinaries='[\"ssx\",\"ssx-atom-parser\",\"ssx-gateway\",\"ssx-healthcheck\",\"ssx-html-parser\",\"ssx-mcp\",\"ssx-server\",\"ssx-worker\"]'\njq -e --argjson binaries \"$binaries\" '\n  ([.artifacts[] | select(.type == \"rust-crate\" and .foundBy == \"cargo-auditable-binary-cataloger\") |\n    .locations[].accessPath | split(\"/\") | last] | unique | sort) == $binaries\n' \"$extract/sbom-scan.json\" >/dev/null\njq -e '.bomFormat == \"CycloneDX\" and (.components | length > 0) and (.dependencies | length > 0)' \\\n  \"$evidence/$sbom\" >/dev/null\njq -n --arg revision \"$GITHUB_SHA\" --arg target \"$NATIVE_TARGET\" \\\n  --arg archive \"$archive\" --arg sbom \"$sbom\" \\\n  --arg archive_sha256 \"$(\"${checksum[@]}\" \"$evidence/$archive\" | awk '{print $1}')\" \\\n  --arg sbom_sha256 \"$(\"${checksum[@]}\" \"$evidence/$sbom\" | awk '{print $1}')\" \\\n  --argjson binaries \"$binaries\" \\\n  '{source_revision:$revision,target:$target,archive:{name:$archive,sha256:$archive_sha256},\n    sbom:{name:$sbom,sha256:$sbom_sha256},binaries:$binaries}' > \"$evidence/$archive.sbom-evidence.json\"\nscripts/install-native-release.sh install \"$prefix\" \"$extract/$basename\"\ntest \"$(readlink \"$prefix/current\")\" = \"releases/$version\"\nscripts/install-native-release.sh uninstall \"$prefix\" \"$version\"\n[[ ! -e \"$prefix/current\" && ! -L \"$prefix/current\" ]]\ntest ! -e \"$prefix/releases/$version\"\njq -n --arg revision \"$GITHUB_SHA\" --arg target \"$NATIVE_TARGET\" \\\n  --arg archive \"$archive\" --arg version \"$version\" \\\n  --arg archive_sha256 \"$(\"${checksum[@]}\" \"$evidence/$archive\" | awk '{print $1}')\" \\\n  '{source_revision:$revision,target:$target,archive:$archive,version:$version,\n    archive_sha256:$archive_sha256,fresh_install:\"passed\",\n    same_version_reinstall:\"passed\",uninstall:\"passed\"}' > \"$evidence/$archive.install-evidence.json\"\nrustc --version --verbose > \"$evidence/toolchain.txt\"\nif [[ \"$RUNNER_OS\" == macOS ]]; then\n  sw_vers > \"$evidence/platform.txt\"\nelse\n  ldd --version > \"$evidence/libc.txt\"\nfi\n"
             },
             {
+              "name": "Qualify real archive upgrade and rollback",
+              "timeout-minutes": 25,
+              "shell": "bash",
+              "run": "bash scripts/tests/run-native-release-upgrade.sh \"$GITHUB_WORKSPACE\" \"$RUNNER_TEMP\" \"$GITHUB_SHA\" \"$NATIVE_TARGET\""
+            },
+            {
               "name": "Retain exact native archive and qualification evidence",
               "uses": "actions/upload-artifact@v7",
               "with": {
@@ -2850,7 +2860,7 @@
               "name": "Retire qualification scratch",
               "if": "always()",
               "shell": "bash",
-              "run": "rm -rf -- \"${RUNNER_TEMP:?}/o04-native-archive-target\" \\\n  \"$RUNNER_TEMP/o04-native-archive-evidence\" \"$RUNNER_TEMP/o04-native-archive-install\" \\\n  \"$RUNNER_TEMP/o04-native-archive-tools\"\nrm -rf -- \"$RUNNER_TEMP/o04-native-archive-fixture\"\n"
+              "run": "rm -rf -- \"${RUNNER_TEMP:?}/o04-native-archive-target\" \\\n  \"$RUNNER_TEMP/o04-native-archive-evidence\" \"$RUNNER_TEMP/o04-native-archive-install\" \\\n  \"$RUNNER_TEMP/o04-native-archive-tools\"\nrm -rf -- \"$RUNNER_TEMP/o04-native-archive-fixture\" \"$RUNNER_TEMP/o04-native-archive-upgrade\"\n"
             }
           ]
         }
@@ -2876,6 +2886,8 @@
                 "scripts/tests/package-native-release.test.sh",
                 "scripts/tests/native-release-runtime.mjs",
                 "scripts/tests/run-native-release-smoke.sh",
+                "scripts/tests/native-release-fixture-version.mjs",
+                "scripts/tests/run-native-release-upgrade.sh",
                 "scripts/rust-valkey-build.sh",
                 "Cargo.toml",
                 "Cargo.lock",
@@ -2908,6 +2920,8 @@
                 "scripts/tests/package-native-release.test.sh",
                 "scripts/tests/native-release-runtime.mjs",
                 "scripts/tests/run-native-release-smoke.sh",
+                "scripts/tests/native-release-fixture-version.mjs",
+                "scripts/tests/run-native-release-upgrade.sh",
                 "scripts/rust-valkey-build.sh",
                 "Cargo.toml",
                 "Cargo.lock",

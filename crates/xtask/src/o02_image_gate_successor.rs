@@ -117,11 +117,25 @@ const CONSTRAINED_CI_WORKFLOW_SHA: &str =
 const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
-// Reverse the G04 identity qualification before the O04 runtime gate.
-const G04_IDENTITY_CATALOG_BYTES: usize = 300210;
+// Reverse the G04 identity qualification before the O04 archive gate.
+const G04_IDENTITY_CATALOG_BYTES: usize = 301088;
 const G04_IDENTITY_CATALOG_SHA: &str =
-    "bec225e06a3f0099899041a07252feeebf83a05efb1d1fc9bfbe163f77db2d74";
-const G04_IDENTITY_CATALOG_INSERTIONS: &[(usize, usize)] = &[(235532, 296), (242744, 92)];
+    "8ab682f6fc190816616dd9449b389b3da82e63500cb1327d0469c385e8ed9956";
+const G04_IDENTITY_CATALOG_INSERTIONS: &[(usize, usize)] = &[(236410, 296), (243622, 92)];
+
+// Reverse the O04 real-archive upgrade qualification before the runtime gate.
+const O04_ARCHIVE_UPGRADE_CATALOG_BYTES: usize = 300700;
+const O04_ARCHIVE_UPGRADE_CATALOG_SHA: &str =
+    "cf7e03c7c5d91be50ab2db1a3e19241d574bc380fceb3a021b38c58e2db1082d";
+const O04_ARCHIVE_UPGRADE_CATALOG_EDITS: &[(usize, usize, &str)] = &[
+    (131588, 131, ""),
+    (133061, 131, ""),
+    (134569, 1, "5"),
+    (146052, 310, ""),
+    (147225, 44, ""),
+    (148249, 131, ""),
+    (149722, 131, ""),
+];
 
 // Reverse only the O04 runtime evidence and image process audit changes.
 const O04_RUNTIME_GATE_BYTES: usize = 299822;
@@ -643,10 +657,25 @@ fn g04_identity_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
         raw,
         G04_IDENTITY_CATALOG_BYTES,
         G04_IDENTITY_CATALOG_SHA,
-        O04_RUNTIME_GATE_BYTES,
-        O04_RUNTIME_GATE_SHA,
+        O04_ARCHIVE_UPGRADE_CATALOG_BYTES,
+        O04_ARCHIVE_UPGRADE_CATALOG_SHA,
         G04_IDENTITY_CATALOG_INSERTIONS,
     )
+}
+
+fn o04_archive_upgrade_catalog_prior(mut raw: Vec<u8>) -> Result<Vec<u8>> {
+    if raw.len() != O04_ARCHIVE_UPGRADE_CATALOG_BYTES
+        || hash(&raw) != O04_ARCHIVE_UPGRADE_CATALOG_SHA
+    {
+        return Err("O02 CI successor: exact current O04 archive-upgrade catalog required".into());
+    }
+    for &(offset, length, prior) in O04_ARCHIVE_UPGRADE_CATALOG_EDITS.iter().rev() {
+        raw.splice(offset..offset + length, prior.bytes());
+    }
+    if raw.len() != O04_RUNTIME_GATE_BYTES || hash(&raw) != O04_RUNTIME_GATE_SHA {
+        return Err("O02 CI successor: exact pre-archive-upgrade catalog required".into());
+    }
+    Ok(raw)
 }
 
 fn o04_runtime_gate_prior(mut raw: Vec<u8>) -> Result<Vec<u8>> {
@@ -1148,6 +1177,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
         return Ok(raw);
     }
     let raw = g04_identity_catalog_prior(raw)?;
+    let raw = o04_archive_upgrade_catalog_prior(raw)?;
     let raw = o04_release_version_catalog_prior(o04_runtime_gate_prior(raw)?)?;
     let raw = o04_atom_catalog_prior(o04_archive_runtime_catalog_prior(raw)?)?;
     let raw = o04_jev_catalog_prior(o07_operator_catalog_prior(raw)?)?;
@@ -1292,7 +1322,7 @@ pub(super) fn controls(root: &std::path::Path) {
     assert_eq!(hash(&prior), PRIOR_SHA);
     let current_width = raw.len();
     let before_identity = g04_identity_catalog_prior(raw.clone()).unwrap();
-    assert_eq!(hash(&before_identity), O04_RUNTIME_GATE_SHA);
+    assert_eq!(hash(&before_identity), O04_ARCHIVE_UPGRADE_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_identity.clone()).is_err());
     for position in
         std::iter::once(0).chain(G04_IDENTITY_CATALOG_INSERTIONS.iter().map(|edit| edit.0))
@@ -1302,6 +1332,17 @@ pub(super) fn controls(root: &std::path::Path) {
         assert!(g04_identity_catalog_prior(drift).is_err());
     }
     let raw = before_identity;
+    let before_upgrade = o04_archive_upgrade_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_upgrade), O04_RUNTIME_GATE_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_upgrade.clone()).is_err());
+    for position in
+        std::iter::once(0).chain(O04_ARCHIVE_UPGRADE_CATALOG_EDITS.iter().map(|edit| edit.0))
+    {
+        let mut drift = raw.clone();
+        drift[position] ^= 1;
+        assert!(o04_archive_upgrade_catalog_prior(drift).is_err());
+    }
+    let raw = before_upgrade;
     let before_gate = o04_runtime_gate_prior(raw.clone()).unwrap();
     assert_eq!(hash(&before_gate), O04_RELEASE_VERSION_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_gate.clone()).is_err());
