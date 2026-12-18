@@ -772,7 +772,17 @@ jobs:
           test_bin=$(executable o04_process test)
           server_bin=$(executable ssx-server bin)
           atom_bin="${server_bin%/*}/ssx-atom-parser"
-          test -x "$atom_bin"
+          html_bin="${server_bin%/*}/ssx-html-parser"
+          launch_dir="$RUNNER_TEMP/ssx-o04-launch-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          umask 077
+          mkdir -m 0700 "$launch_dir"
+          binaries=("$server_bin" "$test_bin" "$atom_bin" "$html_bin")
+          for binary in "${binaries[@]}"; do
+            test -x "$binary"
+            cp --reflink=auto -- "$binary" "$launch_dir/${binary##*/}"
+            chmod 0555 "$launch_dir/${binary##*/}"
+            cmp -- "$binary" "$launch_dir/${binary##*/}"
+          done
           printf '%s  %s\n' "$SLOPSEARX_TEST_VALKEY_SERVER_SHA256" "$SLOPSEARX_TEST_VALKEY_SERVER" | sha256sum --check
           test_root=$(mktemp -d "$RUNNER_TEMP/o04.XXXXXX")
           trap 'rmdir "$test_root" 2>/dev/null || true' EXIT
@@ -783,15 +793,20 @@ jobs:
             --setenv SLOPSEARX_TEST_TEMP_ROOT "$test_root" -- \
             "$test_bin" --exact "$test_name" --test-threads=1 | tee "$evidence/O04-process.log"
           test "$(grep -Fxc "test $test_name ... ok" "$evidence/O04-process.log")" = 1
+          for binary in "${binaries[@]}"; do
+            cmp -- "$binary" "$launch_dir/${binary##*/}"
+          done
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           jq -n --arg source "$GITHUB_SHA" --arg arch "$RUNNER_ARCH" \
-            --arg server_sha256 "$(sha256sum "$server_bin" | cut -d ' ' -f 1)" \
-            --arg test_sha256 "$(sha256sum "$test_bin" | cut -d ' ' -f 1)" \
-            --arg atom_sha256 "$(sha256sum "$atom_bin" | cut -d ' ' -f 1)" \
+            --arg server_sha256 "$(sha256sum "$launch_dir/ssx-server" | cut -d ' ' -f 1)" \
+            --arg test_sha256 "$(sha256sum "$launch_dir/${test_bin##*/}" | cut -d ' ' -f 1)" \
+            --arg atom_sha256 "$(sha256sum "$launch_dir/ssx-atom-parser" | cut -d ' ' -f 1)" \
+            --arg html_sha256 "$(sha256sum "$launch_dir/ssx-html-parser" | cut -d ' ' -f 1)" \
+            --arg log_sha256 "$(sha256sum "$evidence/O04-process.log" | cut -d ' ' -f 1)" \
             --arg valkey_sha256 "$SLOPSEARX_TEST_VALKEY_SERVER_SHA256" \
             --arg test_name "$test_name" \
             '{source:$source,arch:$arch,server_sha256:$server_sha256,test_sha256:$test_sha256,atom_sha256:$atom_sha256,
-              valkey_sha256:$valkey_sha256,test:$test_name,status:"passed"}' > "$evidence/O04-process.json"
+              html_sha256:$html_sha256,valkey_sha256:$valkey_sha256,log_sha256:$log_sha256,test:$test_name,status:"passed"}' > "$evidence/O04-process.json"
 
       - name: O04 packaged native Jev process
         timeout-minutes: 10
@@ -805,6 +820,12 @@ jobs:
               and (.target.kind | index("test") != null) and .executable != null) | .executable]
             | if length == 1 then .[0] else error("expected one exact O04 test executable") end
           ' "$evidence/O04-process-build.jsonl")
+          launch_dir="$RUNNER_TEMP/ssx-o04-launch-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          debug_dir="${test_bin%/deps/*}"
+          binaries=("$debug_dir/ssx-server" "$test_bin" "$debug_dir/ssx-atom-parser" "$debug_dir/ssx-html-parser")
+          for binary in "${binaries[@]}"; do
+            cmp -- "$binary" "$launch_dir/${binary##*/}"
+          done
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           jq -e --arg source "$GITHUB_SHA" --arg arch "$RUNNER_ARCH" \
             --arg test_sha256 "$(sha256sum "$test_bin" | cut -d ' ' -f 1)" \
@@ -852,7 +873,12 @@ jobs:
             tee "$evidence/O04-jev-process.log"
           test "$(grep -Fxc "test $jev_test ... ok" "$evidence/O04-jev-process.log")" = 1
           test "$(grep -Fxc O04_INSTALLED_JEV_ROUTING_RERANKING_COMPLETE "$evidence/O04-jev-process.log")" = 1
-          jq --arg test "$jev_test" '.test = $test' "$evidence/O04-process.json" > "$evidence/O04-jev-process.json"
+          for binary in "${binaries[@]}"; do
+            cmp -- "$binary" "$launch_dir/${binary##*/}"
+          done
+          jq --arg test "$jev_test" \
+            --arg log_sha256 "$(sha256sum "$evidence/O04-jev-process.log" | cut -d ' ' -f 1)" \
+            '.test = $test | .log_sha256 = $log_sha256' "$evidence/O04-process.json" > "$evidence/O04-jev-process.json"
 
       - name: Qualify the native coverage operator with isolated synthetic peers
         if: ${{ runner.arch == 'X64' }}
@@ -931,6 +957,18 @@ jobs:
         env:
           SLOPSEARX_TEST_VALKEY_SERVER: ${{ runner.temp }}/ssx-valkey/bin/valkey-server
           TZ: America/New_York
+      - name: O04 protected packaged runtime evidence
+        run: cargo xtask check O04 --output target/rust-evidence/O04.json
+
+      - name: Retire O04 executable witness copies
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          launch_dir="$RUNNER_TEMP/ssx-o04-launch-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -L "$launch_dir"
+          rm -rf -- "$launch_dir"
+
       - name: Saved execution observation and atomic publication evidence
         run: cargo xtask check W04 --output target/rust-evidence/W04.json
       - name: Saved event atomic publication replay acknowledgement and retention evidence
@@ -1391,6 +1429,7 @@ jobs:
             target/rust-evidence/W08.json
             target/rust-evidence/W09.json
             target/rust-evidence/O03.json
+            target/rust-evidence/O04.json
             target/rust-evidence/O01.json
             target/rust-evidence/F08.json
             target/rust-evidence/F10.json
@@ -1451,7 +1490,12 @@ jobs:
               exit 1
             fi
           }
-          for plan in F03 F04 T04 T05 T06 T07 T01 F05 F06 F09 F12 F11 F13 F14 F15 T02 F07 W00 W01 W02 W03 W04 W05 W11 W06 W08 W09 O03 O01 F08 F10 T09 A01 A02 A03 A04 A05 A06 A07 A08 A09 A10 A11 A13 A14 A12; do test -s "target/rust-evidence/$plan.json"; done
+          for plan in F03 F04 T04 T05 T06 T07 T01 F05 F06 F09 F12 F11 F13 F14 F15 T02 F07 W00 W01 W02 W03 W04 W05 W11 W06 W08 W09 O03 O04 O01 F08 F10 T09 A01 A02 A03 A04 A05 A06 A07 A08 A09 A10 A11 A13 A14 A12; do test -s "target/rust-evidence/$plan.json"; done
+          jq -e --arg source "$GITHUB_SHA" \
+            --slurpfile runtime target/rust-evidence/partitions/runtime/identity.json '
+            .plan_id == "O04" and .status == "passed" and .source.head == $source
+            and ([.commands[] | select(.role == "o04-protected-runtime") | .partition] == $runtime)
+          ' target/rust-evidence/O04.json
           require_file target/rust-feature-graph.txt
           for partition in prerequisites core runtime adapters; do
             require_file "target/rust-evidence/partitions/$partition/workspace.jsonl"

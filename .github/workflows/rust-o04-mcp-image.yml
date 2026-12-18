@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/rust-o04-mcp-image.yml'
       - 'scripts/rust-o04-image-release-identity.sh'
+      - 'scripts/rust-o04-audit-image-process.sh'
       - 'scripts/rust-o04-bundle-image.sh'
       - 'crates/ssx-mcp/**'
       - 'crates/ssx-infra/**'
@@ -22,6 +23,7 @@ on:
     paths:
       - '.github/workflows/rust-o04-mcp-image.yml'
       - 'scripts/rust-o04-image-release-identity.sh'
+      - 'scripts/rust-o04-audit-image-process.sh'
       - 'scripts/rust-o04-bundle-image.sh'
       - 'crates/ssx-mcp/**'
       - 'crates/ssx-infra/**'
@@ -164,6 +166,10 @@ jobs:
             [[ "$status" == "HTTP/1.1 401 "* ]]
           '
           test "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$container")" = none
+          expected_sha=$(awk '$2=="/usr/local/bin/ssx-mcp" {print $1}' "$evidence/binaries.sha256")
+          docker exec -i "$container" /bin/sh -s -- ssx-mcp "$expected_sha" \
+            < scripts/rust-o04-audit-image-process.sh \
+            > "$evidence/mcp-process-audit.log"
           docker kill --signal=TERM "$container" >/dev/null
           status=$(timeout 30s docker wait "$container")
           test "$status" = 0

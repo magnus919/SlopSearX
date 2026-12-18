@@ -540,7 +540,7 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
         json!({"engines": {"openlibrary": {"base_url": "https://example.invalid/books"}}});
     assert!(crate::packaged_loopback::verify_bindings(&altered, &endpoints[4..5]).is_err());
     let denied_proxy = format!("http://{}", provider.address);
-    let mut command = Command::new(installed);
+    let mut command = Command::new(&installed);
     command
         .env_clear()
         .env("SLOPSEARX_CONFIG", &config)
@@ -1056,6 +1056,11 @@ pub async fn verify_installed(fixture: &w03_support::fixture::Fixture, valkey: &
     }
     provider.shutdown().await?;
     println!("W09_INSTALLED_MCP_COMPLETE");
+    println!(
+        "W09_O04_MCP_BINARY={}",
+        std::path::Path::new(&installed).display()
+    );
+    println!("W09_O04_MCP_HARNESS={}", std::env::current_exe()?.display());
     Ok(())
 }
 

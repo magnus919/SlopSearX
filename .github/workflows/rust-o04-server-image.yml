@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/rust-o04-server-image.yml'
       - 'scripts/rust-o04-image-release-identity.sh'
+      - 'scripts/rust-o04-audit-image-process.sh'
       - 'scripts/rust-o04-bundle-image.sh'
       - 'crates/ssx-server/**'
       - 'crates/ssx-http/src/native.rs'
@@ -22,6 +23,7 @@ on:
     paths:
       - '.github/workflows/rust-o04-server-image.yml'
       - 'scripts/rust-o04-image-release-identity.sh'
+      - 'scripts/rust-o04-audit-image-process.sh'
       - 'scripts/rust-o04-bundle-image.sh'
       - 'crates/ssx-server/**'
       - 'crates/ssx-http/src/native.rs'
@@ -162,6 +164,10 @@ jobs:
             test "$(jq -Rr 'fromjson? | select(.mode=="native-search") | .address' "$evidence/$log_prefix-startup.log")" = "$expected_address"
             docker exec "$container" /usr/local/bin/ssx-healthcheck
             test "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$container")" = none
+            expected_sha=$(awk '$2=="/usr/local/bin/ssx-server" {print $1}' "$evidence/binaries.sha256")
+            docker exec -i "$container" /bin/sh -s -- ssx-server "$expected_sha" \
+              < scripts/rust-o04-audit-image-process.sh \
+              > "$evidence/$log_prefix-process-audit.log"
             docker kill --signal=TERM "$container" >/dev/null
             test "$(timeout 30s docker wait "$container")" = 0
             docker logs "$container" > "$evidence/$log_prefix-shutdown.log" 2>&1
