@@ -312,6 +312,36 @@ const SNAPSHOT_BATCH_SPANS: [(&str, &str); 2] = [
     ),
 ];
 
+const O04_GATE_MAIN_BYTES: usize = 49620;
+const O04_GATE_MAIN_SHA: &str = "5cb03d1c6856045fa25bbb2954ffc7218724dd1603c55e625c54b603765583ab";
+fn o04_gate_main_prior(physical: &[u8], mode: u32) -> Result<Vec<u8>> {
+    need(
+        mode == 0o644
+            && physical.len() == O04_GATE_MAIN_BYTES
+            && digest(physical) == O04_GATE_MAIN_SHA,
+        "exact O04 gate registration main bytes/hash/mode",
+    )?;
+    let mut prior = std::str::from_utf8(physical)
+        .map_err(|error| error.to_string())?
+        .to_owned();
+    for extra in [
+        "mod o04;\n",
+        "        \"O04\" => o04::check(root, records),\n",
+        "id == \"O04\" {\n        o04::SCOPE\n    } else if ",
+    ] {
+        need(
+            prior.matches(extra).count() == 1,
+            "exact O04 gate main registration span",
+        )?;
+        prior = prior.replacen(extra, "", 1);
+    }
+    need(
+        prior.len() == G04_MAIN_BYTES && digest(prior.as_bytes()) == G04_MAIN_SHA,
+        "O04 gate registration reconstructs exact G04 main",
+    )?;
+    Ok(prior.into_bytes())
+}
+
 const G04_MAIN_BYTES: usize = 49520;
 const G04_MAIN_SHA: &str = "ec6835d4c3d59df39697a11ab0069f4fa34b0fabf4508aa64362843b6f3ac5cb";
 const G04_MAIN_SPANS: [(&str, &str); 5] = [
@@ -606,7 +636,7 @@ fn qualification_prior(current: &[u8], mode: u32) -> Result<Vec<u8>> {
 
 pub(crate) fn frame(path: &str, current: &[u8], mode: u32) -> Result<Vec<u8>> {
     if path == "crates/xtask/src/main.rs" {
-        let o05 = g04_main_prior(current, mode)?;
+        let o05 = g04_main_prior(&o04_gate_main_prior(current, mode)?, mode)?;
         let readiness = w10_main_prior(&o05_main_prior(&o05, mode)?, mode)?;
         let t07 = w09_main_prior(&readiness_main_prior(&readiness, mode)?, mode)?;
         let predecessor = snapshot_batch_prior(&t07_main_prior(&t07, mode)?, mode)?;
@@ -782,7 +812,16 @@ pub(crate) fn controls(root: &Path, admitted_lock: &[u8]) -> Result<()> {
         let actual = if pin.path == "Cargo.lock" {
             admitted_lock.to_vec()
         } else {
-            let physical = physical(root, pin.path, G04_MAIN_BYTES)?;
+            let registered = physical(root, pin.path, O04_GATE_MAIN_BYTES)?;
+            let physical = o04_gate_main_prior(&registered, 0o644)?;
+            let mut drift = registered.clone();
+            drift[0] ^= 1;
+            need(
+                o04_gate_main_prior(&drift, 0o644).is_err()
+                    && o04_gate_main_prior(&physical, 0o644).is_err()
+                    && o04_gate_main_prior(&registered, 0o755).is_err(),
+                "O04 gate registration rejects altered, historical and executable main material",
+            )?;
             let o05 = g04_main_prior(&physical, 0o644)?;
             let mut changed_g04 = physical.clone();
             changed_g04[0] ^= 1;
