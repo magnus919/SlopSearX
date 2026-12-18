@@ -289,6 +289,8 @@ const REQUIRED_TESTS: &[&str] = &[
     "inspect_answer_stage_handoff_accepts_complete_private_issuer_handoff_and_refuses_tampered_pin",
     #[cfg(target_os = "linux")]
     "native_answer_handoff_requires_independent_pins_for_inspection_and_execution",
+    #[cfg(target_os = "linux")]
+    "saved_development_answer_commands_require_native_and_late_registration_pins",
     "checkout_scratch_root_requires_absolute_existing_real_directory",
     #[cfg(unix)]
     "checkout_scratch_root_rejects_symlink_directory",

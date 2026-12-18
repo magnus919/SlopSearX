@@ -608,6 +608,20 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
         return Err("answer stage locator invalid".into());
     }
     let verified = super::operator_inputs::verify(&locator.config_path, &locator.config_sha256)?;
+    if verified.pool_mode == super::operator_inputs::PoolInputMode::SavedDevelopment {
+        if locator.native.is_none() {
+            return Err(
+                "saved-development answer handoff requires native request and executable pins"
+                    .into(),
+            );
+        }
+        if locator.active_registration_sha256.is_none() {
+            return Err(
+                "saved-development answer handoff requires an independent late registration pin"
+                    .into(),
+            );
+        }
+    }
     let checkout = super::operator_checkout::verify_checkout_sources_with_pins(
         &locator.checkout_path,
         &verified.checkout.source_revision,

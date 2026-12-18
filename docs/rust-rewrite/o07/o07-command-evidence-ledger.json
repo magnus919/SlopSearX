@@ -240,6 +240,12 @@
           "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_stage.rs",
           "platform": "unix"
+        },
+        {
+          "name": "saved_development_answer_commands_require_native_and_late_registration_pins",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "linux"
         }
       ],
       "parity_boundary": "tested-subset-only",
