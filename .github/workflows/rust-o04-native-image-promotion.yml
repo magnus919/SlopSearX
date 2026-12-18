@@ -7,8 +7,8 @@ on:
       - '.github/workflows/rust-o04-native-image-promotion.yml'
       - 'scripts/rust-o04-rehearse-image-promotion.sh'
       - 'scripts/rust-o04-bundle-image.sh'
-      - 'scripts/rust-o04-verify-image-bundle.py'
-      - 'scripts/tests/rust-o04-verify-image-bundle.test.py'
+      - 'scripts/rust-o04-verify-image-bundle.mjs'
+      - 'scripts/tests/rust-o04-verify-image-bundle.test.mjs'
       - 'scripts/rust-o04-image-release-identity.sh'
       - 'Cargo.toml'
       - 'crates/**/Cargo.toml'
@@ -73,7 +73,7 @@ jobs:
       - name: Reject image bundle identity substitutions
         if: github.event_name == 'pull_request'
         shell: bash
-        run: python3 -B scripts/tests/rust-o04-verify-image-bundle.test.py
+        run: node --test scripts/tests/rust-o04-verify-image-bundle.test.mjs
       - name: Create synthetic two-platform image bundles for the pull request
         if: github.event_name == 'pull_request'
         shell: bash

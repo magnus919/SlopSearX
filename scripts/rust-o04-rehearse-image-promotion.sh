@@ -22,7 +22,7 @@ digest_pattern='^sha256:[0-9a-f]{64}$'
 qualified=()
 for service in server worker mcp; do
   for arch in amd64 arm64; do
-    verified=$(python3 scripts/rust-o04-verify-image-bundle.py \
+    verified=$(node scripts/rust-o04-verify-image-bundle.mjs \
       "$inputs/$service/$arch" "$service" "$arch" "$source" "$version" "$mode")
     qualified+=("$verified")
   done
