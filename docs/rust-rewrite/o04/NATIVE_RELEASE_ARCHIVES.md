@@ -102,7 +102,9 @@ uses the two real archives on one dedicated prefix and runs private fixture
 journeys after the older install, upgrade, and rollback. It checks the installed
 versions and all eight binary digests at each transition, rejects an older
 install's attempted upgrade after corrupting the extracted candidate, and
-verifies both uninstall paths preserve application data.
+verifies both uninstall paths preserve the managed prefix, its ownership
+marker, and data inside and outside the prefix. A control confirms that
+losing the whole prefix fails the preservation check.
 
 The `upgrade-qualification` receipt records both archive digests, the exact
 version delta, rejection, and runtime evidence. The prerelease archive stays

@@ -24,6 +24,24 @@ git -C "$workspace" diff --quiet "$revision" --
 scratch="$runner_temp/o04-native-archive-upgrade"
 evidence="$runner_temp/o04-native-archive-evidence"
 qualification="$evidence/upgrade-qualification"
+phase=canonical-provenance
+last_validated_runtime=none
+rejected_upgrade=not-run
+owns_scratch=false
+cleanup() {
+  local result=$? cleanup_result=0
+  if ((result != 0)); then
+    printf 'Archive upgrade qualification failed: target=%s phase=%s exit=%d last_runtime=%s rejected_upgrade=%s\n' \
+      "$target" "$phase" "$result" "$last_validated_runtime" "$rejected_upgrade" >&2
+  fi
+  if [[ "$owns_scratch" == true ]]; then rm -rf -- "$scratch" || cleanup_result=$?; fi
+  if ((result == 0)); then result=$cleanup_result; fi
+  exit "$result"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 installer="$workspace/scripts/install-native-release.sh"
 packager="$workspace/scripts/package-native-release.sh"
 checksum=(sha256sum)
@@ -43,11 +61,9 @@ grep -Fx "$candidate_sha  $basename.tar.gz" "$candidate.sha256"
 tar -xOzf "$candidate" "$basename/SHA256SUMS" | cmp - "$evidence/SHA256SUMS"
 tar -xOzf "$candidate" "$basename/RELEASE-INFO" | cmp - "$evidence/RELEASE-INFO"
 
+phase=prepare-fixture-source
 mkdir -m 0700 "$scratch"
-trap 'rm -rf -- "$scratch"' EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
+owns_scratch=true
 mkdir "$qualification" "$scratch/source" "$scratch/archives" "$scratch/prior" "$scratch/candidate"
 fixture_source="$scratch/source"
 git -C "$fixture_source" init -q
@@ -75,6 +91,7 @@ git -C "$fixture_source" diff --no-ext-diff --binary "$revision" "$fixture_revis
 
 # The canonical export is already sealed. Reuse compiled dependencies, then
 # verify that the canonical archive and SBOM retain their original digests.
+phase=build-fixture-executables
 export CARGO_TARGET_DIR="$runner_temp/o04-native-archive-target"
 (
   cd "$fixture_source"
@@ -94,6 +111,7 @@ jq -es --arg root "$fixture_source/" --arg target "$CARGO_TARGET_DIR/$target/rel
   then $executables | map({binary:.target.name,package:.package_id,manifest:.manifest_path,rebuilt:(.fresh|not)})
   else error("expected exactly eight rebuilt executables from the unpublished source fixture")
   end' "$scratch/fixture-build.jsonl" > "$qualification/fixture-compiler-evidence.json"
+phase=assemble-fixture-archive
 prior_basename="slopsearx-$fixture_version-$target"
 prior_archive="$scratch/archives/$prior_basename.tar.gz"
 "$packager" --source-root "$fixture_source" --binary-dir "$CARGO_TARGET_DIR/$target/release" \
@@ -116,15 +134,26 @@ for bin in ssx ssx-server ssx-worker ssx-mcp ssx-gateway; do
 done
 
 prefix="$scratch/managed"
-external_state="$scratch/application-data"
-mkdir -m 0700 "$external_state"
-printf '%s\n' 'unmanaged application state fixture' > "$external_state/retained"
-state_sha=$(digest "$external_state/retained")
+marker="$prefix/.slopsearx-install"
+managed_state="$prefix/operator-state"
+external_state="$scratch/application-data/retained"
+mkdir -m 0700 "$scratch/application-data"
+printf '%s\n' 'unmanaged application state fixture' > "$external_state"
+external_state_sha=$(digest "$external_state")
 valkey="$runner_temp/o04-native-archive-fixture/valkey-server"
 harness="$workspace/scripts/tests/native-release-runtime.mjs"
 
+verify_managed_state() {
+  [[ -d "$prefix" && ! -L "$prefix" && -d "$prefix/releases" && ! -L "$prefix/releases" ]] || return 1
+  [[ -f "$marker" && ! -L "$marker" && -f "$managed_state" && ! -L "$managed_state" ]] || return 1
+  [[ -f "$external_state" && ! -L "$external_state" ]] || return 1
+  [[ "$(digest "$marker")" == "$marker_sha" && "$(digest "$managed_state")" == "$managed_state_sha" &&
+     "$(digest "$external_state")" == "$external_state_sha" ]]
+}
+
 verify_active() {
   local expected_version=$1 manifest=$2 release_info=$3
+  verify_managed_state
   [[ "$(readlink "$prefix/current")" == "releases/$expected_version" ]]
   (
     cd "$prefix/current"
@@ -132,7 +161,6 @@ verify_active() {
     cmp -s RELEASE-INFO "$release_info"
     "${checksum[@]}" "${verify_flags[@]}" SHA256SUMS >/dev/null
   )
-  [[ "$(digest "$external_state/retained")" == "$state_sha" ]]
 }
 
 verify_runtime() {
@@ -153,12 +181,21 @@ verify_runtime() {
       .release_versions == {binaries:{ssx:$version,"ssx-gateway":$version,"ssx-mcp":$version,
         "ssx-server":$version,"ssx-worker":$version},health:$version,discovery:$version,openapi:$version,
         gateway_initialize:$version})' "$receipt" >/dev/null
+  last_validated_runtime=$phase
 }
 
+phase=prior-install
 bash "$installer" install "$prefix" "$prior_dir"
+[[ -f "$marker" && ! -L "$marker" ]]
+printf '%s\n' slopsearx-native-install/1 | cmp -s - "$marker"
+marker_sha=$(digest "$marker")
+[[ ! -e "$managed_state" && ! -L "$managed_state" ]]
+printf '%s\n' 'unmanaged prefix state fixture' > "$managed_state"
+managed_state_sha=$(digest "$managed_state")
 verify_active "$fixture_version" "$qualification/prior.SHA256SUMS" "$qualification/prior.RELEASE-INFO"
 verify_runtime prior-install "$fixture_version" "$fixture_revision" "$prior_archive" "$prior_sha" "$qualification/prior.SHA256SUMS"
 
+phase=rejected-upgrade
 printf '\nfixture checksum corruption\n' >> "$candidate_dir/bin/ssx"
 rejection=0
 bash "$installer" install "$prefix" "$candidate_dir" > "$scratch/rejected-upgrade.log" 2>&1 || rejection=$?
@@ -166,27 +203,45 @@ bash "$installer" install "$prefix" "$candidate_dir" > "$scratch/rejected-upgrad
 grep -Fx 'install-native-release: release checksum manifest does not match its files' "$scratch/rejected-upgrade.log"
 verify_active "$fixture_version" "$qualification/prior.SHA256SUMS" "$qualification/prior.RELEASE-INFO"
 [[ ! -e "$prefix/releases/$version" && ! -L "$prefix/releases/$version" && ! -e "$prefix/.install-lock" ]]
+rejected_upgrade=passed
 cp "$scratch/rejected-upgrade.log" "$qualification/rejected-upgrade.log"
 rm -rf -- "$candidate_dir"
 tar -xzf "$candidate" -C "$scratch/candidate"
 
+phase=upgrade
 bash "$installer" install "$prefix" "$candidate_dir"
 verify_active "$version" "$evidence/SHA256SUMS" "$evidence/RELEASE-INFO"
 verify_runtime upgrade "$version" "$revision" "$candidate" "$candidate_sha" "$evidence/SHA256SUMS"
+phase=rollback
 bash "$installer" activate "$prefix" "$fixture_version"
 verify_active "$fixture_version" "$qualification/prior.SHA256SUMS" "$qualification/prior.RELEASE-INFO"
 verify_runtime rollback "$fixture_version" "$fixture_revision" "$prior_archive" "$prior_sha" "$qualification/prior.SHA256SUMS"
 
+phase=uninstall-inactive
 bash "$installer" uninstall "$prefix" "$version"
 [[ ! -e "$prefix/releases/$version" && ! -L "$prefix/releases/$version" ]]
 verify_active "$fixture_version" "$qualification/prior.SHA256SUMS" "$qualification/prior.RELEASE-INFO"
+phase=uninstall-active
 bash "$installer" uninstall "$prefix" "$fixture_version"
+verify_managed_state
 [[ ! -e "$prefix/current" && ! -L "$prefix/current" ]]
-[[ -z "$(find "$prefix/releases" -mindepth 1 -maxdepth 1 -print)" ]]
-[[ "$(digest "$external_state/retained")" == "$state_sha" ]]
+remaining_releases=$(find "$prefix/releases" -mindepth 1 -maxdepth 1 -print)
+[[ -z "$remaining_releases" ]]
+
+phase=prefix-loss-control
+mv -- "$prefix" "$scratch/hidden-managed-prefix"
+if verify_managed_state; then
+  echo 'Missing managed installation unexpectedly passed the preservation check.' >&2
+  exit 1
+fi
+mv -- "$scratch/hidden-managed-prefix" "$prefix"
+verify_managed_state
+
+phase=seal-qualification-evidence
 [[ "$(digest "$candidate")" == "$candidate_sha" && "$(digest "$candidate.cdx.json")" == "$candidate_sbom_sha" ]]
 [[ "$(digest "$prior_archive")" == "$prior_sha" ]]
-[[ -z "$(find "$qualification" -name '*.tar.gz' -print)" ]]
+retained_fixture_archives=$(find "$qualification" -name '*.tar.gz' -print)
+[[ -z "$retained_fixture_archives" ]]
 
 jq -n --arg revision "$revision" --arg target "$target" --arg version "$version" \
   --arg candidate "$basename.tar.gz" --arg candidate_sha "$candidate_sha" --arg sbom_sha "$candidate_sbom_sha" \
@@ -208,5 +263,7 @@ jq -n --arg revision "$revision" --arg target "$target" --arg version "$version"
       prior_binary_manifest:"preserved",candidate_installed:false},
     upgrade:{runtime_sha256:$upgrade_runtime,active_version:$version},
     rollback:{runtime_sha256:$rollback_runtime,active_version:$fixture_version},
-    uninstall:{inactive_removed:true,active_removed:true,application_data_preserved:true}}' \
+    uninstall:{inactive_removed:true,active_removed:true,managed_prefix_preserved:true,ownership_marker_preserved:true,
+      releases_directory_preserved:true,unmanaged_prefix_data_preserved:true,application_data_preserved:true,
+      prefix_loss_negative_control:"passed"}}' \
   > "$qualification/upgrade-evidence.json"
