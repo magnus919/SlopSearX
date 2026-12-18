@@ -82,10 +82,9 @@ projection and consumer logic.
 Current frozen registrations use acquisition profile 2. The Python runner
 still routes `live-acquisition/1` through the general pipeline builder,
 including legacy ten-second profile 1 when the protocol omits an execution
-profile. Its `saved-corpus/1` import uses the separate saved-origin and
-saved-capture compatibility path. The live frozen-stage Python caller also
-remains in place. The two offline commands preserve the existing collection
-and answer authority boundaries and carry no Python retirement or O08 claim.
+profile. The live frozen-stage Python caller also remains in place. The two
+offline commands preserve the existing collection and answer authority
+boundaries. Saved-development import has a separate native entry point below.
 
 The native `run-registered-stage` entry composes the verified profile-2
 acquisition, selector, capture and answer phases and publishes digest-bound
@@ -95,7 +94,26 @@ and verified retained native collections. See
 for the command, proof boundaries and required retained artifacts. Synthetic
 end-to-end success and the retained collection contract do not qualify live
 providers or establish authority, Python retirement, or terminal gate
-acceptance. The profile-1, saved-corpus and live caller boundaries remain open.
+acceptance. The profile-1 and other live caller boundaries remain open.
+
+## Saved-development import
+
+`import-registered-development-corpus` replaces the saved-input branch of
+`OperatorStageRunner._import_saved_corpus`. It takes the existing pinned
+operator config and independently issued `saved-corpus-import` permit
+directly. It verifies the retained historical frozen collection and capture
+package, including its acquisition plan and historical producer sidecar,
+and uses the original native card order to produce current-stage inputs.
+The source module is verified as bytes and never executed.
+
+The import receipt and reference bind the fresh development stage to the old
+package. The current-stage capture inventory records zero requests and
+preserves original capture outcomes, including failed and ineligible rows.
+Historical call counts remain separate. The command produces the import
+receipt, reference, capture manifest, capture inventory, context artifacts
+and pipeline wire document for late registration. Saved-development
+selector and answer orchestration and independent authority issuance remain
+separate work. See [the operator command and proof](OFFLINE_FROZEN_STAGE_REPLAY.md#native-saved-development-import).
 
 ## Retained frozen pair preparation
 
@@ -150,7 +168,7 @@ This replaces the paired-material preparation branch of
 `coverage_consumer_inputs` projections, and the retained selector
 reconstruction needed by that branch in the native profile-2 operator path.
 The full Python live coordinator, its live selector dispatcher, profile-1
-acquisition, saved-corpus import and #941 authority remain open. The current
+acquisition, post-import saved-development orchestration and #941 authority remain open. The current
 registered confirmation cohort with one check per facet still fails the
 existing check-count contract.
 

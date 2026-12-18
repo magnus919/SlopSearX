@@ -500,6 +500,33 @@
             }
           ],
           "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "import-registered-development-corpus",
+          "argument_contract": "--inputs PATH --inputs-sha256 SHA256 --authority-receipt PATH --authority-receipt-sha256 SHA256 --output-directory PATH (Unix)",
+          "help_line": "ssx-coverage-replay import-registered-development-corpus --inputs PATH --inputs-sha256 SHA256 --authority-receipt PATH --authority-receipt-sha256 SHA256 --output-directory PATH (Unix)",
+          "platform": "unix",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_import.rs",
+              "symbol": "cli"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_import_collection.rs",
+              "symbol": "verify"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_import_capture.rs",
+              "symbol": "verify"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
+              "symbol": "verify_import_package"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
@@ -542,9 +569,10 @@
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "The frozen successor composes sealed capture contexts and paired answer material in native code. Saved-corpus capture import, arbitrary-input module API compatibility, and live Python workflow substitution remain open.",
+        "The frozen successor composes sealed capture contexts and paired answer material in native code. Arbitrary-input module API compatibility and live Python workflow substitution remain open.",
         "The native operator composes profile-2 evidence through the pre-gate handoff. The end-to-end fixture is synthetic; the retained collection reader rechecks collector evidence but does not independently verify downstream archive origin or issue O08 receipts.",
-        "The retained profile-2 route reconstructs the active paired projection and validates source availability. Historical, live and saved-corpus Python callers remain active."
+        "The retained profile-2 route reconstructs the active paired projection and validates source availability. Historical and live Python callers and post-import saved-development orchestration remain active.",
+        "The saved-development CLI verifies and transfers historical capture contexts to the late-registration handoff. The downstream saved-development selector and answer caller and arbitrary-input module compatibility remain open."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,
@@ -967,6 +995,33 @@
             }
           ],
           "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "import-registered-development-corpus",
+          "argument_contract": "--inputs PATH --inputs-sha256 SHA256 --authority-receipt PATH --authority-receipt-sha256 SHA256 --output-directory PATH (Unix)",
+          "help_line": "ssx-coverage-replay import-registered-development-corpus --inputs PATH --inputs-sha256 SHA256 --authority-receipt PATH --authority-receipt-sha256 SHA256 --output-directory PATH (Unix)",
+          "platform": "unix",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_import.rs",
+              "symbol": "cli"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_import_collection.rs",
+              "symbol": "verify"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_import_capture.rs",
+              "symbol": "verify"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
+              "symbol": "verify_import_package"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
@@ -1058,7 +1113,8 @@
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
         "The offline command verifies the native collection and projects the full frozen pipeline. The registered Python runtime still wires the legacy live phase and its clock checks; this mapping confers no collection or dispatch authority.",
-        "The native operator composes profile-2 evidence through the pre-gate handoff. The end-to-end fixture is synthetic; the retained collection reader rechecks collector evidence but does not independently verify downstream archive origin or issue O08 receipts."
+        "The native operator composes profile-2 evidence through the pre-gate handoff. The end-to-end fixture is synthetic; the retained collection reader rechecks collector evidence but does not independently verify downstream archive origin or issue O08 receipts.",
+        "Saved-development import verifies the original flat frozen collection, retains acquisition outcomes separately from pool eligibility, and projects the registered research pools. Arbitrary caller compatibility and live collection qualification remain open."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,
@@ -1892,6 +1948,33 @@
           "symbol": "Authority::request",
           "platform": "linux",
           "contract_boundary": "The Linux native operator binds each independently supplied artifact inventory to one exact stage, scope and request digest and still checks each phase receipt."
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "import-registered-development-corpus",
+          "argument_contract": "--inputs PATH --inputs-sha256 SHA256 --authority-receipt PATH --authority-receipt-sha256 SHA256 --output-directory PATH (Unix)",
+          "help_line": "ssx-coverage-replay import-registered-development-corpus --inputs PATH --inputs-sha256 SHA256 --authority-receipt PATH --authority-receipt-sha256 SHA256 --output-directory PATH (Unix)",
+          "platform": "unix",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_import.rs",
+              "symbol": "cli"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_import_collection.rs",
+              "symbol": "verify"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_import_capture.rs",
+              "symbol": "verify"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
+              "symbol": "verify_import_package"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
@@ -1936,12 +2019,19 @@
           "target": "integration:coverage_operator_inputs",
           "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
           "platform": "linux"
+        },
+        {
+          "name": "saved_import::tests::saved_development_refuses_confirmation_self_origin_and_other_receipts",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_import.rs",
+          "platform": "unix"
         }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
         "The admitted Linux profile-2 form owns ordered execution with independent artifacts. It does not retire the Python runtime preflight, legacy supported modes or O08 receipt issuance.",
-        "The native operator composes profile-2 evidence through the pre-gate handoff. The end-to-end fixture is synthetic; the retained collection reader rechecks collector evidence but does not independently verify downstream archive origin or issue O08 receipts."
+        "The native operator composes profile-2 evidence through the pre-gate handoff. The end-to-end fixture is synthetic; the retained collection reader rechecks collector evidence but does not independently verify downstream archive origin or issue O08 receipts.",
+        "The independent saved-development permit and existing pinned registered config now drive the native saved-corpus import. The saved-development caller after import, arbitrary live-acquisition and profile-1 live transport, and independent O08 issuance remain open."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,
@@ -2131,6 +2221,33 @@
             }
           ],
           "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "import-registered-development-corpus",
+          "argument_contract": "--inputs PATH --inputs-sha256 SHA256 --authority-receipt PATH --authority-receipt-sha256 SHA256 --output-directory PATH (Unix)",
+          "help_line": "ssx-coverage-replay import-registered-development-corpus --inputs PATH --inputs-sha256 SHA256 --authority-receipt PATH --authority-receipt-sha256 SHA256 --output-directory PATH (Unix)",
+          "platform": "unix",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_import.rs",
+              "symbol": "cli"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_import_collection.rs",
+              "symbol": "verify"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_import_capture.rs",
+              "symbol": "verify"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
+              "symbol": "verify_import_package"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
@@ -2174,7 +2291,8 @@
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
         "The registered native profile-2 frozen path composes capture manifest, ordered cards, and downstream bindings. The separately routed Python live-acquisition path, its profile-1 compatibility behavior, and saved-corpus import remain outside this mapping.",
-        "The native operator composes profile-2 evidence through the pre-gate handoff. The end-to-end fixture is synthetic; the retained collection reader rechecks collector evidence but does not independently verify downstream archive origin or issue O08 receipts."
+        "The native operator composes profile-2 evidence through the pre-gate handoff. The end-to-end fixture is synthetic; the retained collection reader rechecks collector evidence but does not independently verify downstream archive origin or issue O08 receipts.",
+        "The saved-development CLI projects the original native-order cards with the historical source manifest and current stage identity. Arbitrary acquisition and live Python caller parity remain open."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,
@@ -2478,6 +2596,33 @@
           "symbol": "scoped_roots",
           "platform": "linux",
           "contract_boundary": "Exact independently bound CA bytes configure roots for the native capture client only."
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "import-registered-development-corpus",
+          "argument_contract": "--inputs PATH --inputs-sha256 SHA256 --authority-receipt PATH --authority-receipt-sha256 SHA256 --output-directory PATH (Unix)",
+          "help_line": "ssx-coverage-replay import-registered-development-corpus --inputs PATH --inputs-sha256 SHA256 --authority-receipt PATH --authority-receipt-sha256 SHA256 --output-directory PATH (Unix)",
+          "platform": "unix",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_import.rs",
+              "symbol": "cli"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_import_collection.rs",
+              "symbol": "verify"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_import_capture.rs",
+              "symbol": "verify"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
+              "symbol": "verify_import_package"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
@@ -2508,7 +2653,8 @@
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "The Linux registered operator consumes independently qualified scoped CA bytes when configured. Legacy standalone capture, provider qualification and other Python transport modes remain separate."
+        "The Linux registered operator consumes independently qualified scoped CA bytes when configured. Legacy standalone capture, provider qualification and other Python transport modes remain separate.",
+        "The saved-development importer verifies original capture order, status, exact archived bytes and context provenance. It performs no new source capture or live-provider qualification."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,
@@ -2690,6 +2836,33 @@
           "symbol": "Stage::run",
           "platform": "linux",
           "contract_boundary": "Registered profile-2 coordinator invoked by the Linux authority-directory argument form. Independently admitted phases run in registered order and produce a structurally bound pre-gate handoff."
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "import-registered-development-corpus",
+          "argument_contract": "--inputs PATH --inputs-sha256 SHA256 --authority-receipt PATH --authority-receipt-sha256 SHA256 --output-directory PATH (Unix)",
+          "help_line": "ssx-coverage-replay import-registered-development-corpus --inputs PATH --inputs-sha256 SHA256 --authority-receipt PATH --authority-receipt-sha256 SHA256 --output-directory PATH (Unix)",
+          "platform": "unix",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_import.rs",
+              "symbol": "cli"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_import_collection.rs",
+              "symbol": "verify"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_import_capture.rs",
+              "symbol": "verify"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
+              "symbol": "verify_import_package"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
@@ -2754,7 +2927,8 @@
         "Inconclusive acquisition/selector and terminal-incomplete capture stop before later children; ordinary capture source failures continue context and answer archival but leave the aggregate inconclusive with no gate credit.",
         "The complete composition path uses synthetic fixtures; no recorded-provider origin or live qualification is claimed.",
         "The native operator composes profile-2 evidence through the pre-gate handoff. The end-to-end fixture is synthetic; the retained collection reader rechecks collector evidence but does not independently verify downstream archive origin or issue O08 receipts.",
-        "Retained profile-2 replay and the admitted Linux phase order remain separate from saved-corpus import, legacy live-acquisition profiles and independent O08 issuance."
+        "Retained profile-2 replay and the admitted Linux phase order remain separate from post-import saved-development orchestration, legacy live-acquisition profiles and independent O08 issuance.",
+        "The native saved-development import reaches the verified late-registration input boundary. Saved-development selector and answer orchestration, older live-acquisition profiles, terminal gate calculation and independent O08 issuance remain open."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,

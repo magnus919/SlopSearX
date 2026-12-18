@@ -14,18 +14,21 @@ use std::time::Duration;
 pub(super) struct ClockRange {
     started: f64,
     completed: f64,
-    deadline: f64,
+    deadline: ssx_json::Value,
     started_utc: String,
     completed_utc: String,
     deadline_utc: String,
 }
 
 impl ClockRange {
-    pub(super) fn from_stage(clock: &Value, started: f64, completed: f64) -> Result<Self, String> {
+    pub(super) fn from_stage(clock: &[u8], started: f64, completed: f64) -> Result<Self, String> {
+        let clock: ssx_json::Value =
+            ssx_json::from_slice(clock).map_err(|_| "invalid native acquisition stage clock")?;
         let origin = clock["stage_started_monotonic"]
             .as_f64()
             .ok_or("native collection clock origin missing")?;
-        let deadline = clock["stage_deadline_monotonic"]
+        let deadline = &clock["stage_deadline_monotonic"];
+        let deadline_seconds = deadline
             .as_f64()
             .ok_or("native collection clock deadline missing")?;
         let start_wall = clock["stage_started_utc"]
@@ -39,13 +42,13 @@ impl ClockRange {
         let deadline_wall = deadline_utc
             .parse::<Timestamp>()
             .map_err(|_| "invalid native collection UTC deadline")?;
-        if ![origin, started, completed, deadline]
+        if ![origin, started, completed, deadline_seconds]
             .iter()
             .all(|t| t.is_finite())
             || origin < 0.0
             || started < origin
             || completed < started
-            || completed >= deadline
+            || completed >= deadline_seconds
         {
             return Err("invalid native collection observation window".into());
         }
@@ -68,7 +71,7 @@ impl ClockRange {
         Ok(Self {
             started,
             completed,
-            deadline,
+            deadline: deadline.clone(),
             started_utc: projected_start.to_string(),
             completed_utc: projected_end.to_string(),
             deadline_utc: deadline_utc.to_owned(),
@@ -125,7 +128,7 @@ pub(super) fn write(
     ] {
         control[key] = manifest[key].clone();
     }
-    let summary = json!({
+    let mut summary = ssx_json::Value::from(json!({
         "schema": "coverage-frozen-collection-summary/1",
         "stage_uuid": manifest["stage_uuid"],
         "stage_manifest_sha256": schedule["manifest_sha256"],
@@ -138,18 +141,19 @@ pub(super) fn write(
         "fatal_uninvoked_slots": output.pools.fatal_uninvoked_slots,
         "collection_started_monotonic": clock.started,
         "collection_completed_monotonic": clock.completed,
-        "stage_deadline_monotonic": clock.deadline,
         "collection_started_utc": clock.started_utc,
         "collection_completed_utc": clock.completed_utc,
         "stage_deadline_utc": clock.deadline_utc,
         "quality_credit": false,
-    });
-    for (name, value) in [
-        ("transport-control.json", control),
-        ("collection-summary.json", summary),
+    }));
+    // Publication compares the retained deadline to the independently pinned JSON number.
+    summary["stage_deadline_monotonic"] = clock.deadline.clone();
+    for (name, bytes) in [
+        ("transport-control.json", canonical_document(&control)?),
+        ("collection-summary.json", canonical_document(&summary)?),
     ] {
         finalization()?;
-        write_capture_file(dir, name, &canonical_document(&value)?)?;
+        write_capture_file(dir, name, &bytes)?;
         finalization()?;
     }
     Ok(())
