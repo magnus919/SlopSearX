@@ -665,7 +665,7 @@ fn g04_final_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
         G04_FINAL_CATALOG_SHA,
         G04_IDENTITY_CATALOG_BYTES,
         G04_IDENTITY_CATALOG_SHA,
-        G04_IDENTITY_CATALOG_INSERTIONS,
+        G04_FINAL_CATALOG_INSERTIONS,
     )
 }
 
