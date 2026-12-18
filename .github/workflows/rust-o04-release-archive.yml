@@ -11,6 +11,8 @@ on:
       - 'scripts/tests/package-native-release.test.sh'
       - 'scripts/tests/native-release-runtime.mjs'
       - 'scripts/tests/run-native-release-smoke.sh'
+      - 'scripts/tests/native-release-fixture-version.mjs'
+      - 'scripts/tests/run-native-release-upgrade.sh'
       - 'scripts/rust-valkey-build.sh'
       - 'Cargo.toml'
       - 'Cargo.lock'
@@ -39,6 +41,8 @@ on:
       - 'scripts/tests/package-native-release.test.sh'
       - 'scripts/tests/native-release-runtime.mjs'
       - 'scripts/tests/run-native-release-smoke.sh'
+      - 'scripts/tests/native-release-fixture-version.mjs'
+      - 'scripts/tests/run-native-release-upgrade.sh'
       - 'scripts/rust-valkey-build.sh'
       - 'Cargo.toml'
       - 'Cargo.lock'
@@ -71,7 +75,7 @@ jobs:
   archive:
     name: Native ${{ matrix.platform }} release archive (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 55
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -284,6 +288,11 @@ jobs:
             ldd --version > "$evidence/libc.txt"
           fi
 
+      - name: Qualify real archive upgrade and rollback
+        timeout-minutes: 25
+        shell: bash
+        run: bash scripts/tests/run-native-release-upgrade.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$GITHUB_SHA" "$NATIVE_TARGET"
+
       - name: Retain exact native archive and qualification evidence
         uses: actions/upload-artifact@v7
         with:
@@ -299,7 +308,7 @@ jobs:
           rm -rf -- "${RUNNER_TEMP:?}/o04-native-archive-target" \
             "$RUNNER_TEMP/o04-native-archive-evidence" "$RUNNER_TEMP/o04-native-archive-install" \
             "$RUNNER_TEMP/o04-native-archive-tools"
-          rm -rf -- "$RUNNER_TEMP/o04-native-archive-fixture"
+          rm -rf -- "$RUNNER_TEMP/o04-native-archive-fixture" "$RUNNER_TEMP/o04-native-archive-upgrade"
 
   provenance:
     name: Attest qualified native release archives
