@@ -145,10 +145,11 @@ digests, and the resulting pre-gate handoff. Missing phase authority and
 terminal-incomplete provider operations leave later work uninvoked. Ordinary
 capture source failures allow later structural evidence collection while the
 stage remains inconclusive. Assessment grading, final gate calculation and
-authority issuance remain #941 work. The historical `live-acquisition/1`
-profiles and the independently registered `saved-corpus/1` import retain their
-separate prospective contracts. Retained profile-2 collection replay uses the
-offline form above.
+authority issuance remain #941 work. The nonfrozen `live-acquisition/1`
+profiles use [registered live acquisition](O07_COMMAND_EVIDENCE_LEDGER.md#registered-nonfrozen-acquisition-and-late-registration-inputs)
+for native acquisition and late-registration input preparation. Saved-development
+import retains its separate prospective contract. Retained frozen profile-2
+collection replay uses the offline form above.
 
 ### Hosted positive execution proof
 

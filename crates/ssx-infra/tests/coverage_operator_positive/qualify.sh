@@ -8,6 +8,11 @@ test "$(id -u)" -ne 0
 case "$evidence" in target/rust-evidence/partitions/runtime/O07-operator) ;; *) exit 1 ;; esac
 mkdir -p "$evidence"
 test_name=positive::shipped_operator_executes_complete_registered_stage_with_synthetic_peers
+live_cases=(
+  positive::live_profiles::profile_one_acquires_complete_inputs_and_stops_on_an_ordinary_failure
+  positive::live_profiles::profile_two_acquires_complete_inputs_and_continues_only_after_ordinary_failure
+  positive::live_profiles::nonfrozen_acquisition_refuses_wrong_permit_reused_lease_and_stale_clock_without_dispatch
+)
 cargo test --locked -p ssx-infra --test coverage_operator_inputs --no-run     --message-format=json-render-diagnostics > "$evidence/build.jsonl"
 test_bin=$(jq -ser '
   [.[] | select(.reason == "compiler-artifact" and .target.name == "coverage_operator_inputs"
@@ -39,9 +44,31 @@ timeout --kill-after=10s 15m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
   /usr/sbin/ip link set lo up
   /usr/sbin/sysctl -qw net.ipv4.ip_unprivileged_port_start=443
   exec /usr/bin/setpriv --reuid "$uid" --regid "$gid" --clear-groups     --bounding-set=-all --inh-caps=-all --ambient-caps=-all -- /usr/bin/bwrap "$@"
-' bash "$host_netns" "$uid" "$gid"   --unshare-user --unshare-pid --disable-userns --cap-drop ALL --clearenv   --new-session --die-with-parent --ro-bind / /   --proc /proc --dev /dev --bind "$test_root" "$test_root"   --ro-bind "$test_root/hosts" /etc/hosts --chdir "$PWD"   --setenv PATH /usr/bin:/bin   --setenv TMPDIR "$test_root/tmp"   --setenv SLOPSEARX_TEST_TEMP_ROOT "$test_root/tmp"   --setenv SSX_O07_EVIDENCE "$test_root/retained"   --setenv SSX_O07_HOST_NETNS "$host_netns"   --setenv SSX_O07_RUNNER_UID "$uid"   --setenv SSX_O07_NODE "$node" --   "$test_bin" --exact "$test_name" --ignored --test-threads=1 --show-output |
+' bash "$host_netns" "$uid" "$gid"   --unshare-user --unshare-pid --disable-userns --cap-drop ALL --clearenv   --new-session --die-with-parent --ro-bind / /   --proc /proc --dev /dev --bind "$test_root" "$test_root"   --ro-bind "$test_root/hosts" /etc/hosts --chdir "$PWD"   --setenv PATH /usr/bin:/bin   --setenv TMPDIR "$test_root/tmp"   --setenv SLOPSEARX_TEST_TEMP_ROOT "$test_root/tmp"   --setenv SSX_O07_EVIDENCE "$test_root/retained"   --setenv SSX_O07_HOST_NETNS "$host_netns"   --setenv SSX_O07_RUNNER_UID "$uid"   --setenv SSX_O07_NODE "$node" --   /bin/bash -ceu '
+  test_bin=$1
+  shift
+  for name in "$@"; do
+    "$test_bin" --exact "$name" --ignored --test-threads=1 --show-output
+  done
+' bash "$test_bin" "$test_name" "${live_cases[@]}" |
   tee "$evidence/test.log"
 test "$(grep -Fxc "test $test_name ... ok" "$evidence/test.log")" = 1
+for name in "${live_cases[@]}"; do
+  test "$(grep -Fxc "test $name ... ok" "$evidence/test.log")" = 1
+done
+for profile in 1 2; do
+  jq -e --arg source "$GITHUB_SHA" --argjson profile "$profile" '
+    .profile == $profile and .case == "complete" and .status == "awaiting-independent-verification"
+    and .source_revision == $source and .invoked == 13 and .requests > 0
+    and .non_loopback_ipv4_denied and .non_loopback_ipv6_denied and (.production_authority | not)
+  ' "$test_root/retained/live-profile-$profile-complete/proof.json" > /dev/null
+done
+jq -e '.status == "inconclusive" and .invoked == 9' "$test_root/retained/live-profile-1-ordinary-failure/proof.json" > /dev/null
+jq -e '.status == "inconclusive" and .invoked == 13' "$test_root/retained/live-profile-2-ordinary-failure/proof.json" > /dev/null
+jq -e '.status == "inconclusive" and .invoked == 1' "$test_root/retained/live-profile-2-terminal-failure/proof.json" > /dev/null
+for case in live-profile-1-permit-refusal live-profile-2-lease-refusal live-profile-2-clock-refusal; do
+  jq -e '.dispatches == 0 and (.admission_created | not) and (.pipeline_created | not)'     "$test_root/retained/$case/denial.json" > /dev/null
+done
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 jq -e --arg source "$GITHUB_SHA"   --arg test_binary "$(sha256sum "$test_bin" | cut -d ' ' -f 1)"   --arg operator "$(sha256sum "$operator" | cut -d ' ' -f 1)"   '.status == "passed" and .source_revision == $source
    and .test_sha256 == $test_binary and .operator_sha256 == $operator
@@ -51,6 +78,7 @@ jq -e --arg source "$GITHUB_SHA"   --arg test_binary "$(sha256sum "$test_bin" | 
    and .acquisition > 0 and .capture > 1 and .selector > 0 and .answer == 18'   "$test_root/retained/summary.json" > /dev/null
 cp "$test_root"/retained/*.json "$test_root/retained/wire.jsonl" "$evidence/"
 cp -R "$test_root/retained/receipts" "$evidence/receipts"
+cp -R "$test_root"/retained/live-profile-* "$evidence/"
 
 # The archive fixture and comparison use the existing Python oracle. The
 # shipped importer runs as a child with no PATH entries and no network routes.

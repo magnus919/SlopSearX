@@ -62,6 +62,8 @@ mod guarded_driver;
 mod intent_replay;
 #[cfg(unix)]
 mod late_registration;
+#[cfg(target_os = "linux")]
+mod live_acquisition;
 mod offline_stage;
 #[cfg(target_os = "linux")]
 mod operator_authority;
@@ -129,6 +131,7 @@ const OFFLINE_STAGE_USAGE: &str = concat!(
     "--checkout PATH --fixture PATH --fixture-sha256 SHA256 --output-directory PATH"
 );
 const REGISTERED_STAGE_USAGE: &str = "ssx-coverage-replay run-registered-stage --config PATH --config-sha256 SHA256 --checkout PATH --offline-input PATH --offline-input-sha256 SHA256 --output-directory PATH";
+const LIVE_ACQUISITION_USAGE: &str = "ssx-coverage-replay run-registered-live-acquisition --config PATH --config-sha256 SHA256 --checkout PATH --authority-directory PATH --authority-sha256 SHA256 --output-directory PATH (Linux)";
 #[cfg(target_os = "linux")]
 const OPERATOR_STAGE_USAGE: &str = "ssx-coverage-replay run-registered-stage --config PATH --config-sha256 SHA256 --checkout PATH --authority-directory PATH --authority-sha256 SHA256 --output-directory PATH (Linux)";
 const RETAINED_PAIRS_USAGE: &str = "ssx-coverage-replay prepare-registered-frozen-pairs --config PATH --config-sha256 SHA256 --checkout PATH --retained-input PATH --retained-input-sha256 SHA256 --output-directory PATH (Unix)";
@@ -474,6 +477,7 @@ async fn main() -> Result<(), String> {
         );
         #[cfg(target_os = "linux")]
         println!("       {OPERATOR_STAGE_USAGE}");
+        println!("       {LIVE_ACQUISITION_USAGE}");
         return Ok(());
     }
     #[cfg(unix)]
@@ -494,6 +498,14 @@ async fn main() -> Result<(), String> {
             return operator_stage::cli(options).await;
         }
         return offline_stage::registered_cli(options).await;
+    }
+    if let [command, options @ ..] = args.as_slice()
+        && command == OsStr::new("run-registered-live-acquisition")
+    {
+        #[cfg(target_os = "linux")]
+        return operator_stage::live_acquisition_cli(options).await;
+        #[cfg(not(target_os = "linux"))]
+        return Err("registered live acquisition is supported on Linux".into());
     }
     if let [command, options @ ..] = args.as_slice()
         && command == OsStr::new("replay-registered-frozen-stage")

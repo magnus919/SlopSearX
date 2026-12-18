@@ -88,7 +88,7 @@ fn verify_snapshot(
     Ok(pool)
 }
 
-fn project(pool: &Value, row: &Value, scheduled: &Value) -> Result<Value, String> {
+pub(super) fn project(pool: &Value, row: &Value, scheduled: &Value) -> Result<Value, String> {
     let operation = &pool["operation"];
     let response = &operation["canonical_response"];
     if response["ranking_explanation"] != "tier_then_cross_engine_presence" {
@@ -175,7 +175,7 @@ pub(super) fn capture_bindings(pool: &Value) -> Result<Vec<Value>, String> {
         .collect()
 }
 
-fn navigation_task_input(pool: &Value, scheduled: &Value) -> Result<Value, String> {
+pub(super) fn navigation_task_input(pool: &Value, scheduled: &Value) -> Result<Value, String> {
     let target = scheduled["target_url"]
         .as_str()
         .and_then(capture_url)

@@ -1,7 +1,7 @@
 //! Run an admitted profile-2 stage using native executors and independent receipts.
 
 use super::{
-    OPERATOR_STAGE_USAGE, acquisition_execution,
+    LIVE_ACQUISITION_USAGE, OPERATOR_STAGE_USAGE, acquisition_execution,
     acquisition_live_stage::PreparedLiveStage,
     answer_stage::{OperatorAnswer, execute_operator_answer},
     capture_live, capture_schedule, frozen_collection_selector, frozen_pipeline,
@@ -45,11 +45,11 @@ struct Options<'a> {
 }
 
 impl<'a> Options<'a> {
-    fn parse(args: &'a [OsString]) -> Result<Self, String> {
+    fn parse(args: &'a [OsString], usage: &'static str) -> Result<Self, String> {
         let mut values = BTreeMap::new();
         let mut args = args.iter();
         while let Some(flag) = args.next() {
-            let flag = flag.to_str().ok_or(OPERATOR_STAGE_USAGE)?;
+            let flag = flag.to_str().ok_or(usage)?;
             if !matches!(
                 flag,
                 "--config"
@@ -59,20 +59,20 @@ impl<'a> Options<'a> {
                     | "--authority-sha256"
                     | "--output-directory"
             ) || values
-                .insert(flag, args.next().ok_or(OPERATOR_STAGE_USAGE)?.as_os_str())
+                .insert(flag, args.next().ok_or(usage)?.as_os_str())
                 .is_some()
             {
-                return Err(OPERATOR_STAGE_USAGE.into());
+                return Err(usage.into());
             }
         }
         if values.len() != 6 {
-            return Err(OPERATOR_STAGE_USAGE.into());
+            return Err(usage.into());
         }
         let pin = |name| {
             values[name]
                 .to_str()
                 .filter(|pin| is_digest(pin))
-                .ok_or(OPERATOR_STAGE_USAGE)
+                .ok_or(usage)
         };
         Ok(Self {
             config: Path::new(values["--config"]),
@@ -150,14 +150,19 @@ fn overlap(left: &Path, right: &Path) -> bool {
 }
 
 impl<'a> Stage<'a> {
-    fn preflight(options: Options<'a>) -> Result<Self, String> {
+    fn preflight(options: Options<'a>, frozen: bool) -> Result<Self, String> {
         let verified = super::operator_inputs::verify(options.config, options.config_pin)?;
-        if !verified.checkout.frozen_pool_mode
-            || verified.config.get("native_frozen_collection").is_none()
-        {
-            return Err(
-                "admitted native operator requires registered profile-2 frozen collection".into(),
-            );
+        if frozen {
+            if !verified.checkout.frozen_pool_mode
+                || verified.config.get("native_frozen_collection").is_none()
+            {
+                return Err(
+                    "admitted native operator requires registered profile-2 frozen collection"
+                        .into(),
+                );
+            }
+        } else if verified.checkout.frozen_pool_mode {
+            return Err("registered live acquisition requires live-acquisition/1".into());
         }
         let capture_ca_bundle = verified.config["private_paths"]["capture_ca_bundle"]
             .as_str()
@@ -192,10 +197,11 @@ impl<'a> Stage<'a> {
             &verified.checkout.source_revision,
             &verified.config_sha256,
         )?;
-        if field(
-            &verified.config["native_frozen_collection"],
-            "executable_sha256",
-        )? != authority.executable_sha256()
+        if frozen
+            && field(
+                &verified.config["native_frozen_collection"],
+                "executable_sha256",
+            )? != authority.executable_sha256()
         {
             return Err(
                 "operator collector executable differs from independently pinned runtime".into(),
@@ -720,5 +726,20 @@ impl<'a> Stage<'a> {
 }
 
 pub(super) async fn cli(args: &[OsString]) -> Result<(), String> {
-    Stage::preflight(Options::parse(args)?)?.run().await
+    Stage::preflight(Options::parse(args, OPERATOR_STAGE_USAGE)?, true)?
+        .run()
+        .await
+}
+
+pub(super) async fn live_acquisition_cli(args: &[OsString]) -> Result<(), String> {
+    let stage = Stage::preflight(Options::parse(args, LIVE_ACQUISITION_USAGE)?, false)?;
+    let stage_root = stage.root("stage_inventory").join(stage.id());
+    super::live_acquisition::run(
+        &stage.verified,
+        &stage.authority,
+        &stage_root,
+        &stage.outbound,
+        stage.options.output,
+    )
+    .await
 }
