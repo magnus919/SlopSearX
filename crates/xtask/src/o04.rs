@@ -16,6 +16,32 @@ const HTTP_CASE: &str = "packaged_native_search_uses_valkey_wikipedia_and_joins_
 const JEV_CASE: &str = "jev::packaged_jev_routes_reranks_and_drains_with_private_tls";
 const MCP_CASE: &str = "actual_authenticated_http_preview_execute_followup_replay_and_completion";
 const WORKER_CASE: &str = "packaged_research_worker_completes_provisioned_job_and_joins_on_sigterm";
+const MCP_W03_ARGS: &[&str] = &[
+    "TZ=America/New_York",
+    "cargo",
+    "test",
+    "--locked",
+    "-p",
+    "ssx-mcp",
+    "--test",
+    "w03",
+    "--",
+    "--test-threads=1",
+    "--show-output",
+];
+const WORKER_W03_ARGS: &[&str] = &[
+    "test",
+    "--locked",
+    "-p",
+    "ssx-worker",
+    "--test",
+    "o04_process",
+    "--",
+    WORKER_CASE,
+    "--exact",
+    "--test-threads=1",
+    "--show-output",
+];
 const W09_CATALOG_CASE: &str =
     "behavior_ledger_maps_every_f01_capability_to_an_existing_transport_case";
 const JSON_LIMIT: u64 = 64 * 1024 * 1024;
@@ -261,30 +287,15 @@ fn qualified<'a>(
 
 fn w03_output<'a>(
     commands: &'a [Value],
-    package: &str,
-    suite: &str,
     case: &str,
-    exact: bool,
+    program: &str,
+    args: &[&str],
 ) -> Result<&'a str> {
-    let mut args = vec![
-        "TZ=America/New_York",
-        "cargo",
-        "test",
-        "--locked",
-        "-p",
-        package,
-        "--test",
-        suite,
-        "--",
-    ];
-    if exact {
-        args.extend([case, "--exact"]);
-    }
-    args.extend(["--test-threads=1", "--show-output"]);
+    let args = json!(args);
     let row = only(
         commands
             .iter()
-            .filter(|row| row["program"] == "env" && row["args"] == json!(args)),
+            .filter(|row| row["program"] == program && row["args"] == args),
         case,
     )?;
     if row["exit_code"] != 0 {
@@ -413,14 +424,14 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     let w03 = load("W03")?;
     let w03_value: Value = parse(&w03, "W03")?;
     let w03_commands = qualified(&w03_value, "W03", source, &sources, &toolchain)?;
-    let mcp = w03_output(w03_commands, "ssx-mcp", "w03", MCP_CASE, false)?;
+    let mcp = w03_output(w03_commands, MCP_CASE, "env", MCP_W03_ARGS)?;
     only(
         mcp.lines()
             .filter(|line| *line == "W09_INSTALLED_MCP_COMPLETE"),
         "installed MCP completion",
     )?;
     let mcp = w03_binaries(&debug, mcp, "ssx-mcp", "w03", "W09_O04_MCP")?;
-    let worker = w03_output(w03_commands, "ssx-worker", "o04_process", WORKER_CASE, true)?;
+    let worker = w03_output(w03_commands, WORKER_CASE, "cargo", WORKER_W03_ARGS)?;
     let worker = w03_binaries(
         &debug,
         worker,
@@ -569,10 +580,10 @@ mod tests {
 
     #[test]
     fn installed_worker_must_come_from_exact_successful_w03_command() {
-        let baseline = json!({"program":"env","args":["TZ=America/New_York","cargo","test","--locked","-p","ssx-worker","--test","o04_process","--",WORKER_CASE,"--exact","--test-threads=1","--show-output"],
+        let baseline = json!({"program":"cargo","args":["test","--locked","-p","ssx-worker","--test","o04_process","--",WORKER_CASE,"--exact","--test-threads=1","--show-output"],
             "exit_code":0,"stdout":format!("test {WORKER_CASE} ... ok\n")});
         fn accepts(rows: &[Value]) -> bool {
-            w03_output(rows, "ssx-worker", "o04_process", WORKER_CASE, true).is_ok()
+            w03_output(rows, WORKER_CASE, "cargo", WORKER_W03_ARGS).is_ok()
         }
         assert!(accepts(std::slice::from_ref(&baseline)));
         assert!(!accepts(&[]));
@@ -586,6 +597,14 @@ mod tests {
             changed[field] = value;
             assert!(!accepts(&[changed]));
         }
+        let mut wrapped = baseline;
+        wrapped["program"] = json!("env");
+        let args = ["TZ=America/New_York", "cargo"]
+            .into_iter()
+            .chain(WORKER_W03_ARGS.iter().copied())
+            .collect::<Vec<_>>();
+        wrapped["args"] = json!(args);
+        assert!(!accepts(&[wrapped]));
     }
 
     #[test]
