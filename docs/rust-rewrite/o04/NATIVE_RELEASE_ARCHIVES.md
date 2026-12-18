@@ -94,9 +94,25 @@ ssx --help
 
 To upgrade, verify and extract the newer archive, then run the same
 install command with the new release directory. The previous version
-stays available. Activate it by version if you need to roll back. The hosted
-archive smoke covers fresh installation and same-version reinstall. Installer
-fixtures cover cross-version activation and rollback with synthetic packages.
+stays available. Activate it by version if you need to roll back.
+
+On each supported target, the hosted workflow also builds a private prerelease
+from the same source with a version-only Cargo delta. It gives
+`ssx-owned-budget` its original explicit version in that fixture to satisfy
+libxml's exact dependency and preserve the corresponding lock row. It uses
+the two real archives on one dedicated prefix and runs private fixture
+journeys after the older install, upgrade, and rollback. It checks the installed
+versions and all eight binary digests at each transition, rejects an older
+install's attempted upgrade after corrupting the extracted candidate, and
+verifies both uninstall paths preserve the managed prefix, its ownership
+marker, and data inside and outside the prefix. A control confirms that
+losing the whole prefix fails the preservation check.
+
+The `upgrade-qualification` receipt records both archive digests, the exact
+version delta, rejection, and runtime evidence. The prerelease archive stays
+on the runner. Promotion consumes the canonical archive and SBOM. This
+qualifies two compiled release identities built from the same code. Upgrade
+compatibility for schema or application changes requires its own qualification.
 
 ```sh
 ./scripts/install-native-release.sh activate "$prefix" "$previous_version"
