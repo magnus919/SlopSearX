@@ -3818,6 +3818,13 @@
               "run": "bash crates/ssx-infra/tests/support/g04_identity_qualify.sh"
             },
             {
+              "name": "G04 private mutation and observation recovery",
+              "if": "${{ runner.arch == 'X64' }}",
+              "timeout-minutes": 12,
+              "shell": "bash",
+              "run": "bash crates/ssx-infra/tests/support/g04_identity_qualify.sh final-state"
+            },
+            {
               "name": "Saved definitions revisions and schedule claim evidence",
               "run": "cargo xtask check W00 --output target/rust-evidence/W00.json"
             },
@@ -3930,7 +3937,7 @@
       },
       "owner": "F03",
       "state": "additive",
-      "successor": "Mandatory runtime partition on both existing architectures; exact original commands and native deadlines retained; fresh tool/isolation/Valkey/compiler/source provenance; no inherited targets or dropped gates. Includes explicit T08 default/installed native CLI-to-production-component integration and source/binary O04 handoff; adds one x64 source-bound synthetic G04 identity drain fixture under existing OS isolation; original command bodies and all other owners remain unchanged. Separate 130-minute outer workflow job cap; native command deadlines and all gates remain unchanged."
+      "successor": "Mandatory runtime partition on both existing architectures; exact original commands and native deadlines retained; fresh tool/isolation/Valkey/compiler/source provenance; no inherited targets or dropped gates. Includes explicit T08 default/installed native CLI-to-production-component integration and source/binary O04 handoff; adds one x64 source-bound synthetic G04 identity drain fixture under existing OS isolation; original command bodies and all other owners remain unchanged. Adds one x64 G04 private retained mutation and observation recovery fixture under the same OS isolation. Separate 130-minute outer workflow job cap; native command deadlines and all gates remain unchanged."
     },
     "rust.yml:foundation-adapters": {
       "source": {
