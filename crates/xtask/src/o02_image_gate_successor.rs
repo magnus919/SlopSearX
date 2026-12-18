@@ -117,6 +117,52 @@ const CONSTRAINED_CI_WORKFLOW_SHA: &str =
 const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
+// Reverse the G04 identity qualification before the O04 runtime gate.
+const G04_IDENTITY_CATALOG_BYTES: usize = 300210;
+const G04_IDENTITY_CATALOG_SHA: &str =
+    "bec225e06a3f0099899041a07252feeebf83a05efb1d1fc9bfbe163f77db2d74";
+const G04_IDENTITY_CATALOG_INSERTIONS: &[(usize, usize)] = &[(235532, 296), (242744, 92)];
+
+// Reverse only the O04 runtime evidence and image process audit changes.
+const O04_RUNTIME_GATE_BYTES: usize = 299822;
+const O04_RUNTIME_GATE_SHA: &str =
+    "6fd675736ff92900404364f2ef88b757ce7e3ddfe8df9156de24f9c8c997f2e3";
+const O04_RUNTIME_GATE_EDITS: &[(usize, usize, &str)] = &[
+    (78096, 31, ""),
+    (80540, 4, ""),
+    (80667, 321, ""),
+    (97984, 59, ""),
+    (98776, 59, ""),
+    (105455, 258, ""),
+    (158752, 59, ""),
+    (159567, 59, ""),
+    (166255, 280, ""),
+    (170562, 59, ""),
+    (171913, 59, ""),
+    (175311, 26, ""),
+    (182429, 267, ""),
+    (225599, 197, ""),
+    (225800, 6, " -x"),
+    (225820, 244, ""),
+    (226807, 96, ""),
+    (227059, 15, ""),
+    (227080, 0, "_bin"),
+    (227145, 13, ""),
+    (227166, 5, ""),
+    (227236, 15, ""),
+    (227255, 47, ""),
+    (227303, 32, "b"),
+    (227336, 44, ""),
+    (227381, 60, ""),
+    (227688, 25, ""),
+    (227734, 23, ""),
+    (228484, 324, ""),
+    (231342, 96, ""),
+    (231466, 98, ""),
+    (231578, 28, ""),
+    (236467, 508, ""),
+];
+
 // Reverse only the reviewed native release version witness workflow changes.
 const O04_RELEASE_VERSION_CATALOG_BYTES: usize = 296413;
 const O04_RELEASE_VERSION_CATALOG_SHA: &str =
@@ -559,11 +605,6 @@ const INTEGRATION_CATALOG_EDITS: &[(usize, usize)] = &[
     (183102, 1981),
 ];
 
-const G04_IDENTITY_CATALOG_BYTES: usize = 296801;
-const G04_IDENTITY_CATALOG_SHA: &str =
-    "92771e0eac3465c323bd87cbad1e409ffc0edd95678eb7968f053188dcd4c735";
-const G04_IDENTITY_CATALOG_INSERTIONS: &[(usize, usize)] = &[(232631, 296), (239335, 92)];
-
 fn hash(raw: &[u8]) -> String {
     Sha256::digest(raw)
         .iter()
@@ -602,10 +643,25 @@ fn g04_identity_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
         raw,
         G04_IDENTITY_CATALOG_BYTES,
         G04_IDENTITY_CATALOG_SHA,
-        O04_RELEASE_VERSION_CATALOG_BYTES,
-        O04_RELEASE_VERSION_CATALOG_SHA,
+        O04_RUNTIME_GATE_BYTES,
+        O04_RUNTIME_GATE_SHA,
         G04_IDENTITY_CATALOG_INSERTIONS,
     )
+}
+
+fn o04_runtime_gate_prior(mut raw: Vec<u8>) -> Result<Vec<u8>> {
+    if raw.len() != O04_RUNTIME_GATE_BYTES || hash(&raw) != O04_RUNTIME_GATE_SHA {
+        return Err("O02 CI successor: exact current O04 runtime gate catalog required".into());
+    }
+    for &(offset, length, prior) in O04_RUNTIME_GATE_EDITS.iter().rev() {
+        raw.splice(offset..offset + length, prior.bytes());
+    }
+    if raw.len() != O04_RELEASE_VERSION_CATALOG_BYTES
+        || hash(&raw) != O04_RELEASE_VERSION_CATALOG_SHA
+    {
+        return Err("O02 CI successor: exact pre-O04-runtime-gate catalog required".into());
+    }
+    Ok(raw)
 }
 
 fn o04_release_version_catalog_prior(mut raw: Vec<u8>) -> Result<Vec<u8>> {
@@ -1091,7 +1147,8 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
-    let raw = o04_release_version_catalog_prior(g04_identity_catalog_prior(raw)?)?;
+    let raw = g04_identity_catalog_prior(raw)?;
+    let raw = o04_release_version_catalog_prior(o04_runtime_gate_prior(raw)?)?;
     let raw = o04_atom_catalog_prior(o04_archive_runtime_catalog_prior(raw)?)?;
     let raw = o04_jev_catalog_prior(o07_operator_catalog_prior(raw)?)?;
     let raw = o04_image_promotion_catalog_prior(w10_acceptance_catalog_prior(raw)?)?;
@@ -1234,19 +1291,26 @@ pub(super) fn controls(root: &std::path::Path) {
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
     let current_width = raw.len();
-    let g04_prior = g04_identity_catalog_prior(raw.clone()).unwrap();
-    assert_eq!(hash(&g04_prior), O04_RELEASE_VERSION_CATALOG_SHA);
-    assert!(project(PATH, PRIOR_BYTES, g04_prior.clone()).is_err());
-    for offset in [
-        0,
-        G04_IDENTITY_CATALOG_INSERTIONS[0].0,
-        G04_IDENTITY_CATALOG_INSERTIONS[1].0,
-    ] {
-        let mut changed = raw.clone();
-        changed[offset] ^= 1;
-        assert!(g04_identity_catalog_prior(changed).is_err());
+    let before_identity = g04_identity_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_identity), O04_RUNTIME_GATE_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_identity.clone()).is_err());
+    for position in
+        std::iter::once(0).chain(G04_IDENTITY_CATALOG_INSERTIONS.iter().map(|edit| edit.0))
+    {
+        let mut drift = raw.clone();
+        drift[position] ^= 1;
+        assert!(g04_identity_catalog_prior(drift).is_err());
     }
-    let raw = g04_prior;
+    let raw = before_identity;
+    let before_gate = o04_runtime_gate_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_gate), O04_RELEASE_VERSION_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_gate.clone()).is_err());
+    for position in std::iter::once(0).chain(O04_RUNTIME_GATE_EDITS.iter().map(|edit| edit.0)) {
+        let mut drift = raw.clone();
+        drift[position] ^= 1;
+        assert!(o04_runtime_gate_prior(drift).is_err());
+    }
+    let raw = before_gate;
     let before_release_version = o04_release_version_catalog_prior(raw.clone()).unwrap();
     assert_eq!(
         hash(&before_release_version),

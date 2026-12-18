@@ -31,6 +31,7 @@ mod o01;
 mod o02_health_retirement;
 mod o02_upstream_contracts;
 mod o03;
+mod o04;
 mod o05;
 mod o06;
 mod partial_evidence;
@@ -572,6 +573,7 @@ fn execute(root: &Path, id: &str, records: &mut Vec<Value>) -> Result<()> {
         "O01" => o01::check(root, records),
         "O02" => o06::check_operations(root, records),
         "O03" => o03::check(root, records),
+        "O04" => o04::check(root, records),
         "O05" => o05::check(root, records),
         "O06" => o06::check(root, records),
         "F01" | "F02" => source_check(root, id, records),
@@ -809,7 +811,9 @@ fn main() {
         _ => result,
     };
     let a08_scope = a08::report_scope(&records);
-    let scope = if id == "T08" {
+    let scope = if id == "O04" {
+        o04::SCOPE
+    } else if id == "T08" {
         "native default/installed CLI against separate production HTTP/service/npm/private-Valkey qualification processes; finite17 integration cases and O04 artifact handoff; no production startup, provider or release/deployment claim"
     } else if id == "T08A" {
         "standalone native external-HTTP CLI; finite source-bound loopback corpus, X509/proxy/error contract and source installation; native backend integration T08/T02 and production/O04 delivery remain pending"
