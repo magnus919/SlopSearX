@@ -162,7 +162,7 @@ async fn g04_search_admission_drain_and_cooldown() {
     // The storage probe below tests accounting separately from that adapter gate.
     let quota = DistributedQuota::new(primary.native(), config);
     let initial_cooldown_deadline = u64::try_from(retained[COOLDOWN].1).unwrap();
-    let cooldown_seconds = 120;
+    let cooldown_seconds = 120_u32;
     let cooldown_before_ms = clock_ms(&primary);
     let published_seconds = quota
         .publish_cooldown(&engine, f64::from(cooldown_seconds))
