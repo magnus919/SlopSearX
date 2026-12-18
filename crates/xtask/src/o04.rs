@@ -183,18 +183,42 @@ struct HttpProof<'a> {
 }
 
 fn http_receipt(receipt: &HttpReceipt, proof: &HttpProof, case: &str, log: &[u8]) -> Result<()> {
-    if receipt.source != proof.source
-        || receipt.arch != proof.arch
-        || receipt.status != "passed"
-        || receipt.test != case
-        || receipt.server_sha256 != proof.server
-        || receipt.test_sha256 != proof.harness
-        || receipt.atom_sha256 != proof.atom
-        || receipt.html_sha256 != proof.html
-        || receipt.valkey_sha256 != proof.valkey
-        || receipt.log_sha256 != sha256(log)
-    {
-        return Err(format!("O04 {case} source, binary or log mismatch"));
+    let log_sha = sha256(log);
+    for (field, actual, expected) in [
+        ("source", receipt.source.as_str(), proof.source),
+        ("architecture", receipt.arch.as_str(), proof.arch),
+        ("status", receipt.status.as_str(), "passed"),
+        ("test case", receipt.test.as_str(), case),
+        (
+            "server executable",
+            receipt.server_sha256.as_str(),
+            proof.server,
+        ),
+        (
+            "test executable",
+            receipt.test_sha256.as_str(),
+            proof.harness,
+        ),
+        (
+            "Atom parser executable",
+            receipt.atom_sha256.as_str(),
+            proof.atom,
+        ),
+        (
+            "HTML parser executable",
+            receipt.html_sha256.as_str(),
+            proof.html,
+        ),
+        (
+            "Valkey executable",
+            receipt.valkey_sha256.as_str(),
+            proof.valkey,
+        ),
+        ("test log", receipt.log_sha256.as_str(), log_sha.as_str()),
+    ] {
+        if actual != expected {
+            return Err(format!("O04 {case} {field} mismatch"));
+        }
     }
     let stdout = std::str::from_utf8(log).map_err(|error| error.to_string())?;
     success(stdout, case)?;
@@ -327,6 +351,8 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
         _ => return Err("O04 architecture is unsupported".into()),
     };
     let target = format!("{}-unknown-linux-gnu", std::env::consts::ARCH);
+    let run = env_value("GITHUB_RUN_ID")?;
+    let attempt = env_value("GITHUB_RUN_ATTEMPT")?;
     if !cfg!(target_os = "linux")
         || !status.is_empty()
         || identity["partition"] != "runtime"
@@ -334,8 +360,11 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
         || env_value("GITHUB_SHA")? != source
         || identity["runner_arch"] != arch
         || identity["target"] != target
-        || identity["run_id"] != env_value("GITHUB_RUN_ID")?
-        || identity["run_attempt"] != env_value("GITHUB_RUN_ATTEMPT")?
+        || identity["run_id"] != run
+        || identity["run_attempt"] != attempt
+        || [&run, &attempt]
+            .iter()
+            .any(|value| value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()))
     {
         return Err(
             "O04 requires this Linux runtime partition, clean source, target and workflow attempt"
@@ -356,13 +385,21 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     if server != debug.join("ssx-server") {
         return Err("O04 unexpected HTTP server launch path".into());
     }
+    let launch_dir =
+        PathBuf::from(env_value("RUNNER_TEMP")?).join(format!("ssx-o04-launch-{run}-{attempt}"));
+    let saved_hash = |path: &Path| {
+        let name = path
+            .file_name()
+            .ok_or("O04 compiler executable name missing")?;
+        executable(&launch_dir.join(name))
+    };
     let proof = HttpProof {
         source,
         arch,
-        server: &executable(&server)?,
-        harness: &executable(&harness)?,
-        atom: &executable(&debug.join("ssx-atom-parser"))?,
-        html: &executable(&debug.join("ssx-html-parser"))?,
+        server: &saved_hash(&server)?,
+        harness: &saved_hash(&harness)?,
+        atom: &saved_hash(&debug.join("ssx-atom-parser"))?,
+        html: &saved_hash(&debug.join("ssx-html-parser"))?,
         valkey: &valkey,
     };
     let mut http = Vec::new();
@@ -483,6 +520,51 @@ mod tests {
             changed["log_sha256"] = json!(sha256(forged_log.as_bytes()));
             assert!(verify(changed, &forged_log).is_err());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saved_executable_changed_after_launch_is_rejected() {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct Scratch(PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let directory = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("ssx-o04-executable-{}", std::process::id()));
+        fs::create_dir(&directory).unwrap();
+        let scratch = Scratch(directory);
+        let server = scratch.0.join("ssx-server");
+        fs::write(&server, b"expected runnable image bytes").unwrap();
+        fs::set_permissions(&server, fs::Permissions::from_mode(0o755)).unwrap();
+        let expected = executable(&server).unwrap();
+        let log = format!("test {HTTP_CASE} ... ok\n");
+        let receipt: HttpReceipt = serde_json::from_value(json!({"source":"head","arch":"X64","status":"passed","test":HTTP_CASE,
+            "server_sha256":expected,"test_sha256":"harness","atom_sha256":"atom","html_sha256":"html",
+            "valkey_sha256":"valkey","log_sha256":sha256(log.as_bytes())})).unwrap();
+        fn proof(server: &str) -> HttpProof<'_> {
+            HttpProof {
+                source: "head",
+                arch: "X64",
+                server,
+                harness: "harness",
+                atom: "atom",
+                html: "html",
+                valkey: "valkey",
+            }
+        }
+        assert!(http_receipt(&receipt, &proof(&expected), HTTP_CASE, log.as_bytes()).is_ok());
+        fs::write(&server, b"replaced runnable image bytes").unwrap();
+        let changed = executable(&server).unwrap();
+        assert_eq!(
+            http_receipt(&receipt, &proof(&changed), HTTP_CASE, log.as_bytes()).unwrap_err(),
+            format!("O04 {HTTP_CASE} server executable mismatch")
+        );
     }
 
     #[test]

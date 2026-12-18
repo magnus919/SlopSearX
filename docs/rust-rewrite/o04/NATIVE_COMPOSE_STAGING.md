@@ -209,8 +209,12 @@ HTTP and private TLS Jev completion to the actual server, test harness, Valkey,
 and parser bytes. It checks the installed MCP and worker launch paths and
 hashes, exact W03 case completion, and W09's native workflow catalog and T01
 evidence binding. Each protected Foundation job requires the O04 receipt for
-its own runtime partition. The command needs those same-job inputs and runs
-without starting another service or repeating package builds.
+its own runtime partition. The same-job verifier reads the read-only copies
+captured before HTTP and Jev execution. Each process check compares the actual
+launch files with the saved bytes before and after execution. The workflow
+retires the copies after verification, including on a failed step. It runs the
+joined check immediately after the installed MCP and worker evidence, without
+starting another service or repeating package builds.
 
 The server, MCP, and worker image jobs also read the live Linux process
 inventory and the service's PID 1 executable and mapped filenames in their
