@@ -172,7 +172,7 @@ async fn g04_final_state_handoff() {
     );
 
     let commands = mutations::admit(&source).await;
-    let native_observations = observations::exercise(&source).await;
+    let native_observations = observations::exercise(&source, &binary).await;
     let written = read_image(&source);
     preserved(&old_image, &written);
     let receipts = protected_receipts(&written);
@@ -315,7 +315,8 @@ async fn g04_final_state_handoff() {
             "controls":["extra_key_refused","changed_deadline_refused","restart_preserves_hold",
                 "pre_handoff_checkpoint_refused","single_restored_owner","native_pending_guard_blocked",
                 "done_guard_replays","changed_guard_digest_denied","fenced_finishing","changed_action_denied","tenant_bound_denial",
-                "unchanged_retained_bytes_and_deadlines","unknown_telemetry_write_not_retried",
+                "unchanged_retained_bytes_and_deadlines","unknown_telemetry_write_not_retried","second_telemetry_connection_detected",
+            "caller_cancelled_substitution_detected",
                 "stream_ids_and_counts_preserved","redacted_native_observations","missing_stats_absent"],
             "legacy_reader_executed":false,
             "production_fencing_tested":false,

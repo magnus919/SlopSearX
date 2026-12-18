@@ -51,6 +51,8 @@ const CONTROLS: &[&str] = &[
     "tenant_bound_denial",
     "unchanged_retained_bytes_and_deadlines",
     "unknown_telemetry_write_not_retried",
+    "second_telemetry_connection_detected",
+    "caller_cancelled_substitution_detected",
     "stream_ids_and_counts_preserved",
     "redacted_native_observations",
     "missing_stats_absent",
@@ -177,6 +179,13 @@ fn checked_observations(case: &Value) -> bool {
             != json!({"queries":3,"results_returned":3,"errors":1,"rate_limited":1,"total_latency_ms":112,"total_score":125})
         || observed["acknowledged_deliveries"] != 3
         || observed["unknown_observation_retries"] != 0
+        || observed["unknown_connection_count"] != 1
+        || observed["unknown_transaction_count"] != 1
+        || observed["negative_controls"]
+            != json!({
+                "duplicate_connections":2,"duplicate_transactions":2,
+                "substituted_rate_limited":1,"substituted_latency_ms":1011
+            })
         || observed["unknown_to_writer"] != true
         || observed["unknown_committed_rows"] != 1
         || observed["missing_stats_remain_absent"] != true
@@ -310,6 +319,12 @@ fn controls(case: &Value) -> Result<()> {
         ),
         ("/charged_unknown_research_attempts", json!(0)),
         ("/observations/unknown_observation_retries", json!(1)),
+        ("/observations/unknown_connection_count", json!(2)),
+        ("/observations/unknown_transaction_count", json!(2)),
+        (
+            "/observations/negative_controls/substituted_latency_ms",
+            json!(37),
+        ),
         ("/observations/unknown_committed_rows", json!(2)),
         (
             "/original_reader_input/portal_mutations/records/0/raw",

@@ -1,5 +1,5 @@
 //! O01 legacy-shaped observations and actual native telemetry delivery.
-use super::persistence::{Store, server_ms};
+use super::persistence::{Binary, Store, server_ms};
 use serde_json::{Value, json};
 use ssx_application::{Audit, Metrics, health::OutcomeOrigin};
 use ssx_domain::{
@@ -9,12 +9,16 @@ use ssx_domain::{
 use ssx_infra::observability::{Options, Telemetry};
 use std::{
     collections::BTreeMap,
+    io::ErrorKind,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _},
     net::{UnixListener, UnixStream},
+    sync::oneshot,
+    task::JoinSet,
     time::timeout,
 };
 
@@ -23,7 +27,8 @@ const LEGACY_STATS: &str = "engine_stats:wikipedia:2024-01-02";
 const LEGACY_ID: &str = "1704153600100-0";
 const RETENTION_MS: i64 = 7_776_000_000;
 const UNKNOWN: &str = "g04:uncertain-observation";
-const OUTER_BOUND: Duration = Duration::from_secs(6);
+const OUTER_BOUND: Duration = Duration::from_secs(10);
+const MAX_RELAY_CONNECTIONS: usize = 8;
 
 fn deadline(store: &Store<'_>, key: &str) -> i64 {
     redis::cmd("PEXPIRETIME")
@@ -169,7 +174,23 @@ fn response() -> SearchResponse {
     }
 }
 
-async fn acknowledged_telemetry(store: &Store<'_>) {
+fn engine_error() -> AdapterResponse {
+    AdapterResponse {
+        latency_ms: FiniteF64::new(25.1).unwrap(),
+        status: EngineStatus::Error,
+        ..Default::default()
+    }
+}
+
+fn cancelled_engine() -> AdapterResponse {
+    AdapterResponse {
+        latency_ms: FiniteF64::new(999.1).unwrap(),
+        status: EngineStatus::RateLimited,
+        ..Default::default()
+    }
+}
+
+async fn acknowledged_telemetry(store: &Store<'_>, observed_error: &AdapterResponse) {
     let telemetry = Telemetry::new(
         Options::default(),
         Some(&url(store)),
@@ -194,14 +215,13 @@ async fn acknowledged_telemetry(store: &Store<'_>) {
         latency_ms: FiniteF64::new(12.9).unwrap(),
         ..Default::default()
     };
-    let error = AdapterResponse {
-        latency_ms: FiniteF64::new(25.1).unwrap(),
-        status: EngineStatus::Error,
-        ..Default::default()
-    };
     telemetry.engine_outcome("wikipedia", &observed, OutcomeOrigin::AdapterReturned);
-    telemetry.engine_outcome("wikipedia", &error, OutcomeOrigin::AdapterReturned);
-    telemetry.engine_outcome("wikipedia", &error, OutcomeOrigin::CallerCancelled);
+    telemetry.engine_outcome("wikipedia", observed_error, OutcomeOrigin::AdapterReturned);
+    telemetry.engine_outcome(
+        "wikipedia",
+        &cancelled_engine(),
+        OutcomeOrigin::CallerCancelled,
+    );
     telemetry.shutdown().await;
     assert_eq!(telemetry.delivery.written.load(Ordering::Relaxed), 3);
     assert_eq!(telemetry.delivery.failed.load(Ordering::Relaxed), 0);
@@ -211,8 +231,7 @@ async fn acknowledged_telemetry(store: &Store<'_>) {
 // Forward the exact telemetry transaction to the private Valkey, then suppress
 // its reply. The observation exists to the verifier, but the writer cannot
 // classify the write as successful and must not issue it again.
-async fn lose_commit_reply(listener: UnixListener, upstream_path: std::path::PathBuf) -> usize {
-    let (mut client, _) = listener.accept().await.unwrap();
+async fn lose_commit_reply(mut client: UnixStream, upstream_path: PathBuf) -> RelayAttempt {
     let mut upstream = UnixStream::connect(upstream_path).await.unwrap();
     let (mut requests, mut replies) = client.split();
     let (mut results, mut commands) = upstream.split();
@@ -261,14 +280,76 @@ async fn lose_commit_reply(listener: UnixListener, upstream_path: std::path::Pat
         count = send => count,
         () = receive => panic!("private telemetry upstream closed early"),
     };
-    assert!(withheld.load(Ordering::SeqCst));
-    count
+    RelayAttempt {
+        commits: count,
+        withheld_reply: withheld.load(Ordering::SeqCst),
+    }
 }
 
-async fn interrupted_telemetry(store: &Store<'_>) {
-    let path = store.socket().with_file_name("proxy.sock");
-    let listener = UnixListener::bind(&path).unwrap();
-    let session = tokio::spawn(lose_commit_reply(listener, store.socket()));
+#[derive(Debug, PartialEq, Eq)]
+struct RelayAttempt {
+    commits: usize,
+    withheld_reply: bool,
+}
+
+fn one_interrupted_write(attempts: &[RelayAttempt]) -> bool {
+    matches!(
+        attempts,
+        [RelayAttempt {
+            commits: 1,
+            withheld_reply: true
+        }]
+    )
+}
+
+async fn observe_relay(
+    listener: UnixListener,
+    upstream: &Path,
+    mut stop: oneshot::Receiver<()>,
+) -> Vec<RelayAttempt> {
+    let mut workers = JoinSet::new();
+    loop {
+        let socket = tokio::select! {
+            biased;
+            socket = listener.accept() => socket.unwrap().0,
+            closed = &mut stop => {
+                closed.unwrap();
+                break;
+            }
+        };
+        assert!(
+            workers.len() < MAX_RELAY_CONNECTIONS,
+            "unbounded private telemetry retry"
+        );
+        workers.spawn(lose_commit_reply(socket, upstream.into()));
+    }
+
+    // No new producer is admitted after telemetry shutdown. Drain connections
+    // already queued in the kernel through the same relay before closing it.
+    let backlog = listener.into_std().unwrap();
+    loop {
+        match backlog.accept() {
+            Ok((socket, _)) => {
+                assert!(workers.len() < MAX_RELAY_CONNECTIONS);
+                socket.set_nonblocking(true).unwrap();
+                workers.spawn(lose_commit_reply(
+                    UnixStream::from_std(socket).unwrap(),
+                    upstream.into(),
+                ));
+            }
+            Err(error) if error.kind() == ErrorKind::WouldBlock => break,
+            Err(error) => panic!("private telemetry backlog read failed: {error}"),
+        }
+    }
+    drop(backlog);
+    let mut attempts = Vec::new();
+    while let Some(result) = workers.join_next().await {
+        attempts.push(result.unwrap());
+    }
+    attempts
+}
+
+async fn submit_interrupted_observation(path: &Path, latency_ms: u64) {
     let telemetry = Telemetry::new(
         Options {
             operation_timeout: Duration::from_millis(900),
@@ -279,23 +360,93 @@ async fn interrupted_telemetry(store: &Store<'_>) {
         vec![],
     )
     .unwrap();
-    telemetry.query(&request(), &response(), Duration::from_millis(19));
+    telemetry.query(&request(), &response(), Duration::from_millis(latency_ms));
     telemetry.shutdown().await;
     assert_eq!(telemetry.delivery.written.load(Ordering::Relaxed), 0);
     assert_eq!(telemetry.delivery.failed.load(Ordering::Relaxed), 1);
     assert_eq!(telemetry.delivery.dropped.load(Ordering::Relaxed), 0);
-    drop(telemetry);
-    let mut session = session;
-    let command_count = match timeout(OUTER_BOUND, &mut session).await {
-        Ok(result) => result.unwrap(),
-        Err(error) => {
-            session.abort();
-            let _ = session.await;
-            panic!("private telemetry proxy did not close: {error}");
+}
+
+async fn interrupted_observations(store: &Store<'_>, latencies: &[u64]) -> Vec<RelayAttempt> {
+    let path = store.socket().with_file_name("proxy.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    let (stop, stopped) = oneshot::channel();
+    let upstream = store.socket();
+    let clients = async {
+        for latency in latencies {
+            submit_interrupted_observation(&path, *latency).await;
         }
+        stop.send(()).unwrap();
     };
-    assert_eq!(command_count, 1);
-    let encoded = json!({"outcome":"unknown-to-writer","retries":0,"operator_fixture_only":true});
+    let (_, attempts) = timeout(OUTER_BOUND, async {
+        tokio::join!(clients, observe_relay(listener, &upstream, stopped))
+    })
+    .await
+    .expect("all private telemetry relay sessions must exit");
+    attempts
+}
+
+fn expected_stats(counts: &BTreeMap<String, i64>) -> bool {
+    counts
+        == &BTreeMap::from([
+            ("queries".into(), 2),
+            ("results_returned".into(), 1),
+            ("errors".into(), 1),
+            ("rate_limited".into(), 0),
+            ("total_latency_ms".into(), 37),
+            ("total_score".into(), 125),
+        ])
+}
+
+async fn negative_controls(binary: &Binary) -> Value {
+    let control = Store::start(binary, None);
+    acknowledged_telemetry(&control, &cancelled_engine()).await;
+    let mut substituted = BTreeMap::<String, i64>::new();
+    for key in keys(&control, "engine_stats:wikipedia:") {
+        for (name, value) in stats(&control, &key) {
+            *substituted.entry(name).or_default() += value;
+        }
+    }
+    assert_eq!(substituted["rate_limited"], 1);
+    assert_eq!(substituted["total_latency_ms"], 1011);
+    assert!(!expected_stats(&substituted));
+
+    let attempts = interrupted_observations(&control, &[19, 23]).await;
+    assert_eq!(attempts.len(), 2);
+    assert!(
+        attempts
+            .iter()
+            .all(|attempt| attempt.commits == 1 && attempt.withheld_reply)
+    );
+    assert!(!one_interrupted_write(&attempts));
+    let mut interrupted_latencies: Vec<_> = keys(&control, "query_audit:")
+        .into_iter()
+        .flat_map(|key| audit_fields(&control, &key))
+        .map(|(_, fields)| fields["latency_ms"].clone())
+        .collect();
+    interrupted_latencies.sort_unstable();
+    assert_eq!(interrupted_latencies, ["12.0", "19.0", "23.0"]);
+    json!({
+        "duplicate_connections":attempts.len(),
+        "duplicate_transactions":attempts.iter().map(|attempt| attempt.commits).sum::<usize>(),
+        "substituted_rate_limited":substituted["rate_limited"],
+        "substituted_latency_ms":substituted["total_latency_ms"]
+    })
+}
+
+pub async fn exercise(store: &Store<'_>, binary: &Binary) -> Value {
+    let controls = negative_controls(binary).await;
+    let before = server_ms(&mut store.connection());
+    acknowledged_telemetry(store, &engine_error()).await;
+    let attempts = interrupted_observations(store, &[19]).await;
+    assert!(
+        one_interrupted_write(&attempts),
+        "telemetry unexpectedly reconnected: {attempts:?}"
+    );
+    let transactions: usize = attempts.iter().map(|attempt| attempt.commits).sum();
+    let retries = transactions - 1;
+    let encoded =
+        json!({"outcome":"unknown-to-writer","retries":retries,"operator_fixture_only":true});
     let receipt: String = redis::cmd("SET")
         .arg(UNKNOWN)
         .arg(encoded.to_string())
@@ -303,12 +454,6 @@ async fn interrupted_telemetry(store: &Store<'_>) {
         .query(&mut store.connection())
         .unwrap();
     assert_eq!(receipt, "OK");
-}
-
-pub async fn exercise(store: &Store<'_>) -> Value {
-    let before = server_ms(&mut store.connection());
-    acknowledged_telemetry(store).await;
-    interrupted_telemetry(store).await;
     let upper = server_ms(&mut store.connection()) + RETENTION_MS;
     let mut native_streams = BTreeMap::new();
     let mut latency = Vec::new();
@@ -345,19 +490,14 @@ pub async fn exercise(store: &Store<'_>) -> Value {
         }
         native_stats.insert(key, json!({"fields":fields,"deadline_ms":at}));
     }
-    assert_eq!(
-        counts,
-        BTreeMap::from([
-            ("queries".into(), 2),
-            ("results_returned".into(), 1),
-            ("errors".into(), 1),
-            ("rate_limited".into(), 0),
-            ("total_latency_ms".into(), 37),
-            ("total_score".into(), 125),
-        ])
+    assert!(
+        expected_stats(&counts),
+        "substituted or unexpected telemetry: {counts:?}"
     );
     assert!(keys(store, "engine_stats:g04-never-observed:").is_empty());
     json!({"native_streams":native_streams,"native_stats":native_stats,
-        "acknowledged_deliveries":3,"unknown_observation_retries":0,
-        "unknown_to_writer":true,"unknown_committed_rows":1,"missing_stats_remain_absent":true})
+        "acknowledged_deliveries":3,"unknown_observation_retries":retries,
+        "unknown_connection_count":attempts.len(),"unknown_transaction_count":transactions,
+        "unknown_to_writer":true,"unknown_committed_rows":latency.iter().filter(|value| value.as_str()=="19.0").count(),
+        "missing_stats_remain_absent":true,"negative_controls":controls})
 }
