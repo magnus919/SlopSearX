@@ -8,8 +8,13 @@ on:
       - 'scripts/package-native-release.sh'
       - 'scripts/install-native-release.sh'
       - 'scripts/tests/package-native-release.test.sh'
+      - 'scripts/tests/native-release-runtime.mjs'
+      - 'scripts/tests/run-native-release-smoke.sh'
+      - 'scripts/rust-valkey-build.sh'
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - 'crates/**/Cargo.toml'
+      - 'crates/**/build.rs'
       - 'rust-toolchain.toml'
       - 'LICENSE'
       - '.cargo/**'
@@ -21,8 +26,13 @@ on:
       - 'scripts/package-native-release.sh'
       - 'scripts/install-native-release.sh'
       - 'scripts/tests/package-native-release.test.sh'
+      - 'scripts/tests/native-release-runtime.mjs'
+      - 'scripts/tests/run-native-release-smoke.sh'
+      - 'scripts/rust-valkey-build.sh'
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - 'crates/**/Cargo.toml'
+      - 'crates/**/build.rs'
       - 'rust-toolchain.toml'
       - 'LICENSE'
       - '.cargo/**'
@@ -113,6 +123,16 @@ jobs:
         with:
           syft-version: v1.57.2
 
+      - name: Build pinned disposable Valkey for the archive smoke
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/o04-native-archive-fixture"
+          mkdir "$fixture" "$fixture/build"
+          TMPDIR="$fixture/build" bash scripts/rust-valkey-build.sh "$fixture" > "$fixture/source.txt"
+          grep -Fx 'official-source-sha256=c74e50cd83f6d398a3dc570e04ac2fe538249585d021f76ee2449bbf9ebd04ed' "$fixture/source.txt"
+
       - name: Assemble and smoke-test a fresh native install
         timeout-minutes: 10
         shell: bash
@@ -160,6 +180,7 @@ jobs:
               readelf -l "$executable" > "$extract/$bin.elf"
               if grep -Fq 'Requesting program interpreter:' "$extract/$bin.elf"; then
                 env -i PATH=/usr/bin:/bin LC_ALL=C ldd "$executable" > "$extract/$bin.ldd"
+                cp "$extract/$bin.ldd" "$evidence/$bin.ldd.txt"
                 if grep -Ei 'not found|libpython' "$extract/$bin.ldd"; then
                   printf 'Unusable runtime dependency for %s\n' "$bin" >&2
                   exit 1
@@ -180,6 +201,25 @@ jobs:
             "${checksum[@]}" "$archive" > "$archive.sha256"
           )
           cp "$installed/RELEASE-INFO" "$installed/SHA256SUMS" "$evidence/"
+          fixture="$RUNNER_TEMP/o04-native-archive-fixture"
+          mkdir -m 700 "$fixture/run"
+          node=$(command -v node)
+          test -x "$node"
+          bash scripts/tests/run-native-release-smoke.sh "$node" \
+            "$GITHUB_WORKSPACE/scripts/tests/native-release-runtime.mjs" "$prefix/current" "$fixture/run" \
+            "$fixture/valkey-server" "$GITHUB_SHA" "$NATIVE_TARGET" "$version" "$evidence/$archive" \
+            > "$evidence/$archive.runtime-evidence.json"
+          read -r archive_sha256 _ < "$evidence/$archive.sha256"
+          jq -es --arg revision "$GITHUB_SHA" --arg target "$NATIVE_TARGET" --arg version "$version" \
+            --arg archive "$archive" --arg archive_sha256 "$archive_sha256" \
+            --arg fixture_sha256 "$("${checksum[@]}" scripts/tests/native-release-runtime.mjs | awk '{print $1}')" \
+            --arg valkey_sha256 "$("${checksum[@]}" "$fixture/valkey-server" | awk '{print $1}')" \
+            'length == 1 and .[0].status == "passed" and .[0].source_revision == $revision and
+              .[0].target == $target and .[0].version == $version and
+              .[0].archive == {name:$archive,sha256:$archive_sha256} and
+              .[0].fixture_sha256 == $fixture_sha256 and .[0].valkey_sha256 == $valkey_sha256' \
+            "$evidence/$archive.runtime-evidence.json" >/dev/null
+          cp "$fixture/source.txt" "$evidence/valkey-source.txt"
           sbom="$archive.cdx.json"
           "$SYFT" scan "dir:$installed/bin" \
             --override-default-catalogers cargo-auditable-binary-cataloger \
@@ -231,6 +271,7 @@ jobs:
           rm -rf -- "${RUNNER_TEMP:?}/o04-native-archive-target" \
             "$RUNNER_TEMP/o04-native-archive-evidence" "$RUNNER_TEMP/o04-native-archive-install" \
             "$RUNNER_TEMP/o04-native-archive-tools"
+          rm -rf -- "$RUNNER_TEMP/o04-native-archive-fixture"
 
   provenance:
     name: Attest qualified native release archives
@@ -294,6 +335,38 @@ jobs:
               jq -es 'length == 1 and .[0].bomFormat == "CycloneDX" and (.[0].components | length > 0)' "$sbom" >/dev/null
               cp "$archive" "$sbom" "$subjects/"
               cp "$binding" "$evidence/"
+              tar -xOzf "$archive" -- "$basename/SHA256SUMS" | cmp - SHA256SUMS
+              manifest_binaries=$(jq -Rsc '
+                split("\n") | map(select(test("^[a-f0-9]{64}  bin/[a-z0-9-]+$")) |
+                  split("  bin/") | {key:.[1],value:.[0]}) | from_entries
+              ' SHA256SUMS)
+              runtime="$archive.runtime-evidence.json"
+              jq -es --arg revision "$GITHUB_SHA" --arg target "$target" --arg version "$version" \
+                --arg archive "$archive" --arg archive_sha256 "$archive_sha256" \
+                --argjson binaries "$manifest_binaries" '
+                def digest: type == "string" and test("^[a-f0-9]{64}$");
+                def denied:
+                  . == "EPERM" or . == "EACCES" or
+                    (($target | endswith("-linux-gnu")) and . == "ENETUNREACH");
+                length == 1 and (.[0] |
+                  .status == "passed" and .source_revision == $revision and .target == $target and .version == $version and
+                  .archive == {name:$archive,sha256:$archive_sha256} and .binaries == $binaries and
+                  ($binaries | keys) == ["ssx","ssx-atom-parser","ssx-gateway","ssx-healthcheck",
+                    "ssx-html-parser","ssx-mcp","ssx-server","ssx-worker"] and
+                  (.valkey_sha256 | digest) and (.fixture_sha256 | digest) and
+                  .isolation.policy == (if $target | endswith("-darwin") then "macos-seatbelt"
+                    else "private-linux-network-namespace" end) and
+                  (.isolation.uid | type == "number" and . > 0) and
+                  (.isolation.ipv4 | denied) and (.isolation.ipv6 | denied) and
+                  .owned_upstream_requests == ["wiki:opensearch","wiki:query","/html","/atom"] and
+                  .owned_listeners == ["ssx-server","ssx-worker","ssx-mcp","valkey-server"] and
+                  .server == {health:"passed",readiness:"passed",release_version:$version,sigterm_exit:0} and
+                  .worker == {readiness:"passed",sigterm_exit:0} and .mcp == {anonymous_status:401,sigterm_exit:0} and
+                  .client == {wiki:"passed",native_html:"passed",native_atom:"passed"} and
+                  .gateway == {initialize_requests:1,unauthenticated_status:401,exit:1})
+              ' "$runtime" >/dev/null
+              grep -Fx 'official-source-sha256=c74e50cd83f6d398a3dc570e04ac2fe538249585d021f76ee2449bbf9ebd04ed' valkey-source.txt
+              cp "$runtime" "$evidence/"
               cp "$archive.sha256" "$evidence/"
             )
           done
