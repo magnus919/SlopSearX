@@ -11,9 +11,9 @@ expiry deadlines through both recovery paths.
 | `state.retrieval_receipt` | Durable read | Bind a retrieval observation to an immutable snapshot result. Two concurrent matching submissions yield one receipt. A changed command and capacity overflow leave storage unchanged. Restore preserves the 24-hour logical horizon, physical grace, sorted index and idempotency. A receipt remains readable after source snapshot expiry and becomes unavailable at its own logical expiry. A second tenant cannot read it. |
 | `state.canonical_search_cache` | Derived recomputation | Keep the Python-shaped `search:v2` and native `search:native:v1` entries independent. Assert a one-result view preserves both canonical results. Retire the fixture cache entries by exact key and repopulate the native key from inert fixture evidence. The retained snapshot keeps its original bytes and deadline. |
 | `state.answer_cache` | Derived recomputation | Restore the query-only `answer:v2` fixture through the native read boundary. Scope the drain to the exact captured key. The key conveys no additional tenant or request scope. |
-| `state.suggestion_cache` | Derived recomputation | Restore a populated entry and a cached empty response with different deadlines. Confirm typed hits return without refreshing either deadline. Scope the drain to both exact captured keys. |
-| `state.engine_rate_window` | Controlled drain | Preserve a known-provenance legacy-shaped counter through process restart. Refuse drain while it is retained, when its deadline is missing or when an unattributed counter exists. After private expiry, observe a new server-time native window and a charged denial. Preserve counter values and absolute deadlines on restore. |
-| `state.upstream_cooldown` | Shared expiry | Adopt a bounded legacy-shaped cooldown, verify a shorter publication preserves the original absolute deadline, then extend it. Preserve the extension across restart and independent restore. Distinguish persistent malformed state from a missing cooldown. |
+| `state.suggestion_cache` | Derived recomputation | Restore a populated entry and a cached empty response with different deadlines. The uncached path reaches a private instrumented provider and returns a nonempty result. Both restored entries return with zero local provider requests and retain their original deadlines. Scope the drain to both exact captured keys. |
+| `state.engine_rate_window` | Controlled drain | Preserve a known-provenance legacy-shaped counter through process restart. Refuse drain while it is retained, when its deadline is missing or when an unattributed counter exists. After private expiry, observe a new server-time native window and a charged denial. Bind its absolute expiry to the creating acquire and two quota windows. Preserve counter values and deadlines on restore. |
+| `state.upstream_cooldown` | Shared expiry | Adopt a bounded legacy-shaped cooldown, verify a shorter publication preserves the original absolute deadline, then extend it. Measure the new deadline against Valkey time immediately before and after publication. Preserve it across restart and independent restore. Distinguish persistent malformed state from a missing cooldown. |
 
 ## Credential boundary
 
@@ -23,8 +23,7 @@ positive control. With only the historical generation retained, anonymous
 search misses it. Both configured tokens bypass the shared cache, including
 when the positive control entry is present. The cooldown denies every
 would-be dispatch before HTTP and the historic payload remains in storage.
-The runtime additionally points at an inert loopback endpoint. The rehearsal
-uses no real credentials or provider traffic.
+The runtime additionally points at an inert loopback endpoint. The rehearsal uses synthetic credentials and local fixture responses. External provider traffic remains zero.
 
 ## Reader and writer scope
 

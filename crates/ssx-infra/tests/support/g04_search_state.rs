@@ -201,6 +201,6 @@ pub fn recover<'a>(
 pub fn publish(case: &str, mut proof: Value, observation: Value) {
     proof["case"] = json!(case);
     proof["observation"] = observation;
-    proof["provider_calls"] = json!(0);
+    proof["external_provider_calls"] = json!(0);
     println!("G04_SEARCH_STATE {proof}");
 }

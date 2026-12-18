@@ -1,8 +1,13 @@
 //! Recomputable state, immutable evidence, and packaged GitHub cache authority.
+#[path = "owned_loopback_fixture.rs"]
+#[allow(dead_code)] // This fixture stops its listener after the cache reads.
+mod owned_loopback_fixture;
+
 use crate::{
     fixture::*,
     persistence::{Binary, Store, server_ms, sha256},
 };
+use owned_loopback_fixture::OwnedLoopback;
 use serde_json::json;
 use ssx_application::{
     cache::{
@@ -23,6 +28,7 @@ use ssx_infra::{
     search::Suggestions,
     suggest::{SuggestionService, cache_key as suggestion_key},
     valkey::{
+        Valkey,
         cache::ValkeyCache,
         rate::DistributedQuota,
         search_runtime::{RuntimeSearchSettings, SearchRuntime, assemble_search},
@@ -30,11 +36,87 @@ use ssx_infra::{
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 const GITHUB_QUERY: &str = "g04 offline github";
 const SUGGESTION_QUERY: &str = "g04 cached suggestion";
+const PROVIDER_SUGGESTION: &str = "fixture fallback suggestion";
+
+async fn restored_suggestion_probe(backend: Arc<Valkey>) -> serde_json::Value {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let counts = Arc::new([AtomicUsize::new(0), AtomicUsize::new(0)]);
+    let observed = counts.clone();
+    let fixture: OwnedLoopback<()> = OwnedLoopback::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut headers = Vec::new();
+            {
+                let mut reader = BufReader::new(&mut socket).take(4096);
+                while !headers.ends_with(b"\r\n\r\n") {
+                    assert!(reader.read_until(b'\n', &mut headers).await.unwrap() > 0);
+                }
+            }
+            let (index, body) = if headers.starts_with(b"GET /brave?") {
+                (0, json!({"results":[]}))
+            } else {
+                assert!(headers.starts_with(b"GET /duckduckgo?"));
+                (1, json!(["g04", [PROVIDER_SUGGESTION]]))
+            };
+            observed[index].fetch_add(1, Ordering::SeqCst);
+            let body = serde_json::to_vec(&body).unwrap();
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            socket.write_all(header.as_bytes()).await.unwrap();
+            socket.write_all(&body).await.unwrap();
+            socket.shutdown().await.unwrap();
+        }
+    });
+
+    let service = |store| {
+        SuggestionService::with_endpoints(
+            "g04-fixture-token".into(),
+            store,
+            format!("http://{address}/brave"),
+            format!("http://{address}/duckduckgo"),
+        )
+    };
+    let measure = || counts.each_ref().map(|count| count.load(Ordering::SeqCst));
+    let uncached = service(None);
+    let control = uncached.fetch(QUERY).await;
+    assert_eq!(control, [PROVIDER_SUGGESTION]);
+    uncached.shutdown().await;
+    let control_requests = measure();
+    assert_eq!(control_requests, [1, 1]);
+
+    let restored = service(Some(backend));
+    assert!(restored.fetch(QUERY).await.is_empty());
+    let after_empty = measure();
+    assert_eq!(after_empty, control_requests);
+    assert_eq!(
+        restored.fetch(SUGGESTION_QUERY).await,
+        ["fixture suggestion"]
+    );
+    restored.shutdown().await;
+    let after_populated = measure();
+    assert_eq!(after_populated, after_empty);
+    assert_eq!(fixture.stop_and_join().await, None);
+    let request_counts = |start: [usize; 2], end: [usize; 2]| json!({"brave":end[0] - start[0],"duckduckgo":end[1] - start[1]});
+    json!({
+        "uncached_result":control,
+        "uncached_requests":request_counts([0, 0], control_requests),
+        "restored_empty_requests":request_counts(control_requests, after_empty),
+        "restored_populated_requests":request_counts(after_empty, after_populated)
+    })
+}
 
 fn routing(runtime: &SearchRuntime) -> RoutingIdentity {
     let policy = &runtime.policy;
@@ -321,18 +403,7 @@ async fn g04_search_cache_recompute_and_snapshot_preservation() {
         answer_cache.get(QUERY).await.unwrap()["answer"],
         ssx_json::json!("fixture answer")
     );
-    let suggest = SuggestionService::with_endpoints(
-        String::new(),
-        Some(backend),
-        "invalid fixture URL".into(),
-        "invalid fixture URL".into(),
-    );
-    assert_eq!(suggest.fetch(QUERY).await, Vec::<String>::new());
-    assert_eq!(
-        suggest.fetch(SUGGESTION_QUERY).await,
-        ["fixture suggestion"]
-    );
-    suggest.shutdown().await;
+    let suggestion_probe = restored_suggestion_probe(backend).await;
     assert_eq!(inventory(&restored, &allowed).unwrap(), warm);
 
     assert_eq!(
@@ -387,7 +458,7 @@ async fn g04_search_cache_recompute_and_snapshot_preservation() {
             "snapshot_deadline_ms":warm[&snapshot_key].1,"read_at":epoch+1.0,
             "legacy_key":legacy_key.as_str(),"native_key":native_key.as_str(),"answer_key":answer,
             "suggestion_key":suggestions, "positive_suggestion_key":positive_suggestions,
-            "positive_suggestion_query":SUGGESTION_QUERY,
+            "positive_suggestion_query":SUGGESTION_QUERY, "suggestion_probe":suggestion_probe,
             "cache_deadlines_ms":[warm[legacy_key.as_str()].1,warm[native_key.as_str()].1,warm[&answer].1,warm[&suggestions].1,warm[&positive_suggestions].1],
             "controlled_recompute_only":true,
             "controls":["separate_search_keys","unsliced_view","compatible_answer_and_suggestion_hits",
