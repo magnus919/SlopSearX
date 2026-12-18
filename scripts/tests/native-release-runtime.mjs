@@ -12,6 +12,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 const [installed, scratch, valkey, revision, target, version, archive] = process.argv.slice(2);
 const bin = join(installed, 'bin');
 const names = ['ssx', 'ssx-atom-parser', 'ssx-gateway', 'ssx-healthcheck', 'ssx-html-parser', 'ssx-mcp', 'ssx-server', 'ssx-worker'];
+const versionCommands = ['ssx', 'ssx-gateway', 'ssx-mcp', 'ssx-server', 'ssx-worker'];
 const children = new Set();
 const listeners = new Set();
 const loopback = '127.0.0.1';
@@ -246,6 +247,7 @@ function upstream(seen) {
 async function gatewayDenial(mcp, env) {
   let seen = 0;
   let denial = 0;
+  let initializeVersion;
   const forwarding = await listen(async (incoming, reply) => {
     try {
       assert.equal(incoming.method, 'POST');
@@ -256,7 +258,11 @@ async function gatewayDenial(mcp, env) {
         body += chunk;
         assert.ok(body.length < 32768);
       }
-      assert.equal(JSON.parse(body).method, 'initialize');
+      const initialize = JSON.parse(body);
+      assert.equal(initialize.method, 'initialize');
+      assert.equal(initialize.params.protocolVersion, '2025-11-25');
+      assert.deepEqual(initialize.params.clientInfo, { name: 'ssx-native-proxy', version });
+      initializeVersion = initialize.params.clientInfo.version;
       seen += 1;
       const response = await request(mcp, '/mcp', {
         method: 'POST',
@@ -275,6 +281,7 @@ async function gatewayDenial(mcp, env) {
   assert.ok(gateway.stderr.includes('Could not connect to the remote MCP server'), 'gateway connection diagnostic' + childDiagnostic(gateway));
   assert.equal(seen, 1, 'gateway sent one initialize to the owned peer');
   assert.equal(denial, 401, 'actual MCP denied missing authorization');
+  return initializeVersion;
 }
 
 async function smoke() {
@@ -288,11 +295,21 @@ async function smoke() {
   assert.equal(basename(installed), 'current');
   assert.equal(await readlink(installed), 'releases/' + version, 'managed current link');
   assert.equal(basename(await realpath(installed)), version, 'resolved archive version');
+  const metadata = (await readFile(join(installed, 'RELEASE-INFO'), 'utf8')).split('\n');
+  assert.deepEqual(metadata.filter((line) => line.startsWith('version=')), ['version=' + version]);
   const egress = await verifyIsolation();
 
   const home = join(scratch, 'home');
   await mkdir(home, { mode: 0o700 });
   const env = { PATH: bin, HOME: home, TMPDIR: scratch, XDG_CONFIG_HOME: home, LC_ALL: 'C' };
+  const binaryVersions = {};
+  for (const name of versionCommands) {
+    const child = start(join(bin, name), ['--version'], env);
+    const output = await finish(child);
+    assert.equal(output, name + ' ' + version + '\n', name + ' compiled release version');
+    assert.equal(child.stderr, '', name + ' version diagnostics');
+    binaryVersions[name] = output.trim().slice(name.length + 1);
+  }
   assert.equal(await freePort(8080), 8080, 'the actual healthcheck address must be available');
   const ownedValkeyPort = await freePort();
   const valkeyHash = await digest(valkey);
@@ -332,12 +349,16 @@ async function smoke() {
   assert.equal(http.port, '8080');
   await ownedListener(httpServer, 8080, env);
   assert.equal(await (await request(http, '/healthz')).text(), 'OK');
-  assert.equal((await json(http, '/health')).valkey_connected, true);
-  assert.equal((await json(http, '/openapi.json')).info.version, version);
+  const health = await json(http, '/health');
+  const openapi = await json(http, '/openapi.json');
+  assert.equal(health.valkey_connected, true);
+  assert.equal(health.version, version, 'installed HTTP health release version');
+  assert.equal(openapi.info.version, version, 'installed OpenAPI release version');
   await finish(start(join(bin, 'ssx-healthcheck'), [], env));
 
   const cli = (args) => finish(start(join(bin, 'ssx'), args, { ...env, SSX_URL: http.href }));
-  assert.equal(JSON.parse(await cli(['config', '--json'])).version, version, 'installed server version');
+  const discovery = JSON.parse(await cli(['config', '--json']));
+  assert.equal(discovery.version, version, 'installed discovery release version');
   for (const [engine, title] of [['wikipedia', articleTitle], ['google', htmlTitle], ['arxiv', atomTitle]]) {
     const response = JSON.parse(await cli(['search', '--json', '--engines', engine, query]));
     assert.deepEqual(response.results.map((result) => result.title), [title], engine + ' installed result');
@@ -369,7 +390,7 @@ async function smoke() {
   const unauthenticated = await request(mcp, '/mcp');
   assert.equal(unauthenticated.status, 401);
   await unauthenticated.arrayBuffer();
-  await gatewayDenial(mcp, env);
+  const gatewayInitialize = await gatewayDenial(mcp, env);
 
   await stop(mcpServer);
   await stop(worker);
@@ -379,6 +400,10 @@ async function smoke() {
   const binaries = Object.fromEntries(await Promise.all(names.map(async (name) => [name, await digest(join(bin, name))])));
   const receipt = {
     source_revision: revision, target, version,
+    release_versions: {
+      binaries: binaryVersions, health: health.version, discovery: discovery.version,
+      openapi: openapi.info.version, gateway_initialize: gatewayInitialize,
+    },
     archive: { name: basename(archive), sha256: await digest(archive) },
     binaries, valkey_sha256: valkeyHash, fixture_sha256: await digest(new URL(import.meta.url)),
     isolation: egress, owned_upstream_requests: ownedUpstreamRequests,

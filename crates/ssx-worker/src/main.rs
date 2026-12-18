@@ -26,7 +26,7 @@ use tokio::{
 const READINESS_RESPONSE: &[u8; 6] = b"ready\n";
 
 #[derive(Parser)]
-#[command(about = "SlopSearX durable native workflow worker")]
+#[command(version, about = "SlopSearX durable native workflow worker")]
 struct Args {
     #[command(subcommand)]
     command: Command,

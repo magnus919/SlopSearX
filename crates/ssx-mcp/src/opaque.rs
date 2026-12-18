@@ -1343,7 +1343,7 @@ impl RawGateway {
             protocol: "2025-11-25".into(),
         };
         let initialize = tokio::time::timeout(startup_timeout, async {
-            let initialize=gateway.exchange(&json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"ssx-native-proxy","version":"0.1.0"}}}).to_string()).await?.ok_or("remote initialize had no result")?;
+            let initialize=gateway.exchange(&json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"ssx-native-proxy","version":env!("CARGO_PKG_VERSION")}}}).to_string()).await?.ok_or("remote initialize had no result")?;
             let mut fields: BTreeMap<String, Box<RawValue>> = serde_json::from_str(&initialize)?;
             if !fields.contains_key("result") || fields.contains_key("error") {
                 return Err("remote initialize failed".into());

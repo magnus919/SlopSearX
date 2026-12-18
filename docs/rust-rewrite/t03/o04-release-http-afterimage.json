@@ -1,0 +1,14 @@
+{
+  "path": "crates/ssx-http/src/native.rs",
+  "current_bytes": 36822,
+  "current_sha256": "54fec224e62c68f168274942edbc8bfad59dde2b53b4d1298e9488f40a241283",
+  "prior_bytes": 36804,
+  "prior_sha256": "1c317ac12408ebb0fbdccb82812bcbdf115b4d80be73107c1c06db87ecf11c17",
+  "spans": [
+    {
+      "at": 32460,
+      "current": "\"status\":overall,\"version\":env!(\"CARGO_PKG_VERSION\"),",
+      "prior": "\"status\":overall,\"version\":\"0.1.0\","
+    }
+  ]
+}

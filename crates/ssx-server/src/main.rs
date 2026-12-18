@@ -4,7 +4,7 @@ mod native_search;
 mod workflow_console;
 
 #[derive(Parser)]
-#[command(about = "SlopSearX native HTTP server")]
+#[command(version, about = "SlopSearX native HTTP server")]
 struct Args {
     #[arg(long, default_value = "127.0.0.1:0")]
     listen: std::net::SocketAddr,

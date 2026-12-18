@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/rust-o04-release-archive.yml'
       - 'scripts/package-native-release.sh'
+      - 'scripts/rust-o04-image-release-identity.sh'
       - 'scripts/install-native-release.sh'
       - 'scripts/tests/package-native-release.test.sh'
       - 'scripts/tests/native-release-runtime.mjs'
@@ -15,6 +16,15 @@ on:
       - 'Cargo.lock'
       - 'crates/**/Cargo.toml'
       - 'crates/**/build.rs'
+      - 'crates/ssx-cli/src/main.rs'
+      - 'crates/ssx-gateway/src/main.rs'
+      - 'crates/ssx-http/src/native.rs'
+      - 'crates/ssx-mcp/src/bin/ssx-mcp.rs'
+      - 'crates/ssx-mcp/src/opaque.rs'
+      - 'crates/ssx-mcp/src/workflow_runtime.rs'
+      - 'crates/ssx-server/src/main.rs'
+      - 'crates/ssx-server/src/native_search.rs'
+      - 'crates/ssx-worker/src/main.rs'
       - 'rust-toolchain.toml'
       - 'LICENSE'
       - '.cargo/**'
@@ -24,6 +34,7 @@ on:
     paths:
       - '.github/workflows/rust-o04-release-archive.yml'
       - 'scripts/package-native-release.sh'
+      - 'scripts/rust-o04-image-release-identity.sh'
       - 'scripts/install-native-release.sh'
       - 'scripts/tests/package-native-release.test.sh'
       - 'scripts/tests/native-release-runtime.mjs'
@@ -33,6 +44,15 @@ on:
       - 'Cargo.lock'
       - 'crates/**/Cargo.toml'
       - 'crates/**/build.rs'
+      - 'crates/ssx-cli/src/main.rs'
+      - 'crates/ssx-gateway/src/main.rs'
+      - 'crates/ssx-http/src/native.rs'
+      - 'crates/ssx-mcp/src/bin/ssx-mcp.rs'
+      - 'crates/ssx-mcp/src/opaque.rs'
+      - 'crates/ssx-mcp/src/workflow_runtime.rs'
+      - 'crates/ssx-server/src/main.rs'
+      - 'crates/ssx-server/src/native_search.rs'
+      - 'crates/ssx-worker/src/main.rs'
       - 'rust-toolchain.toml'
       - 'LICENSE'
       - '.cargo/**'
@@ -150,7 +170,12 @@ jobs:
             checksum=(shasum -a 256)
             check_flags=(--check)
           fi
-          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name=="ssx-cli") | .version')
+          version=$(bash scripts/rust-o04-image-release-identity.sh version)
+          cargo metadata --locked --no-deps --format-version 1 | jq -e --arg version "$version" '
+            ["ssx-cli","ssx-gateway","ssx-healthcheck","ssx-http","ssx-infra","ssx-mcp","ssx-server","ssx-worker"] as $release |
+            [.packages[] | select(.name as $name | $release | index($name))] |
+            (map(.name) | sort) == $release and all(.[]; .version == $version)
+          ' >/dev/null
           basename="slopsearx-$version-$NATIVE_TARGET"
           archive="$basename.tar.gz"
           scripts/package-native-release.sh --source-root "$GITHUB_WORKSPACE" \
@@ -217,6 +242,9 @@ jobs:
             'length == 1 and .[0].status == "passed" and .[0].source_revision == $revision and
               .[0].target == $target and .[0].version == $version and
               .[0].archive == {name:$archive,sha256:$archive_sha256} and
+              .[0].release_versions == {binaries:{ssx:$version,"ssx-gateway":$version,
+                "ssx-mcp":$version,"ssx-server":$version,"ssx-worker":$version},health:$version,
+                discovery:$version,openapi:$version,gateway_initialize:$version} and
               .[0].fixture_sha256 == $fixture_sha256 and .[0].valkey_sha256 == $valkey_sha256' \
             "$evidence/$archive.runtime-evidence.json" >/dev/null
           cp "$fixture/source.txt" "$evidence/valkey-source.txt"
@@ -284,6 +312,9 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
       - name: Download qualified archives from this run
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -299,7 +330,9 @@ jobs:
           subjects="$RUNNER_TEMP/o04-provenance-subjects"
           evidence="$RUNNER_TEMP/o04-provenance-evidence"
           mkdir "$subjects" "$evidence"
-          release_version=
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          release_version=$(bash scripts/rust-o04-image-release-identity.sh version)
+          fixture_sha256=$(sha256sum scripts/tests/native-release-runtime.mjs | cut -d ' ' -f 1)
           for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-darwin; do
             platform=linux
             if [[ "$target" == aarch64-apple-darwin ]]; then platform=macos; fi
@@ -313,7 +346,6 @@ jobs:
             grep -Fx "target=$target" "$info"
             version=$(sed -n 's/^version=//p' "$info")
             [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]
-            release_version=${release_version:-$version}
             test "$version" = "$release_version"
             basename="slopsearx-$version-$target"
             test "$archive" = "$basename.tar.gz"
@@ -343,7 +375,7 @@ jobs:
               runtime="$archive.runtime-evidence.json"
               jq -es --arg revision "$GITHUB_SHA" --arg target "$target" --arg version "$version" \
                 --arg archive "$archive" --arg archive_sha256 "$archive_sha256" \
-                --argjson binaries "$manifest_binaries" '
+                --argjson binaries "$manifest_binaries" --arg fixture_sha256 "$fixture_sha256" '
                 def digest: type == "string" and test("^[a-f0-9]{64}$");
                 def denied:
                   . == "EPERM" or . == "EACCES" or
@@ -351,9 +383,12 @@ jobs:
                 length == 1 and (.[0] |
                   .status == "passed" and .source_revision == $revision and .target == $target and .version == $version and
                   .archive == {name:$archive,sha256:$archive_sha256} and .binaries == $binaries and
+                  .release_versions == {binaries:{ssx:$version,"ssx-gateway":$version,
+                    "ssx-mcp":$version,"ssx-server":$version,"ssx-worker":$version},health:$version,
+                    discovery:$version,openapi:$version,gateway_initialize:$version} and
                   ($binaries | keys) == ["ssx","ssx-atom-parser","ssx-gateway","ssx-healthcheck",
                     "ssx-html-parser","ssx-mcp","ssx-server","ssx-worker"] and
-                  (.valkey_sha256 | digest) and (.fixture_sha256 | digest) and
+                  (.valkey_sha256 | digest) and .fixture_sha256 == $fixture_sha256 and
                   .isolation.policy == (if $target | endswith("-darwin") then "macos-seatbelt"
                     else "private-linux-network-namespace" end) and
                   (.isolation.uid | type == "number" and . > 0) and
