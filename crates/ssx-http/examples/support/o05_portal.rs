@@ -1,6 +1,6 @@
 //! Cases used only by the guarded O05 public portal qualification.
 use axum::{
-    extract::Request,
+    extract::{Request, State},
     http::{Method, StatusCode},
     middleware::{self, Next},
     response::IntoResponse,
@@ -121,6 +121,25 @@ impl SearchCase {
 }
 
 pub type Calls = Arc<Mutex<File>>;
+
+pub type AdviserTrace = Option<(&'static SearchCase, Calls)>;
+
+pub async fn trace_adviser_request(
+    State(trace): State<AdviserTrace>,
+    request: Request,
+    next: Next,
+) -> axum::response::Response {
+    if let Some((case, calls)) = trace {
+        let recorded = json!({
+            "kind": "adviser-request",
+            "request_id": case.id,
+            "method": request.method().as_str(),
+            "path": request.uri().path(),
+        });
+        writeln!(calls.lock().unwrap(), "{recorded}").unwrap();
+    }
+    next.run(request).await
+}
 
 pub async fn serve(
     listener: TcpListener,

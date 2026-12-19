@@ -135,17 +135,19 @@ three separate live requests for the same synthetic query. Automatic scope
 calls the loopback adviser and dispatches PubMed. The explicit general
 category and explicit Wikipedia engine neither call the adviser nor dispatch
 PubMed. The browser result with general scope also has no Jev note.
-The receipt records the split separately rather than counting the injected
-combination as an exact HTTP replacement.
+The receipt records the split as a reviewed counterpart and documents why
+the injected combination cannot occur over native HTTP.
 
 Each live search uses one fixture process that accepts one exact method,
 target and request ID. The native response echoes the ID, and each engine,
-adviser and completed exchange record carries that same ID. The archive keeps
-the response body and call log with their digests and each process's joined
-termination. The separate renderer mode returns its input/output evidence
+adviser and completed exchange record carries that same ID. The loopback
+adviser records requests before body parsing and marks valid advice requests
+separately. The archive keeps the response body and call log with their
+digests and each process's joined termination. The separate renderer mode returns its input/output evidence
 without opening an HTTP listener. The verifier rejects substituted request
-IDs, the wrong pagination destinations, missing explicit-scope suppression
-and manufactured HTTP claims for direct renderer output.
+IDs, wrong pagination destinations, missed explicit-scope suppression,
+unaccepted adviser requests on explicit scope, and manufactured HTTP claims
+for direct renderer output.
 
 ## Running the scoped gate
 

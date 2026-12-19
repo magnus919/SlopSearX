@@ -295,9 +295,7 @@ fn capability(name: &str, available: bool) -> EngineCapability {
     }
 }
 async fn specialist_advice(
-    axum::extract::State(trace): axum::extract::State<
-        Option<(&'static o05_portal::SearchCase, o05_portal::Calls)>,
-    >,
+    axum::extract::State(trace): axum::extract::State<o05_portal::AdviserTrace>,
     body: axum::body::Bytes,
 ) -> axum::response::Response {
     use axum::{http::StatusCode, response::IntoResponse};
@@ -384,6 +382,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let server = tokio::spawn(async move {
             let routes = axum::Router::new()
                 .route("/advice", axum::routing::post(specialist_advice))
+                .fallback(|| async { axum::http::StatusCode::NOT_FOUND })
+                .layer(axum::middleware::from_fn_with_state(
+                    trace.clone(),
+                    o05_portal::trace_adviser_request,
+                ))
                 .with_state(trace);
             axum::serve(listener, routes)
                 .with_graceful_shutdown(async {

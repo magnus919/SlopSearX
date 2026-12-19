@@ -177,19 +177,26 @@ function verifyExchange(spec, shown) {
   assert.equal(wire.url, shown.origin + spec.target);
   assert.equal(wire.method, 'GET');
   assert.equal(wire.status, 200);
-  assert.equal(wire.requestId, spec.id);
+  assert.equal(wire.requestId, spec.id, 'echoed response request ID');
   assert.match(wire.contentType, /^text\/html(?:;|$)/);
   assert.equal(wire.sha256, digest(wire.body));
   assert.equal(callLog.sha256, digest(callLog.raw));
   const log = callLog.raw.trim().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(log.pop(), { kind: 'exchange', request_id: spec.id, response_id: spec.id,
     target: spec.target, status: 200 });
-  assert(log.every(row => row.request_id === spec.id));
+  assert(log.every(row => row.request_id === spec.id), 'dispatch log request ID');
   const query = new URL(spec.target, shown.origin).searchParams;
-  assert.deepEqual(log.filter(row => row.kind === 'advice'), spec.advice
-    ? [{ kind: 'advice', request_id: spec.id, query: adviserQuery, specialist: 'pubmed' }] : []);
+  const attempts = log.filter(row => row.kind === 'adviser-request');
+  const accepted = log.filter(row => row.kind === 'advice');
+  assert.deepEqual(attempts, spec.advice
+    ? [{ kind: 'adviser-request', request_id: spec.id, method: 'POST', path: '/advice' }] : [],
+    'adviser endpoint attempts');
+  assert.deepEqual(accepted, spec.advice
+    ? [{ kind: 'advice', request_id: spec.id, query: adviserQuery, specialist: 'pubmed' }] : [],
+    'accepted adviser request');
+  if (spec.advice) assert.deepEqual(log.slice(0, 2), [attempts[0], accepted[0]]);
   const dispatch = log.filter(row => row.kind === 'engine');
-  assert.equal(log.length, dispatch.length + Number(Boolean(spec.advice)));
+  assert.equal(log.length, dispatch.length + attempts.length + accepted.length);
   assert.deepEqual(dispatch.map(row => row.engine).sort(), spec.dispatch);
   for (const row of dispatch) {
     assert.equal(row.query, query.get('q'));
@@ -378,12 +385,23 @@ export function verifyPortalClosure(proof, manifest, fixtureSha) {
   assert.equal(proof.binarySha256, fixtureSha);
   const mapping = reconcile(proof, manifest);
   const controls = [
-    ['unbound response request ID', candidate => { candidate.live[0].wire.requestId = cases[1].id; }],
+    ['unbound response request ID', candidate => {
+      candidate.live[0].wire.requestId = cases[1].id;
+    }, /echoed response request ID/],
     ['engine dispatch assigned to another request', candidate => {
       const log = candidate.live[0].callLog;
-      log.raw = log.raw.replace(cases[0].id, cases[1].id);
+      log.raw = log.raw.replace(cases[0].id, 'o05-other');
+      assert.equal(Buffer.byteLength(log.raw), candidate.live[0].terminal.dispatchedBytes);
       log.sha256 = digest(log.raw);
-    }],
+    }, /dispatch log request ID/],
+    ['unaccepted adviser request on explicit scope', candidate => {
+      const shown = candidate.live[5];
+      const log = shown.callLog;
+      const attempt = { kind: 'adviser-request', request_id: shown.id, method: 'POST', path: '/advice' };
+      log.raw = JSON.stringify(attempt) + '\n' + log.raw;
+      log.sha256 = digest(log.raw);
+      shown.terminal.dispatchedBytes = Buffer.byteLength(log.raw);
+    }, /adviser endpoint attempts/],
     ['missing explicit-scope suppression', candidate => {
       candidate.live[5].browser = candidate.live[4].browser;
     }],
@@ -399,10 +417,12 @@ export function verifyPortalClosure(proof, manifest, fixtureSha) {
     ['formatter promoted to HTTP evidence', candidate => {
       candidate.formatter.transport = 'raw-native-http';
     }],
-  ].map(([name, mutate]) => {
+  ].map(([name, mutate, diagnostic]) => {
     const candidate = structuredClone(proof);
     mutate(candidate);
-    assert.throws(() => reconcile(candidate, manifest), { name: 'AssertionError' });
+    const expected = { name: 'AssertionError' };
+    if (diagnostic) expected.message = diagnostic;
+    assert.throws(() => reconcile(candidate, manifest), expected);
     return name;
   });
   return { mapping, controls };
