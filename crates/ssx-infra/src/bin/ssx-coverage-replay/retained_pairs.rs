@@ -79,7 +79,7 @@ fn require_private_absolute(path: &Path) -> Result<(), String> {
     private_directory(path)
 }
 
-fn private_child(root: &Path, parts: &[&str]) -> Result<PathBuf, String> {
+pub(super) fn private_child(root: &Path, parts: &[&str]) -> Result<PathBuf, String> {
     require_private_absolute(root)?;
     let mut current = root.to_path_buf();
     for part in parts {

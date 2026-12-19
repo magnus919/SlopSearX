@@ -362,7 +362,7 @@ impl<'a> Stage<'a> {
                     &self.verified,
                     &approved.read("permit.json", 16_384)?,
                     approved.pin("permit.json")?,
-                    &output,
+                    Some(&output),
                 )?;
                 imported.publish(&output)?;
                 let projection = imported.projection.take();

@@ -92,6 +92,26 @@ jq -e --arg source "$GITHUB_SHA"   --arg test_binary "$(sha256sum "$test_bin" | 
    and .non_loopback_ipv4_denied and .non_loopback_ipv6_denied
    and (.production_authority | not) and (.quality_credit | not)
    and .acquisition > 0 and .capture > 1 and .selector > 0 and .answer == 18'   "$test_root/retained/summary.json" > /dev/null
+# The witness was independently compiled from archived exact #1465 pools
+# using the pinned historical Python compilers. Qualification itself runs
+# the shipped Rust derivation and compares every ordered row.
+witness=crates/ssx-infra/tests/coverage_operator_positive/selector-oracle-witness.json
+printf '%s  %s\n' d55e610417c63efc52891a52bb6220ff68e2e4c4c1711db1c7fee210383d315f "$witness" | sha256sum --check
+for label in frozen composed-live-profile-1 composed-live-profile-2 composed-saved-development; do
+  case "$label" in
+    frozen) retained="$test_root/retained"; mode=frozen-pool/1 ;;
+    composed-saved-development) retained="$test_root/retained/$label"; mode=saved-corpus/1 ;;
+    *) retained="$test_root/retained/$label"; mode=live-acquisition/1 ;;
+  esac
+  jq -e --arg source "$GITHUB_SHA" --arg label "$label" --arg mode "$mode" --slurpfile witness "$witness" '
+    .source_revision == $source and .pool_input_mode == $mode
+    and .status == "derived-awaiting-independent-admission" and .selector_dispatches == 0
+    and (.authority_created | not) and (.quality_credit | not)
+    and ($witness[0].operations | length) == 39
+    and .operation_input_map.operations == ($witness[0].operations |
+      map(select($label != "composed-live-profile-1" or .operation_id != "navigation-03-w0")))
+  ' "$retained/selector-derivation.json" >/dev/null
+done
 cp "$test_root"/retained/*.json "$test_root/retained/wire.jsonl" "$evidence/"
 cp -R "$test_root/retained/receipts" "$evidence/receipts"
 cp -R "$test_root"/retained/live-profile-* "$evidence/"

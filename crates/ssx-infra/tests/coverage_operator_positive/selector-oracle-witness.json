@@ -1,0 +1,258 @@
+{
+  "archive_sources": {
+    "composed-live-profile-1": {
+      "selector_inputs_sha256": "0f922b5c7c7a7925f7628c3eaa4f626bd0a4679ff5fc3c3284aaebae892e9726",
+      "w0_tail_cases": 4
+    },
+    "composed-live-profile-2": {
+      "selector_inputs_sha256": "7d7be8119ee5eb11ffc400c6d436e66b32b589b88f09b46ec9277c90acf4bfa8",
+      "w0_tail_cases": 4
+    },
+    "composed-saved-development": {
+      "selector_inputs_sha256": "32193f728568a454ed74afb8af93351643c68effcd1eab1091469e83470c6328",
+      "w0_tail_cases": 4
+    }
+  },
+  "artifact_id": 17278677535,
+  "artifact_sha256": "efd6d4a778ff77904e04ae92339fa5a9d31f5ed1e284dd8f2e17eb25a032ada8",
+  "legacy_service_sha256": "45903193ef89987f7be83c1e593e44b7752251a54eb8719eae15a241840102ac",
+  "legacy_source_sha256": "93ea486848ccdc7778a0ce49973773402d84fbb2ca1b9a64eaabf5f37da6e078",
+  "operations": [
+    {
+      "operation_id": "neutral-w0-first40",
+      "operation_input_sha256": "18eb653f6cd7c2ad3435c470ffda75a9274f8df77e5d1305d5b3f0b481d52d6b",
+      "parser_mode": "original-v1",
+      "request_body_sha256": "42c156cb53d96de6e6803223dd02869c5d0009a41acd8b61685e5dc53131a3ad"
+    },
+    {
+      "operation_id": "neutral-candidate-80",
+      "operation_input_sha256": "86a39aa553e543780d2e71f2030c359b53a959421511bdacf0e4b33fcc8a4d17",
+      "parser_mode": "coverage",
+      "request_body_sha256": "b936d396079f10edb6626a9f62beaf205bc780a234551f53619119cfeda7d1d8"
+    },
+    {
+      "operation_id": "research-01-base-w0",
+      "operation_input_sha256": "ac9c335eee5206bf1a67d0bda413c92db389efb08f27077f939cddd5513a20eb",
+      "parser_mode": "original-v1",
+      "request_body_sha256": "ef5da86199dbfd689d7ff0987be49ede67d68c60d78700914e5ad2aafe3566b8"
+    },
+    {
+      "operation_id": "research-01-base-candidate",
+      "operation_input_sha256": "0478f6cee0a092d54517526f1312fb806924680178fc11f1cd05f5c8028202d7",
+      "parser_mode": "coverage",
+      "request_body_sha256": "82d0fec38913d57a03ed696a91cf65a28a7c820475bd5d18e595a3a826cb2a5a"
+    },
+    {
+      "operation_id": "research-02-base-w0",
+      "operation_input_sha256": "643b93638fe318d3dc3f438d8fe90e7adc4341b47e688fc3e4d4c54bc3f21e36",
+      "parser_mode": "original-v1",
+      "request_body_sha256": "83f65717bd65cc9e8542151b59366156479d6fdd8b633237073e63295ec75a1f"
+    },
+    {
+      "operation_id": "research-02-base-candidate",
+      "operation_input_sha256": "e53a29089e0cb5cdc9006617add4ed2d2efddc15503611dea91d791a9dfb0c01",
+      "parser_mode": "coverage",
+      "request_body_sha256": "f7413088dc1dc972f5fb43ec0d36fb920d856047b58859a47aa6835ea432915e"
+    },
+    {
+      "operation_id": "research-03-base-w0",
+      "operation_input_sha256": "9635ce4453104f2ebcda5c33ea7bf68bcc5d8f75c6ef2cf32c0d618ff8f0a650",
+      "parser_mode": "original-v1",
+      "request_body_sha256": "6357c00a9f6d82093cbb7050640ecbf22e4c26eefa0307c1954e5bee57d9c5fc"
+    },
+    {
+      "operation_id": "research-03-base-candidate",
+      "operation_input_sha256": "ca8dc5d04c413de6b4caa3ad87a5786281a4813845bbdb6f913a4a8183860f3d",
+      "parser_mode": "coverage",
+      "request_body_sha256": "07d9b7d877185f51cd3a8ece4af8360f19054b62a94f970a5c521ddd76a9d032"
+    },
+    {
+      "operation_id": "research-04-base-w0",
+      "operation_input_sha256": "4ebc5373bc428b2a910bbef68e634fb7c6433162508ea05cb0099d66ac2900bb",
+      "parser_mode": "original-v1",
+      "request_body_sha256": "3b6001c2bdafcad3144ed8655df4c3440e6ca7454ce840164643c847df1bb82c"
+    },
+    {
+      "operation_id": "research-04-base-candidate",
+      "operation_input_sha256": "5c50ada2a73681eb884caffcfb350ba0a93aaa7ae2b8f98971f510d8585b3b10",
+      "parser_mode": "coverage",
+      "request_body_sha256": "8151068aacc391eb9713f14948633e57d446fed1df22ac9e54a3b8ac236a488d"
+    },
+    {
+      "operation_id": "research-05-base-w0",
+      "operation_input_sha256": "87021b85aec58d9ac5e16d58a155e5cd9667d89092206295986cb879d4f1eeed",
+      "parser_mode": "original-v1",
+      "request_body_sha256": "e7d31b256e8419f1f192cebeb82cb2ac84889d50c68039c30c2fa13b3f71fb05"
+    },
+    {
+      "operation_id": "research-05-base-candidate",
+      "operation_input_sha256": "20ad9f980b5b7c01e1aec052a6fc6995ea9672125223f0d089e9a2eab402cc9c",
+      "parser_mode": "coverage",
+      "request_body_sha256": "b52e8426458de6e6b5fdaae9e72d89fac080084075fa1b8709e8ff9bb2a9891e"
+    },
+    {
+      "operation_id": "research-06-base-w0",
+      "operation_input_sha256": "63df11d59d35b2d6956ed0ccb66fa045236d30059e6995951aa87f47af0904e9",
+      "parser_mode": "original-v1",
+      "request_body_sha256": "15bf722b2468f8a13312a6ceb6d52c3309d29f2c60a219b2d1ca6d39ba800f30"
+    },
+    {
+      "operation_id": "research-06-base-candidate",
+      "operation_input_sha256": "aecb16f7ba500c4513fbc3a3de1933fbed7a7f1a9e1af84edffdf3cfcc3553b1",
+      "parser_mode": "coverage",
+      "request_body_sha256": "ee7e68f85533cc018109fa3513fce6a7cf27739d3c7373dd9a028ca09c5b8c55"
+    },
+    {
+      "operation_id": "research-07-base-w0",
+      "operation_input_sha256": "9c86ffd29f66de6b6b72e504d72e44d0a70b9d567460c178198521c5ed090da4",
+      "parser_mode": "original-v1",
+      "request_body_sha256": "45470ca233c3e406c76faaa6cc7ce89a7384522b4fbcd7f81d5d51d5b49fba3e"
+    },
+    {
+      "operation_id": "research-07-base-candidate",
+      "operation_input_sha256": "f44633725af9f5a6af77d66ea4df7dd4c2a654cbffe451aa143ae8e4498a5eb6",
+      "parser_mode": "coverage",
+      "request_body_sha256": "baf3c09eeb774ea2b67b4ddcea6980b195418fb326d14e5f2dd2161dd4411540"
+    },
+    {
+      "operation_id": "research-08-base-w0",
+      "operation_input_sha256": "6a314c2ac34c3c14066ac79469cc60bbfaca5c0a8a69ce8ab6c36d252923e80f",
+      "parser_mode": "original-v1",
+      "request_body_sha256": "b641c437d816da4818bd9d8fe634fcef561193a1f5439a2f6ae30bfe96672d6d"
+    },
+    {
+      "operation_id": "research-08-base-candidate",
+      "operation_input_sha256": "ec0b738ea64de342bdafc8e67dc5e9434ef65ad23319a1b369ee21848d7da85a",
+      "parser_mode": "coverage",
+      "request_body_sha256": "776423d6509bf54a2422c733dad28110b3b6eca6524688df1c787694f950c613"
+    },
+    {
+      "operation_id": "research-01-repeat-w0",
+      "operation_input_sha256": "ac9c335eee5206bf1a67d0bda413c92db389efb08f27077f939cddd5513a20eb",
+      "parser_mode": "original-v1",
+      "request_body_sha256": "ef5da86199dbfd689d7ff0987be49ede67d68c60d78700914e5ad2aafe3566b8"
+    },
+    {
+      "operation_id": "research-01-repeat-candidate",
+      "operation_input_sha256": "0478f6cee0a092d54517526f1312fb806924680178fc11f1cd05f5c8028202d7",
+      "parser_mode": "coverage",
+      "request_body_sha256": "82d0fec38913d57a03ed696a91cf65a28a7c820475bd5d18e595a3a826cb2a5a"
+    },
+    {
+      "operation_id": "research-01-rotate-w0",
+      "operation_input_sha256": "ce3128a06976679965ae549ec36becbc72d0d010e02a1d32baccf40dffe84820",
+      "parser_mode": "original-v1",
+      "request_body_sha256": "d50b6c69cb0980b8247464898832ce57f8e9119ddd3b78e8d78036ce6a36d6e5"
+    },
+    {
+      "operation_id": "research-01-rotate-candidate",
+      "operation_input_sha256": "88e38f48e3b9e49e7d83c03369183f71f9c0308f04b296d98cbdc537721fc7d4",
+      "parser_mode": "coverage",
+      "request_body_sha256": "82d0fec38913d57a03ed696a91cf65a28a7c820475bd5d18e595a3a826cb2a5a"
+    },
+    {
+      "operation_id": "research-04-repeat-w0",
+      "operation_input_sha256": "4ebc5373bc428b2a910bbef68e634fb7c6433162508ea05cb0099d66ac2900bb",
+      "parser_mode": "original-v1",
+      "request_body_sha256": "3b6001c2bdafcad3144ed8655df4c3440e6ca7454ce840164643c847df1bb82c"
+    },
+    {
+      "operation_id": "research-04-repeat-candidate",
+      "operation_input_sha256": "5c50ada2a73681eb884caffcfb350ba0a93aaa7ae2b8f98971f510d8585b3b10",
+      "parser_mode": "coverage",
+      "request_body_sha256": "8151068aacc391eb9713f14948633e57d446fed1df22ac9e54a3b8ac236a488d"
+    },
+    {
+      "operation_id": "research-04-rotate-w0",
+      "operation_input_sha256": "66287a4caa43e98b131e9126b367fde1a5255ae73ac8bb97e61dde49b6c5da95",
+      "parser_mode": "original-v1",
+      "request_body_sha256": "58ccbd13d8429b9fa5b1ab5644397c06c40c43f2085aea5709d03249f3256bf8"
+    },
+    {
+      "operation_id": "research-04-rotate-candidate",
+      "operation_input_sha256": "04dcaeda5d7056225b2e4ec897590dcb1c889f6a7c5905e57609cf0ce3e81740",
+      "parser_mode": "coverage",
+      "request_body_sha256": "8151068aacc391eb9713f14948633e57d446fed1df22ac9e54a3b8ac236a488d"
+    },
+    {
+      "operation_id": "research-07-repeat-w0",
+      "operation_input_sha256": "9c86ffd29f66de6b6b72e504d72e44d0a70b9d567460c178198521c5ed090da4",
+      "parser_mode": "original-v1",
+      "request_body_sha256": "45470ca233c3e406c76faaa6cc7ce89a7384522b4fbcd7f81d5d51d5b49fba3e"
+    },
+    {
+      "operation_id": "research-07-repeat-candidate",
+      "operation_input_sha256": "f44633725af9f5a6af77d66ea4df7dd4c2a654cbffe451aa143ae8e4498a5eb6",
+      "parser_mode": "coverage",
+      "request_body_sha256": "baf3c09eeb774ea2b67b4ddcea6980b195418fb326d14e5f2dd2161dd4411540"
+    },
+    {
+      "operation_id": "research-07-rotate-w0",
+      "operation_input_sha256": "4331ea539b7d07c0278fe23082395eb1144cfb29b29eacb59f48860b61ed9c2e",
+      "parser_mode": "original-v1",
+      "request_body_sha256": "303fdb52976d8c65d5bd4942b2a0e97b7df22347b282370811ef2618d9197559"
+    },
+    {
+      "operation_id": "research-07-rotate-candidate",
+      "operation_input_sha256": "1f74fa67127a6ae4ab5f358c6fe04a002045c301bacaedf05e1f00725204f962",
+      "parser_mode": "coverage",
+      "request_body_sha256": "baf3c09eeb774ea2b67b4ddcea6980b195418fb326d14e5f2dd2161dd4411540"
+    },
+    {
+      "operation_id": "research-08-repeat-w0",
+      "operation_input_sha256": "6a314c2ac34c3c14066ac79469cc60bbfaca5c0a8a69ce8ab6c36d252923e80f",
+      "parser_mode": "original-v1",
+      "request_body_sha256": "b641c437d816da4818bd9d8fe634fcef561193a1f5439a2f6ae30bfe96672d6d"
+    },
+    {
+      "operation_id": "research-08-repeat-candidate",
+      "operation_input_sha256": "ec0b738ea64de342bdafc8e67dc5e9434ef65ad23319a1b369ee21848d7da85a",
+      "parser_mode": "coverage",
+      "request_body_sha256": "776423d6509bf54a2422c733dad28110b3b6eca6524688df1c787694f950c613"
+    },
+    {
+      "operation_id": "research-08-rotate-w0",
+      "operation_input_sha256": "976654206b549b4a676ac9a3f6097f52531475282d1654ce5ef07f9fcec85525",
+      "parser_mode": "original-v1",
+      "request_body_sha256": "4324358c87008ccd3425f266c5e7b8bd3f56f8be28cc8ba1fcb9c8206c8591fa"
+    },
+    {
+      "operation_id": "research-08-rotate-candidate",
+      "operation_input_sha256": "3360e2708879cc50aed331f3c58402b80d0de144b20e955b150a23d3c85a4371",
+      "parser_mode": "coverage",
+      "request_body_sha256": "776423d6509bf54a2422c733dad28110b3b6eca6524688df1c787694f950c613"
+    },
+    {
+      "operation_id": "navigation-01-w0",
+      "operation_input_sha256": "2f445f746feaaa07dd9a043dabfdae4092ab249fb72fb22d6a25d4aadb642b70",
+      "parser_mode": "original-v1",
+      "request_body_sha256": "0057dd5349326c1f36af8bcc691f3ee2e29b8a372e507e6feedbcf482f71a514"
+    },
+    {
+      "operation_id": "navigation-02-w0",
+      "operation_input_sha256": "d85816c743fa657ec91e2d93b51b231e1c8d8750964f441cd1ef3df28c96a7be",
+      "parser_mode": "original-v1",
+      "request_body_sha256": "233379359068e5b4a00229f67977f44e385cfe768575aa6bf07574dfab69c348"
+    },
+    {
+      "operation_id": "navigation-03-w0",
+      "operation_input_sha256": "a98f95e28fec80c55cba6295afe56332f1f6c00e0990730984cc662cda99e436",
+      "parser_mode": "original-v1",
+      "request_body_sha256": "4df6d57e84b310112788e454bb4b3515ad340d354b751cb4a9b55cd6ed49a2f6"
+    },
+    {
+      "operation_id": "navigation-04-w0",
+      "operation_input_sha256": "55bc92e1c5197304eb848e2cdfe6c8cb125b500cab20b07e2d5ca4f6ad76d943",
+      "parser_mode": "original-v1",
+      "request_body_sha256": "70b126839753153d7bfc3fd90f3eb3a0e4905c0266a30f94aefcab8181e3596b"
+    },
+    {
+      "operation_id": "navigation-05-w0",
+      "operation_input_sha256": "5747d1d0e94791423b3f659cea74f83fb45acc8fe4df8a314efe28bfe7034126",
+      "parser_mode": "original-v1",
+      "request_body_sha256": "b8b54866a26e9b334c00880c0d22e5633e028411b63f387f9f509115c4e26847"
+    }
+  ],
+  "schema": "ssx-o07-selector-oracle-witness/1",
+  "source_revision": "f355ab586002128b97fafd0a07b16e0da0cef5c2"
+}

@@ -81,6 +81,7 @@ pub(super) fn source_sha256() -> Result<String, String> {
         "operator_inputs.rs",
         "operator_stage.rs",
         "private_artifacts.rs",
+        "registered_selector.rs",
         "registered_stage.rs",
         "owned_wire.rs",
         "response_archive.rs",

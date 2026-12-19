@@ -19,7 +19,12 @@ pub(super) struct Fixture {
     pub(super) paths: BTreeMap<String, PathBuf>,
 }
 
-pub(super) fn from_fixture(scratch: &Scratch, profile: usize, checkout: &Path) -> Fixture {
+pub(super) fn from_fixture(
+    scratch: &Scratch,
+    profile: usize,
+    checkout: &Path,
+    navigation_skip: bool,
+) -> Fixture {
     let (config_path, _, mut paths) = registered_frozen_v4_config(scratch, "development");
     let mut config = json_at(&config_path);
     let mut protocol = json_at(&paths["protocol"]);
@@ -50,6 +55,13 @@ pub(super) fn from_fixture(scratch: &Scratch, profile: usize, checkout: &Path) -
     registration["pins"]["protocol"] = json!(protocol_pin);
     registration["pins"]["qualified_source_closure"] = json!(closure_pin);
     registration["pins"]["production_rerank_source"] = json!(rerank_pin);
+    if navigation_skip {
+        registration["navigation_skip_reasons"][2] = json!("production-arity-lt-2");
+        registration["operation_ids"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|operation| operation != "navigation-03-w0");
+    }
     let registration_pin = replace_json(&paths["initial_registration"], &registration);
     config["initial_registration_sha256"] = json!(registration_pin);
 
@@ -234,7 +246,7 @@ fn one_case(profile: usize, case: Case, label: &str) {
         manifest,
         plan,
         ..
-    } = from_fixture(&scratch, profile, &checkout);
+    } = from_fixture(&scratch, profile, &checkout, false);
     let config_pin = replace_json(&config_path, &config);
     let manifest_path = scratch.0.join("manifest.json");
     let manifest_pin = write_private(&manifest_path, &manifest);

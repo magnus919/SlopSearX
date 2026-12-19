@@ -76,6 +76,8 @@ mod operator_stage;
 mod owned_wire;
 #[cfg(unix)]
 mod private_artifacts;
+#[cfg(target_os = "linux")]
+mod registered_selector;
 mod registered_stage;
 mod response_archive;
 #[cfg(unix)]
@@ -134,6 +136,8 @@ const REGISTERED_STAGE_USAGE: &str = "ssx-coverage-replay run-registered-stage -
 const LIVE_ACQUISITION_USAGE: &str = "ssx-coverage-replay run-registered-live-acquisition --config PATH --config-sha256 SHA256 --checkout PATH --authority-directory PATH --authority-sha256 SHA256 --output-directory PATH (Linux)";
 #[cfg(target_os = "linux")]
 const OPERATOR_STAGE_USAGE: &str = "ssx-coverage-replay run-registered-stage --config PATH --config-sha256 SHA256 --checkout PATH --authority-directory PATH --authority-sha256 SHA256 --output-directory PATH (Linux)";
+#[cfg(target_os = "linux")]
+const REGISTERED_SELECTOR_USAGE: &str = "ssx-coverage-replay derive-registered-selector --config PATH --config-sha256 SHA256 --checkout PATH --retained-input PATH --retained-input-sha256 SHA256 (Linux; read-only)";
 const RETAINED_PAIRS_USAGE: &str = "ssx-coverage-replay prepare-registered-frozen-pairs --config PATH --config-sha256 SHA256 --checkout PATH --retained-input PATH --retained-input-sha256 SHA256 --output-directory PATH (Unix)";
 const ANSWER_EXECUTION_USAGE: &str = "ssx-coverage-replay execute-registered-answer-stage --config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 [--native-request-sha256 SHA256 --native-executable-sha256 SHA256 [--active-registration-sha256 SHA256]] (Linux)";
 const ANSWER_STAGE_USAGE: &str = "ssx-coverage-replay inspect-answer-stage-handoff --config PATH --config-sha256 SHA256 --checkout PATH --answer-pair-input PATH --answer-pair-input-sha256 SHA256 [--native-request-sha256 SHA256 --native-executable-sha256 SHA256 [--active-registration-sha256 SHA256]] (Linux; read-only)";
@@ -476,9 +480,15 @@ async fn main() -> Result<(), String> {
             "{USAGE}\n       {OFFLINE_STAGE_USAGE}\n       {REGISTERED_STAGE_USAGE}\n       {RETAINED_PAIRS_USAGE}\n       {ANSWER_STAGE_USAGE}\n       {ANSWER_EXECUTION_USAGE}\n       {GUARDED_DRIVER_USAGE}\n       {SAVED_ORIGIN_USAGE}\n       ssx-coverage-replay preflight-study INPUT SHA256"
         );
         #[cfg(target_os = "linux")]
-        println!("       {OPERATOR_STAGE_USAGE}");
+        println!("       {OPERATOR_STAGE_USAGE}\n       {REGISTERED_SELECTOR_USAGE}");
         println!("       {LIVE_ACQUISITION_USAGE}");
         return Ok(());
+    }
+    #[cfg(target_os = "linux")]
+    if let [command, options @ ..] = args.as_slice()
+        && command == OsStr::new("derive-registered-selector")
+    {
+        return registered_selector::cli(options);
     }
     #[cfg(unix)]
     if let [command, options @ ..] = args.as_slice()
