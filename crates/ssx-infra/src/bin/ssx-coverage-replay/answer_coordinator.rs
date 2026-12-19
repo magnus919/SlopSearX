@@ -598,7 +598,7 @@ mod executable_tests {
         fs,
         os::unix::fs::DirBuilderExt,
         path::{Path, PathBuf},
-        process::Command,
+        process::{Command, Stdio},
         time::{Duration, Instant},
     };
 
@@ -610,15 +610,15 @@ mod executable_tests {
         }
     }
 
-    fn wait_for(path: &Path) {
+    fn wait_for(path: &Path) -> bool {
         let deadline = Instant::now() + Duration::from_secs(30);
         while !path.exists() {
-            assert!(
-                Instant::now() < deadline,
-                "executable test synchronization timed out"
-            );
+            if Instant::now() >= deadline {
+                return false;
+            }
             std::thread::sleep(Duration::from_millis(10));
         }
+        true
     }
 
     #[test]
@@ -627,7 +627,7 @@ mod executable_tests {
         if let Some(root) = std::env::var_os(CHILD) {
             let root = PathBuf::from(root);
             fs::write(root.join("ready"), b"ready").unwrap();
-            wait_for(&root.join("replaced"));
+            assert!(wait_for(&root.join("replaced")), "replacement timed out");
             let expected = fs::read_to_string(root.join("expected")).unwrap();
             assert_eq!(running_executable_sha256().unwrap(), expected);
             assert_eq!(fs::read(root.join("child")).unwrap(), b"replacement");
@@ -647,6 +647,7 @@ mod executable_tests {
             running_executable_sha256().unwrap(),
         )
         .unwrap();
+        // Keep the nested libtest result out of the parent suite's test inventory.
         let mut child = Command::new(&executable)
             .args([
                 "--exact",
@@ -654,13 +655,26 @@ mod executable_tests {
                 "--nocapture",
             ])
             .env(CHILD, &scratch.0)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        wait_for(&scratch.0.join("ready"));
-        let replacement = scratch.0.join("replacement");
-        fs::write(&replacement, b"replacement").unwrap();
-        fs::rename(replacement, &executable).unwrap();
-        fs::write(scratch.0.join("replaced"), b"replaced").unwrap();
-        assert!(child.wait().unwrap().success());
+        let ready = wait_for(&scratch.0.join("ready"));
+        if ready {
+            let replacement = scratch.0.join("replacement");
+            fs::write(&replacement, b"replacement").unwrap();
+            fs::rename(replacement, &executable).unwrap();
+            fs::write(scratch.0.join("replaced"), b"replaced").unwrap();
+        } else {
+            let _ = child.kill();
+        }
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            ready && output.status.success(),
+            "replacement child (ready: {ready}) exited with {}\nstdout:\n{}\nstderr:\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
     }
 }
