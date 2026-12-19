@@ -1056,6 +1056,10 @@ jobs:
           [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]
           [ -z "$(git status --porcelain)" ]
 
+      - name: Seal runtime inputs to O05 reconciliation
+        if: matrix.runner == 'ubuntu-24.04'
+        run: node scripts/o05-reconciliation.mjs seal target/rust-evidence x86_64-unknown-linux-gnu runtime
+
       - name: Retain runtime foundation partition evidence
         if: always()
         uses: actions/upload-artifact@v7
@@ -1327,6 +1331,10 @@ jobs:
           [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]
           [ -z "$(git status --porcelain)" ]
 
+      - name: Seal adapters inputs to O05 reconciliation
+        if: matrix.runner == 'ubuntu-24.04'
+        run: node scripts/o05-reconciliation.mjs seal target/rust-evidence x86_64-unknown-linux-gnu adapters
+
       - name: Retain adapters foundation partition evidence
         if: always()
         uses: actions/upload-artifact@v7
@@ -1417,6 +1425,12 @@ jobs:
           done
           printf 'source_revision=%s\ntarget=%s\nprerequisites=%s\ncore=%s\nruntime=%s\nadapters=%s\n' "$GITHUB_SHA" "${{ matrix.target }}" "${{ needs.foundation-prerequisites.result }}" "${{ needs.foundation-core.result }}" "${{ needs.foundation-runtime.result }}" "${{ needs.foundation-adapters.result }}" > target/rust-evidence/foundation-partitions.txt
 
+      - name: Verify native O05 successor reconciliation
+        if: matrix.runner == 'ubuntu-24.04'
+        run: |
+          node --test scripts/tests/o05-reconciliation.test.mjs
+          node scripts/o05-reconciliation.mjs verify target/rust-evidence x86_64-unknown-linux-gnu
+
       - name: Retain source-bound foundation evidence
         if: always()
         uses: actions/upload-artifact@v7
@@ -1447,6 +1461,7 @@ jobs:
             target/rust-evidence/W09.json
             target/rust-evidence/O03.json
             target/rust-evidence/O04.json
+            target/rust-evidence/O05-reconciliation.json
             target/rust-evidence/O01.json
             target/rust-evidence/F08.json
             target/rust-evidence/F10.json

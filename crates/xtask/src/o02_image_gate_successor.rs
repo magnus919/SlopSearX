@@ -633,7 +633,7 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => O05_BROWSER_CATALOG_BYTES,
+        (PATH, PRIOR_BYTES) => O05_RECONCILIATION_CATALOG_BYTES,
         (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => O05_BROWSER_CI_BYTES,
         _ => expected,
     }
@@ -656,6 +656,23 @@ fn reverse_integration_edits(
         return Err("O02 CI successor: exact reconstructed predecessor required".into());
     }
     Ok(raw)
+}
+
+const O05_RECONCILIATION_CATALOG_BYTES: usize = 304227;
+const O05_RECONCILIATION_CATALOG_SHA: &str =
+    "ee4618042d5e1a6ad585173c28388139187385ae0604f9af3b1f8cfd854e8402";
+const O05_RECONCILIATION_CATALOG_EDITS: &[(usize, usize)] =
+    &[(77016, 321), (78455, 46), (243655, 269), (259195, 271)];
+
+fn o05_reconciliation_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
+    reverse_integration_edits(
+        raw,
+        O05_RECONCILIATION_CATALOG_BYTES,
+        O05_RECONCILIATION_CATALOG_SHA,
+        O05_BROWSER_CATALOG_BYTES,
+        O05_BROWSER_CATALOG_SHA,
+        O05_RECONCILIATION_CATALOG_EDITS,
+    )
 }
 
 const O05_BROWSER_CATALOG_BYTES: usize = 303320;
@@ -1240,7 +1257,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
-    let raw = o05_browser_catalog_prior(raw)?;
+    let raw = o05_browser_catalog_prior(o05_reconciliation_catalog_prior(raw)?)?;
     let raw = g04_final_catalog_prior(raw)?;
     let raw = g04_identity_catalog_prior(o05_http_catalog_prior(raw)?)?;
     let raw = o04_archive_upgrade_catalog_prior(raw)?;
@@ -1387,6 +1404,17 @@ pub(super) fn controls(root: &std::path::Path) {
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
     let current_width = raw.len();
+    let before_reconciliation = o05_reconciliation_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_reconciliation), O05_BROWSER_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_reconciliation.clone()).is_err());
+    for position in
+        std::iter::once(0).chain(O05_RECONCILIATION_CATALOG_EDITS.iter().map(|edit| edit.0))
+    {
+        let mut drift = raw.clone();
+        drift[position] ^= 1;
+        assert!(o05_reconciliation_catalog_prior(drift).is_err());
+    }
+    let raw = before_reconciliation;
     let before_browser = o05_browser_catalog_prior(raw.clone()).unwrap();
     assert_eq!(hash(&before_browser), G04_FINAL_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_browser.clone()).is_err());

@@ -4,8 +4,9 @@
 successors for the backend-coupled Python tests and the isolation of any
 remaining optional Python wire client. The Rust gate uses the accepted test
 inventory at `80a39718041c9a47b722ca626af3f10fbd53e8da`. It runs reviewed
-HTTP successors and one saved-search successor. The protected T03 job produces
-separate O05 browser evidence. Full O05 remains incomplete.
+HTTP successors and one saved-search successor. The protected x64 Foundation
+aggregate also joins previously executed adapter and saved-store evidence. The
+protected T03 job produces separate browser evidence. Full O05 remains incomplete.
 
 ## Evidence and ownership
 
@@ -14,7 +15,8 @@ separate O05 browser evidence. Full O05 remains incomplete.
 | F01 Python source dispositions and contract inventory | Check the accepted F01 source inventory. Compare the live Python test paths and changed bytes with the reviewed Git baseline. Report unreviewed additions, removals and changes even when the number of paths agrees. Record index and working-tree deletions separately, including staged deletions whose file returns untracked. Identify each module and retain its F01 regression references and existing successor evidence. |
 | A06 cross-surface source discovery | Retain exact source test identities and function hashes. Unreviewed rows remain open. Coverage and evaluation cases keep their existing O07 and O08 handoffs. |
 | T02 HTTP source nodes and original witnesses | Reconcile all 162 retained Python nodes with the reviewed [HTTP successor map](http-successors.json). Admit all 162 exact successors after execution. The HTTP subset does not complete O05. |
-| W00 workflow discovery | Bind the exact original row for the recent saved-search test and record the executed W10 case as its successor. Other cases in the same Python module remain open. |
+| W00 workflow discovery | Keep the executed W10 revoked-definition lookup separate. The aggregate joins two original quota and deletion cases to the exact native private-Valkey executions. |
+| A02 and A03 source captures | Join the reviewed original package and community adapter predicates to the exact expected response and outbound facts replayed by locked native tests. The aggregate does not rerun adapters. |
 | Optional and legacy wire clients | Preserve the source-bound standalone `ssx` script in its existing manual-only client job. The independent Python Playwright theme test still runs in required legacy CI. Its native successor runs separately in the protected T03 job. Neither Python client is invoked by O05. |
 
 F01, A06 and W00 are the source ledgers. O05 consumes them and adds receipts
@@ -46,6 +48,52 @@ real TLS reader using the same engine catalog with the sensitive grant
 revoked, and checks that the older authorized row stays visible. Revoked
 detail responses match the missing-object response. The read leaves the
 stored definitions and ordering unchanged.
+
+## Joined native Foundation evidence
+
+The x64 Foundation workflow writes `O05-reconciliation.json` in its aggregate
+artifact. The runtime and adapter partitions seal the exact reports after
+source and index custody checks. The join requires the same Git revision,
+target, and workflow run and verifies each producer's attempt and report
+bytes. A partial rerun can reuse a successful producer from an earlier
+attempt of the same run on that revision. The aggregate checks candidate
+checkout, staged identities, the reviewed map and source function spans, and
+requires exact successful native test output. No additional transport test,
+build, Python process, or provider call runs in the join.
+
+[The behavior review](native-behavior-review.json) covers the 77 exact mapped
+candidate nodes from W00, A02 and A03. It grants evidence for 38 joins
+(15 A02, 21 A03, 2 W00), including the reviewed Docker Hub split between
+default-route construction and a real request's query. The 39 partial rows
+retain concrete missing predicates. These include literal result data,
+unproved credential diagnostics, different category arguments and saved-store
+checks that do not exercise the original public envelopes or storage horizons.
+The corpus checks compare exact expected values, absence, and ordered results
+and retain the fixture and execution identities. W00 joins the exact
+private-Valkey assertions and typed outcomes. A run on unrelated code, an
+absent case and a successful command with an ignored or incomplete result
+cannot supply evidence.
+
+The report accounts for 194 backend-coupled Python modules and the single
+wire-only theme test, retaining each module's F01 disposition and distinguishing
+newly proved cases, partial rows and separate coverage. It also accounts for
+all 201 exact A06 handoff nodes, including 184 coverage-study cases that need
+O07/O08 phase-specific joins and 17 research coverage nodes. This additional
+artifact leaves F11's current corpus evidence in its own gate because its
+goldens do not yet carry a reviewed callable-to-case map. T02's 162 executed
+HTTP cases, the W10 saved-index case and T03 browser evidence keep their
+existing proof boundaries.
+
+Future O07 and O08 joins can use the same partition identity and receipt
+validation. A row needs an exact original source identity and digest and a
+same-revision native case with matching behavior. The O07 archive's named
+completion records and the O08 phase receipts can locate candidate evidence.
+They need a checked mapping for each original predicate before a row receives
+credit. The artifact and overall O05 remain incomplete.
+
+For a source-only verifier check, run
+`node --test scripts/tests/o05-reconciliation.test.mjs`. The protected Foundation
+workflow supplies the required partition bytes and runs the actual join.
 
 ## HTTP successor evidence
 
