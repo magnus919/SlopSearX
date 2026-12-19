@@ -173,6 +173,12 @@ target_dir=$(realpath "$(dirname "$binary_dir")")
 gate_root="$test_root/full-gate"
 mkdir -m 700 "$gate_root"
 mkdir -m 700 "$gate_root/home" "$gate_root/cargo" "$gate_root/cargo/registry" "$gate_root/tmp"
+# The Linux unit-test harness contains every replay module. Omit its package
+# debuginfo and strip linked debuginfo from this package's test images so
+# identity tests exercise the same executable-size bound as production.
+# Dependency compilation and later workflow jobs keep their ordinary profiles.
+printf '%s\n' '[profile.test.package.ssx-infra]' 'debug = 0' 'strip = "debuginfo"' > "$gate_root/cargo/config.toml"
+cp "$gate_root/cargo/config.toml" "$evidence/O07-full-cargo.toml"
 test -d "$cargo_home/registry" && test -x "$toolchain_bin/rustc"
 test -z "$(git --no-optional-locks status --porcelain=v1 --untracked-files=all)"
 gate_status=0
@@ -203,7 +209,8 @@ timeout --kill-after=10s 25m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
     host_netns=$2
     runner_uid=$3
     receipt=$4
-    test "$(id -u)" = "$runner_uid" && test "$runner_uid" -ne 0
+    test "$(id -u)" = "$runner_uid"
+    test "$runner_uid" -ne 0
     test "$(readlink /proc/self/ns/net)" != "$host_netns"
     test "$(/usr/sbin/ip -o link show | cut -d: -f2 | tr -d " ")" = lo
     /usr/sbin/ip -4 route get 127.0.0.1 | grep -Eq " dev lo( |$)"
@@ -215,18 +222,58 @@ timeout --kill-after=10s 25m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
     test "$(grep -Ec "^Cap(Eff|Prm|Amb|Bnd):[[:space:]]+0+$" /proc/self/status)" = 4
     test "$(git rev-parse HEAD)" = "$expected_source"
     test -z "$(git status --porcelain=v1 --untracked-files=all)"
+    output_dir=$(dirname "$receipt")
+    cargo test --locked --offline -p ssx-infra --bin ssx-coverage-replay --no-run \
+      --message-format=json-render-diagnostics > "$output_dir/test-build.jsonl"
+    test_image=$(jq -ser '"'"'
+      [.[] | select(.reason == "compiler-artifact" and .target.name == "ssx-coverage-replay"
+        and (.target.kind | index("bin") != null) and .profile.test and .executable != null)]
+      | if length == 1 then .[0] else error("expected one exact O07 test executable") end
+    '"'"' "$output_dir/test-build.jsonl")
+    test_executable=$(jq -er .executable <<< "$test_image")
+    test -x "$test_executable"
+    test_bytes=$(stat -c %s "$test_executable")
+    test "$test_bytes" -gt 0
+    test "$test_bytes" -le 268435456
+    test_sha256=$(sha256sum "$test_executable" | cut -d " " -f 1)
+    config_sha256=$(sha256sum "$CARGO_HOME/config.toml" | cut -d " " -f 1)
+    jq -n --arg source "$expected_source" --arg path "$test_executable" \
+      --arg executable_sha256 "$test_sha256" --arg cargo_config_sha256 "$config_sha256" \
+      --argjson bytes "$test_bytes" --argjson artifact "$test_image" '"'"'
+      {source_revision:$source, test_executable:$path, executable_sha256:$executable_sha256,
+        executable_bytes:$bytes, cargo_config_sha256:$cargo_config_sha256, profile:$artifact.profile}
+    '"'"' > "$output_dir/test-image.json"
     cargo xtask check O07 --output "$receipt"
+    test "$(stat -c %s "$test_executable")" = "$test_bytes"
+    test "$(sha256sum "$test_executable" | cut -d " " -f 1)" = "$test_sha256"
+    jq -e --arg image "$(basename "$test_executable")" '"'"'
+      [.commands[] | select(.program == "cargo" and .args[-2:] == ["--bin", "ssx-coverage-replay"])
+        | (.exit_code == 0 and (.stderr | contains($image)))] == [true]
+    '"'"' "$receipt" > /dev/null
     test "$(git rev-parse HEAD)" = "$expected_source"
     test -z "$(git status --porcelain=v1 --untracked-files=all)"
   ' bash "$GITHUB_SHA" "$host_netns" "$uid" "$gate_root/O07.json" \
   > "$evidence/O07-full.log" 2>&1 || gate_status=$?
 printf '%s\n' "$gate_status" > "$evidence/O07-full.exit"
+for file in test-build.jsonl test-image.json; do
+  if test -s "$gate_root/$file"; then
+    cp "$gate_root/$file" "$evidence/O07-full-$file"
+  fi
+done
 if test -s "$gate_root/O07.json"; then
   cp "$gate_root/O07.json" "$evidence/O07.json"
   (cd "$evidence" && sha256sum O07.json > O07.json.sha256)
 fi
 cat "$evidence/O07-full.log"
 test "$gate_status" = 0
+jq -e --arg source "$GITHUB_SHA" \
+  --arg config "$(sha256sum "$evidence/O07-full-cargo.toml" | cut -d ' ' -f 1)" '
+  .source_revision == $source and .cargo_config_sha256 == $config
+  and (.executable_bytes > 0 and .executable_bytes <= 268435456)
+  and .profile.test == true
+  and (.profile | has("debuginfo"))
+  and (.profile.debuginfo == 0 or .profile.debuginfo == null)
+' "$evidence/O07-full-test-image.json" > /dev/null
 jq -e --arg source "$GITHUB_SHA" '
   .plan_id == "O07" and .status == "passed"
   and .source.head == $source and .source.working_tree == ""
