@@ -11,12 +11,14 @@ mod persistence;
 
 use persistence::{Binary, Store, checkpoint_hex, query, server_ms, sha256};
 use serde_json::{Value, json};
+use ssx_infra::valkey::keys;
 use std::{collections::BTreeMap, sync::Barrier, time::Instant};
 
 const OWNER: &str = "g04:final-state:owner";
 const UNKNOWN_KEY: &str = "g04:uncertain-observation";
 const MAX_KEYS: usize = 64;
 const MAX_DUMP: usize = 65_536;
+const RESEARCH_RECENT_RETENTION_MS: i64 = 86_400_000;
 
 type Image = BTreeMap<String, (Vec<u8>, i64)>;
 
@@ -153,6 +155,128 @@ fn protected_receipts(image: &Image) -> Value {
     })
 }
 
+fn ready_scores(store: &Store<'_>, key: &str) -> BTreeMap<String, f64> {
+    redis::cmd("ZRANGE")
+        .arg(key)
+        .arg(0)
+        .arg(-1)
+        .arg("WITHSCORES")
+        .query::<Vec<(String, f64)>>(&mut store.connection())
+        .unwrap()
+        .into_iter()
+        .collect()
+}
+
+fn unchanged_replay_records(image: &Image, recent: &str, ready: &str) -> Image {
+    image
+        .iter()
+        .filter(|(key, _)| key.as_str() != recent && key.as_str() != ready)
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
+}
+
+fn valid_ready_refresh(
+    before: &BTreeMap<String, f64>,
+    after: &BTreeMap<String, f64>,
+    composed: &str,
+    start_ms: i64,
+    finish_ms: i64,
+) -> bool {
+    before.len() == after.len()
+        && before
+            .get(composed)
+            .zip(after.get(composed))
+            .is_some_and(|(old, new)| {
+                new >= old && (start_ms as f64..(finish_ms + 1) as f64).contains(&(new * 1000.0))
+            })
+        && before
+            .iter()
+            .all(|(key, score)| key == composed || after.get(key) == Some(score))
+}
+
+async fn composition_replay_evidence(
+    store: &Store<'_>,
+    before: &Image,
+    commands: &mutations::Commands,
+    compose_id: &str,
+    legacy_mutation: &str,
+) -> (Image, String, String, Value) {
+    let recent = keys::research_recent(&mutations::tenant());
+    let ready = keys::research_ready(&mutations::tenant());
+    let before_scores = ready_scores(store, &ready);
+    let start = server_ms(&mut store.connection());
+    mutations::replay_composition(store, commands).await;
+    let finish = server_ms(&mut store.connection());
+    let after = read_image(store);
+    let after_scores = ready_scores(store, &ready);
+    let protected_before = unchanged_replay_records(before, &recent, &ready);
+    let protected_after = unchanged_replay_records(&after, &recent, &ready);
+    assert_eq!(
+        protected_after, protected_before,
+        "composition replay changed durable or unrelated state"
+    );
+    assert_eq!(after.len(), before.len());
+    assert_eq!(
+        before[&recent].0, after[&recent].0,
+        "recent membership or score changed"
+    );
+    let recent_before = before[&recent].1;
+    let recent_after = after[&recent].1;
+    assert!(recent_before > 0 && recent_after >= recent_before);
+    assert!(
+        (start + RESEARCH_RECENT_RETENTION_MS..=finish + RESEARCH_RECENT_RETENTION_MS)
+            .contains(&recent_after)
+    );
+    assert_eq!((before[&ready].1, after[&ready].1), (-1, -1));
+    assert!(valid_ready_refresh(
+        &before_scores,
+        &after_scores,
+        compose_id,
+        start,
+        finish
+    ));
+
+    // The two exceptions are tied to the admitted composition. A changed
+    // score for another job or a changed durable deadline still fails.
+    let mut unrelated = after_scores.clone();
+    let other = before_scores
+        .keys()
+        .find(|id| id.as_str() != compose_id)
+        .unwrap();
+    *unrelated.get_mut(other).unwrap() += 1.0;
+    assert!(!valid_ready_refresh(
+        &before_scores,
+        &unrelated,
+        compose_id,
+        start,
+        finish
+    ));
+    let mut altered = after.clone();
+    altered.get_mut(legacy_mutation).unwrap().1 += 1;
+    assert_ne!(
+        unchanged_replay_records(&altered, &recent, &ready),
+        protected_before
+    );
+
+    let evidence = json!({
+        "start_ms":start,"finish_ms":finish,
+        "recent_deadline_before_ms":recent_before,"recent_deadline_after_ms":recent_after,
+        "recent_dump_sha256_before":sha256(&before[&recent].0),
+        "recent_dump_sha256_after":sha256(&after[&recent].0),
+        "ready_members_before":before_scores,
+        "ready_members_after":after_scores,
+        "ready_deadline_before_ms":before[&ready].1,
+        "ready_deadline_after_ms":after[&ready].1,
+        "composed_job_id":compose_id
+    });
+    (
+        after,
+        image_digest(&protected_before),
+        image_digest(&protected_after),
+        evidence,
+    )
+}
+
 #[tokio::test]
 #[ignore = "run the G04 gate with pinned private Valkey and denied egress"]
 async fn g04_final_state_handoff() {
@@ -281,11 +405,21 @@ async fn g04_final_state_handoff() {
     preserved(&held, &ready);
     assert_eq!(ready.len(), held.len());
 
-    mutations::replay(&restored, &commands).await;
-    let after_replay = read_image(&restored);
+    let compose_id = mutations::verify_record(&restored).await;
+    mutations::replay_unchanged(&restored, &commands).await;
     assert_eq!(
-        after_replay, ready,
-        "replay must not write, extend TTLs or publish"
+        read_image(&restored),
+        ready,
+        "cancel, acknowledgement and denials changed retained state"
+    );
+    let (after_replay, before_replay_sha, after_replay_sha, derived_indexes) =
+        composition_replay_evidence(&restored, &ready, &commands, &compose_id, key).await;
+    mutations::deny_changed_composition(&restored, &commands).await;
+    assert_eq!(mutations::verify_record(&restored).await, compose_id);
+    assert_eq!(
+        read_image(&restored),
+        after_replay,
+        "changed composition mutated the store"
     );
     assert_eq!(protected_receipts(&after_replay), receipts);
 
@@ -296,8 +430,10 @@ async fn g04_final_state_handoff() {
             "restored_inventory_rows":held.len(),
             "pre_owner_inventory_sha256":image_digest(&held),
             "restored_inventory_sha256":image_digest(&restored_held),
-            "before_replay_sha256":image_digest(&ready),
-            "after_replay_sha256":image_digest(&after_replay),
+            "before_replay_sha256":before_replay_sha,
+            "after_replay_sha256":after_replay_sha,
+            "replay_comparison_scope":"excluding_two_verified_derived_indexes",
+            "composition_index_refresh":derived_indexes,
             "controller_winners":wins,
             "charged_unknown_research_attempts":1,
             "action_replays":["research_cancel","saved_ack","staged_compose"],
@@ -315,7 +451,8 @@ async fn g04_final_state_handoff() {
             "controls":["extra_key_refused","changed_deadline_refused","restart_preserves_hold",
                 "pre_handoff_checkpoint_refused","single_restored_owner","native_pending_guard_blocked",
                 "done_guard_replays","changed_guard_digest_denied","fenced_finishing","changed_action_denied","tenant_bound_denial",
-                "unchanged_retained_bytes_and_deadlines","unknown_telemetry_write_not_retried","second_telemetry_connection_detected",
+                "unchanged_retained_bytes_and_deadlines","bounded_composition_index_refresh",
+                "unexpected_index_and_durable_changes_rejected","unknown_telemetry_write_not_retried","second_telemetry_connection_detected",
             "caller_cancelled_substitution_detected",
                 "stream_ids_and_counts_preserved","redacted_native_observations","missing_stats_absent"],
             "legacy_reader_executed":false,

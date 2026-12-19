@@ -50,6 +50,8 @@ const CONTROLS: &[&str] = &[
     "changed_action_denied",
     "tenant_bound_denial",
     "unchanged_retained_bytes_and_deadlines",
+    "bounded_composition_index_refresh",
+    "unexpected_index_and_durable_changes_rejected",
     "unknown_telemetry_write_not_retried",
     "second_telemetry_connection_detected",
     "caller_cancelled_substitution_detected",
@@ -258,6 +260,61 @@ fn checked_observations(case: &Value) -> bool {
         ])
 }
 
+fn checked_composition_indexes(value: &Value) -> bool {
+    const RETENTION_MS: u64 = 86_400_000;
+    let Some((start, finish)) = value["start_ms"]
+        .as_u64()
+        .zip(value["finish_ms"].as_u64())
+        .filter(|(start, finish)| {
+            *start > 0 && finish.saturating_sub(*start) <= 30_000 && *finish >= *start
+        })
+    else {
+        return false;
+    };
+    let Some((lower, upper)) = start
+        .checked_add(RETENTION_MS)
+        .zip(finish.checked_add(RETENTION_MS))
+    else {
+        return false;
+    };
+    let recent = value["recent_deadline_before_ms"]
+        .as_u64()
+        .zip(value["recent_deadline_after_ms"].as_u64())
+        .is_some_and(|(before, after)| {
+            before > 0 && after >= before && (lower..=upper).contains(&after)
+        });
+    let Some((before, after)) = value["ready_members_before"]
+        .as_object()
+        .zip(value["ready_members_after"].as_object())
+    else {
+        return false;
+    };
+    let Some(id) = value["composed_job_id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+    else {
+        return false;
+    };
+    let ready = before.len() >= 2
+        && before.len() == after.len()
+        && before
+            .get(id)
+            .and_then(Value::as_f64)
+            .zip(after.get(id).and_then(Value::as_f64))
+            .is_some_and(|(old, new)| {
+                new >= old && (start as f64..(finish + 1) as f64).contains(&(new * 1000.0))
+            })
+        && before
+            .iter()
+            .all(|(key, score)| key == id || after.get(key) == Some(score));
+    recent
+        && ready
+        && value["ready_deadline_before_ms"] == -1
+        && value["ready_deadline_after_ms"] == -1
+        && sha(&value["recent_dump_sha256_before"])
+        && value["recent_dump_sha256_before"] == value["recent_dump_sha256_after"]
+}
+
 fn verified(case: &Value) -> bool {
     let old = &case["legacy_checkpoint"];
     let rollback = &case["rollback_checkpoint"];
@@ -294,6 +351,8 @@ fn verified(case: &Value) -> bool {
         && sha(&case["before_replay_sha256"])
         && case["before_replay_sha256"] == case["after_replay_sha256"]
         && case["restored_inventory_sha256"] != case["before_replay_sha256"]
+        && case["replay_comparison_scope"] == "excluding_two_verified_derived_indexes"
+        && checked_composition_indexes(&case["composition_index_refresh"])
         && deadline_pair(&deadlines["legacy_mutations"])
         && deadline_pair(&deadlines["native_outer_mutations"])
         && [
@@ -318,6 +377,18 @@ fn controls(case: &Value) -> Result<()> {
             json!(0),
         ),
         ("/charged_unknown_research_attempts", json!(0)),
+        (
+            "/composition_index_refresh/recent_deadline_after_ms",
+            json!(0),
+        ),
+        (
+            "/composition_index_refresh/ready_deadline_after_ms",
+            json!(600),
+        ),
+        (
+            "/composition_index_refresh/recent_dump_sha256_after",
+            json!("0".repeat(64)),
+        ),
         ("/observations/unknown_observation_retries", json!(1)),
         ("/observations/unknown_connection_count", json!(2)),
         ("/observations/unknown_transaction_count", json!(2)),
@@ -344,6 +415,26 @@ fn controls(case: &Value) -> Result<()> {
         if verified(&altered) {
             return Err(format!("G04 final state accepted altered evidence: {path}"));
         }
+    }
+    let mut altered = case.clone();
+    let indexes = &mut altered["composition_index_refresh"];
+    let composed = indexes["composed_job_id"]
+        .as_str()
+        .ok_or("G04 composed id missing")?
+        .to_owned();
+    let others = indexes["ready_members_after"]
+        .as_object_mut()
+        .ok_or("G04 ready score map missing")?;
+    let (_, score) = others
+        .iter_mut()
+        .find(|(key, _)| key.as_str() != composed)
+        .ok_or("G04 unrelated ready score missing")?;
+    let existing = score
+        .as_f64()
+        .ok_or("G04 unrelated ready score malformed")?;
+    *score = json!(existing + 1.0);
+    if verified(&altered) {
+        return Err("G04 final state accepted altered unrelated ready score".into());
     }
     Ok(())
 }

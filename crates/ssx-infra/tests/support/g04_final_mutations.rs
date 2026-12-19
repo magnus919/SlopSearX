@@ -259,7 +259,7 @@ async fn seed_saved(store: &Store<'_>, now: f64) {
         prepared.definition(),
         EventType::DefinitionPaused,
         now,
-        "g04-saved-retained-event",
+        "event-g04-saved-retained",
     )
     .unwrap();
     let key = keys::saved("events", &tenant(), None).unwrap();
@@ -484,11 +484,11 @@ pub async fn admit(store: &Store<'_>) -> Commands {
         )
         .await
         .unwrap();
-    verify_record(store).await;
+    let _ = verify_record(store).await;
     commands
 }
 
-pub async fn verify_record(store: &Store<'_>) {
+pub async fn verify_record(store: &Store<'_>) -> String {
     let research = ResearchStore::new(store.native(), tenant());
     let JobRead::Found(job) = research.load(&JobId::new(RESEARCH).unwrap()).await else {
         panic!("charged synthetic job missing");
@@ -548,9 +548,10 @@ pub async fn verify_record(store: &Store<'_>) {
         position, entries.ids[0].id,
         "the acknowledged position is the retained event"
     );
+    composed.job_id
 }
 
-pub async fn replay(store: &Store<'_>, commands: &Commands) {
+pub async fn replay_unchanged(store: &Store<'_>, commands: &Commands) {
     let workflow = workflows(store.native());
     let auth = authority(store).await;
     let digest = commands.ack_digest();
@@ -579,26 +580,10 @@ pub async fn replay(store: &Store<'_>, commands: &Commands) {
     );
     workflow.mutate(&context, commands.cancel()).await.unwrap();
     workflow.mutate(&context, commands.ack()).await.unwrap();
-    workflow
-        .mutate(
-            &context,
-            commands.compose(&compose_fields("G04 compose once")),
-        )
-        .await
-        .unwrap();
     let mut changed = commands.cancel();
     changed.revision = changed.revision.wrapping_add(1);
     assert_eq!(
         workflow.mutate(&context, changed).await,
-        Err(BrowserError::Conflict)
-    );
-    assert_eq!(
-        workflow
-            .mutate(
-                &context,
-                commands.compose(&compose_fields("G04 changed question"))
-            )
-            .await,
         Err(BrowserError::Conflict)
     );
     context.tenant_id = "g04-other-tenant".into();
@@ -610,7 +595,28 @@ pub async fn replay(store: &Store<'_>, commands: &Commands) {
         workflow.mutate(&context, commands.ack()).await,
         Err(BrowserError::Missing)
     );
-    verify_record(store).await;
+}
+
+pub async fn replay_composition(store: &Store<'_>, commands: &Commands) {
+    workflows(store.native())
+        .mutate(
+            &context(),
+            commands.compose(&compose_fields("G04 compose once")),
+        )
+        .await
+        .unwrap();
+}
+
+pub async fn deny_changed_composition(store: &Store<'_>, commands: &Commands) {
+    assert_eq!(
+        workflows(store.native())
+            .mutate(
+                &context(),
+                commands.compose(&compose_fields("G04 changed question"))
+            )
+            .await,
+        Err(BrowserError::Conflict)
+    );
 }
 
 pub fn seed_legacy(store: &Store<'_>) -> serde_json::Value {

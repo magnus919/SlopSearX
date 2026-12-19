@@ -19,8 +19,15 @@ changing ownership. It checkpoints and restarts the private store, then
 restores on a separate socket. The old checkpoint cannot acquire the held
 generation. Two independent connections compete for the restored store and
 only the stored winner proceeds. The held and restored inventories have
-identical key, DUMP and PEXPIRETIME tuples. The entire inventory is also
-checked before and after all restored replays and denials.
+identical key, DUMP and PEXPIRETIME tuples. Research cancellation,
+acknowledgement and denials preserve that full inventory during replay.
+A successful staged composition replay can refresh two derived research
+indexes. The recent index keeps the same DUMP bytes and renews its
+24-hour deadline within the bracketed Valkey TIME observations. The ready
+index keeps the same members, unrelated scores and persistent lifetime.
+Only the composed job's score may advance, within the same time bracket.
+All other keys, values and deadlines remain identical. Negative controls
+reject a changed unrelated score or durable deadline.
 
 The native evidence contains the exact synthetic legacy mutation bytes,
 old observation fields and digest-bound rollback image for a separate
