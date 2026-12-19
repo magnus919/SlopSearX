@@ -454,6 +454,36 @@ jobs:
             echo "$staged"
             exit 1
           fi
+      - name: Reconcile native O05 portal browser successors
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          cargo build --locked -p ssx-http --example t02_fixture --message-format=json-render-diagnostics > "$TMPDIR/o05-theme-build.jsonl"
+          node="$(command -v node)"
+          test -x "$node"
+          run="$TMPDIR/o05-browser"
+          mkdir -m 0700 "$run" "$run/home" "$run/home/bin"
+          ln -s -- "$node" "$run/home/bin/node"
+          host_netns="$(/usr/bin/readlink /proc/self/ns/net)"
+          uid="$(/usr/bin/id -u)"
+          gid="$(/usr/bin/id -g)"
+          test "$uid" -ne 0
+          # Only fixed system setup runs with privilege, in a private namespace.
+          sudo -n /usr/bin/unshare --net --pid --fork --kill-child --mount-proc -- /bin/bash -ceu '
+            host_netns=$1
+            uid=$2
+            gid=$3
+            shift 3
+            test "$host_netns" != "$(/usr/bin/readlink /proc/self/ns/net)"
+            /usr/sbin/ip link set lo up
+            exec /usr/bin/setpriv --reuid "$uid" --regid "$gid" --clear-groups --no-new-privs \
+              --bounding-set=-all --inh-caps=-all --ambient-caps=-all -- /usr/bin/env -i "$@"
+          ' bash "$host_netns" "$uid" "$gid" \
+            HOME="$run/home" PATH="$run/home/bin" TMPDIR="$run" LANG=C.UTF-8 \
+            PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH" \
+            "$node" "$T03_BROWSER_DIR/o05-browser.mjs" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+            "$T03_EVIDENCE_DIR" "$CARGO_TARGET_DIR" "$TMPDIR/o05-theme-build.jsonl" "$host_netns" "$uid"
+          test -s "$T03_EVIDENCE_DIR/O05-browser.json"
       - name: Retain T03 browser and Rust evidence
         if: always()
         uses: actions/upload-artifact@v7

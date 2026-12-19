@@ -633,8 +633,8 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => G04_FINAL_CATALOG_BYTES,
-        (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CONSTRAINED_CI_WORKFLOW_BYTES,
+        (PATH, PRIOR_BYTES) => O05_BROWSER_CATALOG_BYTES,
+        (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => O05_BROWSER_CI_BYTES,
         _ => expected,
     }
 }
@@ -656,6 +656,37 @@ fn reverse_integration_edits(
         return Err("O02 CI successor: exact reconstructed predecessor required".into());
     }
     Ok(raw)
+}
+
+const O05_BROWSER_CATALOG_BYTES: usize = 303320;
+const O05_BROWSER_CATALOG_SHA: &str =
+    "da85f6e1a663430f92c64d669bc8f3207a67b3a4d972007ec335bf09c7120fa4";
+const O05_BROWSER_CATALOG_EDITS: &[(usize, usize)] = &[(283471, 1560)];
+
+const O05_BROWSER_CI_BYTES: usize = 24664;
+const O05_BROWSER_CI_SHA: &str = "7f1e573e149769682a143c181d70f6ac06b42f4eabb4cc762d546437606eb02d";
+const O05_BROWSER_CI_EDITS: &[(usize, usize)] = &[(18307, 1668)];
+
+fn o05_browser_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
+    reverse_integration_edits(
+        raw,
+        O05_BROWSER_CATALOG_BYTES,
+        O05_BROWSER_CATALOG_SHA,
+        G04_FINAL_CATALOG_BYTES,
+        G04_FINAL_CATALOG_SHA,
+        O05_BROWSER_CATALOG_EDITS,
+    )
+}
+
+fn o05_browser_ci_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
+    reverse_integration_edits(
+        raw,
+        O05_BROWSER_CI_BYTES,
+        O05_BROWSER_CI_SHA,
+        CONSTRAINED_CI_WORKFLOW_BYTES,
+        CONSTRAINED_CI_WORKFLOW_SHA,
+        O05_BROWSER_CI_EDITS,
+    )
 }
 
 const O05_HTTP_CATALOG_BYTES: usize = 301341;
@@ -1190,7 +1221,7 @@ fn w09_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
 pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u8>> {
     if path == CI_WORKFLOW_PATH && expected == AUDITED_CI_WORKFLOW_BYTES {
         let raw = reverse_integration_edits(
-            raw,
+            o05_browser_ci_prior(raw)?,
             CONSTRAINED_CI_WORKFLOW_BYTES,
             CONSTRAINED_CI_WORKFLOW_SHA,
             CI_WORKFLOW_BYTES,
@@ -1209,6 +1240,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
+    let raw = o05_browser_catalog_prior(raw)?;
     let raw = g04_final_catalog_prior(raw)?;
     let raw = g04_identity_catalog_prior(o05_http_catalog_prior(raw)?)?;
     let raw = o04_archive_upgrade_catalog_prior(raw)?;
@@ -1355,6 +1387,15 @@ pub(super) fn controls(root: &std::path::Path) {
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
     let current_width = raw.len();
+    let before_browser = o05_browser_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_browser), G04_FINAL_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_browser.clone()).is_err());
+    for position in [0, O05_BROWSER_CATALOG_EDITS[0].0] {
+        let mut drift = raw.clone();
+        drift[position] ^= 1;
+        assert!(o05_browser_catalog_prior(drift).is_err());
+    }
+    let raw = before_browser;
     let before_final = g04_final_catalog_prior(raw.clone()).unwrap();
     assert_eq!(hash(&before_final), O05_HTTP_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_final.clone()).is_err());
@@ -1614,7 +1655,16 @@ pub(super) fn controls(root: &std::path::Path) {
     )
     .unwrap();
     assert_eq!(hash(&audit_workflow), AUDITED_CI_WORKFLOW_SHA);
-    let mut unbound = ci_workflow.clone();
+    assert_eq!(
+        physical_bytes(CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES),
+        ci_workflow.len()
+    );
+    let mut unbound = o05_browser_ci_prior(ci_workflow.clone()).unwrap();
+    assert_eq!(hash(&unbound), CONSTRAINED_CI_WORKFLOW_SHA);
+    assert!(project(CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES, unbound.clone()).is_err());
+    let mut drift = ci_workflow.clone();
+    drift[O05_BROWSER_CI_EDITS[0].0] ^= 1;
+    assert!(o05_browser_ci_prior(drift).is_err());
     for &(offset, len) in PYTHON_CONSTRAINT_EDIT.iter().rev() {
         unbound.drain(offset..offset + len);
     }
