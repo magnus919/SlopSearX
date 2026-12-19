@@ -19,9 +19,20 @@ pub(super) use invocation::dispatch;
 
 type Result<T> = std::result::Result<T, String>;
 
+const GATE_ORACLE: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../docs/rust-rewrite/o08/gate-oracle-v1.json"
+));
+
 fn digest(raw: &[u8]) -> String {
     use sha2::{Digest, Sha256};
-    format!("{:x}", Sha256::digest(raw))
+    use std::fmt::Write as _;
+    Sha256::digest(raw)
+        .iter()
+        .fold(String::with_capacity(64), |mut hex, byte| {
+            write!(&mut hex, "{byte:02x}").expect("formatting a byte into a String");
+            hex
+        })
 }
 
 fn canonical(value: &Value) -> Result<Vec<u8>> {

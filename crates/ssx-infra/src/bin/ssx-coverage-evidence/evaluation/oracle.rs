@@ -6,10 +6,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 fn fixture() -> Value {
-    let raw = include_bytes!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/rust-rewrite/o08/gate-oracle-v1.json"
-    ));
+    let raw = super::GATE_ORACLE;
     assert_eq!(
         digest(raw),
         "5ca5065fecc1a7a9bde776693e5f23baac3aa7ae672d8eddf7dbca89b99c1408"

@@ -18,16 +18,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const PHASES: [&str; 7] = [
-    "acquisition",
-    "late-registration",
-    "source-capture",
-    "reference-closure",
-    "selector",
-    "paired-answer-material",
-    "answer-execution",
-];
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CloseoutPins {
@@ -79,16 +69,8 @@ impl CloseoutPins {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Origin {
-    NativeOperator {
-        terminal: Pin,
-        configuration: Pin,
-        phases: Vec<Pin>,
-        selector_terminal: Pin,
-        answer_terminal: Pin,
-    },
-    SyntheticFixture {
-        binding: Pin,
-    },
+    NativeOperator { selector_terminal: Pin },
+    SyntheticFixture { binding: Pin },
 }
 
 #[derive(Deserialize)]
@@ -159,9 +141,8 @@ fn verify_grade_contents(receipt: &Value, phase: &str, stage: &str, outputs: &Va
         || receipt["semantic_grade"] != false
         || receipt["quality_credit"] != false
         || receipt["closed_outputs_sha256"] != super::digest(&super::canonical(outputs)?)
-        || receipt["submissions"]
-            .as_array()
-            .is_none_or(|rows| rows.is_empty())
+        || receipt["submissions"] != json!([{"fixture":"independent sealed synthetic assessment"}])
+        || receipt.get("closed_source_outputs_sha256") != Some(&Value::Null)
     {
         return Err(
             "independently sealed grade closure does not bind the exact phase and outputs".into(),
@@ -179,117 +160,76 @@ fn grade_closure(pin: &Pin, phase: &str, stage: &str, outputs: &Value) -> Result
     )
 }
 
-fn phase_documents(
-    terminal_declaration: &Value,
-    pins: &[Pin],
-    expected_dir: &Path,
-) -> Result<Vec<Value>> {
-    let phases = terminal_declaration["phases"]
-        .as_array()
-        .ok_or("native operator phase inventory missing")?;
-    if phases.len() != PHASES.len() || pins.len() != PHASES.len() {
-        return Err("native operator phase inventory incomplete".into());
+fn verify_synthetic_scope(input: &Value) -> Result<()> {
+    let oracle = super::decode(super::GATE_ORACLE)?;
+    let expected = &oracle["input"];
+    for field in [
+        "tasks",
+        "navigation",
+        "task_catalogs",
+        "reference_outputs",
+        "stability_orders",
+        "navigation_observations",
+    ] {
+        if input[field] != expected[field] {
+            return Err(format!(
+                "input differs from the exact synthetic evaluation oracle: {field}"
+            ));
+        }
     }
-    PHASES
-        .into_iter()
-        .zip(phases)
-        .zip(pins)
-        .map(|((phase, row), pin)| {
-            let name = format!("phase-{phase}.json");
-            if row["phase"] != phase
-                || row["status"] != "evidence-retained"
-                || row["file"] != name
-                || row["sha256"] != pin.sha256
-                || pin.path.file_name() != Some(OsStr::new(&name))
-                || pin.path.parent() != Some(expected_dir)
-            {
-                return Err(format!(
-                    "native operator phase custody mismatch for {phase}"
-                ));
-            }
-            canonical_document(&pin.read(4_000_000)?)
-        })
-        .collect()
+    for (field, binding) in [
+        ("selector", "reference_grade_receipt_sha256"),
+        ("answer_outputs", "preassessment_receipt_sha256"),
+    ] {
+        let mut sealed = expected[field].clone();
+        sealed[binding] = input[field][binding].clone();
+        if input[field] != sealed {
+            return Err(format!(
+                "input differs from the exact synthetic evaluation oracle: {field}"
+            ));
+        }
+    }
+    Ok(())
 }
 
-fn verify_origin(manifest: &Manifest, input: &Inputs, binary_pin: &str) -> Result<String> {
+fn synthetic_origin(manifest: &Manifest) -> Result<&Pin> {
     match &manifest.origin {
-        Origin::NativeOperator {
-            terminal,
-            configuration,
-            phases,
-            selector_terminal,
-            answer_terminal,
-        } => {
-            let bytes = terminal.read(4_000_000)?;
-            let declaration = canonical_document(&bytes)?;
-            if declaration["schema"] != "coverage-native-operator-execution/1"
-                || declaration["status"] != "awaiting-independent-verification"
-                || declaration["source_revision"] != manifest.source_revision
-                || declaration["stage_uuid"] != manifest.stage_uuid
-                || declaration["config_sha256"] != configuration.sha256
-                || declaration["executable_sha256"] != binary_pin
-                || declaration["authority_created"] != false
-                || declaration["quality_credit"] != false
-                || declaration["terminal_gate"] != "not-calculated"
-                || terminal.path.file_name() != Some(OsStr::new("operator-execution.json"))
-            {
-                return Err("native operator origin does not match signed stage, source, config or executable".into());
-            }
-            let original_config = canonical_document(&configuration.read(4_000_000)?)?;
-            if original_config["stage_uuid"] != manifest.stage_uuid
-                || original_config["packet_stage_uuid"] != manifest.packet_stage_uuid
-                || original_config["source_revision"] != manifest.source_revision
-                || original_config["stage_kind"] != manifest.stage_kind
+        Origin::SyntheticFixture { binding } => Ok(binding),
+        Origin::NativeOperator { selector_terminal } => {
+            let terminal = canonical_document(&selector_terminal.read(4_000_000)?)?;
+            let valid_rows = super::resources::operation_schedule()
+                .into_iter()
+                .map(|id| json!({"operation_id":id,"state":"complete-success"}))
+                .collect::<Vec<_>>();
+            if terminal["schema"] != "coverage-jev-terminal-inventory/1"
+                || terminal["stage_uuid"] != manifest.stage_uuid
+                || terminal["source_revision"] != manifest.source_revision
+                || terminal["status"] != "all-registered-calls-complete"
+                || terminal["all_calls_complete"] != true
+                || terminal.get("terminal_reason") != Some(&Value::Null)
+                || terminal["operations"] != json!(valid_rows)
             {
                 return Err(
-                    "native operator origin configuration differs from the evaluated stage".into(),
+                    "retained native selector terminal identity or complete schedule is invalid"
+                        .into(),
                 );
             }
-            let dir = terminal
-                .path
-                .parent()
-                .ok_or("native operator origin directory missing")?;
-            custody::private_directory(dir)?;
-            let evidence = phase_documents(&declaration, phases, dir)?;
-            let selection = canonical_document(&selector_terminal.read(4_000_000)?)?;
-            let answer = canonical_document(&answer_terminal.read(4_000_000)?)?;
-            let answer_identity = &evidence[6]["execution"];
-            if evidence[3]["reference_grade_receipt_sha256"] != manifest.reference_closure.sha256
-                || evidence[4]["selector_terminal_sha256"] != selector_terminal.sha256
-                || input.selector["terminal_inventory_sha256"] != selector_terminal.sha256
-                || selection["stage_uuid"] != manifest.stage_uuid
-                || selection["source_revision"] != manifest.source_revision
-                || answer_identity["status"]
-                    != "complete-structurally-valid-not-semantically-graded"
-                || answer_identity["result_sha256"] != answer_terminal.sha256
-                || answer["schema"] != "coverage-answer-stage-result/1"
-                || answer["stage_uuid"] != manifest.stage_uuid
-                || answer["source_revision"] != manifest.source_revision
-                || answer["status"] != answer_identity["status"]
-                || answer["owned_http_calls"] != answer_identity["owned_http_calls"]
-                || answer["terminal_reason"] != Value::Null
-                || answer["semantic_grade"] != false
-            {
-                return Err("independent evaluation is not attached to the retained O07 reference, selector and answer phases".into());
-            }
-            Ok(terminal.sha256.clone())
-        }
-        Origin::SyntheticFixture { binding } => {
-            let document = canonical_document(&binding.read(16_384)?)?;
-            let expected = json!({"schema":"slopsearx-o08-synthetic-evaluation-origin/1","source_revision":manifest.source_revision,
-                "stage_uuid":manifest.stage_uuid,"packet_stage_uuid":manifest.packet_stage_uuid,
-                "configuration_sha256":manifest.configuration.sha256,"executable_sha256":binary_pin,
-                "reference_grade_receipt_sha256":manifest.reference_closure.sha256,
-                "answer_grade_receipt_sha256":manifest.answer_closure.sha256,"quality_credit":false,"provider_calls":0});
-            if document != expected {
-                return Err(
-                    "synthetic evaluation origin does not bind the complete sealed input".into(),
-                );
-            }
-            Ok(binding.sha256.clone())
+            Err("native operator scoring is unavailable without independent retained selector and grade closure evidence".into())
         }
     }
+}
+
+fn verify_origin(manifest: &Manifest, binding: &Pin, binary_pin: &str) -> Result<String> {
+    let document = canonical_document(&binding.read(16_384)?)?;
+    let expected = json!({"schema":"slopsearx-o08-synthetic-evaluation-origin/1","source_revision":manifest.source_revision,
+        "stage_uuid":manifest.stage_uuid,"packet_stage_uuid":manifest.packet_stage_uuid,
+        "configuration_sha256":manifest.configuration.sha256,"executable_sha256":binary_pin,
+        "reference_grade_receipt_sha256":manifest.reference_closure.sha256,
+        "answer_grade_receipt_sha256":manifest.answer_closure.sha256,"quality_credit":false,"provider_calls":0});
+    if document != expected {
+        return Err("synthetic evaluation origin does not bind the complete sealed input".into());
+    }
+    Ok(binding.sha256.clone())
 }
 
 fn evaluate(manifest: Manifest, manifest_pin: &str, finalizing: bool) -> Result<Value> {
@@ -307,6 +247,7 @@ fn evaluate(manifest: Manifest, manifest_pin: &str, finalizing: bool) -> Result<
         &manifest.source_revision,
         Some(&manifest.source_closure_sha256),
     )?;
+    let synthetic_binding = synthetic_origin(&manifest)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -336,10 +277,10 @@ fn evaluate(manifest: Manifest, manifest_pin: &str, finalizing: bool) -> Result<
     {
         return Err("independent evaluation configuration or material lock mismatch".into());
     }
-    let input: Inputs = serde_json::from_value(canonical_document(
-        &manifest.evaluation_input.read(4_000_000)?,
-    )?)
-    .map_err(|_| "independent evaluation input shape invalid")?;
+    let input_document = canonical_document(&manifest.evaluation_input.read(4_000_000)?)?;
+    verify_synthetic_scope(&input_document)?;
+    let input: Inputs = serde_json::from_value(input_document)
+        .map_err(|_| "independent evaluation input shape invalid")?;
     if input.stage_kind != manifest.stage_kind
         || input.source_stage_uuid != manifest.stage_uuid
         || input.packet_stage_uuid != manifest.packet_stage_uuid
@@ -387,7 +328,7 @@ fn evaluate(manifest: Manifest, manifest_pin: &str, finalizing: bool) -> Result<
         &manifest.packet_stage_uuid,
         &input.answer_outputs,
     )?;
-    let origin = verify_origin(&manifest, &input, &build.binary_sha256)?;
+    let origin = verify_origin(&manifest, synthetic_binding, &build.binary_sha256)?;
     let gate_input = canonical_document(&manifest.gate_input.read(1_000_000)?)?;
     if gate_input["stage_uuid"] != manifest.stage_uuid
         || gate_input["scope"] != "mixed-workload-only"
@@ -517,8 +458,8 @@ mod tests {
         let outputs = json!({"cards":{"D27-R01":{}}});
         let mut receipt = json!({
             "schema":"coverage-grade-closure-receipt/1","phase":"preassessment","stage_uuid":"00000000-0000-0000-0000-000000000001",
-            "status":"complete","semantic_grade":false,"quality_credit":false,"submissions":[{"fixture":"independent closure"}],
-            "closed_outputs_sha256":super::super::digest(b"O07 synthetic preassessment"),
+            "status":"complete","semantic_grade":false,"quality_credit":false,"submissions":[{"fixture":"independent sealed synthetic assessment"}],
+            "closed_outputs_sha256":super::super::digest(b"O07 synthetic preassessment"),"closed_source_outputs_sha256":null,
         });
         let stage = "00000000-0000-0000-0000-000000000001";
         assert!(verify_grade_contents(&receipt, "preassessment", stage, &outputs).is_err());
@@ -527,5 +468,7 @@ mod tests {
         ));
         assert!(verify_grade_contents(&receipt, "preassessment", stage, &outputs).is_ok());
         assert!(verify_grade_contents(&receipt, "answer", stage, &outputs).is_err());
+        receipt["submissions"] = json!([{"fixture":"substituted grader"}]);
+        assert!(verify_grade_contents(&receipt, "preassessment", stage, &outputs).is_err());
     }
 }

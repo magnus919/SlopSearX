@@ -475,3 +475,36 @@ pub(super) fn filter_assessor(answers: &Value, assessor: &str, ids: &[&str]) -> 
             .collect(),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn intermediate_ndcg_matches_original_nonideal_orders() {
+        let task =
+            json!({"task_id":"intermediate-ndcg","card_ids":["a","b","c"],"facet_ids":["f1","f2"]});
+        let orders = json!({"w0":["b","a","c"],"candidate":["a","c","b"]});
+        let grades = json!([
+            {"card_id":"a","lead":3,"facets":["f1"]},
+            {"card_id":"b","lead":2,"facets":["f2"]},
+            {"card_id":"c","lead":0,"facets":[]},
+        ]);
+        let quality = json!({"useful_lead_grade_minimum":2,"per_case_delta_minimum":-0.1});
+        let observed = ranking_case(&task, &orders, &grades, &quality, true);
+        assert_eq!(observed.passed, Some(true));
+        for (field, expected) in [
+            ("w0", 0.8339912323981488_f64),
+            ("candidate", 0.95583058934618),
+        ] {
+            assert!(
+                (observed.metrics[field]["ndcg10"].as_f64().unwrap() - expected).abs()
+                    <= f64::EPSILON
+            );
+        }
+        assert!(
+            (observed.metrics["delta"].as_f64().unwrap() - 0.12183935694803127).abs()
+                <= f64::EPSILON
+        );
+    }
+}

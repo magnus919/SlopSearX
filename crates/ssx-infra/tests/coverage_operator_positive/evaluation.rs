@@ -39,6 +39,9 @@ enum Case {
     Unknown,
     Placeholder,
     SubstitutedOrigin,
+    ShortenedFacets,
+    RetainedNative,
+    SubstitutedNativeProjection,
 }
 
 struct Fixture {
@@ -120,8 +123,38 @@ impl Fixture {
                     .unwrap()
                     .remove("brave");
             }
+            Case::ShortenedFacets => {
+                inputs["answer_outputs"]["answers"]["D27-R01"]["candidate"]["R1"]["tasks"][0]["arms"][0]
+                    ["facet_assessments"].as_array_mut().unwrap().truncate(1);
+            }
+            Case::SubstitutedNativeProjection => {
+                inputs["selector"]["research_orders"]["D27-R01"]["w0"]
+                    .as_array_mut()
+                    .unwrap()
+                    .swap(0, 1);
+                inputs["selector"]["operation_rows"]
+                    .as_array_mut()
+                    .unwrap()
+                    .swap(0, 1);
+                inputs["stability_orders"] = json!({});
+                inputs["navigation_observations"] = json!({});
+            }
             _ => {}
         }
+        let native_terminal = matches!(
+            case,
+            Case::RetainedNative | Case::SubstitutedNativeProjection
+        )
+        .then(|| {
+            let path = self.evidence.join("selector-terminal.json");
+            let raw = fs::read(&path).unwrap();
+            let terminal = exact::decode(&raw).unwrap();
+            inputs["source_stage_uuid"] = terminal["stage_uuid"].clone();
+            inputs["selector"]["stage_uuid"] = terminal["stage_uuid"].clone();
+            let terminal_pin = sha256(&raw);
+            inputs["selector"]["terminal_inventory_sha256"] = json!(terminal_pin);
+            json!({"path":path,"sha256":terminal_pin})
+        });
         let packet = inputs["packet_stage_uuid"].clone();
         let stage = inputs["source_stage_uuid"].clone();
         let reference_hash = if matches!(case, Case::Placeholder) {
@@ -209,13 +242,22 @@ impl Fixture {
                 "stage_started_monotonic":100.0,"observed_monotonic":100.0+lower.as_f64().unwrap(),"stage_deadline_seconds":28800.0,
             }),
         );
+        let origin_kind = if let Some(terminal) = native_terminal {
+            json!({"kind":"native_operator","selector_terminal":terminal})
+        } else {
+            json!({"kind":"synthetic_fixture","binding":origin})
+        };
+        let origin_pin = match origin_kind["kind"].as_str() {
+            Some("native_operator") => &origin_kind["selector_terminal"]["sha256"],
+            _ => &origin_kind["binding"]["sha256"],
+        };
         let gate_input = record(
             directory,
             "gate-input-manifest.json",
             &json!({
                 "stage_uuid":stage,"scope":"mixed-workload-only","protocol_sha256":self.material["protocol_sha256"],
                 "cohorts_sha256":self.material["cohorts_sha256"],"band_companion_sha256":self.material["band_companion_sha256"],
-                "source_closure_sha256":source_closure,"origin_sha256":origin["sha256"],"evaluation_inputs_sha256":inputs_pin["sha256"],
+                "source_closure_sha256":source_closure,"origin_sha256":origin_pin,"evaluation_inputs_sha256":inputs_pin["sha256"],
                 "resource_evidence":inputs["resource_evidence"],"pending_time_receipt_sha256":pending["sha256"],
                 "resource_evidence_receipt_sha256":resource["sha256"],
             }),
@@ -226,7 +268,7 @@ impl Fixture {
             "source_closure_sha256":source_closure,"material_set":METHOD,"companion_registered":true,
             "checkout":self.checkout,"executable":BINARY,
             "locked_build":{"path":self.locked_build,"sha256":sha256(&fs::read(&self.locked_build).unwrap())},
-            "configuration":config,"origin":{"kind":"synthetic_fixture","binding":origin},"evaluation_input":inputs_pin,
+            "configuration":config,"origin":origin_kind,"evaluation_input":inputs_pin,
             "gate_input":gate_input,"reference_closure":reference,"answer_closure":answer,"closeout":null
         });
         (manifest, resource, pending)
@@ -410,6 +452,21 @@ fn signed_evaluation_and_finalization_match_original_oracle_in_isolation() {
             Case::Placeholder,
             "sealed grade closure",
         ),
+        (
+            "shortened-facets",
+            Case::ShortenedFacets,
+            "exact synthetic evaluation oracle: answer_outputs",
+        ),
+        (
+            "retained-native",
+            Case::RetainedNative,
+            "native operator scoring is unavailable",
+        ),
+        (
+            "substituted-native-projection",
+            Case::SubstitutedNativeProjection,
+            "native operator scoring is unavailable",
+        ),
     ] {
         let directory = scratch.0.join(label);
         let (manifest, _, _) = fixture.prepare(&directory, case);
@@ -429,6 +486,7 @@ fn signed_evaluation_and_finalization_match_original_oracle_in_isolation() {
             "binary_sha256":fixture.stage_source["binary"]["sha256"],"status":"passed","production_authority":false,
             "all_nine_gates_recomputed":true,"known_failure":true,"unknown_observation":true,"independent_closeout":true,
             "exact_deadline_refused":true,"substituted_origin_refused":true,"placeholder_refused":true,
+            "shortened_facets_refused":true,"retained_native_refused":true,"substituted_native_projection_refused":true,
             "non_loopback_ipv4_denied":true,"non_loopback_ipv6_denied":true,
         }),
     );

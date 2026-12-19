@@ -16,6 +16,7 @@ const REQUIRED_TESTS: &[&str] = &[
     "evaluation::oracle::native_calculator_matches_original_independent_gates_and_missing_failure_controls",
     "evaluation::oracle::original_v2_finalization_is_byte_bound_and_exact_deadline_is_refused",
     "evaluation::invocation::tests::native_preassessment_placeholder_cannot_promote_closed_outputs",
+    "evaluation::scores::tests::intermediate_ndcg_matches_original_nonideal_orders",
 ];
 const PROTECTED_TEST: &str =
     "positive::evaluation::signed_evaluation_and_finalization_match_original_oracle_in_isolation";
@@ -117,40 +118,24 @@ fn sha256_value(value: &Value) -> bool {
     })
 }
 
-fn protected(directory: &Path, o07_path: &Path, source: &str, files: &[Value]) -> Result<Value> {
+fn protected(
+    root: &Path,
+    directory: &Path,
+    o07_path: &Path,
+    source: &str,
+    files: &[Value],
+) -> Result<Value> {
     let o07 = read_json(o07_path, 16_000_000)?;
-    let expected_targets = BTreeMap::from([
-        ("bin:ssx-coverage-replay", 147),
-        ("integration:coverage_acquisition_schedule", 27),
-        ("integration:coverage_engine_replay", 2),
-        ("integration:coverage_operator_checkout", 24),
-        ("integration:coverage_operator_inputs", 41),
-        ("integration:coverage_study_preflight", 2),
-        ("integration:o07_migration_ledger", 8),
-    ]);
-    let mut observed = BTreeMap::new();
-    for row in o07["commands"].as_array().ok_or("O07 commands missing")? {
-        if let Some(target) = row.get("O07_selected_test_target") {
-            let name = target["target"]
-                .as_str()
-                .ok_or("O07 target identity absent")?;
-            let completed = target["completed_test_lines"]
-                .as_array()
-                .ok_or("O07 completion inventory absent")?;
-            if observed.insert(name, completed.len()).is_some() {
-                return Err("duplicate joined O07 target".into());
-            }
-        }
-    }
-    if o07["plan_id"] != "O07"
+    if o07["schema_version"] != 1
+        || o07["plan_id"] != "O07"
         || o07["status"] != "passed"
         || o07["source"]["head"] != source
         || o07["source"]["working_tree"] != ""
         || o07["source"]["files"] != json!(files)
-        || observed != expected_targets
     {
         return Err("O08 requires exact same-source O07 executable evidence".into());
     }
+    let observed = super::o07::verify_linux_receipt_targets(root, &o07)?;
     let selection = read_json(
         &directory.join("O08-selector-evidence/summary.json"),
         64 * 1024,
@@ -271,6 +256,9 @@ fn protected(directory: &Path, o07_path: &Path, source: &str, files: &[Value]) -
             "exact_deadline_refused",
             "substituted_origin_refused",
             "placeholder_refused",
+            "shortened_facets_refused",
+            "retained_native_refused",
+            "substituted_native_projection_refused",
             "non_loopback_ipv4_denied",
             "non_loopback_ipv6_denied",
         ]
@@ -347,7 +335,7 @@ pub(super) fn cli(args: &[String]) -> Result<()> {
         for name in REQUIRED_TESTS {
             exact_pass(&output, name)?;
         }
-        records.push(protected(proof, o07, head.trim(), &files)?);
+        records.push(protected(&root, proof, o07, head.trim(), &files)?);
         if command(&root, "git", &["rev-parse", "HEAD"], &mut identity)? != head
             || !command(
                 &root,
