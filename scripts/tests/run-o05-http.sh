@@ -64,8 +64,9 @@ if ! jq -e --arg sha "$GITHUB_SHA" --arg map_blob "$map_blob" --arg map_sha "$ma
   and ([.commands[] | select(.role == "o05-executed-native-http-replacements"
     and .assignment_map.git_blob == $map_blob and .assignment_map.sha256 == $map_sha
     and .assignment_map.index_stage == 0
-    and .case_scope.source_case_count == 162 and (.case_scope.completed | length) == 154
-    and (.case_scope.deferred | length) == 8)] | length) == 1
+    and .case_scope.source_case_count == 162 and (.case_scope.completed | length) == 162
+    and (.case_scope.deferred | length) == 0
+    and ([.tail_proof.records[]] | length) == 8)] | length) == 1
 ' "$evidence" >/dev/null; then
     jq -c '{status,error, failed_commands:[.commands[] | select(.program and .exit_code != 0) | {program,args,exit_code}][-5:]}' "$evidence" >&2
     exit 1
@@ -73,4 +74,4 @@ fi
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 test -z "$(git status --porcelain)"
 test "$(git hash-object -- scripts/tests/run-o05-http.sh)" = "$(git rev-parse "$GITHUB_SHA:scripts/tests/run-o05-http.sh")"
-printf '%s\n' "O05 ran 154 exact HTTP successors and the retained saved-search test; overall O05 remains incomplete."
+printf '%s\n' "O05 ran 162 exact HTTP successors and the retained saved-search test; overall O05 remains incomplete."

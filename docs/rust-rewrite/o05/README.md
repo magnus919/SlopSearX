@@ -13,7 +13,7 @@ incomplete, with Python retirement and release qualification tracked separately.
 | --- | --- |
 | F01 Python source dispositions and contract inventory | Check the accepted F01 source inventory. Compare the live Python test paths and changed bytes with the reviewed Git baseline. Report unreviewed additions, removals and changes even when the number of paths agrees. Record index and working-tree deletions separately, including staged deletions whose file returns untracked. Identify each module and retain its F01 regression references and existing successor evidence. |
 | A06 cross-surface source discovery | Retain exact source test identities and function hashes. Unreviewed rows remain open. Coverage and evaluation cases keep their existing O07 and O08 handoffs. |
-| T02 HTTP source nodes and original witnesses | Reconcile all 162 retained Python nodes with the reviewed [HTTP successor map](http-successors.json). Admit 154 exact successors after execution and retain eight explicit deferrals. |
+| T02 HTTP source nodes and original witnesses | Reconcile all 162 retained Python nodes with the reviewed [HTTP successor map](http-successors.json). Admit all 162 exact successors after execution. The HTTP subset does not complete O05. |
 | W00 workflow discovery | Bind the exact original row for the recent saved-search test and record the executed W10 case as its successor. Other cases in the same Python module remain open. |
 | Optional and legacy wire clients | Preserve the source-bound standalone `ssx` script in its existing manual-only client job. The independent Python Playwright theme test still runs in required legacy CI. Its native evidence transition remains open. Neither Python client is invoked by O05. |
 
@@ -51,20 +51,21 @@ stored definitions and ordering unchanged.
 
 The O05 map covers both `tests/test_server.py` and
 `tests/test_searxng_api_contract.py`. Every covered node names either a
-distinct case in a new native test or the exact reviewed T02 completion
-IDs. The gate checks the retained source identities and the committed
+distinct case in a native test or the exact reviewed T02 completion IDs. The gate checks the retained source identities and the committed
 stage-zero map before and after running the full T02 corpus. The receipt
 includes the digest of the exact parsed map. The verifier rejects missing,
 duplicate or wrongly associated T02 witnesses, including a different request
-method or route from the same frozen group. A deferred row retains a
-specific reason and original owner.
+method or route from the same frozen group. A future deferred row must name the
+reason and original owner.
 
 | Cases | Executed proof |
 | --- | --- |
 | 79 | Independent client and counted synthetic Rust HTTP server. This covers all 24 absolute-date denials and 24 date-forwarding rows, repeated or lossy filter inputs, the strict SafeSearch policy, input errors, and per-request counter and histogram deltas. |
 | 42 | Real packaged `ssx-server` startups and private Valkey. The suite varies the saved search, event, receipt, dossier and research flags using an isolated npm fixture. It checks the pinned response matrix in both research states, required result fields and the format allowlist. The audited OpenAlex date-window denial must finish without dispatch. The T02 receipt supplies the original literal parsed-URL fixture. |
 | 33 | Individually selected raw T02 receipts captured and verified in the same no-Python execution. The verifier checks top-level health status and version, the exact plain-text healthz body, and the cold/warm cache markers, stable URLs and dispatch count for each format order. |
-| 8 deferred | Portal controls, actual OpenAlex publication filtering, credential propagation, startup budget, mixed surrogate input, and separate per-outcome failure accounting for panic and cancellation. Earlier issue-specific proofs remain available for a future O05 join. |
+| 2 | Reuse the exact T03 native fixture and its inherited scope and date test. The archived wire includes the original scope, pagination and date-form assertions. Same-revision T03 browser acceptance separately exercises progressive explanations, pagination and form, JSON and YAML navigation. |
+| 3 | Guarded packaged startup with private Valkey and actual OpenAlex and Brave adapters. Inspect the leap-day filter sent by OpenAlex and the HTTP result after all five upstream date variants. Observe the synthetic Brave startup key only in the private request header. Exercise the production startup and HTTP composition with a mutable input source. The active service and its public HTTP responses retain the original budget after the source changes. The original startup source is read once. A fresh resolution against the changed inputs selects a different engine, and a second production composition confirms that change. |
+| 3 | Direct execution of the native HTTP handler preserves separate panic and task-abort propagation and increments each failure series exactly once per request. A real loopback HTTP search takes escaped U+D800 through the existing adapter-source parser and payload-only projection and returns the canonical U+FFFD in HTTP 200. Ordinary Unicode-scalar projection still rejects the raw surrogate. |
 
 The packaged fixture checks live process behavior with cleared environments
 and pinned loopback endpoints. The enclosing namespace has only loopback
