@@ -209,7 +209,7 @@ async fn seed_research(store: &Store<'_>, now: f64) {
         ..Default::default()
     };
     let authorized = policy()
-        .authorize(&ScopeProposal::from_research_query(&query))
+        .authorize(ScopeProposal::from_research_query(&query))
         .expect("the synthetic W10 research query uses an admitted intent and scope");
     assert_eq!(authorized.preview().scope.selected_engines, query.engines);
     let job = ResearchJob {
