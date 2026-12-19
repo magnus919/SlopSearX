@@ -33,7 +33,28 @@ parser="$binary_dir/ssx-atom-parser"
 test -x "$operator" && test -x "$parser"
 sha256sum "$test_bin" "$operator" "$parser" > "$evidence/binary-pins.txt"
 test_root=$(mktemp -d "$RUNNER_TEMP/o07-operator.XXXXXX")
-trap 'rm -rf -- "$test_root"' EXIT
+gate_started=0
+gate_finished=0
+gate_retirement_attempted=0
+cleanup() {
+  local status=$?
+  if (( gate_finished && ! gate_retirement_attempted )); then
+    if ! retire_gate_outputs && (( status == 0 )); then
+      status=1
+    fi
+  fi
+  if (( ! gate_started || gate_finished )); then
+    if ! rm -rf -- "$test_root" && (( status == 0 )); then
+      status=1
+    fi
+  else
+    echo "O07 child may still be active; leave its scratch to runner cleanup" >&2
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 mkdir -m 700 "$test_root/tmp" "$test_root/retained"
 printf '%s\n' '127.0.0.1 localhost api.github.com export.arxiv.org api.openalex.org en.wikipedia.org candidate.example api.typesafe.ai' > "$test_root/hosts"
 host_netns=$(/usr/bin/readlink /proc/self/ns/net)
@@ -181,6 +202,59 @@ printf '%s\n' '[profile.test.package.ssx-infra]' 'debug = 0' 'strip = "debuginfo
 cp "$gate_root/cargo/config.toml" "$evidence/O07-full-cargo.toml"
 test -d "$cargo_home/registry" && test -x "$toolchain_bin/rustc"
 test -z "$(git --no-optional-locks status --porcelain=v1 --untracked-files=all)"
+test "$target_dir" = "$PWD/target"
+target_debug="$target_dir/debug"
+test "$binary_dir" = "$target_debug"
+test "$(realpath -e -- "$target_debug")" = "$target_debug"
+
+# This runner step is the only writer to this target while the isolated
+# Cargo child runs. Later steps build with the ordinary profile. Keep all
+# existing output paths, root-level tools and evidence.
+inventory_gate_outputs() {
+  {
+    for directory in .fingerprint build deps incremental; do
+      path="$target_debug/$directory"
+      test ! -L "$path" || exit 1
+      if test -e "$path"; then
+        test -d "$path" || exit 1
+        find "$path" -xdev -type f -print0 || exit 1
+      fi
+    done
+  } | LC_ALL=C sort -z
+}
+
+record_gate_storage() {
+  local allocated available
+  allocated=$(du -skx "$target_debug" | cut -f1) || return
+  available=$(df -Pk "$target_debug" | awk 'NR == 2 { print $4 }') || return
+  [[ "$allocated" =~ ^[0-9]+$ && "$available" =~ ^[0-9]+$ ]] || return 1
+  printf '%s\t%s\t%s\n' "$1" "$allocated" "$available" >> "$evidence/O07-full-storage.tsv"
+}
+
+retire_gate_outputs() {
+  gate_retirement_attempted=1
+  record_gate_storage after_gate || return
+  inventory_gate_outputs > "$gate_root/after.z" || return
+  LC_ALL=C comm -z -13 "$gate_root/before.z" "$gate_root/after.z" > "$gate_root/new.z" || return
+  LC_ALL=C comm -z -12 "$gate_root/before.z" "$gate_root/after.z" > "$gate_root/keep.z" || return
+  if test -s "$gate_root/new.z"; then
+    # Refuse paths whose ancestry changed or which resolve through symlinks.
+    xargs -0 realpath -ez -- < "$gate_root/new.z" | LC_ALL=C sort -z > "$gate_root/resolved.z" || return
+    cmp "$gate_root/new.z" "$gate_root/resolved.z" || return
+  fi
+  gzip -cn "$gate_root/new.z" > "$evidence/O07-full-retired-paths.z.gz" || return
+  if test -s "$gate_root/new.z"; then
+    xargs -0 rm -- < "$gate_root/new.z" || return
+  fi
+  inventory_gate_outputs > "$gate_root/retired.z" || return
+  cmp "$gate_root/keep.z" "$gate_root/retired.z" || return
+  record_gate_storage after_retirement
+}
+
+printf '%s\n' $'phase\ttarget_debug_kib\tfilesystem_available_kib' > "$evidence/O07-full-storage.tsv"
+record_gate_storage before_gate
+inventory_gate_outputs > "$gate_root/before.z"
+gate_started=1
 gate_status=0
 timeout --kill-after=10s 25m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
   host_netns=$1
@@ -254,6 +328,7 @@ timeout --kill-after=10s 25m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
     test -z "$(git status --porcelain=v1 --untracked-files=all)"
   ' bash "$GITHUB_SHA" "$host_netns" "$uid" "$gate_root/O07.json" \
   > "$evidence/O07-full.log" 2>&1 || gate_status=$?
+gate_finished=1
 printf '%s\n' "$gate_status" > "$evidence/O07-full.exit"
 for file in test-build.jsonl test-image.json; do
   if test -s "$gate_root/$file"; then
@@ -288,5 +363,6 @@ jq -e --arg source "$GITHUB_SHA" '
     "integration:o07_migration_ledger"
   ]
 ' "$evidence/O07.json" > /dev/null
+retire_gate_outputs
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 test -z "$(git --no-optional-locks status --porcelain=v1 --untracked-files=all)"
