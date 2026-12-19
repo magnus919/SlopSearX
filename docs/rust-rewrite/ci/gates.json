@@ -3672,7 +3672,7 @@
             },
             {
               "name": "Install mandatory offline replay isolation",
-              "run": "sudo apt-get update\nsudo apt-get install --yes bubblewrap apparmor\n/usr/bin/bwrap --version\n# Same namespace/capability flags as the native runner; no candidate runs here.\nreplay_setup_probe() {\n  /usr/bin/bwrap --unshare-user --unshare-net --unshare-pid --disable-userns \\\n    --cap-drop ALL --new-session --die-with-parent --ro-bind / / \\\n    --proc /proc --dev /dev -- /bin/sh -c \\\n    'cat /proc/self/attr/current; grep \"^CapEff:\" /proc/self/status; cat /proc/net/dev'\n}\nsudo cat /sys/kernel/security/apparmor/profiles | grep -E '^(bwrap|unpriv_bwrap)' || true\n# Refuse an unexpected executable attachment instead of layering a second profile.\nfor policy in /etc/apparmor.d/*; do\n  if [ -f \"$policy\" ] && grep -Eq '^[[:space:]]*(profile[[:space:]]+[^[:space:]]+[[:space:]]+)?/usr/bin/bwrap([[:space:]]|$)' \"$policy\"; then\n    echo \"Existing bubblewrap policy: $policy\"\n    cat \"$policy\"\n    if ! grep -Eq '^[[:space:]]*profile[[:space:]]+bwrap[[:space:]]+/usr/bin/bwrap([[:space:]]|$)' \"$policy\"; then\n      echo \"Unexpected bwrap attachment identity; refusing policy replacement\" >&2\n      exit 1\n    fi\n  fi\ndone\nif ! replay_setup_probe; then\n  sudo journalctl -k --no-pager -n 100 | grep -E 'apparmor|userns|bwrap' || true\nfi\n# Purpose-built bwrap setup profile plus capability-denied child stack.\n# See docs/rust-rewrite/replay/README.md for upstream policy provenance.\nsudo apparmor_parser --replace <<'PROFILE'\nabi <abi/4.0>,\ninclude <tunables/global>\nprofile bwrap /usr/bin/bwrap flags=(attach_disconnected,mediate_deleted) {\n  capability,\n  file rwlkm /{**,},\n  network,\n  unix,\n  ptrace,\n  signal,\n  userns,\n  mount,\n  umount,\n  pivot_root,\n  dbus,\n  pix /** -> &bwrap//&ssx_replay_unpriv,\n}\nprofile ssx_replay_unpriv flags=(attach_disconnected,mediate_deleted) {\n  file rwlkm /{**,},\n  network,\n  unix,\n  ptrace,\n  signal,\n  userns,\n  mount,\n  umount,\n  pivot_root,\n  dbus,\n  pix /** -> &ssx_replay_unpriv,\n  audit deny capability,\n}\nPROFILE\nreplay_setup_probe\n"
+              "run": "sudo apt-get update\nsudo apt-get install --yes bubblewrap apparmor\nif [ \"$RUNNER_ARCH\" = X64 ] && [ ! -x /usr/bin/lsof ]; then\n  sudo apt-get install --yes lsof\nfi\n/usr/bin/bwrap --version\n# Same namespace/capability flags as the native runner; no candidate runs here.\nreplay_setup_probe() {\n  /usr/bin/bwrap --unshare-user --unshare-net --unshare-pid --disable-userns \\\n    --cap-drop ALL --new-session --die-with-parent --ro-bind / / \\\n    --proc /proc --dev /dev -- /bin/sh -c \\\n    'cat /proc/self/attr/current; grep \"^CapEff:\" /proc/self/status; cat /proc/net/dev'\n}\nsudo cat /sys/kernel/security/apparmor/profiles | grep -E '^(bwrap|unpriv_bwrap)' || true\n# Refuse an unexpected executable attachment instead of layering a second profile.\nfor policy in /etc/apparmor.d/*; do\n  if [ -f \"$policy\" ] && grep -Eq '^[[:space:]]*(profile[[:space:]]+[^[:space:]]+[[:space:]]+)?/usr/bin/bwrap([[:space:]]|$)' \"$policy\"; then\n    echo \"Existing bubblewrap policy: $policy\"\n    cat \"$policy\"\n    if ! grep -Eq '^[[:space:]]*profile[[:space:]]+bwrap[[:space:]]+/usr/bin/bwrap([[:space:]]|$)' \"$policy\"; then\n      echo \"Unexpected bwrap attachment identity; refusing policy replacement\" >&2\n      exit 1\n    fi\n  fi\ndone\nif ! replay_setup_probe; then\n  sudo journalctl -k --no-pager -n 100 | grep -E 'apparmor|userns|bwrap' || true\nfi\n# Purpose-built bwrap setup profile plus capability-denied child stack.\n# See docs/rust-rewrite/replay/README.md for upstream policy provenance.\nsudo apparmor_parser --replace <<'PROFILE'\nabi <abi/4.0>,\ninclude <tunables/global>\nprofile bwrap /usr/bin/bwrap flags=(attach_disconnected,mediate_deleted) {\n  capability,\n  file rwlkm /{**,},\n  network,\n  unix,\n  ptrace,\n  signal,\n  userns,\n  mount,\n  umount,\n  pivot_root,\n  dbus,\n  pix /** -> &bwrap//&ssx_replay_unpriv,\n}\nprofile ssx_replay_unpriv flags=(attach_disconnected,mediate_deleted) {\n  file rwlkm /{**,},\n  network,\n  unix,\n  ptrace,\n  signal,\n  userns,\n  mount,\n  umount,\n  pivot_root,\n  dbus,\n  pix /** -> &ssx_replay_unpriv,\n  audit deny capability,\n}\nPROFILE\nreplay_setup_probe\n"
             },
             {
               "name": "Build pinned disposable native Valkey",
@@ -3831,6 +3831,13 @@
               "run": "bash crates/ssx-infra/tests/support/g04_identity_qualify.sh final-state"
             },
             {
+              "name": "G04 private research checkpoint operator",
+              "if": "${{ runner.arch == 'X64' }}",
+              "timeout-minutes": 12,
+              "shell": "bash",
+              "run": "bash crates/ssx-infra/tests/support/g04_identity_qualify.sh research-operator"
+            },
+            {
               "name": "Saved definitions revisions and schedule claim evidence",
               "run": "cargo xtask check W00 --output target/rust-evidence/W00.json"
             },
@@ -3907,6 +3914,13 @@
               "run": "cargo xtask check T09 --output target/rust-evidence/T09.json"
             },
             {
+              "name": "Retire completed x64 workspace build outputs for W10",
+              "id": "w10_storage",
+              "if": "runner.arch == 'X64'",
+              "shell": "bash",
+              "run": "bash scripts/tests/retire-w10-workspace-build.sh retire"
+            },
+            {
               "name": "Set up pinned Node major for protected browser evidence",
               "if": "matrix.runner == 'ubuntu-24.04'",
               "uses": "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
@@ -3920,6 +3934,12 @@
               "timeout-minutes": 20,
               "shell": "bash",
               "run": "set -euo pipefail\nrun_root=\"$RUNNER_TEMP/ssx-w10\"\nmkdir \"$run_root\"\ntrap 'rm -rf -- \"$run_root\"' EXIT\nmkdir \"$run_root/client\" \"$run_root/tmp\"\nexport TMPDIR=\"$run_root/tmp\" TMP=\"$run_root/tmp\" TEMP=\"$run_root/tmp\"\nexport SLOPSEARX_TEST_TEMP_ROOT=\"$run_root/tmp\"\nexport NPM_CONFIG_CACHE=\"$run_root/npm-cache\"\nexport PLAYWRIGHT_BROWSERS_PATH=\"$run_root/browsers\"\nexport SLOPSEARX_W10_PLAYWRIGHT_MODULE=\"$run_root/client/node_modules/playwright-core/index.mjs\"\nexport T03_EVIDENCE_DIR=\"$PWD/target/rust-evidence/w10-public-cookie-peer\"\ncp crates/ssx-http/tests/t03-browser/package{,-lock}.json \"$run_root/client/\"\nPLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci --prefix \"$run_root/client\" --no-audit --no-fund --ignore-scripts\n\"$run_root/client/node_modules/.bin/playwright-core\" install --with-deps chromium\ncargo xtask check W10 --output target/rust-evidence/W10.json\njq -e --arg head \"$GITHUB_SHA\" '\n  .plan_id == \"W10\" and .status == \"passed\" and .source.head == $head\n  and any(.commands[]; .role == \"w10-protected-workflow-acceptance\")\n' target/rust-evidence/W10.json\n"
+            },
+            {
+              "name": "Measure x64 workspace storage after W10",
+              "if": "${{ always() && runner.arch == 'X64' && steps.w10_storage.outcome == 'success' }}",
+              "shell": "bash",
+              "run": "bash scripts/tests/retire-w10-workspace-build.sh after-w10"
             },
             {
               "name": "Verify runtime source and index unchanged",
@@ -3943,7 +3963,7 @@
       },
       "owner": "F03",
       "state": "additive",
-      "successor": "Mandatory runtime partition on both existing architectures; exact original commands and native deadlines retained; fresh tool/isolation/Valkey/compiler/source provenance; no inherited targets or dropped gates. Includes explicit T08 default/installed native CLI-to-production-component integration and source/binary O04 handoff; adds one x64 source-bound synthetic G04 identity drain fixture under existing OS isolation; original command bodies and all other owners remain unchanged. Adds one x64 G04 private retained mutation and observation recovery fixture under the same OS isolation. Separate 130-minute outer workflow job cap; native command deadlines and all gates remain unchanged."
+      "successor": "Mandatory runtime partition on both existing architectures; exact original commands and native deadlines retained; fresh tool/isolation/Valkey/compiler/source provenance; no inherited targets or dropped gates. Includes explicit T08 default/installed native CLI-to-production-component integration and source/binary O04 handoff; adds one x64 source-bound synthetic G04 identity drain fixture under existing OS isolation; original command bodies and all other owners remain unchanged. Adds one x64 G04 private retained mutation and observation recovery fixture under the same OS isolation. Adds one x64 G04 research checkpoint operator rehearsal under the same OS isolation. Retires only the completed x64 workspace triple build before W10 after confirming its confinement, quiescence and absence from compiler proof; retains before, retired and after-W10 disk samples. Separate 130-minute outer workflow job cap; native command deadlines and all gates remain unchanged."
     },
     "rust.yml:foundation-adapters": {
       "source": {

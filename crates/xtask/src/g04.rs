@@ -10,6 +10,7 @@ use std::{
 
 mod final_state;
 mod identity;
+mod operator;
 mod saved_events;
 mod saved_workflows;
 mod search_state;
@@ -209,7 +210,7 @@ fn scope(root: &Path) -> Result<Value> {
         "state_records":rows.into_values().collect::<Vec<_>>(),
         "remaining":[
             "full representative authority, expiry and cross-index reconciliation",
-            "production operator commands and full deployment restore rehearsal",
+            "operator coverage beyond the research and linked-snapshot profile, and full deployment restore rehearsal",
             "approved handling for legacy alias collisions and unresolved authority",
             "exclusive saved-workflow writer drain and same-ID admission safety with retained tombstones",
             "exact rollback image and exclusive writer recovery for retrieval receipts",
@@ -344,6 +345,7 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     let search_pins = search_state::Pins::capture(root, records)?;
     let identity_pins = identity::Pins::capture(root, records)?;
     let final_pins = final_state::Pins::capture(root, records)?;
+    let operator_pins = operator::capture(root, records)?;
     let stdout = command(
         root,
         "cargo",
@@ -369,6 +371,7 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     let search = search_state::execute(root, records)?;
     let identity = identity::execute(root, records)?;
     let final_state = final_state::execute(root, records)?;
+    let operator = operator::execute(root, &operator_pins, records)?;
     let legacy = fs::read(root.join(LEGACY_SOURCE)).map_err(|error| error.to_string())?;
     if digest(&legacy) != legacy_sha {
         return Err("G04 legacy research source changed during the rehearsal".into());
@@ -379,6 +382,7 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     search_pins.revalidate(root)?;
     identity_pins.revalidate(root)?;
     final_pins.revalidate(root)?;
+    operator::revalidate(root, &operator_pins)?;
     crate::partial_evidence::defer_all(
         [
             census,
@@ -389,6 +393,7 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
             search,
             identity,
             final_state,
+            operator,
         ],
         records,
     );
