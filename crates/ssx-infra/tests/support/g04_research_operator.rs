@@ -516,7 +516,7 @@ async fn research_checkpoint_operator_keeps_latest_writes() {
             tenant(),
             SnapshotTtl::new(120).unwrap(),
         );
-        let result = reader.read(&snap_id).await.unwrap();
+        let result = reader.read(&snap_id).await;
         assert_eq!(matches!(&result, SnapshotLookup::Expired { .. }), expired);
         if !expired {
             assert!(matches!(result, SnapshotLookup::Found(s) if s.id()==&snap_id && s.total()==1));
