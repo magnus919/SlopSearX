@@ -608,6 +608,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes bubblewrap apparmor
+          if [ "$RUNNER_ARCH" = X64 ] && [ ! -x /usr/bin/lsof ]; then
+            sudo apt-get install --yes lsof
+          fi
           /usr/bin/bwrap --version
           # Same namespace/capability flags as the native runner; no candidate runs here.
           replay_setup_probe() {
@@ -962,6 +965,12 @@ jobs:
         shell: bash
         run: bash crates/ssx-infra/tests/support/g04_identity_qualify.sh final-state
 
+      - name: G04 private research checkpoint operator
+        if: ${{ runner.arch == 'X64' }}
+        timeout-minutes: 12
+        shell: bash
+        run: bash crates/ssx-infra/tests/support/g04_identity_qualify.sh research-operator
+
       - name: Saved definitions revisions and schedule claim evidence
         run: cargo xtask check W00 --output target/rust-evidence/W00.json
 
@@ -1014,6 +1023,11 @@ jobs:
 
       - name: Browser OIDC sessions and tenant authority evidence
         run: cargo xtask check T09 --output target/rust-evidence/T09.json
+      - name: Retire completed x64 workspace build outputs for W10
+        id: w10_storage
+        if: runner.arch == 'X64'
+        shell: bash
+        run: bash scripts/tests/retire-w10-workspace-build.sh retire
       - name: Set up pinned Node major for protected browser evidence
         if: matrix.runner == 'ubuntu-24.04'
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -1043,6 +1057,10 @@ jobs:
             .plan_id == "W10" and .status == "passed" and .source.head == $head
             and any(.commands[]; .role == "w10-protected-workflow-acceptance")
           ' target/rust-evidence/W10.json
+      - name: Measure x64 workspace storage after W10
+        if: ${{ always() && runner.arch == 'X64' && steps.w10_storage.outcome == 'success' }}
+        shell: bash
+        run: bash scripts/tests/retire-w10-workspace-build.sh after-w10
       - name: Verify runtime source and index unchanged
         if: always()
         shell: bash
