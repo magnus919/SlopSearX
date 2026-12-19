@@ -3,10 +3,9 @@
 [Issue #934](https://github.com/magnus919/SlopSearX/issues/934) owns behavioral
 successors for the backend-coupled Python tests and the isolation of any
 remaining optional Python wire client. The first gate uses the accepted test
-inventory at `80a39718041c9a47b722ca626af3f10fbd53e8da` and runs one exact
-native replacement. Its overall result is incomplete. Neither the scoped
-execution nor the remaining test counts qualify release or repository-wide
-Python retirement.
+inventory at `80a39718041c9a47b722ca626af3f10fbd53e8da`. It runs reviewed
+HTTP successors and one saved-search successor. Its overall result remains
+incomplete, with Python retirement and release qualification tracked separately.
 
 ## Evidence and ownership
 
@@ -14,6 +13,7 @@ Python retirement.
 | --- | --- |
 | F01 Python source dispositions and contract inventory | Check the accepted F01 source inventory. Compare the live Python test paths and changed bytes with the reviewed Git baseline. Report unreviewed additions, removals and changes even when the number of paths agrees. Record index and working-tree deletions separately, including staged deletions whose file returns untracked. Identify each module and retain its F01 regression references and existing successor evidence. |
 | A06 cross-surface source discovery | Retain exact source test identities and function hashes. Unreviewed rows remain open. Coverage and evaluation cases keep their existing O07 and O08 handoffs. |
+| T02 HTTP source nodes and original witnesses | Reconcile all 162 retained Python nodes with the reviewed [HTTP successor map](http-successors.json). Admit 154 exact successors after execution and retain eight explicit deferrals. |
 | W00 workflow discovery | Bind the exact original row for the recent saved-search test and record the executed W10 case as its successor. Other cases in the same Python module remain open. |
 | Optional and legacy wire clients | Preserve the source-bound standalone `ssx` script in its existing manual-only client job. The independent Python Playwright theme test still runs in required legacy CI. Its native evidence transition remains open. Neither Python client is invoked by O05. |
 
@@ -21,7 +21,9 @@ F01, A06 and W00 are the source ledgers. O05 consumes them and adds receipts
 for executed successors. A reference to a native gate or another task
 preserves ownership and does not record an executed replacement. Signed
 source changes to the reviewed inventory require reconciliation before the
-next O05 run. This stage changes no shared CI workflow or frozen fixture.
+next O05 run. The Linux x86-64 Foundation runtime job runs O05 after
+the T02 gate using the existing Rust toolchain, workspace target, and
+disposable Valkey. The original T02 source, captures, and fixture stay frozen.
 
 The retained-pairs and saved-development differentials add tests to
 `tests/test_coverage_study_core.py`. The selector-map fixture keeps attempted
@@ -45,13 +47,39 @@ revoked, and checks that the older authorized row stays visible. Revoked
 detail responses match the missing-object response. The read leaves the
 stored definitions and ordering unchanged.
 
-## Running the first stage
+## HTTP successor evidence
+
+The O05 map covers both `tests/test_server.py` and
+`tests/test_searxng_api_contract.py`. Every covered node names either a
+distinct case in a new native test or the exact reviewed T02 completion
+IDs. The gate checks the retained source identities and the committed
+stage-zero map before and after running the full T02 corpus. The receipt
+includes the digest of the exact parsed map. The verifier rejects missing,
+duplicate or wrongly associated T02 witnesses, including a different request
+method or route from the same frozen group. A deferred row retains a
+specific reason and original owner.
+
+| Cases | Executed proof |
+| --- | --- |
+| 79 | Independent client and counted synthetic Rust HTTP server. This covers all 24 absolute-date denials and 24 date-forwarding rows, repeated or lossy filter inputs, the strict SafeSearch policy, input errors, and per-request counter and histogram deltas. |
+| 42 | Real packaged `ssx-server` startups and private Valkey. The suite varies the saved search, event, receipt, dossier and research flags using an isolated npm fixture. It checks the pinned response matrix in both research states, required result fields and the format allowlist. The audited OpenAlex date-window denial must finish without dispatch. The T02 receipt supplies the original literal parsed-URL fixture. |
+| 33 | Individually selected raw T02 receipts captured and verified in the same no-Python execution. The verifier checks top-level health status and version, the exact plain-text healthz body, and the cold/warm cache markers, stable URLs and dispatch count for each format order. |
+| 8 deferred | Portal controls, actual OpenAlex publication filtering, credential propagation, startup budget, mixed surrogate input, and separate per-outcome failure accounting for panic and cancellation. Earlier issue-specific proofs remain available for a future O05 join. |
+
+The packaged fixture checks live process behavior with cleared environments
+and pinned loopback endpoints. The enclosing namespace has only loopback
+and the test also verifies that IPv4 and IPv6 egress fail before any
+adapter runs. Its package and file names are synthetic. The qualification
+does not contact outside services or alter the product's grant policy.
+
+## Running the scoped gate
 
 Use the pinned Rust toolchain, disposable Valkey, and
 [registered build and temp roots](../../RUST_BUILD_FOOTPRINT.md). Provide an explicit
 tool PATH without Python or PyPy, with the Rust build tools and Git needed
-by the host. The selected W10 protocol case uses TLS and Valkey without
-launching a browser. The full W10 gate still uses the lock-matched browser
+by the host. The O05 transport fixtures require an inherited OS network
+boundary that denies IPv4 and IPv6 outside loopback. The selected W10
+protocol case uses TLS and Valkey without launching a browser. The full W10 gate still uses the lock-matched browser
 client described in the [W10 handoff](../w10/README.md).
 
 ```sh
@@ -61,14 +89,14 @@ cargo test --locked -p xtask o05::tests::
 cargo xtask check O05 --output "$SLOPSEARX_BUILD_RUN/O05.json"
 ```
 
-A successful scoped execution produces `o05-executed-native-replacement`,
-including the exact case and SHA-256 identities of the native server and test
-executables. O05 revalidates the Python test inventory, source identities and
+A successful scoped execution produces `o05-executed-native-http-replacements`
+and `o05-executed-native-replacement`. The receipts include the exact case
+identities and SHA-256 hashes of the native server and test executables. O05 revalidates the Python test inventory, source identities and
 the shared source snapshot after execution before publishing that receipt.
 The check returns a nonzero exit while the closure-blocking
 items in `o05-coverage-reconciliation` remain. A missing Valkey prerequisite,
 changed source inventory, detected interpreter, build failure or missing test
-completion produces its own failure and no successful replacement receipt.
+completion produces its own failure before the gate issues successful replacement evidence.
 
 Continue with reviewed source-to-native mappings and additional real
 replacements, including the remaining Python Playwright theme controls.

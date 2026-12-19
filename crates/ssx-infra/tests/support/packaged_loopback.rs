@@ -143,6 +143,20 @@ fn require_egress_denial() -> Result<(), String> {
     Ok(())
 }
 
+/// Audit an already sandboxed process before it or its children can use transport.
+pub fn verify_current_isolation() -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    if !loopback_namespace() {
+        return Err("packaged fixture requires a private loopback network namespace".into());
+    }
+    let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .map_err(|error| format!("packaged fixture could not bind private loopback: {error}"))?;
+    let local = listener.local_addr().map_err(|error| error.to_string())?;
+    TcpStream::connect_timeout(&local, Duration::from_millis(250))
+        .map_err(|error| format!("packaged fixture requires active private loopback: {error}"))?;
+    require_egress_denial()
+}
+
 /// Return true in the outer Linux harness after the exact case has passed in
 /// a private namespace. An environment marker can only prevent recursion.
 pub fn run_isolated(case: &str) -> Result<bool, String> {
@@ -154,7 +168,7 @@ pub fn run_isolated(case: &str) -> Result<bool, String> {
         return run_linux_isolated(case).map(|()| true);
     }
     let _ = case;
-    require_egress_denial()?;
+    verify_current_isolation()?;
     Ok(false)
 }
 

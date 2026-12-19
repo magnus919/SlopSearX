@@ -1,4 +1,7 @@
 //! Scoped native replacement evidence. Unresolved source rows prevent completion.
+#[path = "o05_http.rs"]
+mod http;
+
 use crate::{Result, command, load_json, source_check, t08a};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -294,6 +297,8 @@ fn classified_paths(f01: &Value, live: &BTreeSet<String>) -> Result<Value> {
         let row = files.get(path.as_str()).ok_or_else(|| format!("O05 missing F01 disposition for {path}"))?;
         let completion = if path == "tests/test_native_html_theme_browser.py" {
             "wire-only-client-in-required-legacy-ci"
+        } else if matches!(path.as_str(), "tests/test_server.py" | "tests/test_searxng_api_contract.py") {
+            "case-level-http-reconciliation-requires-native-execution"
         } else if path == SAVED_SOURCE {
             "one-source-case-linked-other-cases-require-mapping"
         } else {
@@ -527,6 +532,7 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     }));
 
     no_python_path(records)?;
+    let http_receipt = http::check(root, records)?;
     let stdout = command(
         root,
         "cargo",
@@ -567,13 +573,16 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     if inventory(records)? != live || source_identities(records)? != identities {
         return Err("O05 source identities changed during native execution".into());
     }
-    crate::partial_evidence::defer(
-        json!({
-            "role":"o05-executed-native-replacement",
-            "source_case":SAVED_SOURCE_CASE, "native_case":REVOKED_SAVED_CASE,
-            "scope":"real direct TLS, private Valkey, current policy over sixty retained revoked definitions",
-            "server_executable_sha256":sha(&server)?, "test_executable_sha256":sha(&image)?,
-        }),
+    crate::partial_evidence::defer_all(
+        [
+            http_receipt,
+            json!({
+                "role":"o05-executed-native-replacement",
+                "source_case":SAVED_SOURCE_CASE, "native_case":REVOKED_SAVED_CASE,
+                "scope":"real direct TLS, private Valkey, current policy over sixty retained revoked definitions",
+                "server_executable_sha256":sha(&server)?, "test_executable_sha256":sha(&image)?,
+            }),
+        ],
         records,
     );
     Ok(())

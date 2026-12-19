@@ -7,6 +7,9 @@ mod packaged_loopback;
 #[path = "o04/portal.rs"]
 mod portal;
 
+#[path = "o04_process/o05_grants.rs"]
+mod o05_grants;
+
 #[path = "o04/jev.rs"]
 mod jev;
 
