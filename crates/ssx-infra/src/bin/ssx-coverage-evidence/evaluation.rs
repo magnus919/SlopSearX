@@ -1,0 +1,67 @@
+//! Offline evaluation of independently sealed study evidence.
+
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+mod bootstrap;
+mod calculator;
+mod closeout;
+mod exact;
+use exact::decode;
+#[cfg(target_os = "linux")]
+mod invocation;
+mod materials;
+mod resources;
+mod scores;
+
+#[cfg(target_os = "linux")]
+pub(super) use invocation::dispatch;
+
+type Result<T> = std::result::Result<T, String>;
+
+fn digest(raw: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(raw))
+}
+
+fn canonical(value: &Value) -> Result<Vec<u8>> {
+    ssx_json::canonical_json_text(&value.to_string(), ssx_json::JsonProfile::Utf8Compact)
+        .map_err(|_| "evaluation data cannot be canonicalized".into())
+}
+
+fn canonical_document(raw: &[u8]) -> Result<Value> {
+    let body = raw.strip_suffix(b"\n").unwrap_or(raw);
+    let text = std::str::from_utf8(body).map_err(|_| "evaluation JSON must be UTF-8")?;
+    let expected = ssx_json::canonical_json_text(text, ssx_json::JsonProfile::Utf8Compact)
+        .map_err(|_| "invalid evaluation JSON object")?;
+    if expected != body {
+        return Err("evaluation JSON is not canonical or repeats object keys".into());
+    }
+    let value = decode(body)?;
+    if !value.is_object() {
+        return Err("evaluation JSON must be an object".into());
+    }
+    Ok(value)
+}
+
+fn string_set(value: &Value) -> Option<BTreeSet<&str>> {
+    let rows = value.as_array()?;
+    let set = rows
+        .iter()
+        .map(Value::as_str)
+        .collect::<Option<BTreeSet<_>>>()?;
+    (set.len() == rows.len()).then_some(set)
+}
+
+fn status(gates: &serde_json::Map<String, Value>) -> &'static str {
+    if gates.values().any(Value::is_null) {
+        "inconclusive"
+    } else if gates.values().any(|value| value.as_bool() == Some(false)) {
+        "fail"
+    } else {
+        "pass"
+    }
+}
+
+#[cfg(test)]
+mod oracle;

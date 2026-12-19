@@ -4,6 +4,8 @@
 mod coverage_evidence_contract;
 #[cfg(target_os = "linux")]
 mod custody;
+#[cfg(any(target_os = "linux", test))]
+mod evaluation;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]

@@ -1,0 +1,18 @@
+# O08 native evaluation
+
+The native evaluator reads independently sealed study material and computes the nine frozen mixed-workload gates and eight companion gates. Each unavailable observation remains unknown. When a known failure and unavailable observation coexist, the result is inconclusive and the failing predicate is retained. The calculator uses the registered EXP077 bootstrap procedure and keeps assessors' judgments separate.
+
+| Command | Evidence it reads |
+| --- | --- |
+| ssx-coverage-evidence audit-method-locks --checkout PATH | The eight registered locks and their exact protocol, cohort, threshold and companion bindings. |
+| ssx-coverage-evidence evaluate-stage --manifest PATH --manifest-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA | An independently signed synthetic reservation, exact source and executable identity, method lock, origin, sealed reference and answer grades, and frozen gate inputs. |
+| ssx-coverage-evidence finalize-evaluation --manifest PATH --manifest-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA | The evaluation bundle plus the independent pending clock, resource observer, gate receipt, final inventory and durable closeout. It recalculates the gates and requires actual completion before the deadline. |
+| ssx-coverage-evidence read-historical-finalization --manifest PATH --manifest-sha256 SHA | Pinned historical finalization bytes and exact material bindings. The reader preserves the original result and grants no authority. |
+
+Use owner-only inputs and a separately trusted issuer public key. Evaluation measures a clean checkout and hashes the exact named ELF image on a read-only mount. It does not run the operator executable or dispatch requests. Native origins must include seven retained O07 phase documents in order, the original operator configuration, and the pinned selector and answer terminal inventories. A newly signed bundle still has to match those independently retained bytes. Synthetic evaluation evidence carries no production authority or quality credit.
+
+The protected x64 fixture runs under the existing loopback-only Linux namespace. It tests signed evaluation and closeout with synthetic closed grades, and joins same-source O07 selector and profile 1 acquisition evidence. The original gate calculator and finalization fixtures generated the tracked oracle at [gate-oracle-v1.json](o08/gate-oracle-v1.json). Its SHA-256 is `5ca5065fecc1a7a9bde776693e5f23baac3aa7ae672d8eddf7dbca89b99c1408`. This preserves the original inputs, outcomes and historical receipt for differential execution without invoking Python in the native evaluator.
+
+The protected job runs `cargo xtask check O08 --evaluation-only --evidence DIRECTORY --o07-receipt PATH --output PATH` and uploads `O08-evaluation.json` with raw fixture evidence. `cargo xtask check O08` also enforces the full acceptance boundary. Missing protected evidence and unresolved dispositions return nonzero. The [21 original tooling dispositions](o08/tool-dispositions.json) record the qualified calculator and companion plus the remaining obligations.
+
+O07 seals structural answer execution and carries a synthetic preassessment placeholder. The evaluator rejects that placeholder as closed grade evidence. The native producer handoff must publish byte-bound canonical closed outputs, the original submission provenance for each assessor, and a stage-bound closure linking retained source and answer execution. The independent controller must then verify and settle the remaining phases and input modes, bound every ambiguous send, and preserve unavailable costs. Historical packet and grader readers, the full protected rejection matrix, and retirement authorization remain open under #941.
