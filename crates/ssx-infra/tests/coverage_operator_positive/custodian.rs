@@ -270,7 +270,7 @@ impl FixtureCustodian {
         BTreeMap::from([("registration-1.receipt", pin)])
     }
 
-    fn active(&self) -> &Value {
+    pub(super) fn active(&self) -> &Value {
         self.active.as_ref().unwrap()
     }
 
@@ -479,6 +479,14 @@ impl FixtureCustodian {
             "{}",
             String::from_utf8_lossy(&derived.stderr)
         );
+        if origin["pool_input_mode"] == "frozen-pool/1" {
+            evidence::check(
+                self,
+                &dir.join("derive-original.json"),
+                active_pin,
+                &derived.stdout,
+            );
+        }
         let derived: Value = serde_json::from_slice(&derived.stdout).unwrap();
         assert_eq!(
             derived["schema"],

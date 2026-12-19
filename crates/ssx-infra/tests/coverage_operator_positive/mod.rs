@@ -10,6 +10,7 @@ use std::{
 };
 
 mod custodian;
+mod evidence;
 mod live_profiles;
 mod verify;
 
