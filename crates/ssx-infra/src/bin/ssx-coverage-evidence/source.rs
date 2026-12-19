@@ -328,7 +328,7 @@ async fn blob_digest(
         .read_exact(&mut newline)
         .await
         .map_err(|error| error.to_string())?;
-    if newline != [b'\n'] {
+    if newline != *b"\n" {
         return Err("source Git object delimiter invalid".into());
     }
     Ok((digest_hex(digest.finalize().as_slice()), size))

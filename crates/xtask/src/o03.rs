@@ -4,10 +4,10 @@ mod coverage_evidence_contract;
 
 use crate::{Result, command};
 #[cfg(test)]
-use coverage_evidence_contract::portable_source_path;
+use coverage_evidence_contract::{portable_source_path, sha256_hex};
 use coverage_evidence_contract::{
-    receipt_value, sha256_hex, valid_git_commit, valid_plan_id, valid_sha256,
-    validate_qualification_binding, validate_runtime_receipt, validate_source_receipt,
+    receipt_value, valid_git_commit, valid_plan_id, valid_sha256, validate_qualification_binding,
+    validate_runtime_receipt, validate_source_receipt,
 };
 use serde_json::Value;
 use std::{collections::BTreeSet, fs, path::Path};
