@@ -1,12 +1,13 @@
 use nix::{
     fcntl::{OFlag, open, openat},
+    sys::statvfs::{FsFlags, fstatvfs},
     unistd::geteuid,
 };
 use sha2::{Digest, Sha256};
 use std::{
     fs::{File, Metadata},
     io::{Read, Write},
-    os::unix::fs::MetadataExt,
+    os::{fd::AsFd, unix::fs::MetadataExt},
     path::{Component, Path},
 };
 
@@ -48,7 +49,7 @@ fn check_mode(metadata: &Metadata, mode: Mode, limit: u64) -> Result<()> {
     Ok(())
 }
 
-fn identity(m: &Metadata) -> (u64, u64, u32, u32, u64, i64, i64, i64, i64) {
+pub(super) fn identity(m: &Metadata) -> (u64, u64, u32, u32, u64, i64, i64, i64, i64) {
     (
         m.dev(),
         m.ino(),
@@ -69,7 +70,21 @@ pub(super) fn io_at(phase: &str, error: std::io::Error) -> String {
     }
 }
 
+pub(super) fn readonly_mount(file: &impl AsFd) -> Result<FsFlags> {
+    let flags = fstatvfs(file)
+        .map_err(|error| format!("operator mount inspection failed: {error}"))?
+        .flags();
+    if !flags.contains(FsFlags::ST_RDONLY) {
+        return Err("operator executable path requires read-only mounts".into());
+    }
+    Ok(flags)
+}
+
 pub(super) fn directory(path: &Path) -> Result<File> {
+    walk_directory(path, false)
+}
+
+fn walk_directory(path: &Path, operator_path: bool) -> Result<File> {
     let mut components = path.components();
     if components.next() != Some(Component::RootDir) {
         return Err("evidence directory must be absolute".into());
@@ -78,6 +93,9 @@ pub(super) fn directory(path: &Path) -> Result<File> {
     let no_create = nix::sys::stat::Mode::empty();
     let mut fd = open(Path::new("/"), flags, no_create)
         .map_err(|error| format!("evidence root directory open failed: {error}"))?;
+    if operator_path {
+        readonly_mount(&fd)?;
+    }
     let mut canonical = std::path::PathBuf::from("/");
     for component in components {
         let Component::Normal(name) = component else {
@@ -85,6 +103,9 @@ pub(super) fn directory(path: &Path) -> Result<File> {
         };
         fd = openat(&fd, name, flags, no_create)
             .map_err(|error| format!("evidence ancestor directory open failed: {error}"))?;
+        if operator_path {
+            readonly_mount(&fd)?;
+        }
         canonical.push(name);
     }
     if canonical.as_os_str() != path.as_os_str() {
@@ -110,7 +131,8 @@ fn open_file(path: &Path, mode: Mode, limit: u64) -> Result<(File, Metadata)> {
     if parent.join(name).as_os_str() != path.as_os_str() {
         return Err("evidence file must use a canonical absolute path".into());
     }
-    let dir = directory(parent)?;
+    let image = matches!(mode, Mode::Image);
+    let dir = walk_directory(parent, image)?;
     let entry = nix::sys::stat::fstatat(&dir, name, nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW)
         .map_err(|_| "evidence file unavailable")?;
     let file = File::from(
@@ -126,6 +148,9 @@ fn open_file(path: &Path, mode: Mode, limit: u64) -> Result<(File, Metadata)> {
         return Err("evidence file changed while opening".into());
     }
     check_mode(&opened, mode, limit)?;
+    if image && readonly_mount(&file)?.contains(FsFlags::ST_NOEXEC) {
+        return Err("operator executable mount does not allow execution".into());
+    }
     Ok((file, opened))
 }
 
@@ -162,8 +187,12 @@ pub(super) fn digest_hex(bytes: &[u8]) -> String {
 
 pub(super) fn hash_file(path: &Path, mode: Mode, limit: u64) -> Result<(String, u64)> {
     let (mut file, opened) = open_file(path, mode, limit)?;
+    hash_opened(&mut file, &opened, limit)
+}
+
+pub(super) fn hash_opened(file: &mut File, opened: &Metadata, limit: u64) -> Result<(String, u64)> {
     let mut digest = Sha256::new();
-    let mut remaining = (&mut file).take(limit + 1);
+    let mut remaining = (&mut *file).take(limit + 1);
     let mut buffer = [0; 64 * 1024];
     loop {
         let size = remaining
@@ -180,7 +209,7 @@ pub(super) fn hash_file(path: &Path, mode: Mode, limit: u64) -> Result<(String, 
             &file
                 .metadata()
                 .map_err(|error| io_at("evidence stable file metadata failed", error))?,
-        ) != identity(&opened)
+        ) != identity(opened)
     {
         return Err("evidence file changed during hashing".into());
     }

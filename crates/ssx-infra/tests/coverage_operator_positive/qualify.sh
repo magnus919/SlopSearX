@@ -90,6 +90,8 @@ gid=$(/usr/bin/id -g)
 node=$(command -v node)
 test -x "$node"
 # The runtime job already installs the guarded bwrap setup used by O04.
+# The Cargo binaries remain under the read-only root. The fixture tree is the
+# only writable bind here and supplies the negative executable-mount control.
 # Root changes only the disposable network before dropping all capabilities.
 timeout --kill-after=10s 25m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
   host_netns=$1
@@ -168,6 +170,8 @@ jq -e --arg source "$GITHUB_SHA" \
   --arg verifier "$(sha256sum "$verifier" | cut -d ' ' -f 1)" '
   .schema == "slopsearx-o08-selector-proof/1" and .source_revision == $source
   and .binary_sha256 == $operator and .verifier_sha256 == $verifier
+  and .image_custody == "verified-running-image-on-read-only-mount"
+  and .writable_operator_mount_refused == true and .substituted_operator_digest_refused == true
   and .accepted == true and .rejected == true and .inconclusive == true and .corrupt_pin_refused == true
   and .substituted_output_refused_after_rehash == true and .private_network_verified == true
   and .symlink_reservation_refused == true and .overlong_observation_refused == true

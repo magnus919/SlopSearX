@@ -2,6 +2,7 @@
 use super::{custodian::FixtureCustodian, *};
 
 const EVIDENCE_BINARY: &str = env!("CARGO_BIN_EXE_ssx-coverage-evidence");
+const IMAGE_CUSTODY: &str = "verified-running-image-on-read-only-mount";
 
 fn json_line(value: &Value) -> Vec<u8> {
     let mut raw = serde_json::to_vec(value).unwrap();
@@ -115,6 +116,45 @@ pub(super) fn check(
         }
         child.output().unwrap()
     };
+    let writable_operator = issuer.root.join("ssx-coverage-replay");
+    write_private(&writable_operator, b"\x7fELF");
+    fs::set_permissions(&writable_operator, fs::Permissions::from_mode(0o500)).unwrap();
+    let mut wrong_mount = reservation.clone();
+    wrong_mount["executable"] = json!(writable_operator);
+
+    let substituted_build_path = evidence.join("substituted-build.json");
+    let mut substituted_build = json_at(&build_path);
+    substituted_build["binary_sha256"] = json!("1".repeat(64));
+    let substituted_build_pin =
+        write_private(&substituted_build_path, &json_line(&substituted_build));
+    let mut wrong_digest = reservation.clone();
+    wrong_digest["locked_build"] =
+        json!({"path":substituted_build_path,"sha256":substituted_build_pin});
+
+    for (case, input, expected_error) in [
+        (
+            "writable-image",
+            wrong_mount,
+            "operator executable path requires read-only mounts",
+        ),
+        (
+            "substituted-image",
+            wrong_digest,
+            "locked build image digest mismatch",
+        ),
+    ] {
+        let path = evidence.join(format!("{case}-reservation.json"));
+        let pin = write_private(&path, &json_line(&input));
+        let bundle = evidence.join(format!("{case}-must-not-exist"));
+        let denied = invoke("issue", &path, &pin, &bundle, None);
+        assert!(!denied.status.success() && denied.stdout.is_empty() && !bundle.exists());
+        assert!(
+            String::from_utf8_lossy(&denied.stderr).contains(expected_error),
+            "{case}: {denied:?}"
+        );
+    }
+    fs::remove_file(&writable_operator).unwrap();
+
     const CLEAN_CONFIG: &str = "[core]\n\trepositoryFormatVersion = 0\n";
     const INERT_CONFIG: &str = "[core]\n\tsparseCheckout = false\n\tsparseCheckoutCone = false\n[index]\n\tsparse = false\n";
     const INERT_REFUSAL: &str =
@@ -247,33 +287,17 @@ pub(super) fn check(
         let reservation_pin = write_private(&reservation_path, &json_line(&reservation));
         let bundle = evidence.join(outcome);
         let issued = invoke("issue", &reservation_path, &reservation_pin, &bundle, None);
-        if !issued.status.success() {
-            // Diagnose ordinary launch in the same network and capability
-            // boundary. This control cannot substitute for O08 verification.
-            let operator = Path::new(BINARY);
-            let pinned_before = hash_file(operator) == issuer.executable_pin;
-            let probe = pinned_before
-                && Command::new(operator)
-                    .env_clear()
-                    .arg("derive-registered-selector")
-                    .arg("--checkout")
-                    .arg(&checkout)
-                    .arg("--config")
-                    .arg(&issuer.config_path)
-                    .args(["--config-sha256", &issuer.config_pin])
-                    .arg("--retained-input")
-                    .arg(retained_input)
-                    .arg("--retained-input-sha256")
-                    .arg(hash_file(retained_input))
-                    .output()
-                    .is_ok_and(|output| output.status.success() && output.stdout == expected);
-            assert_eq!(hash_file(operator), issuer.executable_pin);
-            panic!(
-                "{outcome}: {}; ordinary pinned read-only probe matched: {probe}",
-                String::from_utf8_lossy(&issued.stderr),
-            );
-        }
+        assert!(
+            issued.status.success(),
+            "{outcome}: {}",
+            String::from_utf8_lossy(&issued.stderr)
+        );
         assert_eq!(issued.stdout, fs::read(bundle.join("bundle.json")).unwrap());
+        let manifest: Value = serde_json::from_slice(&issued.stdout).unwrap();
+        assert_eq!(manifest["image_custody"], IMAGE_CUSTODY);
+        let observed = json_at(&bundle.join("observation.json"));
+        assert_eq!(observed["image_custody"], IMAGE_CUSTODY);
+        assert_eq!(observed["executable_sha256"], issuer.executable_pin);
         let observed_pin = hash_file(&bundle.join("observation.json"));
         let verified = invoke(
             "verify",
@@ -291,6 +315,7 @@ pub(super) fn check(
         assert_eq!(verification["outcome"], outcome);
         assert_eq!(verification["independent_replay_matches"], true);
         assert_eq!(verification["issuer_authenticated"], false);
+        assert_eq!(verification["image_custody"], IMAGE_CUSTODY);
         assert_eq!(verification["verified_output_sha256"], expected_pin);
         assert_eq!(
             verification["verified_executable_sha256"],
@@ -443,6 +468,8 @@ pub(super) fn check(
             "source_revision":issuer.config["source_revision"],
             "operation":"derive-registered-selector",
             "binary_sha256":issuer.executable_pin,
+            "image_custody":IMAGE_CUSTODY,
+            "writable_operator_mount_refused":true,"substituted_operator_digest_refused":true,
             "verifier_sha256":hash_file(Path::new(EVIDENCE_BINARY)),
             "independent_expected_output_sha256":expected_pin,
             "accepted":true,"rejected":true,"inconclusive":true,

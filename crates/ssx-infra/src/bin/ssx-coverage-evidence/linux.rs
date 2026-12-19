@@ -135,10 +135,11 @@ impl Context {
         let toolchain = build
             .toolchain(&plan.checkout, &plan.source_revision)
             .map_err(|error| format!("locked source toolchain check failed: {error}"))?;
+        let mut image = Image::open(&plan.executable, &build)?;
+        image.verify_pinned()?;
         let source = source::measure(&plan.checkout, &plan.source_revision)
             .await
             .map_err(|error| format!("native source custody failed: {error}"))?;
-        let image = Image::seal(&plan.executable, &build)?;
         let config = plan.config.read(ssx_json::MAX_JSON_BYTES)?;
         let config: ssx_json::Value =
             ssx_json::from_slice(&config).map_err(|_| "invalid pinned operator configuration")?;
@@ -170,6 +171,7 @@ impl Context {
         if observed.schema != OBSERVATION_SCHEMA
             || observed.reservation_sha256 != self.reservation_sha256
             || observed.executable_sha256 != self.build.binary_sha256
+            || observed.image_custody != operation::IMAGE_CUSTODY
             || observed.output_sha256 != sha256_hex(output)
             || observed.exit_code != 0
             || observed.started_unix_ms == 0
@@ -269,6 +271,7 @@ impl Context {
             "runtime_sha256":sha256_hex(&runtime),
             "qualification_sha256":sha256_hex(&qualification),
             "outcome":outcome,
+            "image_custody":observed.image_custody,
             "authority_basis":"externally-pinned-reservation-bytes",
             "issuer_authenticated":false,
         }))?;
@@ -301,9 +304,6 @@ async fn issue(context: &Context, root: &Path) -> Result<Vec<u8>> {
     observed
         .reservation_sha256
         .clone_from(&context.reservation_sha256);
-    observed
-        .executable_sha256
-        .clone_from(&context.build.binary_sha256);
     let observation = json_line(&observed)?;
     custody::write_new(root, "observation.json", &observation)?;
     // Keep the original bounded observation even if it cannot support a receipt.
@@ -354,10 +354,11 @@ async fn verify(context: &Context, root: &Path, observation_pin: &str) -> Result
         "outcome":manifest["outcome"],
         "reservation_sha256":context.reservation_sha256,
         "observation_sha256":observation_pin,
-        "verified_executable_sha256":context.build.binary_sha256,
+        "verified_executable_sha256":verification.executable_sha256,
         "verified_output_sha256":observed.output_sha256,
         "verified_bundle_sha256":sha256_hex(&receipts.last().ok_or("missing bundle manifest")?.1),
         "operation":OPERATION,
+        "image_custody":verification.image_custody,
         "independent_replay_matches":true,
         "authority_basis":"externally-pinned-reservation-bytes",
         "issuer_authenticated":false,
@@ -404,7 +405,9 @@ pub(super) fn main() -> Result<()> {
             None => issue(&context, bundle).await,
             Some(pin) => verify(&context, bundle, pin).await,
         }
-    })?;
+    });
+    reactor.shutdown_timeout(operation::REAP_TIMEOUT);
+    let output = output?;
     std::io::stdout()
         .lock()
         .write_all(&output)
