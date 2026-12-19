@@ -172,8 +172,11 @@ jq -e --arg source "$GITHUB_SHA" \
   and .substituted_output_refused_after_rehash == true and .private_network_verified == true
   and .symlink_reservation_refused == true and .overlong_observation_refused == true
   and .git_config_refusals == {
-    "promisor":true,"partial-clone":true,"partial-filter":true,"include":true,"external-filter":true
+    "promisor":true,"partial-clone":true,"partial-filter":true,"include":true,"external-filter":true,
+    "active-worktree-config":true,"enabled-sparse-setting":true,"unknown-inert-setting":true,
+    "missing-inert-setting":true,"duplicate-inert-setting":true,"symlink-worktree-config":true,"foreign-gitdir":true
   }
+  and (.inactive_worktree_config_present | type) == "boolean"
   and (.forbidden_reservation_mode.result == "rejected"
     or .forbidden_reservation_mode.result == "setup_inconclusive")
   and .wire_before_sha256 == .wire_after_sha256

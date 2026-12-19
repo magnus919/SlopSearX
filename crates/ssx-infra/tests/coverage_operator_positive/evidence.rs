@@ -115,40 +115,107 @@ pub(super) fn check(
         }
         child.output().unwrap()
     };
+    const CLEAN_CONFIG: &str = "[core]\n\trepositoryFormatVersion = 0\n";
+    const INERT_CONFIG: &str = "[core]\n\tsparseCheckout = false\n\tsparseCheckoutCone = false\n[index]\n\tsparse = false\n";
+    const INERT_REFUSAL: &str =
+        "inactive source Git worktree config must contain each disabled sparse setting once";
     let config_controls = [
         (
             "promisor",
             "[remote \"fixture\"]\n\tpromisor = true\n",
+            None,
             "partial clone or promisor",
         ),
         (
             "partial-clone",
             "[extensions]\n\tpartialClone = fixture\n",
+            None,
             "partial clone or promisor",
         ),
         (
             "partial-filter",
             "[remote \"fixture\"]\n\tpartialCloneFilter = blob:none\n",
+            None,
             "partial clone or promisor",
         ),
         (
             "include",
             "[include]\n\tpath = /o08-fixture-absent\n",
+            None,
             "unsupported includes, filters, or worktree",
         ),
         (
             "external-filter",
             "[filter \"fixture\"]\n\tclean = /o08-fixture-absent\n",
+            None,
             "unsupported includes, filters, or worktree",
+        ),
+        (
+            "active-worktree-config",
+            "[extensions]\n\tworktreeConfig = true\n",
+            Some(INERT_CONFIG.to_owned()),
+            "source Git worktree config extension unsupported",
+        ),
+        (
+            "enabled-sparse-setting",
+            CLEAN_CONFIG,
+            Some(INERT_CONFIG.replacen("false", "true", 1)),
+            INERT_REFUSAL,
+        ),
+        (
+            "unknown-inert-setting",
+            CLEAN_CONFIG,
+            Some(format!(
+                "{INERT_CONFIG}[include]\n\tpath = /o08-fixture-absent\n"
+            )),
+            INERT_REFUSAL,
+        ),
+        (
+            "missing-inert-setting",
+            CLEAN_CONFIG,
+            Some(INERT_CONFIG.replace("\tsparseCheckoutCone = false\n", "")),
+            INERT_REFUSAL,
+        ),
+        (
+            "duplicate-inert-setting",
+            CLEAN_CONFIG,
+            Some(format!("{INERT_CONFIG}\tsparse = false\n")),
+            INERT_REFUSAL,
+        ),
+        (
+            "symlink-worktree-config",
+            CLEAN_CONFIG,
+            Some(INERT_CONFIG.to_owned()),
+            "evidence file open failed",
+        ),
+        (
+            "foreign-gitdir",
+            CLEAN_CONFIG,
+            None,
+            "source Git metadata indirection unsupported: commondir",
         ),
     ];
     let mut config_refusals = BTreeMap::new();
-    for (case, config, refusal) in config_controls {
+    for (case, config, worktree_config, refusal) in config_controls {
         // There is deliberately no fetch URL, commit or object database.
         // Git configuration must be refused before repo-aware commands.
         let root = issuer.root.join(format!("o08-source-{case}"));
-        private_tree(&root.join(".git"));
-        write_private(&root.join(".git/config"), config.as_bytes());
+        let git_dir = root.join(".git");
+        private_tree(&git_dir);
+        write_private(&git_dir.join("config"), config.as_bytes());
+        if let Some(worktree_config) = worktree_config {
+            let path = git_dir.join("config.worktree");
+            if case == "symlink-worktree-config" {
+                let target = root.join("inert-config-copy");
+                write_private(&target, worktree_config.as_bytes());
+                std::os::unix::fs::symlink(target, path).unwrap();
+            } else {
+                write_private(&path, worktree_config.as_bytes());
+            }
+        }
+        if case == "foreign-gitdir" {
+            write_private(&git_dir.join("commondir"), b"/o08-fixture-absent\n");
+        }
         fs::copy(checkout.join("Cargo.lock"), root.join("Cargo.lock")).unwrap();
         let mut denied_reservation = reservation.clone();
         denied_reservation["checkout"] = json!(root);
@@ -361,6 +428,7 @@ pub(super) fn check(
             "corrupt_pin_refused":true,"substituted_output_refused_after_rehash":true,
             "private_network_verified":true,"wire_before_sha256":wire_before,"wire_after_sha256":hash_file(&wire),
             "symlink_reservation_refused":true,"overlong_observation_refused":true,"git_config_refusals":config_refusals,
+            "inactive_worktree_config_present":checkout.join(".git/config.worktree").is_file(),
             "forbidden_reservation_mode":{"result":custody_result,"requested":requested,"path_mode":path_mode,"fd_mode":fd_mode},
             "issuer_authenticated":false,"production_authority":false,
         })),

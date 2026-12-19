@@ -140,32 +140,67 @@ async fn exact_output(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
 fn require_absent(path: &Path) -> Result<()> {
     match fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Ok(_) => Err("source Git metadata indirection or worktree config unsupported".into()),
+        Ok(_) => Err(format!(
+            "source Git metadata indirection unsupported: {}",
+            path.file_name()
+                .ok_or("Git metadata filename missing")?
+                .to_string_lossy()
+        )),
         Err(error) => Err(error.to_string()),
     }
+}
+
+async fn parsed_config(path: &Path, names_only: bool) -> Result<Vec<u8>> {
+    // Parse only bytes from the bounded, opened config. No checkout discovery,
+    // include expansion or object reads can precede this check.
+    let config = read(path, Mode::Source(0o644), 64 * 1024)?;
+    let mut command = git(Path::new("/"));
+    command.args(["config", "--no-includes", "--file", "-", "--list", "-z"]);
+    if names_only {
+        command.arg("--name-only");
+    }
+    output(command, 64 * 1024, Some(config)).await
+}
+
+async fn validate_inactive_worktree_config(path: &Path) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.to_string()),
+        Ok(_) => {}
+    }
+    // Git can leave this file after sparse-checkout disable removes all
+    // sparse state and the caller disables the worktreeConfig extension.
+    const SETTINGS: &[&str] = &[
+        "core.sparsecheckout",
+        "core.sparsecheckoutcone",
+        "index.sparse",
+    ];
+    const INVALID: &str =
+        "inactive source Git worktree config must contain each disabled sparse setting once";
+    let raw = parsed_config(path, false).await?;
+    let text = std::str::from_utf8(&raw).map_err(|_| INVALID)?;
+    let mut seen = BTreeSet::new();
+    for entry in text.split_terminator('\0') {
+        let (key, value) = entry.split_once('\n').ok_or(INVALID)?;
+        let key = key.to_ascii_lowercase();
+        if !SETTINGS.contains(&key.as_str()) || value != "false" || !seen.insert(key) {
+            return Err(INVALID.into());
+        }
+    }
+    if seen.len() != SETTINGS.len() {
+        return Err(INVALID.into());
+    }
+    Ok(())
 }
 
 async fn validate_config(root: &Path) -> Result<()> {
     directory(root)?;
     let git_dir = root.join(".git");
     directory(&git_dir)?;
-    for name in ["commondir", "gitdir", "config.worktree"] {
+    for name in ["commondir", "gitdir"] {
         require_absent(&git_dir.join(name))?;
     }
-    // Parse only bytes from the bounded, opened config. No checkout discovery,
-    // include expansion or object reads can precede this check.
-    let config = read(&git_dir.join("config"), Mode::Source(0o644), 64 * 1024)?;
-    let mut command = git(Path::new("/"));
-    command.args([
-        "config",
-        "--no-includes",
-        "--file",
-        "-",
-        "--list",
-        "--name-only",
-        "-z",
-    ]);
-    let keys = output(command, 64 * 1024, Some(config)).await?;
+    let keys = parsed_config(&git_dir.join("config"), true).await?;
     for key in keys.split(|&byte| byte == 0) {
         let key = std::str::from_utf8(key)
             .map_err(|_| "source Git configuration key is not UTF-8")?
@@ -176,17 +211,20 @@ async fn validate_config(root: &Path) -> Result<()> {
         {
             return Err("source Git partial clone or promisor config unsupported".into());
         }
+        if key == "extensions.worktreeconfig" {
+            return Err("source Git worktree config extension unsupported".into());
+        }
         if key.starts_with("include.")
             || key.starts_with("includeif.")
             || key.starts_with("filter.")
             || key == "core.worktree"
-            || key == "extensions.worktreeconfig"
         {
             return Err(
                 "source Git configuration uses unsupported includes, filters, or worktree".into(),
             );
         }
     }
+    validate_inactive_worktree_config(&git_dir.join("config.worktree")).await?;
     let objects = git_dir.join("objects");
     directory(&objects)?;
     let info = objects.join("info");
