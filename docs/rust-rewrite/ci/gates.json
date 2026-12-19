@@ -3855,6 +3855,13 @@
               "run": "cargo xtask check O04 --output target/rust-evidence/O04.json"
             },
             {
+              "name": "G02 packaged worker and scheduler recovery",
+              "if": "matrix.runner == 'ubuntu-24.04'",
+              "timeout-minutes": 5,
+              "shell": "bash",
+              "run": "scripts/rust-g02-packaged-recovery.sh target/rust-evidence/O04.json target/rust-evidence/partitions/runtime/workspace.jsonl target/rust-evidence/partitions/runtime/G02-packaged-recovery"
+            },
+            {
               "name": "Retire O04 executable witness copies",
               "if": "always()",
               "shell": "bash",
@@ -3943,7 +3950,7 @@
       },
       "owner": "F03",
       "state": "additive",
-      "successor": "Mandatory runtime partition on both existing architectures; exact original commands and native deadlines retained; fresh tool/isolation/Valkey/compiler/source provenance; no inherited targets or dropped gates. Includes explicit T08 default/installed native CLI-to-production-component integration and source/binary O04 handoff; adds one x64 source-bound synthetic G04 identity drain fixture under existing OS isolation; original command bodies and all other owners remain unchanged. Adds one x64 G04 private retained mutation and observation recovery fixture under the same OS isolation. Separate 130-minute outer workflow job cap; native command deadlines and all gates remain unchanged."
+      "successor": "Mandatory runtime partition on both existing architectures; exact original commands and native deadlines retained; fresh tool/isolation/Valkey/compiler/source provenance; no inherited targets or dropped gates. Includes explicit T08 default/installed native CLI-to-production-component integration and source/binary O04 handoff; adds one x64 source-bound synthetic G04 identity drain fixture under existing OS isolation; original command bodies and all other owners remain unchanged. Adds one x64 G04 private retained mutation and observation recovery fixture under the same OS isolation. Adds an x64 packaged G02 recovery slice with same-attempt O04 binary custody. Separate 130-minute outer workflow job cap; native command deadlines and all gates remain unchanged."
     },
     "rust.yml:foundation-adapters": {
       "source": {

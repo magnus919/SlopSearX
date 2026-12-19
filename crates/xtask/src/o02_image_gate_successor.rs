@@ -633,7 +633,7 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => O05_BROWSER_CATALOG_BYTES,
+        (PATH, PRIOR_BYTES) => G02_RECOVERY_CATALOG_BYTES,
         (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => O05_BROWSER_CI_BYTES,
         _ => expected,
     }
@@ -656,6 +656,22 @@ fn reverse_integration_edits(
         return Err("O02 CI successor: exact reconstructed predecessor required".into());
     }
     Ok(raw)
+}
+
+const G02_RECOVERY_CATALOG_BYTES: usize = 303826;
+const G02_RECOVERY_CATALOG_SHA: &str =
+    "64a8e04504db4172dde651108126e1fcec88a537ad7db045b319d11f1c8767a3";
+const G02_RECOVERY_CATALOG_EDITS: &[(usize, usize)] = &[(238401, 428), (244876, 78)];
+
+fn g02_recovery_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
+    reverse_integration_edits(
+        raw,
+        G02_RECOVERY_CATALOG_BYTES,
+        G02_RECOVERY_CATALOG_SHA,
+        O05_BROWSER_CATALOG_BYTES,
+        O05_BROWSER_CATALOG_SHA,
+        G02_RECOVERY_CATALOG_EDITS,
+    )
 }
 
 const O05_BROWSER_CATALOG_BYTES: usize = 303320;
@@ -1240,6 +1256,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
+    let raw = g02_recovery_catalog_prior(raw)?;
     let raw = o05_browser_catalog_prior(raw)?;
     let raw = g04_final_catalog_prior(raw)?;
     let raw = g04_identity_catalog_prior(o05_http_catalog_prior(raw)?)?;
@@ -1387,6 +1404,15 @@ pub(super) fn controls(root: &std::path::Path) {
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
     let current_width = raw.len();
+    let before_recovery = g02_recovery_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_recovery), O05_BROWSER_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_recovery.clone()).is_err());
+    for position in std::iter::once(0).chain(G02_RECOVERY_CATALOG_EDITS.iter().map(|edit| edit.0)) {
+        let mut drift = raw.clone();
+        drift[position] ^= 1;
+        assert!(g02_recovery_catalog_prior(drift).is_err());
+    }
+    let raw = before_recovery;
     let before_browser = o05_browser_catalog_prior(raw.clone()).unwrap();
     assert_eq!(hash(&before_browser), G04_FINAL_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_browser.clone()).is_err());

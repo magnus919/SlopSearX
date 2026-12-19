@@ -22,4 +22,4 @@ The script writes each raw log, checks its exit and exact scenario marker, reche
 
 ## Remaining G02 acceptance
 
-The packaged recovery receipt qualifies the two cases above. Hosted workflow registration and exact-head execution are still required. G02 also requires a cross-surface denial and redaction matrix, additional crash and cancellation outcomes, and measured RSS, descriptor, ownership, and admission fairness evidence for retained responses and the F08 transport boundary.
+The packaged recovery receipt qualifies the two cases above. The x64 Foundation runtime step runs this focused qualification after O04. Exact-head hosted execution is still required. G02 also requires a cross-surface denial and redaction matrix, additional crash and cancellation outcomes, and measured RSS, descriptor, ownership, and admission fairness evidence for retained responses and the F08 transport boundary.
