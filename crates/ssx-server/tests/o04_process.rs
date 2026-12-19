@@ -10,6 +10,9 @@ mod portal;
 #[path = "o04_process/o05_grants.rs"]
 mod o05_grants;
 
+#[path = "o04_process/o05_tail.rs"]
+mod o05_tail;
+
 #[path = "o04/jev.rs"]
 mod jev;
 
