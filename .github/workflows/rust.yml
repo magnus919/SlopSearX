@@ -962,6 +962,12 @@ jobs:
         shell: bash
         run: bash crates/ssx-infra/tests/support/g04_identity_qualify.sh final-state
 
+      - name: G04 private research checkpoint operator
+        if: ${{ runner.arch == 'X64' }}
+        timeout-minutes: 12
+        shell: bash
+        run: bash crates/ssx-infra/tests/support/g04_identity_qualify.sh research-operator
+
       - name: Saved definitions revisions and schedule claim evidence
         run: cargo xtask check W00 --output target/rust-evidence/W00.json
 
