@@ -71,13 +71,13 @@ fn matrix(address: SocketAddr, research: bool) -> serde_json::Map<String, Value>
             media_type.starts_with(case["media_type"].as_str().unwrap()),
             "{name}"
         );
-        let error = case["error"].as_str().map(|error| {
+        let expected_error = case["error"].as_str();
+        if let Some(error) = expected_error {
             let body: Value = serde_json::from_str(&body).unwrap();
             assert_eq!(body["error"], error);
-            error
-        });
+        }
         records.insert(format!("tests/test_searxng_api_contract.py::test_request_matrix_matches_pinned_searxng_contract[{row}-{name}]"),
-            json!({"status":status,"media_type":media_type,"error":error,"method":method,
+            json!({"status":status,"media_type":media_type,"error":expected_error,"method":method,
                 "path":path,"params":case["params"],"research_enabled":research}));
     }
     let (status, health_media_type, body) = http_get_with_content_type(address, "/healthz");

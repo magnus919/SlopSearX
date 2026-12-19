@@ -166,9 +166,16 @@ async fn rejection(
     expected: (&str, Option<&str>),
 ) -> Value {
     let before = fixture.calls();
-    let (status, text) = fixture.request(client, method, path, params).await;
+    let (status, media, text) = fixture
+        .request_with_media(client, method, path, params)
+        .await;
     assert_eq!(status, 400, "{method} {path} {params:?}: {text}");
-    let body: Value = serde_json::from_str(&text).unwrap();
+    assert!(
+        media.starts_with("application/json"),
+        "{method} {path} {params:?}: {media}"
+    );
+    let body: Value = serde_json::from_str(&text)
+        .unwrap_or_else(|error| panic!("{method} {path} {params:?}: {error}"));
     assert_eq!(body["error"], expected.0, "{method} {path} {params:?}");
     if let Some(field) = expected.1 {
         assert_eq!(body["field"], field, "{method} {path} {params:?}");
@@ -244,22 +251,29 @@ async fn dates(fixture: &Fixture, client: &Client, records: &mut serde_json::Map
         )
         .await;
         records.insert(format!("test_repeated_date_bounds_reject[{verb}]"), receipt);
-        for format in ["csv", "rss"] {
+        for (format, expected_media) in [("csv", "text/csv"), ("rss", "application/rss+xml")] {
             let params = [
                 ("q", "climate"),
                 ("format", format),
                 ("engines", "openalex"),
                 ("date_from", "2024-02-29"),
             ];
-            let receipt = rejection(
-                fixture,
-                client,
-                &method,
-                "/search",
-                &params,
-                ("invalid_filter", Some("format")),
-            )
-            .await;
+            let before = fixture.calls();
+            let (status, media, body) = fixture
+                .request_with_media(client, &method, "/search", &params)
+                .await;
+            assert_eq!(status, 400, "{verb} {format}: {body}");
+            assert!(
+                media.starts_with(expected_media),
+                "{verb} {format}: {media}"
+            );
+            assert!(
+                body.contains("Bounded publication-date proof requires"),
+                "{verb} {format}: {body}"
+            );
+            assert_eq!(fixture.calls(), before, "{verb} {format} dispatched");
+            let receipt = json!({"status":status,"method":method.as_str(),"path":"/search",
+                "params":params,"media_type":media,"body":body,"engine_call_delta":0});
             records.insert(
                 format!(
                     "test_bounded_formats_without_proof_reject_before_dispatch[{verb}-{format}]"
