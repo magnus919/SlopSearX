@@ -117,6 +117,12 @@ const CONSTRAINED_CI_WORKFLOW_SHA: &str =
 const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
+// Reverse the G04 retained mutation and observation rehearsal before O05 HTTP.
+const G04_FINAL_CATALOG_BYTES: usize = 301760;
+const G04_FINAL_CATALOG_SHA: &str =
+    "02eaf98bba0ba3130ceade0e50577fec1d4fec020a3971a58d872c51fad4c860";
+const G04_FINAL_CATALOG_INSERTIONS: &[(usize, usize)] = &[(236959, 314), (244343, 105)];
+
 // Reverse the G04 identity qualification before the O04 archive gate.
 const G04_IDENTITY_CATALOG_BYTES: usize = 301088;
 const G04_IDENTITY_CATALOG_SHA: &str =
@@ -627,7 +633,7 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => O05_HTTP_CATALOG_BYTES,
+        (PATH, PRIOR_BYTES) => G04_FINAL_CATALOG_BYTES,
         (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => CONSTRAINED_CI_WORKFLOW_BYTES,
         _ => expected,
     }
@@ -656,6 +662,17 @@ const O05_HTTP_CATALOG_BYTES: usize = 301341;
 const O05_HTTP_CATALOG_SHA: &str =
     "0c97a304646c15b7426579f165557ad65838defec82e801a511d95a41db7b50b";
 const O05_HTTP_CATALOG_EDITS: &[(usize, usize)] = &[(235426, 253)];
+
+fn g04_final_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
+    reverse_integration_edits(
+        raw,
+        G04_FINAL_CATALOG_BYTES,
+        G04_FINAL_CATALOG_SHA,
+        O05_HTTP_CATALOG_BYTES,
+        O05_HTTP_CATALOG_SHA,
+        G04_FINAL_CATALOG_INSERTIONS,
+    )
+}
 
 fn o05_http_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
     reverse_integration_edits(
@@ -1192,6 +1209,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
+    let raw = g04_final_catalog_prior(raw)?;
     let raw = g04_identity_catalog_prior(o05_http_catalog_prior(raw)?)?;
     let raw = o04_archive_upgrade_catalog_prior(raw)?;
     let raw = o04_release_version_catalog_prior(o04_runtime_gate_prior(raw)?)?;
@@ -1337,6 +1355,16 @@ pub(super) fn controls(root: &std::path::Path) {
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
     let current_width = raw.len();
+    let before_final = g04_final_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_final), O05_HTTP_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_final.clone()).is_err());
+    for position in std::iter::once(0).chain(G04_FINAL_CATALOG_INSERTIONS.iter().map(|edit| edit.0))
+    {
+        let mut drift = raw.clone();
+        drift[position] ^= 1;
+        assert!(g04_final_catalog_prior(drift).is_err());
+    }
+    let raw = before_final;
     let before_o05 = o05_http_catalog_prior(raw.clone()).unwrap();
     assert_eq!(hash(&before_o05), G04_IDENTITY_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_o05.clone()).is_err());
