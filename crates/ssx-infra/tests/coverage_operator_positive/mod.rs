@@ -10,6 +10,7 @@ use std::{
 };
 
 mod custodian;
+mod evidence;
 mod live_profiles;
 mod verify;
 
@@ -213,8 +214,17 @@ fn shipped_operator_executes_complete_registered_stage_with_synthetic_peers() {
     let mut config = json_at(&config_path);
     config["native_frozen_collection"] =
         json!({"executable":BINARY,"executable_sha256":sha256(&fs::read(BINARY).unwrap())});
-    let (issuer, stdout, scenarios) =
-        run_fixture(&scratch, &config_path, config, artifacts, manifest, plan);
+    let evidence =
+        PathBuf::from(std::env::var_os("SSX_O07_EVIDENCE").unwrap()).join("O08-selector-evidence");
+    let (issuer, stdout, scenarios) = run_fixture(
+        &scratch,
+        &config_path,
+        config,
+        artifacts,
+        manifest,
+        plan,
+        Some(evidence),
+    );
     verify::complete(&issuer, &stdout, &scenarios);
 }
 
@@ -238,6 +248,7 @@ fn shipped_operator_composes_both_live_profiles_through_answer_execution() {
             fixture.paths,
             manifest,
             plan,
+            None,
         );
         verify::composed(
             &issuer,
@@ -268,6 +279,7 @@ fn shipped_operator_imports_saved_development_and_executes_fresh_selector_and_an
         origin_artifacts,
         fixture.join("acquisition-manifest.json"),
         fixture.join("acquisition-plan.json"),
+        None,
     );
 
     let scratch = Scratch::new();
@@ -339,6 +351,7 @@ fn shipped_operator_imports_saved_development_and_executes_fresh_selector_and_an
         artifacts,
         fixture.join("acquisition-manifest.json"),
         fixture.join("acquisition-plan.json"),
+        None,
     );
     verify::composed(&issuer, &stdout, &scenarios, "composed-saved-development");
     assert_eq!(inventory(&collection, "collection"), {
@@ -384,6 +397,7 @@ fn run_fixture(
     artifacts: BTreeMap<String, PathBuf>,
     manifest: PathBuf,
     plan: PathBuf,
+    o08_evidence: Option<PathBuf>,
 ) -> (custodian::FixtureCustodian, PathBuf, Vec<Value>) {
     let checkout = repository_root().canonicalize().unwrap();
     let schedule = accepted_process(
@@ -518,6 +532,7 @@ fn run_fixture(
             .unwrap(),
     );
     let mut issuer = custodian::FixtureCustodian {
+        o08_evidence,
         config,
         config_path: config_path.to_path_buf(),
         artifacts,

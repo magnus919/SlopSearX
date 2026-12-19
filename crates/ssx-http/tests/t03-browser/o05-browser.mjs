@@ -3,6 +3,7 @@ import { readdir, realpath, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { bindThemeBehavior, digest, file, git, sourceIdentity, verifyPublicPortal } from './o05-portal-evidence.mjs';
 import { executeTheme, networkBoundary, themeControls } from './o05-theme.mjs';
+import { executePortalClosure, verifyPortalClosure } from './o05-portal-closure.mjs';
 
 const [, , head, runId, attempt, evidence, target, buildLog, hostNetns, uid] = process.argv;
 const fixturePaths = ['t02_fixture', 't03_fixture'].map(name => `crates/ssx-http/examples/${name}.rs`);
@@ -18,8 +19,9 @@ const sourcePaths = [
   'crates/ssx-http/src/portal/style.css',
   'crates/ssx-http/src/portal/behavior.js',
   ...fixturePaths,
+  'crates/ssx-http/examples/support/o05_portal.rs',
   ...['run.mjs', 'package.json', 'package-lock.json', 'o05-browser.mjs',
-    'o05-theme.mjs', 'o05-portal-evidence.mjs'].map(name => `${browserRoot}/${name}`),
+    'o05-theme.mjs', 'o05-portal-evidence.mjs', 'o05-portal-closure.mjs'].map(name => `${browserRoot}/${name}`),
   'crates/xtask/src/t03.rs',
   'docs/rust-rewrite/t03/CORE_DELIVERY.md',
   'docs/rust-rewrite/t03/source-assertions-v1.json',
@@ -79,6 +81,35 @@ const modules = await import('playwright-core');
 const theme = await executeTheme(modules, before.map(item => item.path), process.env.TMPDIR);
 const controls = themeControls(theme);
 bindThemeBehavior(existing, theme);
+const closure = await executePortalClosure(modules, before[1].path, process.env.TMPDIR);
+const diagnosticPath = 'O05-portal-diagnostic.json';
+const diagnostic = Buffer.from(JSON.stringify({
+  schema: 'O05_PUBLIC_PORTAL_DIAGNOSTIC_V1', status: 'unverified-diagnostic',
+  source: { head }, github: { runId, attempt }, observations: closure,
+}) + '\n');
+assert.ok(diagnostic.byteLength <= 2 * 1024 ** 2);
+await writeFile(join(evidence, diagnosticPath), diagnostic, { flag: 'wx' });
+const { mapping: remaining, controls: closureControls } = verifyPortalClosure(
+  closure, { rows: existing.claims }, before[1].sha256);
+for (const claim of existing.claims) {
+  const disposition = remaining.get(claim.id);
+  if (!disposition) continue;
+  assert.equal(claim.disposition, 'observed-counterpart-fixture-equivalence-open');
+  claim.priorCandidateWitness = claim.witness;
+  Object.assign(claim, disposition);
+}
+const open = existing.sourceCases.flatMap(sourceCase => sourceCase.open);
+assert.equal(open.length, remaining.size);
+assert(open.every(id => remaining.has(id)));
+for (const sourceCase of existing.sourceCases.filter(sourceCase => sourceCase.open.length)) {
+  const split = sourceCase.open.filter(id => remaining.get(id).disposition === 'reviewed-split-witness');
+  sourceCase.status = split.length ? 'covered-with-reviewed-split' : 'covered-for-scoped-behavior';
+  if (split.length) sourceCase.reviewedSplit = split;
+  sourceCase.open = [];
+}
+existing.closure = { ...closure, controls: closureControls, diagnostic: {
+  path: diagnosticPath, sha256: digest(diagnostic), bytes: diagnostic.byteLength,
+} };
 assert.deepEqual(await sourceIdentity(sourcePaths, head), sources);
 assert.deepEqual(await binaries(), before);
 assert.deepEqual(await toolPaths(), pythonFreePath);
@@ -95,4 +126,4 @@ const proof = {
 };
 await writeFile(join(evidence, 'O05-browser.json'), JSON.stringify(proof, null, 2) + '\n', { flag: 'wx' });
 console.log(`O05 exact native theme case: ${theme.matrix.length} fixtures, ${theme.matrix.reduce((count, item) =>
-  count + item.contexts.flatMap(context => context.rows).length, 0)} browser observations. Public portal: ${existing.claims.length} audited assertions, ${existing.sourceCases.filter(row => row.status === 'covered-for-scoped-behavior').length} supported source cases.`);
+  count + item.contexts.flatMap(context => context.rows).length, 0)} browser observations. Public portal: ${existing.claims.length} audited assertions, ${existing.sourceCases.filter(row => row.open.length === 0).length} supported source cases.`);
