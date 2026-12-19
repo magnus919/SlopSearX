@@ -44,7 +44,11 @@ cleanup() {
     fi
   fi
   if (( ! gate_started || gate_finished )); then
-    if ! rm -rf -- "$test_root" && (( status == 0 )); then
+    if rm -rf -- "$test_root" && test ! -e "$test_root"; then
+      if (( gate_finished )) && ! record_gate_storage after_scratch_retirement && (( status == 0 )); then
+        status=1
+      fi
+    elif (( status == 0 )); then
       status=1
     fi
   else
@@ -193,7 +197,7 @@ toolchain_bin=$(dirname "$(rustup which cargo)")
 target_dir=$(realpath "$(dirname "$binary_dir")")
 gate_root="$test_root/full-gate"
 mkdir -m 700 "$gate_root"
-mkdir -m 700 "$gate_root/home" "$gate_root/cargo" "$gate_root/cargo/registry" "$gate_root/tmp"
+mkdir -m 700 "$gate_root/home" "$gate_root/cargo" "$gate_root/cargo/registry" "$gate_root/tmp" "$gate_root/incremental"
 # The Linux unit-test harness contains every replay module. Omit its package
 # debuginfo and strip linked debuginfo from this package's test images so
 # identity tests exercise the same executable-size bound as production.
@@ -206,13 +210,19 @@ test "$target_dir" = "$PWD/target"
 target_debug="$target_dir/debug"
 test "$binary_dir" = "$target_debug"
 test "$(realpath -e -- "$target_debug")" = "$target_debug"
+test ! -L "$target_debug/incremental"
+mkdir -p "$target_debug/incremental"
+shared_incremental_id=$(stat -c '%d:%i' "$target_debug/incremental")
 
 # This runner step is the only writer to this target while the isolated
 # Cargo child runs. Later steps build with the ordinary profile. Keep all
-# existing output paths, root-level tools and evidence.
+# existing output paths, root-level tools and evidence. Do not partially
+# empty native build trees: build scripts may use directory presence as a
+# marker that extraction is complete. Incremental caches are private to
+# the isolated compilation and are retired with its owned scratch.
 inventory_gate_outputs() {
   {
-    for directory in .fingerprint build deps incremental; do
+    for directory in .fingerprint deps; do
       path="$target_debug/$directory"
       test ! -L "$path" || exit 1
       if test -e "$path"; then
@@ -224,11 +234,14 @@ inventory_gate_outputs() {
 }
 
 record_gate_storage() {
-  local allocated available
+  local allocated available private_incremental=0
   allocated=$(du -skx "$target_debug" | cut -f1) || return
   available=$(df -Pk "$target_debug" | awk 'NR == 2 { print $4 }') || return
-  [[ "$allocated" =~ ^[0-9]+$ && "$available" =~ ^[0-9]+$ ]] || return 1
-  printf '%s\t%s\t%s\n' "$1" "$allocated" "$available" >> "$evidence/O07-full-storage.tsv"
+  if test -d "$gate_root/incremental"; then
+    private_incremental=$(du -skx "$gate_root/incremental" | cut -f1) || return
+  fi
+  [[ "$allocated" =~ ^[0-9]+$ && "$available" =~ ^[0-9]+$ && "$private_incremental" =~ ^[0-9]+$ ]] || return 1
+  printf '%s\t%s\t%s\t%s\n' "$1" "$allocated" "$available" "$private_incremental" >> "$evidence/O07-full-storage.tsv"
 }
 
 retire_gate_outputs() {
@@ -251,7 +264,7 @@ retire_gate_outputs() {
   record_gate_storage after_retirement
 }
 
-printf '%s\n' $'phase\ttarget_debug_kib\tfilesystem_available_kib' > "$evidence/O07-full-storage.tsv"
+printf '%s\n' $'phase\ttarget_debug_kib\tfilesystem_available_kib\tprivate_incremental_kib' > "$evidence/O07-full-storage.tsv"
 record_gate_storage before_gate
 inventory_gate_outputs > "$gate_root/before.z"
 gate_started=1
@@ -270,6 +283,7 @@ timeout --kill-after=10s 25m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
   --new-session --die-with-parent --ro-bind / / --proc /proc --dev /dev \
   --tmpfs /run --tmpfs /tmp --bind "$gate_root" "$gate_root" \
   --bind "$target_dir" "$target_dir" \
+  --bind "$gate_root/incremental" "$target_debug/incremental" \
   --bind "$gate_root/cargo" "$cargo_home" \
   --ro-bind "$cargo_home/registry" "$cargo_home/registry" --chdir "$PWD" \
   --setenv PATH "$toolchain_bin:/usr/local/bin:/usr/bin:/bin" \
@@ -297,6 +311,7 @@ timeout --kill-after=10s 25m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
     test "$(git rev-parse HEAD)" = "$expected_source"
     test -z "$(git status --porcelain=v1 --untracked-files=all)"
     output_dir=$(dirname "$receipt")
+    test "$(stat -c "%d:%i" "$CARGO_TARGET_DIR/debug/incremental")" = "$(stat -c "%d:%i" "$output_dir/incremental")"
     cargo test --locked --offline -p ssx-infra --bin ssx-coverage-replay --no-run \
       --message-format=json-render-diagnostics > "$output_dir/test-build.jsonl"
     test_image=$(jq -ser '"'"'
@@ -329,6 +344,7 @@ timeout --kill-after=10s 25m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
   ' bash "$GITHUB_SHA" "$host_netns" "$uid" "$gate_root/O07.json" \
   > "$evidence/O07-full.log" 2>&1 || gate_status=$?
 gate_finished=1
+test "$(stat -c '%d:%i' "$target_debug/incremental")" = "$shared_incremental_id"
 printf '%s\n' "$gate_status" > "$evidence/O07-full.exit"
 for file in test-build.jsonl test-image.json; do
   if test -s "$gate_root/$file"; then
