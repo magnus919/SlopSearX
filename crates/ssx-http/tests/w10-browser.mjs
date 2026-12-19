@@ -12,6 +12,23 @@ function recoveryPhase(phase) {
   console.error(`W10_RECOVERY_PHASE width=${width} phase=${phase} elapsed_ms=${Math.round(performance.now())}`);
 }
 
+async function recoveryStep(phase, run) {
+  recoveryPhase(phase);
+  let timer;
+  try {
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const error = new Error('browser recovery operation timed out');
+        error.name = 'TimeoutError';
+        reject(error);
+      }, recoveryOperationTimeout);
+    });
+    return await Promise.race([run(), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function recoveryError(error) {
   let reason = 'error';
   if (error?.name === 'TimeoutError') reason = 'timeout';
@@ -261,22 +278,43 @@ async function browserRecovery(page, context) {
   assert.equal(duplicate.status(), 303);
   assert.equal(duplicate.headers().location, '/workflows');
 
-  recoveryPhase('stale-tab-and-workspace-switch');
-  const stale = await context.newPage();
-  await stale.goto(savedUrl);
+  const stale = await recoveryStep('stale-tab-open', async () => {
+    const tab = await context.newPage();
+    await tab.goto(savedUrl);
+    return tab;
+  });
   const staleResume = stale.getByRole('button', { name: 'Resume saved search' });
-  await staleResume.waitFor();
-  await page.bringToFront();
-  await readByKeyboard(page, page.getByRole('link', { name: 'Change workspace' }));
-  await chooseWorkspace(page, 'Tenant B');
-  await readByKeyboard(page, page.getByRole('link', { name: 'Other workspace' }));
-  assert.equal(await page.getByRole('button', { name: /Pause|Resume saved search/ }).count(), 0);
-  await stale.bringToFront();
-  const forbidden = await submitByKeyboard(stale, staleResume, '/resume');
-  assert.equal(forbidden.status(), 403);
-  assert.equal(forbidden.headers().location, undefined);
-  await stale.close();
-  await page.bringToFront();
+  await recoveryStep('stale-form-ready', () => staleResume.waitFor());
+  await recoveryStep('workspace-tab-activate', () => page.bringToFront());
+  await recoveryStep('select-other-workspace', async () => {
+    await readByKeyboard(page, page.getByRole('link', { name: 'Change workspace' }));
+    await chooseWorkspace(page, 'Tenant B');
+    await readByKeyboard(page, page.getByRole('link', { name: 'Other workspace' }));
+    assert.equal(await page.getByRole('button', { name: /Pause|Resume saved search/ }).count(), 0);
+  });
+  await recoveryStep('stale-tab-activate', () => stale.bringToFront());
+  const forbidden = await recoveryStep('stale-form-submit', async () => {
+    const destination = await staleResume.evaluate(button => button.form.action);
+    assert.equal(new URL(destination).origin, origin);
+    const response = await submitByKeyboard(stale, staleResume, '/resume');
+    assert.equal(response.url(), destination);
+    assert.equal(response.status(), 403);
+    assert.equal(response.headers().location, undefined);
+    return response;
+  });
+  await recoveryStep('stale-denial-terminal', async () => {
+    // A response event can precede body and document completion under routing.
+    const [failure] = await Promise.all([
+      forbidden.finished(),
+      stale.waitForURL(forbidden.url(), { waitUntil: 'load' }),
+    ]);
+    assert.equal(failure, null);
+    assert.deepEqual(await forbidden.json(), {
+      type: 'about:blank', title: 'Action unavailable', status: 403,
+    });
+  });
+  await recoveryStep('stale-tab-close', () => stale.close());
+  await recoveryStep('recovery-tab-activate', () => page.bringToFront());
 
   recoveryPhase('denied-object-recovery');
   const unavailable = await page.goto(savedUrl);
@@ -428,10 +466,13 @@ try {
   recoveryError(error);
 } finally {
   if (browser) {
-    if (recovery) recoveryPhase('browser-close');
     try {
-      await browser.close();
-      if (recovery) recoveryPhase('browser-closed');
+      if (recovery) {
+        await recoveryStep('browser-close', () => browser.close());
+        recoveryPhase('browser-closed');
+      } else {
+        await browser.close();
+      }
     } catch (error) {
       if (!recovery) throw error;
       recoveryError(error);
