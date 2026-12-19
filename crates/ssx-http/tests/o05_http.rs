@@ -552,7 +552,7 @@ async fn reviewed_http_cases_run_in_native_processes() {
     .await;
     assert_ne!(safe["body"]["message"], "Invalid value for 'safesearch'.");
     records.insert(
-        "test_strict_safesearch_is_rejected_before_dispatch".into(),
+        "TestSearchEndpoint::test_strict_safesearch_is_rejected_before_dispatch".into(),
         safe,
     );
     for (name, path, query) in [
@@ -622,7 +622,8 @@ async fn reviewed_http_cases_run_in_native_processes() {
         "test_landing_and_health_do_not_count_as_completed_searches".into(),
         json!({"paths":["/","/health"],"status":200,"before":before,"after":before}),
     );
-    let metrics: [(&[(&str, &str)], u16, usize); 6] = [
+    type MetricCase = (&'static [(&'static str, &'static str)], u16, usize);
+    let metrics: [MetricCase; 6] = [
         (&[("q", "ok"), ("format", "json")], 200, 0),
         (&[("q", "error"), ("format", "json")], 503, 1),
         (&[("q", "timeout"), ("format", "json")], 503, 1),
