@@ -495,12 +495,26 @@ pub(super) async fn run_for_stage(
     let terminal_pin = digest(&terminal);
     let terminal: Value =
         serde_json::from_slice(&terminal).map_err(|_| "invalid sealed acquisition terminal")?;
+    finish_pipeline(
+        materials,
+        &digest(&verified.acquisition_manifest),
+        &terminal_pin,
+        &terminal,
+    )
+}
+
+fn finish_pipeline(
+    materials: PipelineMaterials,
+    manifest_pin: &str,
+    terminal_pin: &str,
+    terminal: &Value,
+) -> Result<Value, String> {
     // The terminal is the exact, ordered snapshot index, sealed after every
     // operation archive and the physical request ledger have been published.
     materials.selector.finish(
         materials.pipeline,
-        &digest(&verified.acquisition_manifest),
-        &terminal_pin,
+        manifest_pin,
+        terminal_pin,
         json!({
             "pool_input_mode": MODE,
             "acquisition_execution_sha256": terminal_pin,
@@ -509,6 +523,265 @@ pub(super) async fn run_for_stage(
             "physical_search_requests": terminal["physical_search_requests"],
         }),
     )
+}
+
+fn decode_archived_operation(raw: &[u8]) -> Result<Value, String> {
+    // The operation's canonical snapshot includes result metadata with f64
+    // values. Preserve the same float when rederiving its capture bindings.
+    fn convert(value: ssx_json::Value) -> Result<Value, String> {
+        use ssx_json::Value as Exact;
+        Ok(match value {
+            Exact::Null => Value::Null,
+            Exact::Bool(value) => Value::Bool(value),
+            Exact::String(value) => Value::String(value),
+            Exact::Number(value) => Value::Number(
+                value
+                    .as_i64()
+                    .map(Into::into)
+                    .or_else(|| value.as_u64().map(Into::into))
+                    .or_else(|| value.as_f64().and_then(serde_json::Number::from_f64))
+                    .ok_or("retained live number is out of range")?,
+            ),
+            Exact::Array(values) => {
+                Value::Array(values.into_iter().map(convert).collect::<Result<_, _>>()?)
+            }
+            Exact::Object(values) => Value::Object(
+                values
+                    .into_iter()
+                    .map(|(key, value)| Ok((key, convert(value)?)))
+                    .collect::<Result<_, String>>()?,
+            ),
+        })
+    }
+
+    let parsed = ssx_json::from_slice(raw).map_err(|_| "invalid retained live operation")?;
+    let value = convert(parsed)?;
+    if canonical_line(&value)? != raw {
+        return Err("retained live operation is not the exact canonical snapshot".into());
+    }
+    Ok(value)
+}
+
+pub(super) fn rederive_retained(
+    verified: &VerifiedOperatorInputs,
+    collection: &Path,
+    terminal_pin: &str,
+) -> Result<Value, String> {
+    use super::{
+        frozen_request_ledger::{canonical_body, read},
+        saved_package::{DIRECTORY_FLAGS, directory_stat},
+        transport::is_digest,
+    };
+    use nix::sys::stat::Mode;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    const LIMIT: u64 = ssx_json::MAX_JSON_BYTES as u64;
+    let mut dir =
+        Dir::open(collection, DIRECTORY_FLAGS, Mode::empty()).map_err(|error| error.to_string())?;
+    if directory_stat(&dir)?.st_uid != nix::unistd::geteuid().as_raw() {
+        return Err("retained live acquisition directory ownership mismatch".into());
+    }
+    let raw = read(&dir, TERMINAL, LIMIT)?;
+    if !is_digest(terminal_pin) || digest(&raw) != terminal_pin {
+        return Err("retained live acquisition terminal pin mismatch".into());
+    }
+    let terminal: Value = serde_json::from_str(canonical_body(&raw)?)
+        .map_err(|_| "invalid retained live acquisition terminal")?;
+    let manifest_pin = digest(&verified.acquisition_manifest);
+    let manifest: Value = serde_json::from_slice(&verified.acquisition_manifest)
+        .map_err(|_| "invalid registered live acquisition manifest")?;
+    let protocol: Value = serde_json::from_slice(&verified.artifacts["protocol"])
+        .map_err(|_| "invalid registered live acquisition protocol")?;
+    let schedule = acquisition::prepare(
+        &verified.acquisition_manifest,
+        &manifest_pin,
+        &verified.acquisition_plan,
+    )?;
+    validate_profile(&protocol, &schedule)?;
+    if terminal["schema"] != "coverage-native-registered-live-acquisition/1"
+        || terminal["status"] != "awaiting-independent-verification"
+        || terminal["pool_input_mode"] != MODE
+        || terminal["config_sha256"] != verified.config_sha256
+        || terminal["stage_manifest_sha256"] != manifest_pin
+        || terminal["terminal_gate"] != "not-calculated"
+        || terminal["authority_created"] != false
+        || terminal["quality_credit"] != false
+        || [
+            "stage_uuid",
+            "source_revision",
+            "execution_profile",
+            "acquisition_plan_sha256",
+        ]
+        .into_iter()
+        .any(|key| terminal[key] != schedule[key])
+        || read(&dir, "acquisition-manifest.json", LIMIT)? != verified.acquisition_manifest
+        || read(&dir, "acquisition-plan.json", LIMIT)? != verified.acquisition_plan
+    {
+        return Err(
+            "retained live acquisition terminal does not bind a complete registered origin".into(),
+        );
+    }
+
+    let mut admission =
+        json!({"schema":"coverage-native-registered-source-acquisition-admission/1"});
+    for key in [
+        "stage_uuid",
+        "source_revision",
+        "pool_input_mode",
+        "execution_profile",
+        "stage_manifest_sha256",
+        "acquisition_plan_sha256",
+        "config_sha256",
+        "stage_clock_sha256",
+        "executable_sha256",
+        "authority_response_sha256",
+        "permit_sha256",
+        "lease_sha256",
+    ] {
+        admission[key] = terminal[key].clone();
+    }
+    let admission_raw = read(&dir, ADMISSION, LIMIT)?;
+    if [
+        "stage_clock_sha256",
+        "executable_sha256",
+        "authority_response_sha256",
+        "permit_sha256",
+        "lease_sha256",
+    ]
+    .into_iter()
+    .any(|key| !terminal[key].as_str().is_some_and(is_digest))
+        || admission_raw != canonical_line(&admission)?
+        || terminal["admission_sha256"] != digest(&admission_raw)
+    {
+        return Err("retained live acquisition admission binding mismatch".into());
+    }
+
+    let attempt_count = terminal["transport_attempts"]
+        .as_u64()
+        .and_then(|count| usize::try_from(count).ok())
+        .filter(|count| (1..=acquisition::STAGE_CAP).contains(count))
+        .ok_or("retained live acquisition attempt count invalid")?;
+    let ledger = index_in_directory(&mut dir, &manifest_pin, attempt_count)?;
+    let evidence = dispatch_evidence(&dir, &ledger)?;
+    if ledger != read(&dir, "request-ledger-index.json", LIMIT)?
+        || terminal["request_ledger_sha256"] != digest(&ledger)
+        || evidence.offsets.is_empty()
+        || terminal["physical_search_requests"] != evidence.offsets.len()
+        || terminal["transfer_bytes"] != evidence.transfer_bytes
+    {
+        return Err(
+            "retained live acquisition request archives or counts differ from terminal".into(),
+        );
+    }
+
+    let planned = schedule["operations"]
+        .as_array()
+        .ok_or("missing registered live schedule")?;
+    let rows = terminal["operations"]
+        .as_array()
+        .filter(|rows| rows.len() == planned.len())
+        .ok_or("incomplete retained live operation archive")?;
+    let mut archives = BTreeSet::new();
+    let mut operations = Vec::with_capacity(rows.len());
+    let mut intervals = BTreeMap::new();
+    let mut previous_end = 0;
+    for (index, (row, plan)) in rows.iter().zip(planned).enumerate() {
+        let id = plan["operation_id"]
+            .as_str()
+            .ok_or("invalid scheduled live operation ID")?;
+        let name = format!("operation-{}.json", digest(id.as_bytes()));
+        let invocation = &row["invocation"];
+        let start = invocation["start_offset_us"]
+            .as_u64()
+            .ok_or("retained live invocation did not start")?;
+        let end = invocation["end_offset_us"]
+            .as_u64()
+            .ok_or("retained live invocation did not finish")?;
+        let bytes = read(&dir, &name, LIMIT)?;
+        if row["operation_id"] != id
+            || row["file"] != name
+            || row["kind"] != plan["kind"]
+            || row["status"] != "complete"
+            || row["bytes"] != bytes.len()
+            || row["sha256"] != digest(&bytes)
+            || invocation["operation_id"] != id
+            || invocation["sequence"] != index + 1
+            || start < previous_end
+            || end < start
+            || !archives.insert(name)
+        {
+            return Err(
+                "retained live operation order, identity or archive digest mismatch".into(),
+            );
+        }
+        let operation = decode_archived_operation(&bytes)?;
+        if operation["schema"] != "coverage-acquisition-native-operation/1"
+            || [
+                "stage",
+                "stage_uuid",
+                "source_revision",
+                "manifest_sha256",
+                "execution_profile",
+                "acquisition_plan_sha256",
+            ]
+            .into_iter()
+            .any(|key| operation[key] != schedule[key])
+        {
+            return Err("retained live operation does not bind the registered acquisition".into());
+        }
+        previous_end = end;
+        intervals.insert(id, (start, end));
+        operations.push(operation);
+    }
+    // The ledger index and operation inventory are closed. A duplicate or
+    // surplus operation file cannot masquerade as part of this collection.
+    let mut scan = Dir::openat(&dir, ".", DIRECTORY_FLAGS, Mode::empty())
+        .map_err(|error| error.to_string())?;
+    for entry in scan.iter() {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let name = entry.file_name().to_bytes();
+        if name.starts_with(b"operation-")
+            && name.ends_with(b".json")
+            && !entry
+                .file_name()
+                .to_str()
+                .is_ok_and(|name| archives.remove(name))
+        {
+            return Err("unexpected retained live operation archive".into());
+        }
+    }
+    if !archives.is_empty() {
+        return Err("incomplete retained live operation archive".into());
+    }
+    for offset in evidence.offsets {
+        let operation = offset["operation_id"]
+            .as_str()
+            .ok_or("invalid retained request operation ID")?;
+        let (start, end) = intervals
+            .get(operation)
+            .ok_or("foreign retained request operation ID")?;
+        if !offset["dispatch_offset_us"]
+            .as_u64()
+            .is_some_and(|value| (*start..=*end).contains(&value))
+        {
+            return Err(
+                "retained request dispatch outside the registered operation interval".into(),
+            );
+        }
+    }
+
+    let materials = pipeline_material(&manifest, &schedule, &operations, verified)?;
+    let projection = finish_pipeline(materials, &manifest_pin, terminal_pin, &terminal)?;
+    let tasks = projection["task_input_manifest_json"]
+        .as_str()
+        .ok_or("retained task manifest missing")?;
+    if terminal["pipeline_inputs_sha256"] != digest(&canonical_line(&projection["pipeline"])?)
+        || terminal["capture_manifest_sha256"] != projection["pipeline"]["capture_manifest_sha256"]
+        || terminal["task_input_manifest_sha256"] != digest(tasks.as_bytes())
+    {
+        return Err("retained live acquisition derived manifests differ from terminal".into());
+    }
+    Ok(projection)
 }
 
 async fn execute(
@@ -651,6 +924,15 @@ async fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_live_operation_preserves_exact_float_metadata_and_refuses_ambiguous_json() {
+        let raw = b"{\"metadata\":{\"monotonic\":39874.937681829004}}\n";
+        let operation = decode_archived_operation(raw).unwrap();
+        assert_eq!(canonical_line(&operation).unwrap(), raw);
+        assert!(decode_archived_operation(b"{\"a\":1,\"a\":2}\n").is_err());
+        assert!(decode_archived_operation(b"{ \"monotonic\":39874.937681829004 }\n").is_err());
+    }
 
     use crate::frozen_pools::tests::{Scratch, scratch};
     use std::{fs, os::unix::fs::DirBuilderExt, time::Duration};
