@@ -81,7 +81,7 @@ impl Image {
                 .write_all(&buffer[..size])
                 .map_err(|error| error.to_string())?;
         }
-        if format!("{:x}", hash.finalize()) != build.binary_sha256 {
+        if custody::digest_hex(hash.finalize().as_slice()) != build.binary_sha256 {
             return Err("locked build image digest mismatch".into());
         }
         image.rewind().map_err(|error| error.to_string())?;

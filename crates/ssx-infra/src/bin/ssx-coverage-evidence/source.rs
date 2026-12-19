@@ -1,5 +1,5 @@
 //! Independent source custody for the O03 receipt.
-use super::custody::{Mode, directory, hash_file, read};
+use super::custody::{Mode, digest_hex, directory, hash_file, read};
 use crate::coverage_evidence_contract::{portable_source_path, sha256_hex, valid_sha256};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -109,7 +109,7 @@ async fn output(mut command: Command, limit: u64, input: Option<Vec<u8>>) -> Res
             if data.len() as u64 > limit {
                 return Err("source custody command output exceeds its byte limit".into());
             }
-            Ok(data)
+            Ok::<_, String>(data)
         };
         let (_, data) = tokio::try_join!(write, read)?;
         if !child
@@ -331,7 +331,7 @@ async fn blob_digest(
     if newline != [b'\n'] {
         return Err("source Git object delimiter invalid".into());
     }
-    Ok((format!("{:x}", digest.finalize()), size))
+    Ok((digest_hex(digest.finalize().as_slice()), size))
 }
 
 pub(super) async fn measure(root: &Path, revision: &str) -> Result<Value> {
@@ -388,7 +388,7 @@ pub(super) async fn measure(root: &Path, revision: &str) -> Result<Value> {
         Ok(json!({
             "git_commit":revision,
             "dirty":false,
-            "tree_sha256":format!("{:x}",tree.finalize()),
+            "tree_sha256":digest_hex(tree.finalize().as_slice()),
             "files":files,
         }))
     })

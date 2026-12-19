@@ -140,6 +140,10 @@ pub(super) fn pinned(path: &Path, expected: &str, mode: Mode, limit: usize) -> R
     Ok(bytes)
 }
 
+pub(super) fn digest_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 pub(super) fn hash_file(path: &Path, mode: Mode, limit: u64) -> Result<(String, u64)> {
     let (mut file, opened) = open_file(path, mode, limit)?;
     let mut digest = Sha256::new();
@@ -160,7 +164,7 @@ pub(super) fn hash_file(path: &Path, mode: Mode, limit: u64) -> Result<(String, 
     {
         return Err("evidence file changed during hashing".into());
     }
-    Ok((format!("{:x}", digest.finalize()), size))
+    Ok((digest_hex(digest.finalize().as_slice()), size))
 }
 
 // The output directory is single-use and private. Publishing the bundle
