@@ -81,9 +81,10 @@ async function observations(page, id) {
       const rail = page.getByRole('complementary', { name: 'Search summary', exact: true });
       const json = rail.getByRole('link', { name: 'Open JSON view ↗', exact: true });
       const pages = page.getByRole('navigation', { name: 'Search pages', exact: true });
+      const current = pages.locator('[aria-current="page"]');
       return { json: await json.getAttribute('href'), jsonVisible: await json.isVisible(),
         sourceStatus: await rail.getByText('Source status', { exact: true }).isVisible(),
-        page: await pages.locator('[aria-current="page"]').innerText(),
+        page: { sourceText: await current.textContent(), visible: await current.isVisible() },
         next: await pages.getByRole('link', { name: 'Try next result page', exact: true }).getAttribute('href') };
     }
     case 'o05-browser-result':
@@ -330,7 +331,8 @@ function reconcile(proof, manifest) {
   link(provenance.browser.json, provenance.origin, { ...provenanceScope, pageno: '1', format: 'json' });
   link(provenance.browser.next, provenance.origin, { ...provenanceScope, pageno: '2' });
   assert(provenance.browser.jsonVisible && provenance.browser.sourceStatus);
-  assert.equal(provenance.browser.page, 'Page 1 · more may be available');
+  // F:L670 is a raw HTML predicate. CSS renders the visible current-page label in uppercase.
+  assert.deepEqual(provenance.browser.page, { sourceText: 'Page 1 · more may be available', visible: true });
   addLiterals(['F:L662', 'F:L663', 'F:L664', 'F:L666', 'F:L673'], '<article ' + card, raw.get(provenance.id));
   addLiterals(['F:L667', 'F:L668', 'F:L669', 'F:L670', 'F:L671', 'F:L672'], provenance.wire.body, raw.get(provenance.id));
 
@@ -404,6 +406,9 @@ export function verifyPortalClosure(proof, manifest, fixtureSha) {
     }, /adviser endpoint attempts/],
     ['missing explicit-scope suppression', candidate => {
       candidate.live[5].browser = candidate.live[4].browser;
+    }],
+    ['hidden current pagination label', candidate => {
+      candidate.live[2].browser.page.visible = false;
     }],
     ['swapped native pagination targets', candidate => {
       const links = candidate.live[1].browser.links;

@@ -82,6 +82,13 @@ const theme = await executeTheme(modules, before.map(item => item.path), process
 const controls = themeControls(theme);
 bindThemeBehavior(existing, theme);
 const closure = await executePortalClosure(modules, before[1].path, process.env.TMPDIR);
+const diagnosticPath = 'O05-portal-diagnostic.json';
+const diagnostic = Buffer.from(JSON.stringify({
+  schema: 'O05_PUBLIC_PORTAL_DIAGNOSTIC_V1', status: 'unverified-diagnostic',
+  source: { head }, github: { runId, attempt }, observations: closure,
+}) + '\n');
+assert.ok(diagnostic.byteLength <= 2 * 1024 ** 2);
+await writeFile(join(evidence, diagnosticPath), diagnostic, { flag: 'wx' });
 const { mapping: remaining, controls: closureControls } = verifyPortalClosure(
   closure, { rows: existing.claims }, before[1].sha256);
 for (const claim of existing.claims) {
@@ -100,7 +107,9 @@ for (const sourceCase of existing.sourceCases.filter(sourceCase => sourceCase.op
   if (split.length) sourceCase.reviewedSplit = split;
   sourceCase.open = [];
 }
-existing.closure = { ...closure, controls: closureControls };
+existing.closure = { ...closure, controls: closureControls, diagnostic: {
+  path: diagnosticPath, sha256: digest(diagnostic), bytes: diagnostic.byteLength,
+} };
 assert.deepEqual(await sourceIdentity(sourcePaths, head), sources);
 assert.deepEqual(await binaries(), before);
 assert.deepEqual(await toolPaths(), pythonFreePath);

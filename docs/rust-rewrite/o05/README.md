@@ -147,7 +147,10 @@ digests and each process's joined termination. The separate renderer mode return
 without opening an HTTP listener. The verifier rejects substituted request
 IDs, wrong pagination destinations, missed explicit-scope suppression,
 unaccepted adviser requests on explicit scope, and manufactured HTTP claims
-for direct renderer output.
+for direct renderer output. The browser step first retains a bounded
+diagnostic packet of synthetic fixture observations. Its diagnostic status
+records that reconciliation may still fail. The passed receipt binds that
+packet by exact digest.
 
 ## Running the scoped gate
 
