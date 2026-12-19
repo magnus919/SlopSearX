@@ -409,7 +409,7 @@ pub(super) fn evaluate(protocol: &Value, observed: &Value, selector: &Value) -> 
         checks.insert(label.into(), json!(passed));
     }
     Endpoint {
-        passed: Some(checks.values().all(|check| check == &true)),
+        passed: Some(checks.values().all(|check| check.as_bool() == Some(true))),
         metrics: json!({
             "limits":checks,"selector_input_tokens":input_total,"selector_output_tokens":output_total,
             "capture_internal_fanout":fanout,"capture_internal_fanout_status":if fanout.is_null() {"unknown"} else {"reported"},

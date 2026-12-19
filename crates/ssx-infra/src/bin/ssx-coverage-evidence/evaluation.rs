@@ -1,6 +1,6 @@
 //! Offline evaluation of independently sealed study evidence.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::BTreeSet;
 
 mod bootstrap;

@@ -367,8 +367,11 @@ pub(super) fn calculate(
             .ok_or("missing overlap threshold")?,
     );
     let navigation = navigation(input, &nav_ids);
-    let nav_passed = (!navigation.values().any(Value::is_null))
-        .then(|| navigation.values().all(|value| value == &true));
+    let nav_passed = (!navigation.values().any(Value::is_null)).then(|| {
+        navigation
+            .values()
+            .all(|value| value.as_bool() == Some(true))
+    });
     let resources = resources::evaluate(protocol, &input.resource_evidence, &input.selector);
     let a = scores::ranking(
         "A",
