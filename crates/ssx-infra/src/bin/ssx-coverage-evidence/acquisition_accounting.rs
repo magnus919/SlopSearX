@@ -7,6 +7,7 @@ use super::{
 use crate::coverage_evidence_contract::{
     validate_qualification_binding, validate_runtime_receipt, validate_source_receipt,
 };
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -49,6 +50,7 @@ struct ExpectedRequest {
     operation_id: String,
     engine: String,
     url: String,
+    native_headers: Vec<(String, String)>,
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -95,6 +97,7 @@ pub(super) fn check_wire_plan(plan: &WirePlan) -> Result<()> {
             request.id.is_empty()
                 || !operations.contains(&request.operation_id)
                 || !ids.insert(&request.id)
+                || native_headers(request).is_err()
                 || !url_parts(&request.url).is_ok_and(|url| {
                     matches!(
                         (request.engine.as_str(), url.host.as_str()),
@@ -140,6 +143,9 @@ struct WireRow {
     request_sha256: String,
     response_sha256: Option<String>,
     response_status: Option<u16>,
+    request_method: String,
+    request_headers: Vec<(String, String)>,
+    request_body_sha256: String,
 }
 
 #[derive(Deserialize)]
@@ -169,6 +175,85 @@ struct Entry {
     raw_response_overflow_witness: bool,
 }
 
+fn native_headers(expected: &ExpectedRequest) -> Result<HeaderMap> {
+    let mut headers = HeaderMap::new();
+    for (name, value) in &expected.native_headers {
+        if !matches!(name.as_str(), "user-agent" | "accept" | "accept-encoding") {
+            return Err(
+                "O08 signed request contains a header outside synthetic acquisition policy".into(),
+            );
+        }
+        let name = HeaderName::from_bytes(name.as_bytes())
+            .map_err(|_| "invalid O08 native header name")?;
+        let value = HeaderValue::from_str(value).map_err(|_| "invalid O08 native header value")?;
+        if headers.insert(name, value).is_some() {
+            return Err("duplicate native request header commitment".into());
+        }
+    }
+    if !headers.contains_key("user-agent")
+        || headers
+            .get("accept-encoding")
+            .and_then(|value| value.to_str().ok())
+            != Some("gzip, deflate")
+    {
+        return Err("missing required synthetic acquisition headers".into());
+    }
+    Ok(headers)
+}
+
+fn independent_material(
+    row: &WireRow,
+    expected: &ExpectedRequest,
+    target: &WireTarget,
+) -> Result<(String, usize)> {
+    if row.request_method != "GET" || row.request_body_sha256 != sha256_hex(b"") {
+        return Err(
+            "synthetic acquisition requires a directly observed GET with an empty body".into(),
+        );
+    }
+    let headers = native_headers(expected)?;
+    let mut seen = BTreeSet::new();
+    for (name, value) in &row.request_headers {
+        if !seen.insert(name.as_str()) {
+            return Err("independent acquisition observed duplicate request headers".into());
+        }
+        if let Some(native) = headers.get(name.as_str()) {
+            if native.as_bytes() != value.as_bytes() {
+                return Err(
+                    "independent acquisition header value differs from signed commitment".into(),
+                );
+            }
+        } else if !(name == "host" && *value == target.host
+            || name == "accept" && value == "*/*"
+            || name == "connection" && value == "close"
+            || name == "content-length" && value == "0")
+        {
+            return Err("unexpected header on independently observed synthetic acquisition".into());
+        }
+    }
+    if !seen.contains("host") || !headers.keys().all(|name| seen.contains(name.as_str())) {
+        return Err("independent acquisition is missing a signed request header".into());
+    }
+    // Match O07 acquisition_archive::request_digest over the direct native
+    // headers, using exact independently observed raw URL bytes. Transport
+    // additions are checked above and excluded from the native commitment.
+    let mut material = Vec::new();
+    material.extend_from_slice(row.request_method.as_bytes());
+    material.push(0);
+    material.extend_from_slice(row.request_url.as_bytes());
+    material.push(0);
+    for (index, (name, value)) in headers.iter().enumerate() {
+        if index != 0 {
+            material.push(b'\n');
+        }
+        material.extend_from_slice(name.as_str().as_bytes());
+        material.push(b':');
+        material.extend_from_slice(value.as_bytes());
+    }
+    material.push(0);
+    Ok((sha256_hex(&material), material.len()))
+}
+
 fn evidence_file(
     directory: &Path,
     name: &str,
@@ -176,7 +261,12 @@ fn evidence_file(
     bytes: usize,
     limit: usize,
 ) -> Result<Vec<u8>> {
-    let raw = custody::pinned(&directory.join(name), expected, Mode::Private, limit)?;
+    let mode = if name.ends_with("-response.bin") {
+        Mode::PrivateBytes
+    } else {
+        Mode::Private
+    };
+    let raw = custody::pinned(&directory.join(name), expected, mode, limit)?;
     if raw.len() != bytes {
         return Err("O08 archived evidence size does not match the recorded bytes".into());
     }
@@ -214,10 +304,18 @@ fn reconcile(
         .iter()
         .map(|request| (&request.id, request))
         .collect::<BTreeMap<_, _>>();
-    let peer = peer
-        .strip_suffix(b"\n")
-        .ok_or("unterminated acquisition wire log")?;
-    for line in peer.split(|byte| *byte == b'\n') {
+    // A present signed empty trace can prove that a sealed cutoff made no
+    // requests. Missing or unsealed evidence is rejected by its caller.
+    let peer = if peer.is_empty() {
+        peer
+    } else {
+        peer.strip_suffix(b"\n")
+            .ok_or("unterminated acquisition wire log")?
+    };
+    for line in peer
+        .split(|byte| *byte == b'\n')
+        .filter(|_| !peer.is_empty())
+    {
         let row: WireRow = read_json(line)?;
         let request = planned
             .get(&row.id)
@@ -228,6 +326,7 @@ fn reconcile(
             .position(|id| id == &request.operation_id)
             .ok_or("observed operation was not ordered in the signed plan")?;
         let url = url_parts(&row.request_url)?;
+        let material = independent_material(&row, request, &url)?;
         if row.phase != "acquisition"
             || operation < previous_operation
             || url != url_parts(&request.url)?
@@ -237,7 +336,9 @@ fn reconcile(
                 .response_sha256
                 .as_deref()
                 .is_some_and(|pin| !valid_sha256(pin))
-            || witness.insert(row.id.clone(), (row, url)).is_some()
+            || witness
+                .insert(row.id.clone(), (row, url, material))
+                .is_some()
         {
             return Err(
                 "peer request or response contradicts the signed acquisition commitment".into(),
@@ -387,7 +488,7 @@ fn reconcile(
         // one independently observed approved request and retain native order.
         let matches = witness
             .iter()
-            .filter(|(id, (observed, url))| {
+            .filter(|(id, (observed, url, _))| {
                 let expected = planned[*id];
                 expected.operation_id == row.operation_id
                     && expected.engine == row.engine
@@ -407,9 +508,15 @@ fn reconcile(
                 "native acquisition dispatch lacks one exact independent peer observation".into(),
             );
         };
-        let (observed, _) = witness
+        let (observed, _, (native_sha256, native_bytes)) = witness
             .remove(witness_id)
             .ok_or("peer observation disappeared")?;
+        if start["request_sha256"] != native_sha256 || start["request_bytes"] != native_bytes {
+            return Err(
+                "native acquisition commitment differs from independently observed request bytes"
+                    .into(),
+            );
+        }
         summary.dispatched += 1;
         let status = if row.raw_response_complete {
             summary.settled += 1;
@@ -574,6 +681,22 @@ fn validate_operations<'a>(
     Ok(invocations)
 }
 
+fn runtime_outcome(summary: &Accounting, known_cost: bool, complete: bool) -> &'static str {
+    if summary.unresolved > 0 {
+        "outcome_unknown"
+    } else if summary.failed.is_some() {
+        "failure"
+    } else if summary.dispatched == 0 {
+        "inconclusive"
+    } else if !known_cost {
+        "outcome_unknown"
+    } else if complete {
+        "accepted"
+    } else {
+        "inconclusive"
+    }
+}
+
 pub(super) fn verify(
     context: &Context,
     bundle: &Path,
@@ -698,7 +821,12 @@ pub(super) fn verify(
     }
     validate_admission(context, &terminal, &archive)?;
     let invocations = validate_operations(&context.wire_plan, &terminal, &archive)?;
-    let peer = settlement.wire.read(DOCUMENT_LIMIT)?;
+    let peer = custody::pinned(
+        &settlement.wire.path,
+        &settlement.wire.sha256,
+        Mode::PrivateBytes,
+        DOCUMENT_LIMIT,
+    )?;
     let summary = reconcile(
         &context.wire_plan,
         &peer,
@@ -717,20 +845,13 @@ pub(super) fn verify(
     } else {
         json!({"status":"unknown","reason_code":if summary.unresolved>0 {"unresolved-dispatch"} else {"cost-evidence-unavailable"}})
     };
-    let runtime_outcome = if summary.unresolved > 0 {
-        "outcome_unknown"
-    } else if summary.failed.is_some() {
-        "failure"
-    } else if !known_cost {
-        "outcome_unknown"
-    } else if terminal["status"] == "awaiting-independent-verification"
-        && observed.exit_code == 0
-        && summary.dispatched == context.wire_plan.requests.len() as u64
-    {
-        "accepted"
-    } else {
-        "inconclusive"
-    };
+    let runtime_outcome = runtime_outcome(
+        &summary,
+        known_cost,
+        terminal["status"] == "awaiting-independent-verification"
+            && observed.exit_code == 0
+            && summary.dispatched == context.wire_plan.requests.len() as u64,
+    );
     let artifact = json!({"sha256":context.build.binary_sha256,
         "size_bytes":context.build.binary_bytes,"path":context.reservation.executable});
     let mut source = context.source.clone();
@@ -796,4 +917,89 @@ pub(super) fn verify(
         "signed_wire_plan_sha256":context.reservation.wire_plan.sha256,"wire_sha256":settlement.wire.sha256,
         "request_commitments":summary.commitments,"issuer_authenticated":true,"production_authority":false,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sealed_zero_dispatch_distinguishes_empty_from_missing_private_payload() {
+        let root = std::path::PathBuf::from(std::env::var_os("SSX_O08_EMPTY_ARCHIVE").unwrap());
+        let archive = root.join("sealed-zero");
+        custody::fresh_output(&archive).unwrap();
+        for name in ["peer.jsonl", "empty-response.bin"] {
+            let pin = sha256_hex(b"");
+            let path = archive.join(name);
+            assert!(custody::pinned(&path, &pin, Mode::PrivateBytes, 1).is_err());
+            custody::write_new(&archive, name, b"").unwrap();
+            assert!(custody::pinned(&path, &pin, Mode::Private, 1).is_err());
+            assert!(
+                custody::pinned(&path, &pin, Mode::PrivateBytes, 1)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        let operations = (1..=13)
+            .map(|index| format!("research-{index}"))
+            .collect::<Vec<_>>();
+        let plan = WirePlan {
+            schema: WIRE_PLAN_SCHEMA.into(),
+            requests: operations
+                .iter()
+                .map(|operation_id| ExpectedRequest {
+                    id: format!("{operation_id}-openalex"),
+                    operation_id: operation_id.clone(),
+                    engine: "openalex".into(),
+                    url: format!("https://api.openalex.org/works?search={operation_id}"),
+                    native_headers: vec![
+                        ("user-agent".into(), "synthetic-test".into()),
+                        ("accept-encoding".into(), "gzip, deflate".into()),
+                    ],
+                })
+                .collect(),
+            operations,
+        };
+        check_wire_plan(&plan).unwrap();
+        let stage = "12345678-1234-4567-8abc-123456789012";
+        let manifest = json_line(&json!({"stage_uuid":stage})).unwrap();
+        custody::write_new(&archive, "acquisition-manifest.json", &manifest).unwrap();
+        let operator = std::env::var_os("SSX_O08_TEST_OPERATOR").unwrap();
+        let compiled = std::process::Command::new(operator)
+            .env_clear()
+            .arg("compile-frozen-request-ledger")
+            .arg(&archive)
+            .arg(sha256_hex(&manifest))
+            .arg("0")
+            .output()
+            .unwrap();
+        assert!(
+            compiled.status.success(),
+            "{}",
+            String::from_utf8_lossy(&compiled.stderr)
+        );
+        let ledger: Ledger = read_json(&compiled.stdout).unwrap();
+        assert_eq!(ledger.schema, "coverage-frozen-request-ledger-index/1");
+        assert_eq!(ledger.stage_uuid, stage);
+        assert!(ledger.entries.is_empty());
+        let peer = custody::pinned(
+            &archive.join("peer.jsonl"),
+            &sha256_hex(b""),
+            Mode::PrivateBytes,
+            1,
+        )
+        .unwrap();
+        let accounting = reconcile(&plan, &peer, &archive, ledger, &BTreeMap::new(), 0).unwrap();
+        assert_eq!(
+            (
+                accounting.dispatched,
+                accounting.settled,
+                accounting.unresolved
+            ),
+            (0, 0, 0)
+        );
+        assert!(accounting.commitments.is_empty());
+        assert_eq!(runtime_outcome(&accounting, true, false), "inconclusive");
+        assert_eq!(runtime_outcome(&accounting, false, false), "inconclusive");
+    }
 }

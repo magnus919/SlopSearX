@@ -35,17 +35,17 @@ function result(response, value, status = 200) {
   response.end(data);
 }
 
-function record(phase, id, request, response, requestUrl, status) {
+function record(phase, id, request, response, requestUrl, status, requestFacts) {
   appendFileSync(`${directory}/wire.jsonl`, JSON.stringify({
     phase, id, request_url: requestUrl, request_sha256: hash(request),
     response_sha256: response === null ? null : hash(response),
-    ...(phase === 'acquisition' ? { response_status: status } : {}),
+    ...(phase === 'acquisition' ? { response_status: status, ...requestFacts } : {}),
   }) + '\n', { mode: 0o600 });
 }
 
-function exchange(response, phase, id, request, value, requestUrl, status = 200) {
+function exchange(response, phase, id, request, value, requestUrl, status = 200, requestFacts) {
   const raw = Buffer.isBuffer(value) ? value : Buffer.from(JSON.stringify(value));
-  record(phase, id, request, raw, requestUrl, status);
+  record(phase, id, request, raw, requestUrl, status, requestFacts);
   result(response, raw, status);
 }
 
@@ -131,13 +131,24 @@ async function secure(request, response) {
     const scenario = scenarios.get(key);
     assert.ok(scenario, `unexpected acquisition request to ${url.hostname}`);
     scenarios.delete(key);
+    const requestBody = await body(request);
+    const requestHeaders = [];
+    for (let index = 0; index < request.rawHeaders.length; index += 2) {
+      requestHeaders.push([request.rawHeaders[index].toLowerCase(), request.rawHeaders[index + 1]]);
+    }
+    const requestFacts = {
+      request_method: request.method,
+      request_headers: requestHeaders,
+      request_body_sha256: hash(requestBody),
+    };
+    assert.equal(requestBody.length, 0);
     if (scenario.row.outcome.disconnect_after_receive === true) {
-      record('acquisition', scenario.row.scenario_id, Buffer.from(url.href), null, url.href, null);
+      record('acquisition', scenario.row.scenario_id, Buffer.from(url.href), null, url.href, null, requestFacts);
       response.destroy();
       return;
     }
     exchange(response, 'acquisition', scenario.row.scenario_id,
-      Buffer.from(url.href), scenario.body, url.href, scenario.row.outcome.status_code);
+      Buffer.from(url.href), scenario.body, url.href, scenario.row.outcome.status_code, requestFacts);
   }
 }
 

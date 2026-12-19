@@ -9,6 +9,30 @@ use std::process::Output;
 const EVIDENCE_BINARY: &str = env!("CARGO_BIN_EXE_ssx-coverage-evidence");
 const REQUEST_LIMIT: u64 = 53;
 
+fn native_headers(engine: &str) -> Vec<(&'static str, &'static str)> {
+    let mut headers = match engine {
+        "github" => vec![
+            ("user-agent", "SlopSearX/0.1.0"),
+            ("accept", "application/vnd.github.v3+json"),
+        ],
+        "wikipedia" => vec![(
+            "user-agent",
+            "SlopSearX/0.1.0 (https://github.com/magnus919/SlopSearX; meta search engine; agent-native)",
+        )],
+        "arxiv" => vec![
+            (
+                "user-agent",
+                "SlopSearX/0.1.0 (meta search engine; agent-native)",
+            ),
+            ("accept", "application/atom+xml"),
+        ],
+        "openalex" => vec![("user-agent", ssx_infra::http::DEFAULT_USER_AGENT)],
+        _ => panic!("unregistered synthetic engine"),
+    };
+    headers.push(("accept-encoding", "gzip, deflate"));
+    headers
+}
+
 pub(super) struct Inputs<'a> {
     pub(super) scratch: &'a Path,
     pub(super) config_path: &'a Path,
@@ -133,7 +157,7 @@ impl Fixture {
                         id.strip_prefix(operation["operation_id"].as_str().unwrap()).is_some_and(|tail| tail.starts_with('-'))
                     }).unwrap();
                     json!({"id":id,"operation_id":operation["operation_id"],"engine":scenario["engine"],
-                        "url":scenario["request"]["url"]})
+                        "url":scenario["request"]["url"],"native_headers":native_headers(scenario["engine"].as_str().unwrap())})
                 }).collect::<Vec<_>>(),
             })),
         );
@@ -450,6 +474,83 @@ impl Fixture {
                 "clock precedes independent acquisition settlement",
             );
         }
+        if expected == "accepted" {
+            let empty_wire = stored.join("wire-empty.jsonl");
+            let empty_pin = write_private(&empty_wire, b"");
+            let mut empty = settlement.clone();
+            empty["wire"] = json!({"path":empty_wire,"sha256":empty_pin});
+            let empty_path = stored.join("settlement-empty-wire.json");
+            let pin = write_private(&empty_path, &sign(&self.key, &empty));
+            refusal(
+                invoke(&empty_path, &pin, &observation_pin),
+                "lacks one exact independent peer observation",
+            );
+            empty["wire"]["path"] = json!(stored.join("wire-missing.jsonl"));
+            let missing_path = stored.join("settlement-missing-wire.json");
+            let pin = write_private(&missing_path, &sign(&self.key, &empty));
+            refusal(
+                invoke(&missing_path, &pin, &observation_pin),
+                "evidence file unavailable",
+            );
+
+            let native_archive = stage_root.join("acquisition");
+            let start = native_archive.join("http-0001-start.json");
+            let finish = native_archive.join("http-0001-final.json");
+            let stage_terminal = native_archive.join("acquisition-execution.json");
+            let output = self.bundle.join("operator-terminal.json");
+            let paths = [
+                &start,
+                &finish,
+                &ledger,
+                &stage_terminal,
+                &output,
+                &observation,
+            ];
+            let original = paths.map(|path| fs::read(path).unwrap());
+            let mut changed_start: Value = serde_json::from_slice(&original[0]).unwrap();
+            let mut changed_finish: Value = serde_json::from_slice(&original[1]).unwrap();
+            changed_start["request_sha256"] = json!("2".repeat(64));
+            changed_finish["request_sha256"] = changed_start["request_sha256"].clone();
+            let changed_start = line(&changed_start);
+            let changed_finish = line(&changed_finish);
+            let mut changed_ledger: Value = serde_json::from_slice(&original[2]).unwrap();
+            for (kind, raw) in [("start", &changed_start), ("final", &changed_finish)] {
+                changed_ledger["entries"][0][format!("{kind}_sha256")] = json!(sha256(raw));
+                changed_ledger["entries"][0][format!("{kind}_bytes")] = json!(raw.len());
+            }
+            let changed_ledger = line(&changed_ledger);
+            let mut changed_terminal = terminal.clone();
+            changed_terminal["request_ledger_sha256"] = json!(sha256(&changed_ledger));
+            let changed_terminal_raw = line(&changed_terminal);
+            let mut changed_observation: Value = serde_json::from_slice(&original[5]).unwrap();
+            changed_observation["output_sha256"] = json!(sha256(&changed_terminal_raw));
+            let changed_observation = line(&changed_observation);
+            let changed_observation_pin = sha256(&changed_observation);
+            let mut resigned = settlement.clone();
+            resigned["observation_sha256"] = json!(changed_observation_pin);
+            resigned["request_ledger_sha256"] = changed_terminal["request_ledger_sha256"].clone();
+            let resigned_path = stored.join("settlement-rehashed-native-request.json");
+            let resigned_pin = write_private(&resigned_path, &sign(&self.key, &resigned));
+            let changed = [
+                &changed_start,
+                &changed_finish,
+                &changed_ledger,
+                &changed_terminal_raw,
+                &changed_terminal_raw,
+                &changed_observation,
+            ];
+            for (path, raw) in paths.into_iter().zip(changed) {
+                fs::write(path, raw).unwrap();
+            }
+            let rejected = invoke(&resigned_path, &resigned_pin, &changed_observation_pin);
+            for (path, raw) in paths.into_iter().zip(original) {
+                fs::write(path, raw).unwrap();
+            }
+            refusal(
+                rejected,
+                "commitment differs from independently observed request bytes",
+            );
+        }
         let first_archive = stage_root.join("acquisition/http-0001-final.json");
         let withheld_archive = first_archive.with_extension("withheld");
         fs::rename(&first_archive, &withheld_archive).unwrap();
@@ -491,6 +592,9 @@ impl Fixture {
                 "unenforceable_cap_refused":true,"substituted_permit_refused":true,
                 "single_use_refusal":true,"same_stage_new_reservation_refused":true,"missing_archive_refused":true,
                 "resigned_substituted_peer_request_refused":true,
+                "rehashed_native_request_refused":if expected=="accepted" {Some(true)} else {None::<bool>},
+                "empty_trace_with_dispatch_refused":if expected=="accepted" {Some(true)} else {None::<bool>},
+                "missing_trace_refused":if expected=="accepted" {Some(true)} else {None::<bool>},
                 "permission_readback":self.permission_readback,
             })),
         );
