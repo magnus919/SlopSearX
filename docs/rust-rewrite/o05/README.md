@@ -84,7 +84,8 @@ server) serve their real landing route in both configured themes.
 
 Each fixture and default theme gets four fresh 390×844 Chromium contexts.
 The matrix checks the configured default, button role and accessible name,
-visible label, pressed state and computed body background. It records a
+Playwright visibility, exact button inner text, pressed state and computed
+body background color. It records a
 toggle, the stored value and reload, a valid opposite preference, an
 invalid light preference, and clicking after storage raises an exception.
 Every landing reply is HTTP 200, both fixtures gain zero engine dispatches,
@@ -98,7 +99,9 @@ pending O09.
 The receipt also reconciles the complete 98-row T03 crosswalk against
 same-revision evidence. It verifies exact raw receipt digests, retained
 HTTP predicates, native test completions, the three pinned desktop browser
-engines' named journeys, and formatter budget measurements. The receipt
+engines' named journeys, and formatter budget measurements. The native
+`state-media` HTTP response binds all four original specialist/media
+assertions to the same vulnerability result card. The receipt
 distinguishes exact behavior, reviewed native counterparts, and theme
 implementation details covered by the new behavior from observations that
 still need fixture equivalence or a direct assertion. A source case counts

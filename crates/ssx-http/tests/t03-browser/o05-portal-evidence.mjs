@@ -9,7 +9,9 @@ const manifestPath = 'docs/rust-rewrite/t03/source-assertions-v1.json';
 const crosswalkPath = 'docs/rust-rewrite/t03/source-successor-crosswalk-v1.json';
 const browserRunner = 'crates/ssx-http/tests/t03-browser/run.mjs';
 const engines = ['chromium', 'firefox', 'webkit'];
+const mediaIds = ['F:L828', 'F:L829', 'F:L830', 'F:L831'];
 const exact = new Set([
+  ...mediaIds,
   'F:L532', 'F:L533', 'F:L535', 'F:L548', 'F:L549', 'F:L551', 'F:L569',
   'F:L583', 'F:L584', 'F:L585', 'F:L598', 'F:L599', 'F:L600', 'F:L601',
   'F:L602', 'F:L603', 'F:L642', 'F:L645', 'F:L646',
@@ -116,13 +118,24 @@ function assertLiteral(actual, expected) {
   assert.equal(actual.includes(expected.value), expected.kind === 'contains');
 }
 
-function selectProof(row, observation) {
+function selectProof(row) {
   if (scriptOnly.has(row.id)) return 'observed-implementation-literal';
   if (exact.has(row.id)) return 'exact-behavior';
   if (reviewed.has(row.id)) return 'reviewed-native-counterpart';
-  return observation.kind === 'related-media-journey'
-    ? 'related-evidence-original-predicate-open'
-    : 'observed-counterpart-fixture-equivalence-open';
+  return 'observed-counterpart-fixture-equivalence-open';
+}
+
+function verifyMediaCard(response, rows) {
+  assert.equal(response.id, 'state-media');
+  assert.equal(response.method, 'GET');
+  assert.equal(response.target, '/search?q=media&categories=general');
+  assert.equal(response.status, 200);
+  assert.equal(response.engine_call_delta, 2);
+  assert.match(response.headers['content-type'], /^text\/html(?:;|$)/);
+  const cards = response.body.split('<article ').slice(1).map(part => part.split('</article>', 1)[0]);
+  const card = one(cards, part => part.split('>', 1)[0].includes('data-result-card')
+    && part.includes('>Vulnerability result</a></h2>'), 'Vulnerability result card');
+  for (const row of rows) assertLiteral(card, row.expectation);
 }
 
 function verifyViewport(receipt, expected) {
@@ -218,6 +231,14 @@ export async function verifyPublicPortal(evidenceRoot, head, fixtureSha, identit
     browser.set(scenario, rows);
   }
 
+  const mediaRows = manifest.rows.filter(row => mediaIds.includes(row.id));
+  assert.deepEqual(mediaRows.map(row => row.id), mediaIds);
+  const retainedMedia = one(http.evidence.http_receipts, item => item.group === 'states'
+    && item.binding.id === 'state-media', 'state-media');
+  const media = await rawReceipt(run, retainedMedia.binding);
+  assert.deepEqual(media.data, retainedMedia.observation);
+  verifyMediaCard(media.data, mediaRows);
+
   const claims = [];
   for (const [index, row] of manifest.rows.entries()) {
     const [link] = crosswalk.rows[index].links;
@@ -238,7 +259,11 @@ export async function verifyPublicPortal(evidenceRoot, head, fixtureSha, identit
       assertLiteral(data.body, row.expectation);
       testExecution(command.stdout, link.producer_test);
       witness = { kind: 'raw-http-predicate', completion: link.producer_test, ...proof };
-    } else if (link.kind === 'native_browser_journey' || link.kind === 'current_media_candidate') {
+    } else if (link.kind === 'current_media_candidate') {
+      assert.ok(mediaIds.includes(row.id));
+      testExecution(command.stdout, link.test);
+      witness = { kind: 'raw-http-media-card', completion: link.test, ...media.proof };
+    } else if (link.kind === 'native_browser_journey') {
       const rows = browser.get(link.scenario);
       assert.ok(rows);
       const receipts = rows.map(({ engine, data, proof, viewports }) => {
@@ -250,11 +275,7 @@ export async function verifyPublicPortal(evidenceRoot, head, fixtureSha, identit
         const view = viewport ? { ...viewports.proof, sample: viewport } : null;
         return { engine, ...proof, viewport: view };
       });
-      if (link.kind === 'current_media_candidate') testExecution(command.stdout, link.test);
-      witness = {
-        kind: link.kind === 'native_browser_journey' ? 'raw-named-browser-completion' : 'related-media-journey',
-        scenario: link.scenario, journey: link.journey, receipts,
-      };
+      witness = { kind: 'raw-named-browser-completion', scenario: link.scenario, journey: link.journey, receipts };
     } else if (link.kind === 'direct_formatter_receipt') {
       const observation = one(http.evidence.source_availability_assertions,
         item => item.source_assertion_id === row.id, row.id);
@@ -327,7 +348,7 @@ export async function verifyPublicPortal(evidenceRoot, head, fixtureSha, identit
     claims.push({
       id: row.id, function: row.source.function, sourcePath: row.source.path,
       sourceAssertionSha256: row.source.assertion_sha256, expectation: row.expectation,
-      relation: link.relation, disposition: selectProof(row, witness), witness,
+      relation: link.relation, disposition: selectProof(row), witness,
     });
   }
 
@@ -365,6 +386,14 @@ export async function verifyPublicPortal(evidenceRoot, head, fixtureSha, identit
   const sample = http.evidence.retained_formatter_assertions[0].receipt;
   await assert.rejects(rawReceipt(run, { ...sample, sha256: '0'.repeat(64) }), { name: 'AssertionError' });
   controls.push('forged raw wire digest');
+  assert.throws(() => verifyMediaCard({ ...media.data, target: '/search?q=partial&categories=general' }, mediaRows),
+    { name: 'AssertionError' });
+  controls.push('unrelated media request');
+  const alt = 'alt="Vulnerability result"';
+  const splitMedia = media.data.body.replace(alt, 'alt="Other result"')
+    + `<article data-result-card><img ${alt}></article>`;
+  assert.throws(() => verifyMediaCard({ ...media.data, body: splitMedia }, mediaRows), { name: 'AssertionError' });
+  controls.push('media metadata on a different card');
 
   return { t03: { sha256: digest(receiptBytes), sourceSha }, claims, sourceCases,
     excluded: manifest.excluded_source_functions, controls };
