@@ -121,6 +121,7 @@ if [[ "$suffix" == research-operator ]]; then
         and .legacy_original_script_sha256 == $legacy_lua_sha256
         and .commands == ["inspect","export","validate","migrate","reconcile"]
         and .source_job_count == 2 and .source_snapshot_count == 1 and .retained_index_count == 4
+        and .retained_ready_cursor_count == 2
         and .unsettled_charged_attempts == 1 and .forward_aliases == 1 and .rollback_aliases == 1
         and .external_provider_calls == 0 and .production_promotion == false)
       | {source:$source,test_sha256:$test_sha256,valkey_sha256:$valkey_sha256,

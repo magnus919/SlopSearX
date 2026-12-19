@@ -41,7 +41,8 @@ linked snapshots. Pass that new capsule and digest to `migrate` with
 `reconcile`. An older forward candidate cannot reconcile against the latest
 capsule. If a migration process exits after publication but before printing
 its receipt, retry the exact inputs and output name. An existing output is
-accepted only if it reconciles against that source and requested direction.
+accepted only if it reconciles against that source and requested direction
+and its parent directory is synchronized successfully.
 Before the atomic link there is no selectable output at that name. An
 abrupt process stop before publication can leave a private staging
 directory or a private Valkey process. Audit and retire only that run's
@@ -50,14 +51,17 @@ owned scratch state before reusing the workspace.
 ## Retained state and refusal
 
 This profile preserves retained job bytes, attempts and budgets, legacy and
-native idempotency aliases, recent and ready indexes and immutable snapshots.
+native idempotency aliases, recent and ready indexes, the persistent global
+and scoped ready cursors and immutable snapshots.
 It adds only the missing other-version alias for a bound job. It preserves
 the exact absolute millisecond deadline using `PXAT NX`. Checkpoint reopens
 and reconciliation compare the observed contents with the expected projection.
 Logical snapshot expiry remains separate from physical retention. The tool
 refuses active worker ownership, cancellation markers, ambiguous delimited
-identities, missing linked evidence, changed aliases or expiries and unknown
-key families. If time elapsed and retained content differs on reopen, stop
+identities, missing linked evidence, conflicting declared snapshot query
+IDs, active reconciliation throttles, malformed ready cursors, changed
+aliases or expiries and unknown key families. Legacy links that omit the
+query ID still require a retained snapshot in the same tenant. If time elapsed and retained content differs on reopen, stop
 and inspect a fresh drained checkpoint. The pilot caps RDB input at 8 MiB,
 capsules at 16 MiB and the census at 1,024 keys.
 

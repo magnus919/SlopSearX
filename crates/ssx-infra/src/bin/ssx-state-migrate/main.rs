@@ -46,7 +46,10 @@ type Result<T> = std::result::Result<T, Failure>;
 
 #[cfg(unix)]
 fn hash(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 #[cfg(unix)]
@@ -242,17 +245,24 @@ fn migrate(
         direction,
         aliases_added: migration.count(),
     };
+    let verify_existing = |bytes: &[u8]| {
+        let output = verify_projection(
+            workspace,
+            binary,
+            &lineage,
+            &original,
+            bytes,
+            "already_reconciled",
+        )?;
+        // The publisher may have exited after linking the file but before
+        // syncing its parent. Re-establish that durability before success.
+        workspace.sync_directory()?;
+        Ok(output)
+    };
     match workspace.read(output, CAPSULE_LIMIT) {
         Ok(existing) => {
             isolated.stop()?;
-            return verify_projection(
-                workspace,
-                binary,
-                &lineage,
-                &original,
-                &existing,
-                "already_reconciled",
-            );
+            return verify_existing(&existing);
         }
         Err(Failure("missing_artifact")) => (),
         Err(error) => return Err(error),
@@ -279,14 +289,7 @@ fn migrate(
         Ok(verified)
     } else {
         let existing = workspace.read(output, CAPSULE_LIMIT)?;
-        verify_projection(
-            workspace,
-            binary,
-            &lineage,
-            &original,
-            &existing,
-            "already_reconciled",
-        )
+        verify_existing(&existing)
     }
 }
 

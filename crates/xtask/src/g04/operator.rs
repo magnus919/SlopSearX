@@ -139,6 +139,7 @@ fn validate(value: &Value, legacy_sha: &str) -> Result<()> {
         || value["source_job_count"] != 2
         || value["source_snapshot_count"] != 1
         || value["retained_index_count"] != 4
+        || value["retained_ready_cursor_count"] != 2
         || value["unsettled_charged_attempts"] != 1
         || value["forward_aliases"] != 1
         || value["rollback_aliases"] != 1
@@ -147,6 +148,13 @@ fn validate(value: &Value, legacy_sha: &str) -> Result<()> {
         || value["controls"]
             != json!([
                 "missing_linked_evidence",
+                "linked_query_identity",
+                "linked_attempt_query_identity",
+                "legacy_query_id_omitted",
+                "ready_reconciliation_lock",
+                "malformed_ready_cursor",
+                "invalid_ready_cursor_scope",
+                "expiring_ready_cursor",
                 "alias_identity",
                 "alias_absolute_expiry",
                 "cross_tenant_alias_collision",

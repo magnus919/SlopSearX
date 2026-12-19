@@ -21,6 +21,8 @@ const LEGACY: &str = "mcp:idem:";
 const NATIVE: &str = "mcp:idem-v2:";
 const RECENT: &str = "mcp:recent:v1:";
 const READY: &str = "mcp:ready:v1:tenant:";
+const READY_CURSOR: &str = "mcp:ready:v1:cursor";
+const SCOPED_READY_CURSOR: &str = "mcp:ready:v1:scoped-cursor:";
 
 const READ_STRING: &str = "
 return {redis.call('GETRANGE', KEYS[1], 0, ARGV[1]), redis.call('PEXPIRETIME', KEYS[1])}";
@@ -72,11 +74,16 @@ enum Kind {
     Ready,
     ReadyTenants,
     ReadyTurn,
+    ReadyCursor,
 }
 
 impl Kind {
     fn of(key: &str) -> Result<Self> {
-        if key.starts_with("mcp:joblease:") || key.starts_with("mcp:jobcancel:") {
+        if key.starts_with("mcp:joblease:")
+            || key.starts_with("mcp:jobcancel:")
+            || key == "mcp:ready:v1:reconcile-lock"
+            || key.starts_with("mcp:ready:v1:scoped-reconcile-lock:")
+        {
             return Err(Failure("undrained_research_authority"));
         }
         if key == keys::RESEARCH_READY_TENANTS {
@@ -84,6 +91,19 @@ impl Kind {
         }
         if key == keys::RESEARCH_READY_SEQUENCE {
             return Ok(Self::ReadyTurn);
+        }
+        if key == READY_CURSOR {
+            return Ok(Self::ReadyCursor);
+        }
+        if let Some(scope) = key.strip_prefix(SCOPED_READY_CURSOR) {
+            if scope.len() != 64
+                || !scope
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            {
+                return Err(Failure("invalid_ready_cursor_identity"));
+            }
+            return Ok(Self::ReadyCursor);
         }
         [
             ("mcp:job:", Self::Job),
@@ -121,6 +141,7 @@ pub struct Summary {
     pub legacy_aliases: usize,
     pub native_aliases: usize,
     pub index_members: usize,
+    pub ready_cursors: usize,
     pub earliest_absolute_expiry_ms: Option<i64>,
     pub latest_absolute_expiry_ms: Option<i64>,
     pub inventory_sha256: String,
@@ -285,7 +306,10 @@ fn read(connection: &mut Connection, key: &str, now: i64) -> Result<Record> {
         }
         (Value::String(raw), expiry)
     };
-    let expected_persistent = matches!(kind, Kind::Ready | Kind::ReadyTenants | Kind::ReadyTurn);
+    let expected_persistent = matches!(
+        kind,
+        Kind::Ready | Kind::ReadyTenants | Kind::ReadyTurn | Kind::ReadyCursor
+    );
     if expected_persistent && expiry_ms != -1
         || !expected_persistent && !(now + 1..=MAX_EPOCH_MS).contains(&expiry_ms)
     {
@@ -318,7 +342,7 @@ impl Job {
 pub struct Census {
     records: BTreeMap<String, Record>,
     jobs: BTreeMap<String, Job>,
-    snapshots: usize,
+    snapshots: BTreeMap<String, String>,
 }
 
 impl Census {
@@ -327,7 +351,7 @@ impl Census {
         let now = wall_ms(connection)?;
         let mut records = BTreeMap::new();
         let mut jobs = BTreeMap::new();
-        let mut snapshots = 0;
+        let mut snapshots = BTreeMap::new();
         let mut retained_bytes = 0;
         for key in names(connection, deadline)? {
             if Instant::now() >= deadline {
@@ -381,13 +405,23 @@ impl Census {
                     if logical.timestamp().seconds() * 1000.0 > record.expiry_ms as f64 {
                         return Err(Failure("snapshot_expiry_mismatch"));
                     }
-                    snapshots += 1;
+                    snapshots.insert(key.clone(), snapshot.query_id().as_str().to_owned());
                 }
                 Kind::ReadyTurn => {
                     let body = std::str::from_utf8(record.bytes()?)
                         .map_err(|_| Failure("invalid_ready_turn"))?;
                     body.parse::<u64>()
                         .map_err(|_| Failure("invalid_ready_turn"))?;
+                }
+                Kind::ReadyCursor => {
+                    let body = std::str::from_utf8(record.bytes()?)
+                        .map_err(|_| Failure("invalid_ready_cursor"))?;
+                    let offset = body
+                        .parse::<u64>()
+                        .map_err(|_| Failure("invalid_ready_cursor"))?;
+                    if body != offset.to_string() {
+                        return Err(Failure("invalid_ready_cursor"));
+                    }
                 }
                 _ => (),
             }
@@ -508,21 +542,37 @@ impl Census {
                 }
             }
             for query in &job.data.queries {
-                for cursor in query.cursor.iter().chain(
-                    query
-                        .attempts
-                        .iter()
-                        .filter_map(|attempt| attempt.cursor.as_ref()),
-                ) {
-                    if SnapshotId::new(cursor.as_str()).is_err()
-                        || !self
-                            .records
-                            .contains_key(&keys::snapshot(&job.tenant, cursor))
-                    {
-                        return Err(Failure("linked_snapshot_missing"));
-                    }
+                self.validate_snapshot_link(
+                    &job.tenant,
+                    query.cursor.as_deref(),
+                    query.query_id.as_deref(),
+                )?;
+                for attempt in &query.attempts {
+                    self.validate_snapshot_link(
+                        &job.tenant,
+                        attempt.cursor.as_deref(),
+                        attempt.query_id.as_deref(),
+                    )?;
                 }
             }
+        }
+        Ok(())
+    }
+
+    fn validate_snapshot_link(
+        &self,
+        tenant: &TenantId,
+        cursor: Option<&str>,
+        declared_query: Option<&str>,
+    ) -> Result<()> {
+        let Some(cursor) = cursor else { return Ok(()) };
+        SnapshotId::new(cursor).map_err(|_| Failure("linked_snapshot_identity"))?;
+        let actual_query = self
+            .snapshots
+            .get(&keys::snapshot(tenant, cursor))
+            .ok_or(Failure("linked_snapshot_missing"))?;
+        if declared_query.is_some_and(|declared| declared != actual_query.as_str()) {
+            return Err(Failure("linked_snapshot_query_mismatch"));
         }
         Ok(())
     }
@@ -542,7 +592,7 @@ impl Census {
         Summary {
             records: observations.len(),
             jobs: self.jobs.len(),
-            snapshots: self.snapshots,
+            snapshots: self.snapshots.len(),
             tenants: self
                 .jobs
                 .values()
@@ -551,6 +601,7 @@ impl Census {
                 .len(),
             legacy_aliases: count(Kind::LegacyAlias),
             native_aliases: count(Kind::NativeAlias),
+            ready_cursors: count(Kind::ReadyCursor),
             index_members: self
                 .records
                 .values()

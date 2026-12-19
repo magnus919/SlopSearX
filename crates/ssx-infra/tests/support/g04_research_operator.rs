@@ -10,6 +10,7 @@ use nix::{
 };
 use persistent::{Binary, Store};
 use std::{
+    collections::BTreeSet,
     fs::{DirBuilder, File, OpenOptions},
     io::{ErrorKind, Write as _},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
@@ -128,6 +129,15 @@ fn index(connection: &mut redis::Connection, name: &str) -> (Vec<(String, String
         .query(connection)
         .unwrap();
     (members, expiry)
+}
+
+fn cursor(connection: &mut redis::Connection, name: &str) -> (Vec<u8>, i64) {
+    let contents = redis::cmd("GET").arg(name).query(connection).unwrap();
+    let expiry = redis::cmd("PEXPIRETIME")
+        .arg(name)
+        .query(connection)
+        .unwrap();
+    (contents, expiry)
 }
 
 fn legacy(connection: &mut redis::Connection, job: &ResearchJob, read_only: bool) -> (i64, String) {
@@ -297,6 +307,61 @@ async fn research_checkpoint_operator_keeps_latest_writes() {
     let projected = retained(&mut latest.connection(), &native_alias)
         .unwrap()
         .unwrap();
+    carried.reconcile().await.unwrap();
+    carried
+        .clone()
+        .with_discovery_tenants(&BTreeSet::from([old_tenant.clone(), tenant()]))
+        .reconcile()
+        .await
+        .unwrap();
+    let scoped_prefix = "mcp:ready:v1:scoped-cursor:";
+    // This private fixture has one configured discovery partition and a
+    // bounded keyspace. Read the key emitted by the real reconciliation path.
+    let scoped: Vec<String> = redis::cmd("KEYS")
+        .arg(format!("{scoped_prefix}*"))
+        .query(&mut latest.connection())
+        .unwrap();
+    let [scoped] = scoped.as_slice() else {
+        panic!("one scoped ready cursor required")
+    };
+    let scoped_suffix = scoped.strip_prefix(scoped_prefix).unwrap();
+    let locks = [
+        "mcp:ready:v1:reconcile-lock".to_owned(),
+        format!("mcp:ready:v1:scoped-reconcile-lock:{scoped_suffix}"),
+    ];
+    for lock in &locks {
+        // Preserve the real throttle until this refusal has been observed.
+        assert!(
+            redis::cmd("PEXPIRE")
+                .arg(lock)
+                .arg(60_000)
+                .query::<bool>(&mut latest.connection())
+                .unwrap()
+        );
+    }
+    workspace.write("undrained.rdb", &latest.checkpoint());
+    workspace.refused(
+        "export",
+        "undrained.rdb",
+        &["undrained.capsule"],
+        "undrained_research_authority",
+    );
+    assert!(!workspace.0.join("undrained.capsule").exists());
+    for lock in &locks {
+        assert!(
+            redis::cmd("PEXPIREAT")
+                .arg(lock)
+                .arg(1)
+                .query::<bool>(&mut latest.connection())
+                .unwrap()
+        );
+    }
+    let ready_cursor_keys = ["mcp:ready:v1:cursor", scoped.as_str()];
+    let ready_cursors = ready_cursor_keys.map(|key| {
+        let retained = cursor(&mut latest.connection(), key);
+        assert_eq!(retained, (b"0".to_vec(), -1));
+        retained
+    });
     let index_keys = [
         keys::research_recent(&old_tenant),
         keys::research_recent(&tenant()),
@@ -428,6 +493,10 @@ async fn research_checkpoint_operator_keeps_latest_writes() {
             .map(|key| index(&mut restored.connection(), key)),
         captured_indexes
     );
+    assert_eq!(
+        ready_cursor_keys.map(|key| cursor(&mut restored.connection(), key)),
+        ready_cursors
+    );
     let rollback_read_ms = persistent::server_ms(&mut restored.connection());
     assert!(rollback_read_ms < job_image.expiry_ms && rollback_read_ms < snapshot_image.expiry_ms);
 
@@ -466,6 +535,97 @@ async fn research_checkpoint_operator_keeps_latest_writes() {
         "missing.rdb",
         &["forbidden.capsule"],
         "linked_snapshot_missing",
+    );
+
+    for (attempt_link, fixture) in [(false, "wrong-query.rdb"), (true, "wrong-attempt.rdb")] {
+        let wrong = Store::start(&binary, Some(&raw));
+        let mut job: ssx_json::Value = ssx_json::from_slice(&job_image.bytes).unwrap();
+        let query = &mut job["queries"].as_array_mut().unwrap()[0];
+        let linked = if attempt_link {
+            &mut query["attempts"].as_array_mut().unwrap()[1]
+        } else {
+            query
+        };
+        assert_eq!(linked["query_id"], "g04-query");
+        linked["query_id"] = json!("same-tenant-unrelated-query");
+        redis::cmd("SET")
+            .arg(key("job", JOB))
+            .arg(ssx_json::to_vec(&job).unwrap())
+            .arg("KEEPTTL")
+            .query::<()>(&mut wrong.connection())
+            .unwrap();
+        workspace.write(fixture, &wrong.checkpoint());
+        workspace.refused(
+            "export",
+            fixture,
+            &["forbidden.capsule"],
+            "linked_snapshot_query_mismatch",
+        );
+    }
+
+    let legacy_link = Store::start(&binary, Some(&raw));
+    let mut job: ssx_json::Value = ssx_json::from_slice(&job_image.bytes).unwrap();
+    let query = &mut job["queries"].as_array_mut().unwrap()[0];
+    query["attempts"].as_array_mut().unwrap()[1]
+        .as_object_mut()
+        .unwrap()
+        .shift_remove("query_id");
+    query.as_object_mut().unwrap().shift_remove("query_id");
+    redis::cmd("SET")
+        .arg(key("job", JOB))
+        .arg(ssx_json::to_vec(&job).unwrap())
+        .arg("KEEPTTL")
+        .query::<()>(&mut legacy_link.connection())
+        .unwrap();
+    workspace.write("legacy-query-identity.rdb", &legacy_link.checkpoint());
+    assert_eq!(
+        workspace.run("inspect", "legacy-query-identity.rdb", &[])["observations"]["snapshots"],
+        1
+    );
+
+    let wrong = Store::start(&binary, Some(&raw));
+    redis::cmd("SET")
+        .arg(scoped)
+        .arg("01")
+        .arg("KEEPTTL")
+        .query::<()>(&mut wrong.connection())
+        .unwrap();
+    workspace.write("invalid-cursor.rdb", &wrong.checkpoint());
+    workspace.refused(
+        "export",
+        "invalid-cursor.rdb",
+        &["forbidden.capsule"],
+        "invalid_ready_cursor",
+    );
+
+    let wrong = Store::start(&binary, Some(&raw));
+    redis::cmd("SET")
+        .arg(format!("{scoped_prefix}{}", "A".repeat(64)))
+        .arg("0")
+        .query::<()>(&mut wrong.connection())
+        .unwrap();
+    workspace.write("invalid-cursor-scope.rdb", &wrong.checkpoint());
+    workspace.refused(
+        "export",
+        "invalid-cursor-scope.rdb",
+        &["forbidden.capsule"],
+        "invalid_ready_cursor_identity",
+    );
+
+    let wrong = Store::start(&binary, Some(&raw));
+    assert!(
+        redis::cmd("PEXPIRE")
+            .arg(scoped)
+            .arg(60_000)
+            .query::<bool>(&mut wrong.connection())
+            .unwrap()
+    );
+    workspace.write("invalid-cursor-deadline.rdb", &wrong.checkpoint());
+    workspace.refused(
+        "export",
+        "invalid-cursor-deadline.rdb",
+        &["forbidden.capsule"],
+        "record_expiry_mismatch",
     );
 
     let wrong = Store::start(&binary, Some(&raw));
@@ -594,10 +754,12 @@ async fn research_checkpoint_operator_keeps_latest_writes() {
             "source_job_count":2,
             "source_snapshot_count":1,
             "retained_index_count":index_keys.len(),
+            "retained_ready_cursor_count":ready_cursors.len(),
             "unsettled_charged_attempts":1,
             "forward_aliases":1,
             "rollback_aliases":1,
-            "controls":["missing_linked_evidence","alias_identity","alias_absolute_expiry","cross_tenant_alias_collision",
+            "controls":["missing_linked_evidence","linked_query_identity","linked_attempt_query_identity","legacy_query_id_omitted",
+                "ready_reconciliation_lock","malformed_ready_cursor","invalid_ready_cursor_scope","expiring_ready_cursor","alias_identity","alias_absolute_expiry","cross_tenant_alias_collision",
                 "prepublication_refusal_has_no_output","committed_response_lost","retry_preserves_output","single_racing_publication","old_checkpoint_refused",
                 "existing_output_preserved","clock_jump","valkey_restart","read_only_original_admission"],
             "external_provider_calls":0,

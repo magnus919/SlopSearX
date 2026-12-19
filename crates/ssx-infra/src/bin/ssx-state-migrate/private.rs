@@ -55,6 +55,12 @@ impl Workspace {
         regular(&self.file(name)?, limit, true)
     }
 
+    pub fn sync_directory(&self) -> Result<()> {
+        File::open(&self.0)
+            .and_then(|directory| directory.sync_all())
+            .map_err(|_| Failure("output_sync_uncertain"))
+    }
+
     /// The output becomes visible only after the complete file reaches storage.
     /// A competing command can publish only once; the caller verifies its result.
     pub fn publish(&self, name: &OsStr, bytes: &[u8]) -> Result<bool> {
@@ -64,9 +70,7 @@ impl Workspace {
         write_private(&temporary, bytes)?;
         match fs::hard_link(&temporary, destination) {
             Ok(()) => {
-                File::open(&self.0)
-                    .and_then(|directory| directory.sync_all())
-                    .map_err(|_| Failure("output_sync_uncertain"))?;
+                self.sync_directory()?;
                 Ok(true)
             }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
