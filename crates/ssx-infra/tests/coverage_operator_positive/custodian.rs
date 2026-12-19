@@ -12,6 +12,7 @@ pub(super) const SCOPES: &[&str] = &[
 ];
 
 pub(super) struct FixtureCustodian {
+    pub(super) o08_evidence: Option<PathBuf>,
     pub(super) config: Value,
     pub(super) config_path: PathBuf,
     pub(super) artifacts: BTreeMap<String, PathBuf>,
@@ -270,7 +271,7 @@ impl FixtureCustodian {
         BTreeMap::from([("registration-1.receipt", pin)])
     }
 
-    fn active(&self) -> &Value {
+    pub(super) fn active(&self) -> &Value {
         self.active.as_ref().unwrap()
     }
 
@@ -479,6 +480,16 @@ impl FixtureCustodian {
             "{}",
             String::from_utf8_lossy(&derived.stderr)
         );
+        if let Some(evidence_root) = &self.o08_evidence {
+            assert_eq!(origin["pool_input_mode"], "frozen-pool/1");
+            evidence::check(
+                self,
+                evidence_root,
+                &dir.join("derive-original.json"),
+                active_pin,
+                &derived.stdout,
+            );
+        }
         let derived: Value = serde_json::from_slice(&derived.stdout).unwrap();
         assert_eq!(
             derived["schema"],

@@ -5,7 +5,7 @@ use serde_json::{Value, value::RawValue};
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_DEPTH: usize = 100;
 
-pub(super) fn receipt_value(bytes: &[u8]) -> Result<Value, String> {
+pub fn receipt_value(bytes: &[u8]) -> Result<Value, String> {
     if bytes.len() > MAX_BYTES {
         return Err("receipt JSON byte limit exceeded".into());
     }
