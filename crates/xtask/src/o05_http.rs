@@ -2,6 +2,8 @@
 #[path = "../../ssx-infra/tests/support/packaged_loopback.rs"]
 #[allow(dead_code)]
 mod loopback;
+#[path = "o05_http_tail.rs"]
+mod tail;
 
 use super::{array, artifact, field, sha, sha256, unchanged_source};
 use crate::{Result, command, load_json, t08a};
@@ -280,6 +282,7 @@ fn scoped(
     assignments: &Value,
     http: &Value,
     grants: &Value,
+    tail: &Value,
     t02: &[Value],
 ) -> Result<Value> {
     let source = keyed(array(original, "bindings")?, "source_node")?;
@@ -293,6 +296,9 @@ fn scoped(
     let grants = grants["records"]
         .as_object()
         .ok_or("O05 grant records missing")?;
+    let tail = tail["records"]
+        .as_object()
+        .ok_or("O05 tail records missing")?;
     let mut t02_by_id = BTreeMap::new();
     for raw in t02 {
         let binding = &raw["binding"];
@@ -309,6 +315,7 @@ fn scoped(
     let mut deferred = Vec::new();
     let mut http_keys = BTreeSet::new();
     let mut grant_keys = BTreeSet::new();
+    let mut tail_keys = BTreeSet::new();
     for (id, rule) in rules {
         let row = source[id];
         let assertions = array(row, "assertions")?;
@@ -357,6 +364,13 @@ fn scoped(
                 };
                 json!({"kind":"o05-grants","case":id,"supporting_t02_records":supporting})
             }
+            "tail" => {
+                tail_keys.insert(id);
+                let receipt = tail
+                    .get(id)
+                    .ok_or_else(|| format!("O05 missing tail case {id}"))?;
+                json!({"kind":field(receipt,"kind")?,"case":id,"receipt":field(receipt,"receipt")?})
+            }
             "t02" => {
                 json!({"kind":"t02","records":t02_proof(array(rule, "records")?, row, &t02_refs)?})
             }
@@ -367,6 +381,7 @@ fn scoped(
     }
     if http_keys != http.keys().map(String::as_str).collect()
         || grant_keys != grants.keys().map(String::as_str).collect()
+        || tail_keys != tail.keys().map(String::as_str).collect()
         || completed.len()
             != assignments["completed"]
                 .as_u64()
@@ -381,10 +396,9 @@ fn run_case(
     root: &Path,
     binary: &Path,
     name: &str,
-    marker: &str,
-    environment: Option<(&str, &Path)>,
+    environment: &[(&str, &Path)],
     records: &mut Vec<Value>,
-) -> Result<Value> {
+) -> Result<String> {
     let args = [
         "--exact",
         name,
@@ -394,9 +408,7 @@ fn run_case(
     ];
     let mut command = Command::new(binary);
     command.args(args).current_dir(root);
-    if let Some((key, value)) = environment {
-        command.env(key, value);
-    }
+    command.envs(environment.iter().copied());
     let result = command.output().map_err(|error| error.to_string())?;
     let stdout = String::from_utf8_lossy(&result.stdout);
     records.push(json!({
@@ -407,7 +419,7 @@ fn run_case(
         return Err(format!("O05 native test failed: {name}"));
     }
     exact_case(&stdout, name)?;
-    execution(&stdout, marker)
+    Ok(stdout.into_owned())
 }
 
 pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<Value> {
@@ -474,15 +486,21 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<Value> {
     for path in images {
         t08a::runtime_audit(root, path, records)?;
     }
-    let http = run_case(
-        root,
-        &http_test,
-        HTTP_CASE,
+    let http = execution(
+        &run_case(
+            root,
+            &http_test,
+            HTTP_CASE,
+            &[("T02_NATIVE_SERVER_BINARY", &fixture)],
+            records,
+        )?,
         "O05_HTTP ",
-        Some(("T02_NATIVE_SERVER_BINARY", &fixture)),
-        records,
     )?;
-    let grants = run_case(root, &grant_test, GRANT_CASE, "O05_GRANTS ", None, records)?;
+    let grants = execution(
+        &run_case(root, &grant_test, GRANT_CASE, &[], records)?,
+        "O05_GRANTS ",
+    )?;
+    let tail = tail::check(root, &grant_test, &server, records)?;
     if http["binary_sha256"] != before[0]
         || grants["server_binary"].as_str().map(Path::new) != Some(server.as_path())
         || array(&http, "processes")?.len() != 5
@@ -503,7 +521,7 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<Value> {
         .iter()
         .find_map(|row| row["T02_actual_wire_receipts"].as_array())
         .ok_or("O05 missing validated T02 execution")?;
-    let scope = scoped(&original, &assignments, &http, &grants, t02)?;
+    let scope = scoped(&original, &assignments, &http, &grants, &tail, t02)?;
     Ok(json!({
         "role":"o05-executed-native-http-replacements",
         "source_identities":sources,
@@ -511,7 +529,7 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<Value> {
         "fixture_sha256":before[0],"http_test_sha256":before[1],
         "grant_test_sha256":before[2],"server_sha256":before[3],
         "case_scope":scope,
-        "http_proof":http, "grant_proof":grants
+        "http_proof":http, "grant_proof":grants, "tail_proof":tail
     }))
 }
 
@@ -608,8 +626,8 @@ mod tests {
         let blob = "original-map";
         let tree = format!("100644 blob {blob}\t{ASSIGNMENTS}\0");
         let index = format!("100644 {blob} 0\t{ASSIGNMENTS}\0");
-        let source = br#"{"completed":154}"#;
-        let replacement = br#"{"completed":154,"added":true}"#;
+        let source = br#"{"completed":162}"#;
+        let replacement = br#"{"completed":162,"added":true}"#;
         let (_, identity) = verified_assignment_bytes(blob, &tree, &index, source, source).unwrap();
         assert_eq!(identity["sha256"], sha256(source));
         assert!(verified_assignment_bytes(blob, &tree, &index, source, replacement).is_err());
