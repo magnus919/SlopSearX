@@ -126,9 +126,18 @@ pub(super) fn check_reference_closure(
     Ok(())
 }
 
+pub(super) struct LiveCapturePins<'a> {
+    pub(super) stage_uuid: &'a str,
+    pub(super) source_revision: &'a str,
+    pub(super) inventory_sha256: &'a str,
+    pub(super) qualification_sha256: &'a str,
+    pub(super) producer_sha256: &'a str,
+    pub(super) transport_sha256: &'a str,
+}
+
 fn verify_captured_response(
     root: &Path,
-    pins: &EvidencePins,
+    pins: &LiveCapturePins<'_>,
     operation: &Value,
     row: &Value,
 ) -> Result<(), String> {
@@ -190,9 +199,9 @@ fn verify_captured_response(
     .map_err(|error| format!("retained capture response {id}: {error}"))
 }
 
-fn capture_context_projection(
+pub(super) fn capture_context_projection(
     verified: &operator_inputs::VerifiedOperatorInputs,
-    pins: &EvidencePins,
+    pins: &LiveCapturePins<'_>,
     pipeline: &Value,
     root: &Path,
     manifest: &[u8],
@@ -214,7 +223,7 @@ fn capture_context_projection(
     )?;
     let qualification = read_pinned_file(
         &root.join("protected-capture-qualification.json"),
-        &pins.capture_qualification_sha256,
+        pins.qualification_sha256,
         65_536,
         true,
     )?;
@@ -233,14 +242,14 @@ fn capture_context_projection(
         &schedule,
         &identity,
         &endpoints,
-        &pins.capture_producer_sha256,
+        pins.producer_sha256,
         &qualification,
-        &pins.capture_qualification_sha256,
+        pins.qualification_sha256,
         ca_bundle_pin,
     )?;
     let raw = read_pinned_file(
         &root.join("inventory.json"),
-        &pins.capture_inventory_sha256,
+        pins.inventory_sha256,
         JSON_LIMIT,
         true,
     )?;
@@ -270,7 +279,7 @@ fn capture_context_projection(
         || qualification_observation["status"] != "verified-qualified"
         || qualification_observation["scope"] != "protected-source-capture"
         || qualification_observation["receipt_file"] != "protected-capture-qualification.json"
-        || qualification_observation["receipt_sha256"] != pins.capture_qualification_sha256
+        || qualification_observation["receipt_sha256"] != pins.qualification_sha256
         || qualification_observation["bindings"] != qualification["bindings"]
         || !qualification["evidence"]
             .as_object()
@@ -281,8 +290,8 @@ fn capture_context_projection(
             })
         || controls["schema"] != "coverage-capture-execution-controls/1"
         || controls["operation_plan_sha256"] != manifest_pin
-        || controls["producer_module_sha256"] != pins.capture_producer_sha256
-        || controls["execution_controls_module_sha256"] != pins.capture_transport_sha256
+        || controls["producer_module_sha256"] != pins.producer_sha256
+        || controls["execution_controls_module_sha256"] != pins.transport_sha256
         || (ca_bundle_pin.is_some()
             && (controls["transport_configuration"]["ca_bundle_sha256"] != json!(ca_bundle_pin)
                 || controls["transport_configuration"]["tls_verification"] != "pinned-public-ca"))
@@ -364,14 +373,14 @@ fn capture_context_projection(
     }
     capture_contexts::project_bound(
         capture_contexts::Input {
-            stage_uuid: pins.stage_uuid.clone(),
+            stage_uuid: pins.stage_uuid.into(),
             inventory_json: String::from_utf8(raw)
                 .map_err(|_| "retained capture inventory UTF-8 invalid")?,
-            inventory_sha256: pins.capture_inventory_sha256.clone(),
+            inventory_sha256: pins.inventory_sha256.into(),
             context_artifacts: contexts,
         },
-        &pins.capture_inventory_sha256,
-        &pins.stage_uuid,
+        pins.inventory_sha256,
+        pins.stage_uuid,
         &manifest_pin,
         sources,
     )
@@ -486,8 +495,6 @@ pub(super) async fn prepare(
 ) -> Result<PairArtifacts, String> {
     let stage = &pins.stage_uuid;
     let dirs = &verified.checkout.directories;
-    let acquisition = parse_json(&verified.acquisition_manifest)?;
-    let cohort = offline_stage::registered_cohort(&acquisition)?;
     let collection = private_child(&dirs["stage_inventory"], &[stage, "collection"])?;
     let mut projected = frozen_collection_selector::prepare_registered_stage(
         &collection,
@@ -527,21 +534,75 @@ pub(super) async fn prepare(
         task_manifest.as_bytes(),
         &manifest,
     )?;
-    let contexts = capture_context_projection(verified, pins, &pipeline, &capture_root, &manifest)?;
+    let contexts = capture_context_projection(
+        verified,
+        &LiveCapturePins {
+            stage_uuid: stage,
+            source_revision: &pins.source_revision,
+            inventory_sha256: &pins.capture_inventory_sha256,
+            qualification_sha256: &pins.capture_qualification_sha256,
+            producer_sha256: &pins.capture_producer_sha256,
+            transport_sha256: &pins.capture_transport_sha256,
+        },
+        &pipeline,
+        &capture_root,
+        &manifest,
+    )?;
     check_reference_closure(verified, &pins.reference_grade_receipt_sha256)?;
-    let selector = selector_stage::replay_retained(
+    assemble(
+        verified,
         &projected,
+        &pipeline,
+        &contexts,
+        active,
+        PairPins {
+            inventory: &pins.capture_inventory_sha256,
+            terminal: &pins.selector_terminal_sha256,
+            registration: &pins.active_registration_sha256,
+        },
+        json!({
+            "retained_input_sha256":input_pin,
+            "collection_evidence_sha256":pins.collection_evidence_sha256,
+            "reference_grade_receipt_sha256":pins.reference_grade_receipt_sha256,
+        }),
+    )
+    .await
+}
+
+pub(super) struct PairPins<'a> {
+    pub(super) inventory: &'a str,
+    pub(super) terminal: &'a str,
+    pub(super) registration: &'a str,
+}
+
+pub(super) async fn assemble(
+    verified: &operator_inputs::VerifiedOperatorInputs,
+    projected: &Value,
+    pipeline: &Value,
+    contexts: &Value,
+    active: Value,
+    pins: PairPins<'_>,
+    origin: Value,
+) -> Result<PairArtifacts, String> {
+    let stage = verified.config["stage_uuid"]
+        .as_str()
+        .ok_or("pair stage missing")?;
+    let dirs = &verified.checkout.directories;
+    let acquisition = parse_json(&verified.acquisition_manifest)?;
+    let cohort = offline_stage::registered_cohort(&acquisition)?;
+    let selector = selector_stage::replay_retained(
+        projected,
         &acquisition,
         active,
         selector_stage::RetainedSelector {
             result_root: &dirs["selector_results"],
             archive_root: &dirs["selector_archive"],
-            terminal_sha256: &pins.selector_terminal_sha256,
-            registration_sha256: &pins.active_registration_sha256,
+            terminal_sha256: pins.terminal,
+            registration_sha256: pins.registration,
         },
     )
     .await?;
-    let pairs = registered_stage::pair_input(&cohort, &pipeline, &contexts, &selector)?;
+    let pairs = registered_stage::pair_input(&cohort, pipeline, contexts, &selector)?;
     let pair_bytes = canonical(&pairs)?;
     if pair_bytes.len() > answer_pairs::MAX_INPUT_BYTES {
         return Err("retained pair input exceeds its byte bound".into());
@@ -549,23 +610,24 @@ pub(super) async fn prepare(
     let material = answer_pairs::prepare_material(&pair_bytes, stage)?;
     let source_reference = canonical(&json!({
         "schema":"coverage-answer-source-reference/1", "stage_uuid":stage,
-        "capture_inventory_sha256":pins.capture_inventory_sha256,
-        "selector_terminal_inventory_sha256":pins.selector_terminal_sha256,
+        "capture_inventory_sha256":pins.inventory,
+        "selector_terminal_inventory_sha256":pins.terminal,
     }))?;
-    let receipt = json!({
-        "schema":"slopsearx-coverage-retained-pair-evidence/1",
-        "status":"retained-paired-inputs-prepared",
-        "stage_uuid":stage, "source_revision":pins.source_revision,
-        "config_sha256":verified.config_sha256, "retained_input_sha256":input_pin,
-        "collection_evidence_sha256":pins.collection_evidence_sha256,
-        "active_registration_sha256":pins.active_registration_sha256,
-        "capture_inventory_sha256":pins.capture_inventory_sha256,
-        "reference_grade_receipt_sha256":pins.reference_grade_receipt_sha256,
-        "selector_terminal_sha256":pins.selector_terminal_sha256,
-        "answer_pairs_input_sha256":digest(&pair_bytes), "answer_task_material_sha256":digest(&material),
-        "answer_source_reference_sha256":digest(&source_reference),
-        "authority_created":false, "fresh_execution_authorized":false, "provider_requests":0,
-    });
+    let mut receipt = origin;
+    receipt.as_object_mut().ok_or("pair provenance missing")?.extend(
+        json!({
+            "schema":"slopsearx-coverage-retained-pair-evidence/1",
+            "status":"retained-paired-inputs-prepared",
+            "stage_uuid":stage, "source_revision":verified.checkout.source_revision,
+            "config_sha256":verified.config_sha256,
+            "active_registration_sha256":pins.registration,
+            "capture_inventory_sha256":pins.inventory,
+            "selector_terminal_sha256":pins.terminal,
+            "answer_pairs_input_sha256":digest(&pair_bytes), "answer_task_material_sha256":digest(&material),
+            "answer_source_reference_sha256":digest(&source_reference),
+            "authority_created":false, "fresh_execution_authorized":false, "provider_requests":0,
+        }).as_object().expect("pair receipt object").clone(),
+    );
     Ok(PairArtifacts {
         pair_bytes,
         material,
@@ -814,6 +876,7 @@ pub(crate) mod tests {
             directories["selector_results"].join(format!("{stage}.terminal-inventory.json"));
         let terminal_raw = fs::read(&terminal_path).unwrap();
         let verified = operator_inputs::VerifiedOperatorInputs {
+            pool_mode: operator_inputs::PoolInputMode::FrozenPool,
             config: json!({"candidate_base_url":ENDPOINT,"stage_uuid":stage,"source_revision":revision,
             "packet_stage_uuid":packet_stage,"native_frozen_collection":{"executable_sha256":fixture_pin}}),
             report: Value::Null,

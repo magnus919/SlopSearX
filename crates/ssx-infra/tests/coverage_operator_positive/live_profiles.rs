@@ -11,15 +11,16 @@ enum Case {
     RateLimited,
 }
 
-struct Fixture {
-    config_path: PathBuf,
-    config: Value,
-    manifest: Vec<u8>,
-    plan: Vec<u8>,
+pub(super) struct Fixture {
+    pub(super) config_path: PathBuf,
+    pub(super) config: Value,
+    pub(super) manifest: Vec<u8>,
+    pub(super) plan: Vec<u8>,
+    pub(super) paths: BTreeMap<String, PathBuf>,
 }
 
-fn from_fixture(scratch: &Scratch, profile: usize, checkout: &Path) -> Fixture {
-    let (config_path, _, paths) = registered_frozen_v4_config(scratch, "development");
+pub(super) fn from_fixture(scratch: &Scratch, profile: usize, checkout: &Path) -> Fixture {
+    let (config_path, _, mut paths) = registered_frozen_v4_config(scratch, "development");
     let mut config = json_at(&config_path);
     let mut protocol = json_at(&paths["protocol"]);
     let experiments = checkout.join("docs/experiments/evidence/coverage-first-study");
@@ -41,6 +42,7 @@ fn from_fixture(scratch: &Scratch, profile: usize, checkout: &Path) -> Fixture {
     let rerank = checkout.join("slopsearx/rerank.py");
     let rerank_pin = sha256(&fs::read(&rerank).unwrap());
     config["paths"]["production_rerank_source"] = json!(rerank);
+    paths.insert("production_rerank_source".to_owned(), rerank);
     let mut closure = json_at(&paths["qualified_source_closure"]);
     closure["material_pins"]["production_rerank_source"] = json!(rerank_pin);
     let closure_pin = replace_json(&paths["qualified_source_closure"], &closure);
@@ -119,6 +121,7 @@ fn from_fixture(scratch: &Scratch, profile: usize, checkout: &Path) -> Fixture {
         config,
         manifest: bytes,
         plan,
+        paths,
     }
 }
 
@@ -230,6 +233,7 @@ fn one_case(profile: usize, case: Case, label: &str) {
         config,
         manifest,
         plan,
+        ..
     } = from_fixture(&scratch, profile, &checkout);
     let config_pin = replace_json(&config_path, &config);
     let manifest_path = scratch.0.join("manifest.json");

@@ -58,12 +58,12 @@ const REQUIRED_PATHS: &[&str] = &[
     "initial_registration",
 ];
 const OPTIONAL_PATHS: &[&str] = &["band_companion"];
-const REQUIRED_PRIVATE_PATHS: &[&str] = &[
+const REQUIRED_PRIVATE_PATHS: &[&str] = &["selector_api_key", "answer_api_key"];
+const OPTIONAL_PRIVATE_PATHS: &[&str] = &[
     "candidate_operator_token",
-    "selector_api_key",
-    "answer_api_key",
+    "capture_ca_bundle",
+    "development_pass_receipt",
 ];
-const OPTIONAL_PRIVATE_PATHS: &[&str] = &["capture_ca_bundle", "development_pass_receipt"];
 const DIRECTORY_PATHS: &[&str] = &[
     "operator_handoff",
     "stage_inventory",
@@ -101,14 +101,41 @@ pub(super) struct VerifiedOperatorInputs {
     pub(super) acquisition_manifest: Vec<u8>,
     pub(super) acquisition_plan: Vec<u8>,
     pub(super) config_sha256: String,
+    pub(super) pool_mode: PoolInputMode,
 }
 
-fn stage_pool_input_mode(protocol: &Value) -> Result<&'static str, &'static str> {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum PoolInputMode {
+    LiveAcquisition,
+    FrozenPool,
+    SavedDevelopment,
+}
+
+impl PoolInputMode {
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::LiveAcquisition => "live-acquisition/1",
+            Self::FrozenPool => "frozen-pool/1",
+            Self::SavedDevelopment => "saved-corpus/1",
+        }
+    }
+
+    pub(super) fn permits_retained_rerank(self) -> bool {
+        matches!(self, Self::FrozenPool | Self::SavedDevelopment)
+    }
+}
+
+fn stage_pool_input_mode(
+    protocol: &Value,
+    stage_kind: &str,
+) -> Result<PoolInputMode, &'static str> {
     let map = protocol.get("pool_input_mode_by_stage");
     if map.is_none() || map.is_some_and(Value::is_null) {
         return match protocol.get("pool_input_mode") {
-            None => Ok("live-acquisition/1"),
-            Some(Value::String(mode)) if mode == "live-acquisition/1" => Ok("live-acquisition/1"),
+            None => Ok(PoolInputMode::LiveAcquisition),
+            Some(Value::String(mode)) if mode == "live-acquisition/1" => {
+                Ok(PoolInputMode::LiveAcquisition)
+            }
             Some(Value::String(_)) => Err("operator-plan-input-mode-not-supported"),
             Some(_) => Err("operator-protocol-input-mode-invalid"),
         };
@@ -116,15 +143,28 @@ fn stage_pool_input_mode(protocol: &Value) -> Result<&'static str, &'static str>
     let modes = map
         .and_then(Value::as_object)
         .ok_or("operator-plan-input-mode-not-supported")?;
-    if protocol.get("schema").and_then(Value::as_str) == Some("coverage-first-study-protocol/4")
-        && protocol.get("pool_input_mode").and_then(Value::as_str) == Some("frozen-pool/1")
-        && modes.len() == 2
-        && modes.get("development").and_then(Value::as_str) == Some("frozen-pool/1")
-        && modes.get("confirmation").and_then(Value::as_str) == Some("frozen-pool/1")
+    if protocol["pool_input_mode"] != "frozen-pool/1"
+        || modes.len() != 2
+        || modes.get("confirmation").and_then(Value::as_str) != Some("frozen-pool/1")
     {
-        return Ok("frozen-pool/1");
+        return Err("operator-plan-input-mode-not-supported");
     }
-    Err("operator-plan-input-mode-not-supported")
+    match (
+        protocol["schema"].as_str(),
+        modes.get("development").and_then(Value::as_str),
+    ) {
+        (Some("coverage-first-study-protocol/4"), Some("frozen-pool/1")) => {
+            Ok(PoolInputMode::FrozenPool)
+        }
+        (Some("coverage-first-study-protocol/3"), Some("saved-corpus/1"))
+            if stage_kind == "development"
+                && protocol["inputs"]["source_artifact_reuse"] == "development-only"
+                && protocol["saved_development_origin"].is_object() =>
+        {
+            Ok(PoolInputMode::SavedDevelopment)
+        }
+        _ => Err("operator-plan-input-mode-not-supported"),
+    }
 }
 
 fn validate_frozen_v4_acquisition_profile(protocol: &Value) -> Result<(), &'static str> {
@@ -351,10 +391,6 @@ fn validate_config(config: &Value) -> Result<&Map<String, Value>, String> {
     if config.contains_key("saved_origin") && !config["saved_origin"].is_object() {
         return Err("operator-config-option-invalid".into());
     }
-    if config.contains_key("saved_origin") {
-        return Err("operator-config-saved-origin-mode-mismatch".into());
-    }
-
     let receipt_binding = [
         private_paths.contains_key("development_pass_receipt"),
         config.contains_key("development_receipt_sha256"),
@@ -546,8 +582,8 @@ fn stage_tasks_and_plans(
         .map_err(|_| "operator-protocol-invalid")?;
     let protocol: Value =
         serde_json::from_slice(protocol_bytes).map_err(|_| "operator-protocol-json-invalid")?;
-    let stage_mode = stage_pool_input_mode(&protocol).map_err(str::to_string)?;
-    if stage_mode != expected_pool_input_mode {
+    let stage_mode = stage_pool_input_mode(&protocol, stage_kind).map_err(str::to_string)?;
+    if stage_mode.as_str() != expected_pool_input_mode {
         return Err("operator-plan-input-mode-not-supported".into());
     }
     let candidate_identity = artifacts
@@ -593,7 +629,7 @@ fn stage_tasks_and_plans(
         .and_then(|value| value.get("execution_profile"))
         .and_then(Value::as_str)
         == Some("coverage-acquisition-profile/2");
-    if stage_mode == "frozen-pool/1" && !profile_v2 {
+    if stage_mode != PoolInputMode::LiveAcquisition && !profile_v2 {
         return Err("operator-acquisition-execution-profile-invalid".into());
     }
     let mut acquisition_manifest = json!({
@@ -890,8 +926,29 @@ pub(super) fn verify(
     if artifacts.get("protocol").map(String::as_str) != Some(sha256(protocol_bytes).as_str()) {
         return Err("operator-input-file-changed".into());
     }
-    let pool_input_mode = stage_pool_input_mode(&protocol)?;
-    if config.contains_key("native_frozen_collection") && pool_input_mode != "frozen-pool/1" {
+    let pool_mode = stage_pool_input_mode(
+        &protocol,
+        string(
+            &config["stage_kind"],
+            "operator-config-stage-identity-invalid",
+        )?,
+    )?;
+    if config.contains_key("saved_origin") != (pool_mode == PoolInputMode::SavedDevelopment)
+        || pool_mode == PoolInputMode::SavedDevelopment
+            && (config.contains_key("native_capture")
+                || config.contains_key("native_frozen_publication"))
+    {
+        return Err("operator-config-saved-origin-mode-mismatch".into());
+    }
+    if pool_mode != PoolInputMode::SavedDevelopment
+        && config["private_paths"]["candidate_operator_token"]
+            .as_str()
+            .is_none()
+    {
+        return Err("operator-config-path-inventory-invalid".into());
+    }
+    let pool_input_mode = pool_mode.as_str();
+    if config.contains_key("native_frozen_collection") && pool_mode != PoolInputMode::FrozenPool {
         return Err("operator-config-native-frozen-collection-mode-mismatch".into());
     }
     if pool_input_mode == "frozen-pool/1" {
@@ -1158,6 +1215,7 @@ pub(super) fn verify(
         acquisition_manifest,
         acquisition_plan,
         config_sha256,
+        pool_mode,
     })
 }
 
@@ -1196,7 +1254,7 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
             &verified.checkout.source_revision,
             &verified.checkout.paths,
             &verified.checkout.material_bytes,
-            verified.checkout.frozen_pool_mode,
+            verified.pool_mode.permits_retained_rerank(),
             verified.checkout.source_pins.as_ref(),
         )
         .map_err(str::to_string)?;

@@ -1,7 +1,7 @@
 //! Verify the original flat Python frozen-pool format and project native-order cards.
 use super::{Archive, Inputs, Value, digest, is_digest, json, matches_fields};
 use crate::{
-    frozen_collection_selector::capture_bindings,
+    frozen_collection_selector::{RegisteredSelectorMaterial, capture_bindings, project},
     frozen_pipeline::Pipeline,
     frozen_pools::availability_row,
     intent_replay::canonical,
@@ -34,6 +34,7 @@ pub(super) struct Verified {
     pub(super) research_ids: Vec<Value>,
     pub(super) navigation_ids: Vec<Value>,
     pub(super) search_calls: u64,
+    pub(super) selector: Option<RegisteredSelectorMaterial>,
 }
 
 fn rows<'a>(value: &'a Value, key: &str, length: usize) -> Result<&'a [Value], String> {
@@ -128,10 +129,77 @@ fn verify_availability(operation: &Value, retained: &Value) -> Result<(), String
     Ok(())
 }
 
+fn verify_request_count(
+    archive: &Archive<'_>,
+    ledger: &Value,
+    stage: &str,
+    expected: u64,
+) -> Result<(), String> {
+    let entries = ledger["entries"]
+        .as_array()
+        .filter(|entries| (1..=53).contains(&entries.len()))
+        .ok_or("saved collection request ledger inventory invalid")?;
+    if ledger["schema"] != "coverage-frozen-request-ledger-index/1" || ledger["stage_uuid"] != stage
+    {
+        return Err("saved collection request ledger stage mismatch".into());
+    }
+    let mut dispatched = 0;
+    for (position, entry) in entries.iter().enumerate() {
+        let sequence = position + 1;
+        if entry["sequence"] != sequence {
+            return Err("saved collection request ledger sequence mismatch".into());
+        }
+        let response_name = format!("http-{sequence:04}-response.bin");
+        let response =
+            archive.read(&response_name, crate::acquisition_guard::RESPONSE_LIMIT + 1)?;
+        if entry["raw_response_file"] != response_name
+            || entry["raw_response_sha256"] != digest(&response)
+            || entry["raw_response_bytes"] != response.len()
+        {
+            return Err("saved collection raw response archive binding mismatch".into());
+        }
+        for prefix in ["start", "final"] {
+            let name = format!("http-{sequence:04}-{prefix}.json");
+            let raw = archive.read(&name, 65_536)?;
+            let document = super::strict_json(&raw, true)?;
+            if entry[format!("{prefix}_file")] != name
+                || entry[format!("{prefix}_sha256")] != digest(&raw)
+                || entry[format!("{prefix}_bytes")] != raw.len()
+                || document["schema"] != "coverage-acquisition-http-receipt/1"
+                || document["sequence"] != sequence
+                || document["operation_id"] != entry["operation_id"]
+                || document["engine"] != entry["engine"]
+            {
+                return Err("saved collection request ledger archive binding mismatch".into());
+            }
+            if prefix == "final" {
+                if document["complete"] == true
+                    && (document["response_sha256"] != entry["raw_response_sha256"]
+                        || document["response_bytes"] != entry["raw_response_bytes"])
+                {
+                    return Err(
+                        "saved collection final receipt conflicts with its response archive".into(),
+                    );
+                }
+                dispatched += u64::from(
+                    document["dispatched"]
+                        .as_bool()
+                        .ok_or("saved collection request ledger missing dispatch outcome")?,
+                );
+            }
+        }
+    }
+    if dispatched != expected {
+        return Err("saved collection physical call count conflicts with request ledger".into());
+    }
+    Ok(())
+}
+
 pub(super) fn verify(
     archive: &Archive<'_>,
     inputs: &Inputs,
     cohorts: &Value,
+    current_schedule: Option<&Value>,
 ) -> Result<Verified, String> {
     let stage = &inputs.stage;
     let origin = &inputs.origin;
@@ -154,7 +222,7 @@ pub(super) fn verify(
     let (summary, summary_pin) = archive.json("collection-summary.json")?;
     let (admission, admission_pin) = archive.json("admission.json")?;
     let (_, control_pin) = archive.json("transport-control.json")?;
-    let (_, ledger_pin) = archive.json("request-ledger-index.json")?;
+    let (ledger, ledger_pin) = archive.json("request-ledger-index.json")?;
     let registered = json!({
         "stage_uuid":origin.stage_uuid, "source_revision":origin.source_revision,
         "source_closure_sha256":origin.source_closure_sha256, "protocol_sha256":origin.protocol_sha256,
@@ -248,6 +316,13 @@ pub(super) fn verify(
     let availability_rows = rows(&availability, "operations", 13)?;
     let statuses = rows(&summary, "operation_statuses", 13)?;
     let eligibility = rows(&summary, "pool_eligibility", 13)?;
+    let schedule = current_schedule
+        .map(|schedule| rows(schedule, "operations", operations.len()))
+        .transpose()?;
+    if schedule.is_some() {
+        verify_request_count(archive, &ledger, &origin.stage_uuid, search_calls)?;
+    }
+    let mut selector = schedule.map(|_| RegisteredSelectorMaterial::default());
     let mut used_ids = BTreeSet::new();
     let mut used_names = BTreeSet::new();
     let mut pipeline = Pipeline::default();
@@ -306,6 +381,24 @@ pub(super) fn verify(
             return Err("saved collection snapshot or summary binding mismatch".into());
         }
         verify_availability(operation, &availability_rows[position])?;
+        if let (Some(schedule), Some(selector)) = (schedule, &mut selector) {
+            let scheduled = &schedule[position];
+            if !matches_fields(
+                operation,
+                scheduled,
+                &["operation_id", "kind", "query", "engines"],
+            ) {
+                return Err("saved collection differs from the current registered schedule".into());
+            }
+            // Older snapshots only exposed this scope in the retained response.
+            // The original snapshot pin still identifies the exact archive.
+            let mut projected_pool = pool.clone();
+            if operation.get("scope").is_none() {
+                projected_pool["operation"]["scope"] = response["scope"].clone();
+            }
+            let input = project(&projected_pool, row, scheduled)?;
+            selector.push(&projected_pool, scheduled, &input, &row["sha256"])?;
+        }
         if research_operation {
             let engines = &plan["pool_plan"]["engines"];
             let band = &plan["pool_plan"]["band"];
@@ -351,6 +444,7 @@ pub(super) fn verify(
         manifest_pin,
         index_pin,
         search_calls,
+        selector,
         research_ids: research
             .iter()
             .map(|plan| plan["task_id"].clone())
@@ -360,4 +454,71 @@ pub(super) fn verify(
             .map(|plan| plan["target_id"].clone())
             .collect(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frozen_pools::{tests::scratch, write_once};
+    use std::os::unix::fs::DirBuilderExt;
+
+    #[test]
+    fn composed_saved_request_count_refuses_conflicting_counts_and_missing_archives() {
+        let root = scratch();
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&root.0)
+            .unwrap();
+        let start = json!({"schema":"coverage-acquisition-http-receipt/1",
+            "sequence":1,"operation_id":"D01","engine":"arxiv"});
+        let mut final_receipt = start.clone();
+        final_receipt["dispatched"] = json!(true);
+        final_receipt["complete"] = json!(true);
+        final_receipt["response_sha256"] = json!(digest(b"fixture"));
+        final_receipt["response_bytes"] = json!(7);
+        let mut files = Vec::new();
+        let mut entry = json!({"sequence":1,"operation_id":"D01","engine":"arxiv"});
+        for (name, role, raw) in [
+            (
+                "http-0001-start.json",
+                "start",
+                super::super::canonical_line(&start).unwrap(),
+            ),
+            (
+                "http-0001-final.json",
+                "final",
+                super::super::canonical_line(&final_receipt).unwrap(),
+            ),
+            (
+                "http-0001-response.bin",
+                "raw_response",
+                b"fixture".to_vec(),
+            ),
+        ] {
+            write_once(&root.0.join(name), &raw).unwrap();
+            let pin = digest(&raw);
+            entry[format!("{role}_file")] = json!(name);
+            entry[format!("{role}_sha256")] = json!(pin);
+            entry[format!("{role}_bytes")] = json!(raw.len());
+            files.push(super::super::FileRow {
+                bytes: raw.len() as u64,
+                name: name.into(),
+                sha256: pin,
+                tree: "collection",
+            });
+        }
+        let mut ledger = json!({"schema":"coverage-frozen-request-ledger-index/1",
+            "stage_uuid":"origin", "entries":[entry]});
+        let archive = Archive::new(&root.0, &files, "collection");
+        assert!(verify_request_count(&archive, &ledger, "origin", 1).is_ok());
+        assert_eq!(
+            verify_request_count(&archive, &ledger, "origin", 0).unwrap_err(),
+            "saved collection physical call count conflicts with request ledger"
+        );
+        ledger["stage_uuid"] = json!("different-origin");
+        assert!(verify_request_count(&archive, &ledger, "origin", 1).is_err());
+        ledger["stage_uuid"] = json!("origin");
+        std::fs::remove_file(root.0.join("http-0001-response.bin")).unwrap();
+        assert!(verify_request_count(&archive, &ledger, "origin", 1).is_err());
+    }
 }
