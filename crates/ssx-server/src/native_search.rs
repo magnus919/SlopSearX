@@ -1,5 +1,5 @@
-use ssx_application::{cache::CacheTtls, policy::SearchPolicy};
-use ssx_config::load_config_with;
+use ssx_application::{cache::CacheTtls, policy::SearchPolicy, scope::ScopeResolver};
+use ssx_config::{Config, load_config_with};
 use ssx_http::{
     HttpState, discovery,
     html::{PortalOptions, PortalTheme},
@@ -28,7 +28,7 @@ use std::{
 };
 use tokio::net::TcpListener;
 
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 pub async fn serve(
     listen: SocketAddr,
@@ -38,84 +38,159 @@ pub async fn serve(
     if !listen.ip().is_loopback() && !allow_non_loopback {
         return Err("a non-loopback HTTP listener requires --allow-non-loopback".into());
     }
-    let env: BTreeMap<_, _> = std::env::vars().collect();
-    let config = load_config_with(env.get("SLOPSEARX_CONFIG").map(Path::new), &env)?;
-    let engines = if engines.is_empty() {
-        DEFAULT_SEARCH_ENGINES
-            .into_iter()
-            .filter(|name| config.engines.get(*name).is_some_and(|entry| entry.enabled))
-            .map(str::to_owned)
-            .collect()
-    } else {
-        engines
-    };
-    let names: BTreeSet<String> = engines.iter().cloned().collect();
-    if names.is_empty() {
-        return Err("native search requires an enabled adapter".into());
-    }
-    if names.len() != engines.len() {
-        return Err("select distinct native adapters with --engine".into());
-    }
-    if names
-        .iter()
-        .any(|name| config.engines.get(name).is_some_and(|entry| !entry.enabled))
-    {
-        return Err("native search cannot select an adapter disabled by configuration".into());
-    }
-    let valkey_url = env
-        .get("VALKEY_URL")
-        .filter(|url| !url.is_empty())
-        .ok_or("VALKEY_URL is required for native search")?;
-    let store = Arc::new(
-        Valkey::new(valkey_url, Duration::from_secs(2)).map_err(|_| "invalid VALKEY_URL")?,
-    );
-    store.ping().await.map_err(|_| "Valkey is unavailable")?;
-    let settings = RuntimeSearchSettings::from_environment(&env, &config.ranking.strategy)
-        .map_err(|_| "invalid native search configuration")?;
-    let resolver = ssx_server::project_resolver(&config, &env)?;
-    let cache_ttls = CacheTtls::new(u64::try_from(config.cache.ttl_seconds)?, 30, 60)
-        .map_err(|_| "invalid native cache.ttl_seconds")?;
+    let startup = Startup::capture(engines, || std::env::vars().collect()).await?;
     let listener = TcpListener::bind(listen).await?;
     let address = listener.local_addr()?;
     let signal = shutdown_signal()?;
-    let runtime = assemble_search(
-        store.clone(),
-        config,
-        &names,
-        settings,
-        SearchPolicy::default(),
-        resolver,
-        cache_ttls,
-    )
-    .await?;
-    let connected = Arc::new(AtomicBool::new(true));
-    let state = match transport_state(&runtime, &env, &engines, valkey_url, connected.clone()) {
-        Ok(state) => state,
-        Err(error) => {
-            let _ = runtime.shutdown().await;
-            return Err(error);
-        }
-    };
+    let composition = startup.compose().await?;
     println!(
         "{}",
         serde_json::json!({"address": address.to_string(), "mode": "native-search"})
     );
-    let serving = ssx_http::native::serve_with_shutdown(listener, state, async move {
-        tokio::select! {
-            _ = signal => {}
-            _ = observe_valkey(&store, &connected) => {}
+    composition.serve(listener, signal).await
+}
+
+/// Own only the resolved configuration needed after startup preflight. The
+/// input source is consumed here and is unavailable to later HTTP requests.
+pub(crate) struct Startup {
+    config: Config,
+    engines: Vec<String>,
+    names: BTreeSet<String>,
+    valkey_url: String,
+    store: Arc<Valkey>,
+    settings: RuntimeSearchSettings,
+    resolver: ScopeResolver,
+    cache_ttls: CacheTtls,
+    portal: PortalOptions,
+}
+
+impl Startup {
+    pub(crate) async fn capture(
+        engines: Vec<String>,
+        read_inputs: impl FnOnce() -> BTreeMap<String, String>,
+    ) -> Result<Self> {
+        let env = read_inputs();
+        let config = load_config_with(env.get("SLOPSEARX_CONFIG").map(Path::new), &env)?;
+        let engines = if engines.is_empty() {
+            DEFAULT_SEARCH_ENGINES
+                .into_iter()
+                .filter(|name| config.engines.get(*name).is_some_and(|entry| entry.enabled))
+                .map(str::to_owned)
+                .collect()
+        } else {
+            engines
+        };
+        let names: BTreeSet<String> = engines.iter().cloned().collect();
+        if names.is_empty() {
+            return Err("native search requires an enabled adapter".into());
         }
-    })
-    .await;
-    let shutdown = runtime.shutdown().await;
-    serving?;
-    shutdown.map_err(io::Error::other)?;
-    Ok(())
+        if names.len() != engines.len() {
+            return Err("select distinct native adapters with --engine".into());
+        }
+        if names
+            .iter()
+            .any(|name| config.engines.get(name).is_some_and(|entry| !entry.enabled))
+        {
+            return Err("native search cannot select an adapter disabled by configuration".into());
+        }
+        let valkey_url = env
+            .get("VALKEY_URL")
+            .filter(|url| !url.is_empty())
+            .ok_or("VALKEY_URL is required for native search")?
+            .to_owned();
+        let store = Arc::new(
+            Valkey::new(&valkey_url, Duration::from_secs(2)).map_err(|_| "invalid VALKEY_URL")?,
+        );
+        store.ping().await.map_err(|_| "Valkey is unavailable")?;
+        let settings = RuntimeSearchSettings::from_environment(&env, &config.ranking.strategy)
+            .map_err(|_| "invalid native search configuration")?;
+        let resolver = ssx_server::project_resolver(&config, &env)?;
+        let cache_ttls = CacheTtls::new(u64::try_from(config.cache.ttl_seconds)?, 30, 60)
+            .map_err(|_| "invalid native cache.ttl_seconds")?;
+        let portal = PortalOptions::from_environment(&env);
+        Ok(Self {
+            config,
+            engines,
+            names,
+            valkey_url,
+            store,
+            settings,
+            resolver,
+            cache_ttls,
+            portal,
+        })
+    }
+
+    pub(crate) async fn compose(self) -> Result<Composition> {
+        let runtime = assemble_search(
+            self.store.clone(),
+            self.config,
+            &self.names,
+            self.settings,
+            SearchPolicy::default(),
+            self.resolver,
+            self.cache_ttls,
+        )
+        .await?;
+        let connected = Arc::new(AtomicBool::new(true));
+        let state = match transport_state(
+            &runtime,
+            self.portal,
+            &self.engines,
+            &self.valkey_url,
+            connected.clone(),
+        ) {
+            Ok(state) => state,
+            Err(error) => {
+                let _ = runtime.shutdown().await;
+                return Err(error);
+            }
+        };
+        Ok(Composition {
+            runtime,
+            state,
+            store: self.store,
+            connected,
+        })
+    }
+}
+
+pub(crate) struct Composition {
+    pub(crate) runtime: SearchRuntime,
+    pub(crate) state: HttpState,
+    store: Arc<Valkey>,
+    connected: Arc<AtomicBool>,
+}
+
+impl Composition {
+    pub(crate) async fn serve(
+        self,
+        listener: TcpListener,
+        stop: impl Future<Output = ()> + Send + 'static,
+    ) -> Result<()> {
+        let Self {
+            runtime,
+            state,
+            store,
+            connected,
+        } = self;
+        let serving = ssx_http::native::serve_with_shutdown(listener, state, async move {
+            tokio::select! {
+                _ = stop => {}
+                _ = observe_valkey(&store, &connected) => {}
+            }
+        })
+        .await;
+        let shutdown = runtime.shutdown().await;
+        serving?;
+        shutdown.map_err(io::Error::other)?;
+        Ok(())
+    }
 }
 
 fn transport_state(
     runtime: &SearchRuntime,
-    env: &BTreeMap<String, String>,
+    portal: PortalOptions,
     engines: &[String],
     valkey_url: &str,
     connected: Arc<AtomicBool>,
@@ -140,7 +215,7 @@ fn transport_state(
         categories.into_iter().collect(),
     )?;
     let formats = runtime.config.search.formats.iter().cloned().collect();
-    let theme = match PortalOptions::from_environment(env).theme {
+    let theme = match portal.theme {
         PortalTheme::Dark => "dark",
         PortalTheme::Darker => "darker",
     };
