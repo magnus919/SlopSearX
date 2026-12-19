@@ -40,6 +40,9 @@ pub(super) fn complete(issuer: &FixtureCustodian, stdout: &Path, scenarios: &[Va
     assert!(evidence.is_absolute() && evidence.is_dir());
     let receipts = evidence.join("receipts");
     private_tree(&receipts);
+    for name in ["selector-derivation.json", "selector-oracle-input.json"] {
+        evidence_file(&evidence, name, &issuer.wire.join(name));
+    }
     let stage = issuer.stage();
     let report_path = root.join("operator-execution.json");
     let report = json_at(&report_path);
@@ -405,6 +408,9 @@ pub(super) fn composed(issuer: &FixtureCustodian, stdout: &Path, scenarios: &[Va
     let evidence = PathBuf::from(std::env::var_os("SSX_O07_EVIDENCE").unwrap()).join(label);
     let receipts = evidence.join("receipts");
     private_tree(&receipts);
+    for name in ["selector-derivation.json", "selector-oracle-input.json"] {
+        evidence_file(&evidence, name, &issuer.wire.join(name));
+    }
     let root = &issuer.output;
     let stage = issuer.stage();
     let saved = issuer.config["saved_origin"].is_object();

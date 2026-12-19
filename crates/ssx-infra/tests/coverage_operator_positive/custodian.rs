@@ -13,6 +13,7 @@ pub(super) const SCOPES: &[&str] = &[
 
 pub(super) struct FixtureCustodian {
     pub(super) config: Value,
+    pub(super) config_path: PathBuf,
     pub(super) artifacts: BTreeMap<String, PathBuf>,
     pub(super) root: PathBuf,
     pub(super) output: PathBuf,
@@ -399,6 +400,163 @@ impl FixtureCustodian {
         BTreeMap::from([("grade-closure-receipt.json", pin)])
     }
 
+    fn derive_selector(&self, dir: &Path, bindings: &Value, active_pin: &str) -> Value {
+        let acquisition = json_at(&self.output.join("phase-acquisition.json"));
+        let (origin, lineage_field, archive_control) = if self.config["saved_origin"].is_object() {
+            let permit = self.root.join("saved-corpus-import/permit.json");
+            (
+                json!({"pool_input_mode":"saved-corpus/1","import_permit":permit,
+                    "import_permit_sha256":sha256(&fs::read(&permit).unwrap()),
+                    "import_receipt_sha256":acquisition["import_receipt_sha256"]}),
+                "import_receipt_sha256",
+                self.root_for("capture_receipts")
+                    .join(self.stage())
+                    .join("import-receipt.json"),
+            )
+        } else if self.config["native_frozen_collection"].is_object() {
+            (
+                json!({"pool_input_mode":"frozen-pool/1",
+                    "collection_admission_sha256":acquisition["admission_sha256"],
+                    "collection_evidence_sha256":acquisition["frozen_pool_evidence_sha256"]}),
+                "collection_evidence_sha256",
+                self.stage_root()
+                    .join("collection/frozen-pool-evidence.json"),
+            )
+        } else {
+            let root = self.stage_root().join("acquisition");
+            let terminal = json_at(&root.join("acquisition-execution.json"));
+            (
+                json!({"pool_input_mode":"live-acquisition/1",
+                    "acquisition_execution_sha256":acquisition["acquisition_execution_sha256"]}),
+                "acquisition_execution_sha256",
+                root.join(terminal["operations"][0]["file"].as_str().unwrap()),
+            )
+        };
+        let input = json!({
+            "schema":"slopsearx-coverage-retained-selector-input/1",
+            "stage_uuid":self.stage(),"source_revision":self.config["source_revision"],
+            "active_registration_sha256":active_pin,"origin":origin,
+        });
+        let checkout = repository_root();
+        let derivation = |name: &str, input: &Value| {
+            let path = dir.join(format!("derive-{name}.json"));
+            let pin = write_private(&path, &canonical(input));
+            Command::new(BINARY)
+                .env_clear()
+                .env("PATH", "/no-python-no-user-tools")
+                .arg("derive-registered-selector")
+                .arg("--config")
+                .arg(&self.config_path)
+                .args(["--config-sha256", &self.config_pin, "--checkout"])
+                .arg(&checkout)
+                .arg("--retained-input")
+                .arg(&path)
+                .args(["--retained-input-sha256", &pin])
+                .output()
+                .unwrap()
+        };
+        let refuse = |output: Output, reason: Option<&str>| {
+            assert!(!output.status.success());
+            assert!(
+                output.stdout.is_empty(),
+                "failed derivation produced map output"
+            );
+            if let Some(reason) = reason {
+                assert!(
+                    String::from_utf8_lossy(&output.stderr).contains(reason),
+                    "{output:?}"
+                );
+            }
+        };
+
+        let producer = self.output.join("selector-stage-inputs.json");
+        let hidden = self.output.join("selector-stage-inputs.fixture-hidden");
+        fs::rename(&producer, &hidden).unwrap();
+        let derived = derivation("original", &input);
+        fs::rename(&hidden, &producer).unwrap();
+        assert!(
+            derived.status.success(),
+            "{}",
+            String::from_utf8_lossy(&derived.stderr)
+        );
+        let derived: Value = serde_json::from_slice(&derived.stdout).unwrap();
+        assert_eq!(
+            derived["schema"],
+            "slopsearx-coverage-registered-selector-derivation/1"
+        );
+        assert_eq!(derived["status"], "derived-awaiting-independent-admission");
+        assert_eq!(
+            derived["operation_input_map"],
+            bindings["operation_input_map"]
+        );
+        assert_eq!(derived["active_registration_sha256"], active_pin);
+        assert_eq!(derived["pool_input_mode"], origin["pool_input_mode"]);
+        assert_eq!(derived["selector_dispatches"], 0);
+        assert_eq!(derived["authority_created"], false);
+        assert_eq!(derived["quality_credit"], false);
+
+        let mut substituted_origin = input.clone();
+        substituted_origin["origin"][lineage_field] = json!("0".repeat(64));
+        refuse(derivation("substituted-origin", &substituted_origin), None);
+        let removed = archive_control.with_extension("fixture-withheld");
+        fs::rename(&archive_control, &removed).unwrap();
+        let missing = derivation("missing-archive", &input);
+        fs::rename(&removed, &archive_control).unwrap();
+        refuse(missing, None);
+
+        let active_path = self
+            .root_for("operator_handoff")
+            .join(self.stage())
+            .join("late-registration/responses/registration-1.receipt");
+        let original = fs::read(&active_path).unwrap();
+        let mut active = self.active().clone();
+        active["operation_ids"].as_array_mut().unwrap().swap(0, 1);
+        let substituted = canonical(&active);
+        let mut resealed_input = input.clone();
+        resealed_input["active_registration_sha256"] = json!(sha256(&substituted));
+        fs::write(&active_path, substituted).unwrap();
+        let wrong_pin = derivation("substituted-registration", &input);
+        let wrong_lineage = derivation("resealed-registration", &resealed_input);
+        fs::write(&active_path, original).unwrap();
+        refuse(wrong_pin, Some("digest or size invalid"));
+        refuse(wrong_lineage, Some("late registration lineage"));
+
+        if origin["pool_input_mode"] == "live-acquisition/1" {
+            let terminal_path = self
+                .stage_root()
+                .join("acquisition/acquisition-execution.json");
+            let original = fs::read(&terminal_path).unwrap();
+            let mut terminal: Value = serde_json::from_slice(&original).unwrap();
+            terminal["status"] = json!("inconclusive");
+            let mut bytes = canonical(&terminal);
+            bytes.push(b'\n');
+            let mut resealed_input = input;
+            resealed_input["origin"]["acquisition_execution_sha256"] = json!(sha256(&bytes));
+            fs::write(&terminal_path, bytes).unwrap();
+            let rejected = derivation("inconclusive-terminal", &resealed_input);
+            fs::write(&terminal_path, original).unwrap();
+            refuse(rejected, Some("does not bind a complete registered origin"));
+        }
+
+        write_private(
+            &self.wire.join("selector-derivation.json"),
+            &canonical(&derived),
+        );
+        let inputs = json_at(&producer);
+        write_private(
+            &self.wire.join("selector-oracle-input.json"),
+            &canonical(&json!({
+                "source_revision":derived["source_revision"],
+                "registration":self.active(),
+                "task_input_manifest_json":inputs["task_input_manifest_json"],
+                "selector_inputs":inputs["operations"].as_array().unwrap().iter()
+                    .map(|row| json!({"operation_id":row["operation_id"],"kind":row["kind"],"selector_input":row["selector_input"]}))
+                    .collect::<Vec<_>>(),
+            })),
+        );
+        derived
+    }
+
     fn selector(&self, dir: &Path, bindings: &Value) -> BTreeMap<&'static str, String> {
         let active = self.active();
         let active_pin = sha256(&canonical(active));
@@ -410,7 +568,8 @@ impl FixtureCustodian {
             sha256(&inputs_raw)
         );
         let inputs: Value = serde_json::from_slice(&inputs_raw).unwrap();
-        let proposed = &bindings["operation_input_map"];
+        let derived = self.derive_selector(dir, bindings, &active_pin);
+        let proposed = &derived["operation_input_map"];
         assert_eq!(
             proposed["snapshot_index_sha256"],
             inputs["snapshot_index_sha256"]
@@ -429,55 +588,9 @@ impl FixtureCustodian {
             .map(|row| row["operation_id"].clone())
             .collect::<Vec<_>>();
         assert_eq!(json!(ordered), active["operation_ids"]);
-        let tasks = active["task_ids"].as_array().unwrap();
-        let acquisition = json_at(&self.output.join("phase-acquisition.json"));
-        let collection = self.stage_root().join("collection");
         let mut permits = Vec::new();
         for row in operations {
             let id = row["operation_id"].as_str().unwrap();
-            let w0 = row["parser_mode"] == "original-v1";
-            let (task, variant) = if id.starts_with("neutral-") {
-                (id, "base")
-            } else {
-                let fields = id.split('-').collect::<Vec<_>>();
-                let index = fields[1].parse::<usize>().unwrap() - 1;
-                if fields[0] == "research" {
-                    (tasks[index].as_str().unwrap(), fields[2])
-                } else {
-                    (tasks[index + 8].as_str().unwrap(), "base")
-                }
-            };
-            if self.config["native_frozen_collection"].is_object() {
-                let rebuilt = accepted_process(
-                    Command::new(BINARY)
-                        .arg("compile-collected-selector-request")
-                        .arg(&collection)
-                        .args([
-                            inputs["stage_manifest_sha256"].as_str().unwrap(),
-                            acquisition["admission_sha256"].as_str().unwrap(),
-                            inputs["frozen_pool_evidence_sha256"].as_str().unwrap(),
-                            task,
-                            if w0 { "w0" } else { "coverage" },
-                            variant,
-                        ]),
-                    id,
-                );
-                assert_eq!(
-                    row["operation_input_sha256"], rebuilt["operation_input_sha256"],
-                    "{id}"
-                );
-                assert_eq!(
-                    row["request_body_sha256"], rebuilt["request_sha256"],
-                    "{id}"
-                );
-            } else {
-                assert_eq!(row["operation_id"], id);
-                for key in ["operation_input_sha256", "request_body_sha256"] {
-                    let pin = row[key].as_str().unwrap();
-                    assert_eq!(pin.len(), 64, "{id} {key}");
-                    assert!(pin.bytes().all(|byte| byte.is_ascii_hexdigit()));
-                }
-            }
             let receipt = canonical(&json!({
                 "schema":"coverage-jev-operation-permit/1","status":"verified-admitted",
                 "stage_uuid":self.stage(),"source_revision":self.config["source_revision"],
