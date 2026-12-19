@@ -1,0 +1,198 @@
+use nix::{
+    fcntl::{OFlag, open, openat},
+    unistd::geteuid,
+};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{File, Metadata},
+    io::{Read, Write},
+    os::unix::fs::MetadataExt,
+    path::{Component, Path},
+};
+
+type Result<T> = std::result::Result<T, String>;
+
+const OPEN: OFlag = OFlag::O_RDONLY
+    .union(OFlag::O_NOFOLLOW)
+    .union(OFlag::O_CLOEXEC)
+    .union(OFlag::O_NONBLOCK);
+
+#[derive(Clone, Copy)]
+pub(super) enum Mode {
+    Source(u32),
+    Private,
+    Image,
+}
+
+fn check_mode(metadata: &Metadata, mode: Mode, limit: u64) -> Result<()> {
+    let bits = metadata.mode() & 0o7777;
+    let uid = geteuid().as_raw();
+    let allowed = match mode {
+        Mode::Source(expected) => {
+            (bits == expected || bits == expected & 0o700) && metadata.uid() == uid
+        }
+        Mode::Private => bits == 0o600 && metadata.uid() == uid,
+        Mode::Image => {
+            (metadata.uid() == uid || metadata.uid() == 0)
+                && bits & 0o7022 == 0
+                && bits & 0o111 != 0
+        }
+    };
+    if !metadata.is_file()
+        || metadata.len() > limit
+        || (!matches!(mode, Mode::Source(_)) && metadata.len() == 0)
+        || !allowed
+    {
+        return Err("evidence file ownership, mode, kind, or size invalid".into());
+    }
+    Ok(())
+}
+
+fn identity(m: &Metadata) -> (u64, u64, u32, u32, u64, i64, i64, i64, i64) {
+    (
+        m.dev(),
+        m.ino(),
+        m.mode(),
+        m.uid(),
+        m.len(),
+        m.mtime(),
+        m.mtime_nsec(),
+        m.ctime(),
+        m.ctime_nsec(),
+    )
+}
+
+pub(super) fn directory(path: &Path) -> Result<File> {
+    let mut components = path.components();
+    if components.next() != Some(Component::RootDir) {
+        return Err("evidence directory must be absolute".into());
+    }
+    let flags = OPEN.union(OFlag::O_DIRECTORY);
+    let no_create = nix::sys::stat::Mode::empty();
+    let mut fd = open(Path::new("/"), flags, no_create).map_err(|error| error.to_string())?;
+    let mut canonical = std::path::PathBuf::from("/");
+    for component in components {
+        let Component::Normal(name) = component else {
+            return Err("evidence directory must use a canonical absolute path".into());
+        };
+        fd = openat(&fd, name, flags, no_create)
+            .map_err(|_| "evidence directory path is unavailable or uses a symlink")?;
+        canonical.push(name);
+    }
+    if canonical.as_os_str() != path.as_os_str() {
+        return Err("evidence directory must use a canonical absolute path".into());
+    }
+    Ok(File::from(fd))
+}
+
+pub(super) fn private_directory(path: &Path) -> Result<File> {
+    let fd = directory(path)?;
+    let metadata = fd.metadata().map_err(|error| error.to_string())?;
+    if metadata.uid() != geteuid().as_raw() || metadata.mode() & 0o7777 != 0o700 {
+        return Err("evidence directory ownership or mode invalid".into());
+    }
+    Ok(fd)
+}
+
+fn open_file(path: &Path, mode: Mode, limit: u64) -> Result<(File, Metadata)> {
+    let parent = path.parent().ok_or("evidence file has no parent")?;
+    let name = path.file_name().ok_or("evidence filename missing")?;
+    if parent.join(name).as_os_str() != path.as_os_str() {
+        return Err("evidence file must use a canonical absolute path".into());
+    }
+    let dir = directory(parent)?;
+    let entry = nix::sys::stat::fstatat(&dir, name, nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW)
+        .map_err(|_| "evidence file unavailable")?;
+    let file = File::from(
+        openat(&dir, name, OPEN, nix::sys::stat::Mode::empty())
+            .map_err(|_| "evidence file open failed")?,
+    );
+    let opened = file.metadata().map_err(|error| error.to_string())?;
+    if (opened.dev(), opened.ino(), opened.mode(), opened.uid())
+        != (entry.st_dev, entry.st_ino, entry.st_mode, entry.st_uid)
+    {
+        return Err("evidence file changed while opening".into());
+    }
+    check_mode(&opened, mode, limit)?;
+    Ok((file, opened))
+}
+
+pub(super) fn read(path: &Path, mode: Mode, limit: usize) -> Result<Vec<u8>> {
+    let (mut file, opened) = open_file(path, mode, limit as u64)?;
+    let mut bytes = Vec::new();
+    (&mut file)
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() as u64 != opened.len()
+        || identity(&file.metadata().map_err(|error| error.to_string())?) != identity(&opened)
+    {
+        return Err("evidence file changed during read".into());
+    }
+    Ok(bytes)
+}
+
+pub(super) fn pinned(path: &Path, expected: &str, mode: Mode, limit: usize) -> Result<Vec<u8>> {
+    let bytes = read(path, mode, limit)?;
+    if crate::coverage_evidence_contract::sha256_hex(&bytes) != expected {
+        return Err("evidence digest mismatch".into());
+    }
+    Ok(bytes)
+}
+
+pub(super) fn hash_file(path: &Path, mode: Mode, limit: u64) -> Result<(String, u64)> {
+    let (mut file, opened) = open_file(path, mode, limit)?;
+    let mut digest = Sha256::new();
+    let mut remaining = (&mut file).take(limit + 1);
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        let size = remaining
+            .read(&mut buffer)
+            .map_err(|error| error.to_string())?;
+        if size == 0 {
+            break;
+        }
+        digest.update(&buffer[..size]);
+    }
+    let size = limit + 1 - remaining.limit();
+    if size != opened.len()
+        || identity(&file.metadata().map_err(|error| error.to_string())?) != identity(&opened)
+    {
+        return Err("evidence file changed during hashing".into());
+    }
+    Ok((format!("{:x}", digest.finalize()), size))
+}
+
+// The output directory is single-use and private. Publishing the bundle
+// manifest last keeps interrupted runs distinguishable from sealed bundles.
+pub(super) fn write_new(root: &Path, name: &str, bytes: &[u8]) -> Result<()> {
+    let directory = private_directory(root)?;
+    let mut file = File::from(
+        openat(
+            &directory,
+            name,
+            OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            nix::sys::stat::Mode::S_IRUSR | nix::sys::stat::Mode::S_IWUSR,
+        )
+        .map_err(|error| error.to_string())?,
+    );
+    file.write_all(bytes).map_err(|error| error.to_string())?;
+    file.sync_all().map_err(|error| error.to_string())?;
+    directory.sync_all().map_err(|error| error.to_string())
+}
+
+pub(super) fn fresh_output(path: &Path) -> Result<()> {
+    let parent = path.parent().ok_or("output has no parent")?;
+    let name = path.file_name().ok_or("output has no filename")?;
+    if parent.join(name).as_os_str() != path.as_os_str() {
+        return Err("output must use a canonical absolute path".into());
+    }
+    let parent = private_directory(parent)?;
+    nix::sys::stat::mkdirat(&parent, name, nix::sys::stat::Mode::S_IRWXU)
+        .map_err(|error| error.to_string())?;
+    parent.sync_all().map_err(|error| error.to_string())
+}
+
+pub(super) fn open_image(path: &Path, limit: u64) -> Result<(File, Metadata)> {
+    open_file(path, Mode::Image, limit)
+}

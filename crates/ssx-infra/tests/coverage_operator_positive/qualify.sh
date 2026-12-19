@@ -30,8 +30,16 @@ test_bin=$(jq -ser '
 binary_dir=$(dirname "$(dirname "$test_bin")")
 operator="$binary_dir/ssx-coverage-replay"
 parser="$binary_dir/ssx-atom-parser"
-test -x "$operator" && test -x "$parser"
-sha256sum "$test_bin" "$operator" "$parser" > "$evidence/binary-pins.txt"
+verifier="$binary_dir/ssx-coverage-evidence"
+test -x "$operator" && test -x "$parser" && test -x "$verifier"
+for product in "$operator" "$verifier"; do
+  jq -se --arg path "$product" --arg name "${product##*/}" '
+    [.[] | select(.reason == "compiler-artifact" and .target.name == $name
+      and (.target.kind | index("bin") != null) and .profile.test == false
+      and .executable == $path)] | length == 1
+  ' "$evidence/build.jsonl" > /dev/null
+done
+sha256sum "$test_bin" "$operator" "$parser" "$verifier" > "$evidence/binary-pins.txt"
 test_root=$(mktemp -d "$RUNNER_TEMP/o07-operator.XXXXXX")
 gate_started=0
 gate_finished=0
@@ -60,6 +68,21 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir -m 700 "$test_root/tmp" "$test_root/retained"
+# This build observation is produced outside the issuing and verifying CLI.
+# The custodian pins its exact bytes when preparing each isolated fixture reservation.
+(
+  umask 077
+  jq -n --arg revision "$GITHUB_SHA" \
+    --arg binary "$(sha256sum "$operator" | cut -d ' ' -f 1)" \
+    --argjson bytes "$(stat -c '%s' "$operator")" \
+    --arg rustc "$(rustc --version)" --arg cargo "$(cargo --version)" \
+    --arg target "$(rustc -vV | sed -n 's/^host: //p')" \
+    --arg lock "$(sha256sum Cargo.lock | cut -d ' ' -f 1)" \
+    '{schema:"slopsearx-o08-locked-build/1",source_revision:$revision,binary_sha256:$binary,
+      binary_bytes:$bytes,binary_target:"ssx-coverage-replay",rustc:$rustc,cargo:$cargo,target:$target,lockfile_sha256:$lock,locked:true}' \
+    > "$test_root/o08-locked-build.json"
+)
+
 printf '%s\n' '127.0.0.1 localhost api.github.com export.arxiv.org api.openalex.org en.wikipedia.org candidate.example api.typesafe.ai' > "$test_root/hosts"
 host_netns=$(/usr/bin/readlink /proc/self/ns/net)
 uid=$(/usr/bin/id -u)
@@ -77,7 +100,7 @@ timeout --kill-after=10s 25m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
   /usr/sbin/ip link set lo up
   /usr/sbin/sysctl -qw net.ipv4.ip_unprivileged_port_start=443
   exec /usr/bin/setpriv --reuid "$uid" --regid "$gid" --clear-groups     --bounding-set=-all --inh-caps=-all --ambient-caps=-all -- /usr/bin/bwrap "$@"
-' bash "$host_netns" "$uid" "$gid"   --unshare-user --unshare-pid --disable-userns --cap-drop ALL --clearenv   --new-session --die-with-parent --ro-bind / /   --proc /proc --dev /dev --bind "$test_root" "$test_root"   --ro-bind "$test_root/hosts" /etc/hosts --chdir "$PWD"   --setenv PATH /usr/bin:/bin   --setenv TMPDIR "$test_root/tmp"   --setenv SLOPSEARX_TEST_TEMP_ROOT "$test_root/tmp"   --setenv SSX_O07_EVIDENCE "$test_root/retained"   --setenv SSX_O07_HOST_NETNS "$host_netns"   --setenv SSX_O07_RUNNER_UID "$uid"   --setenv SSX_O07_NODE "$node" --   /bin/bash -ceu '
+' bash "$host_netns" "$uid" "$gid"   --unshare-user --unshare-pid --disable-userns --cap-drop ALL --clearenv   --new-session --die-with-parent --ro-bind / /   --proc /proc --dev /dev --bind "$test_root" "$test_root"   --ro-bind "$test_root/hosts" /etc/hosts --chdir "$PWD"   --setenv PATH /usr/bin:/bin   --setenv TMPDIR "$test_root/tmp"   --setenv SLOPSEARX_TEST_TEMP_ROOT "$test_root/tmp"   --setenv SSX_O07_EVIDENCE "$test_root/retained" --setenv SSX_O08_LOCKED_BUILD "$test_root/o08-locked-build.json"   --setenv SSX_O07_HOST_NETNS "$host_netns"   --setenv SSX_O07_RUNNER_UID "$uid"   --setenv SSX_O07_NODE "$node" --   /bin/bash -ceu '
   test_bin=$1
   refusal_count=$2
   shift 2
@@ -139,6 +162,22 @@ for label in frozen composed-live-profile-1 composed-live-profile-2 composed-sav
 done
 cp "$test_root"/retained/*.json "$test_root/retained/wire.jsonl" "$evidence/"
 cp -R "$test_root/retained/receipts" "$evidence/receipts"
+o08="$test_root/retained/O08-selector-evidence"
+jq -e --arg source "$GITHUB_SHA" \
+  --arg operator "$(sha256sum "$operator" | cut -d ' ' -f 1)" \
+  --arg verifier "$(sha256sum "$verifier" | cut -d ' ' -f 1)" '
+  .schema == "slopsearx-o08-selector-proof/1" and .source_revision == $source
+  and .binary_sha256 == $operator and .verifier_sha256 == $verifier
+  and .accepted == true and .rejected == true and .inconclusive == true and .corrupt_pin_refused == true
+  and .substituted_output_refused_after_rehash == true and .private_network_verified == true
+  and .symlink_reservation_refused == true and .overlong_observation_refused == true
+  and (.forbidden_reservation_mode.result == "rejected"
+    or .forbidden_reservation_mode.result == "setup_inconclusive")
+  and .wire_before_sha256 == .wire_after_sha256
+  and .issuer_authenticated == false and .production_authority == false
+' "$o08/summary.json" > /dev/null
+cp -R "$o08" "$evidence/"
+
 cp -R "$test_root"/retained/live-profile-* "$evidence/"
 for label in composed-live-profile-1 composed-live-profile-2 composed-saved-development; do
   jq -e --arg source "$GITHUB_SHA" --arg operator "$(sha256sum "$operator" | cut -d ' ' -f 1)" --arg label "$label" '
