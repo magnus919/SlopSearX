@@ -22,6 +22,7 @@ const OPEN: OFlag = OFlag::O_RDONLY
 pub(super) enum Mode {
     Source(u32),
     Private,
+    PrivateBytes,
     Image,
 }
 
@@ -32,7 +33,7 @@ fn check_mode(metadata: &Metadata, mode: Mode, limit: u64) -> Result<()> {
         Mode::Source(expected) => {
             (bits == expected || bits == expected & 0o700) && metadata.uid() == uid
         }
-        Mode::Private => bits == 0o600 && metadata.uid() == uid,
+        Mode::Private | Mode::PrivateBytes => bits == 0o600 && metadata.uid() == uid,
         Mode::Image => {
             (metadata.uid() == uid || metadata.uid() == 0)
                 && bits & 0o7022 == 0
@@ -41,7 +42,7 @@ fn check_mode(metadata: &Metadata, mode: Mode, limit: u64) -> Result<()> {
     };
     if !metadata.is_file()
         || metadata.len() > limit
-        || (!matches!(mode, Mode::Source(_)) && metadata.len() == 0)
+        || (!matches!(mode, Mode::Source(_) | Mode::PrivateBytes) && metadata.len() == 0)
         || !allowed
     {
         return Err("evidence file ownership, mode, kind, or size invalid".into());

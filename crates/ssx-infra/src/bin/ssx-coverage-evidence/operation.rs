@@ -54,7 +54,7 @@ pub(super) struct Observation {
     pub(super) exit_code: i32,
 }
 
-fn proc_directory(path: &Path) -> Result<File> {
+pub(super) fn proc_directory(path: &Path) -> Result<File> {
     let dir = custody::directory(path)?;
     if fstatfs(&dir)
         .map_err(|error| format!("operator procfs verification failed: {error}"))?
@@ -66,7 +66,7 @@ fn proc_directory(path: &Path) -> Result<File> {
     Ok(dir)
 }
 
-fn read_proc(file: File, phase: &str) -> Result<String> {
+pub(super) fn read_proc(file: File, phase: &str) -> Result<String> {
     let mut text = String::new();
     file.take(PROC_LIMIT + 1)
         .read_to_string(&mut text)
@@ -160,7 +160,7 @@ impl Image {
         Ok(())
     }
 
-    fn verify_named_path(&self) -> Result<()> {
+    pub(super) fn verify_named_path(&self) -> Result<()> {
         let pinned = self
             .file
             .metadata()
@@ -170,7 +170,7 @@ impl Image {
         self.check_identity(&named, &metadata)
     }
 
-    async fn verify_running(&self, pid: u32) -> Result<String> {
+    pub(super) async fn verify_running(&self, pid: u32) -> Result<String> {
         // The Child has not been waited on or reaped. Keep the proc directory
         // descriptor so status and exe cannot resolve against a later PID.
         let directory = proc_directory(Path::new(&format!("/proc/{pid}")))?;

@@ -9,6 +9,7 @@ enum Case {
     AlreadySpent,
     StaleClock,
     RateLimited,
+    Unacknowledged,
 }
 
 pub(super) struct Fixture {
@@ -218,7 +219,7 @@ fn mutate_scenarios(operations: &[Value], case: Case) -> Vec<Value> {
             rows[0]["outcome"]["body_base64"] = json!(base64::Engine::encode(&STANDARD, &patch));
             rows[0]["outcome"]["body_sha256"] = json!(sha256(&patch));
         }
-        if matches!(case, Case::RateLimited) && index == 0 {
+        if matches!(case, Case::RateLimited | Case::Unacknowledged) && index == 0 {
             let github = rows
                 .iter_mut()
                 .find(|row| {
@@ -228,7 +229,11 @@ fn mutate_scenarios(operations: &[Value], case: Case) -> Vec<Value> {
                         .contains("api.github.com")
                 })
                 .unwrap();
-            github["outcome"]["status_code"] = json!(429);
+            if case == Case::Unacknowledged {
+                github["outcome"]["disconnect_after_receive"] = json!(true);
+            } else {
+                github["outcome"]["status_code"] = json!(429);
+            }
         }
         scenarios.extend(rows);
     }
@@ -236,7 +241,12 @@ fn mutate_scenarios(operations: &[Value], case: Case) -> Vec<Value> {
 }
 
 fn one_case(profile: usize, case: Case, label: &str) {
+    run_case(profile, case, label, false);
+}
+
+fn run_case(profile: usize, case: Case, label: &str, signed_authority: bool) {
     assert_private_network();
+    assert!(!signed_authority || profile == 1);
     let scratch = Scratch::new();
     fs::set_permissions(&scratch.0, fs::Permissions::from_mode(0o700)).unwrap();
     let checkout = repository_root().canonicalize().unwrap();
@@ -323,79 +333,104 @@ fn one_case(profile: usize, case: Case, label: &str) {
             })),
         );
     }
-    let custodian = scratch.0.join("custodian");
-    private_tree(&custodian);
-    let clock = if matches!(case, Case::StaleClock) {
-        let mut clock: Value = serde_json::from_slice(&stage_clock()).unwrap();
-        clock["clock_origin_sha256"] = json!("0".repeat(64));
-        canonical(&clock)
-    } else {
-        stage_clock()
-    };
-    let clock_pin = write_private(&custodian.join("clock.json"), &clock);
+    let stage_root = Path::new(config["directories"]["stage_inventory"].as_str().unwrap()).join(id);
+    let accounted = signed_authority.then(|| {
+        acquisition_evidence::Fixture::issue(acquisition_evidence::Inputs {
+            scratch: &scratch.0,
+            config_path: &config_path,
+            config: &config,
+            checkout: &checkout,
+            manifest: &manifest,
+            manifest_pin: &manifest_pin,
+            plan_pin: &plan_pin,
+            operations,
+            scenarios: &scenarios,
+            ca: wire.join("ca.pem"),
+        })
+    });
     let executable_pin = sha256(&fs::read(BINARY).unwrap());
-    let mut control = canonical(&json!({
-        "schema":"coverage-native-operator-control/1","stage_uuid":id,
-        "source_revision":config["source_revision"],"config_sha256":config_pin,
-        "executable_sha256":executable_pin,"clock_sha256":clock_pin,
-    }));
-    control.push(b'\n');
-    let control_pin = write_private(&custodian.join("operator.json"), &control);
-    let output = scratch.0.join("output");
     let stderr = scratch.0.join("stderr");
-    let mut operator = Process(
-        Command::new(BINARY)
-            .env_clear()
-            .env("PATH", "/no-python-no-user-tools")
-            .env("SSL_CERT_FILE", wire.join("ca.pem"))
-            .args(["run-registered-live-acquisition", "--config"])
-            .arg(&config_path)
-            .args(["--config-sha256", &config_pin, "--checkout"])
-            .arg(&checkout)
-            .arg("--authority-directory")
-            .arg(&custodian)
-            .args(["--authority-sha256", &control_pin, "--output-directory"])
-            .arg(&output)
+    let (mut operator, output) = if let Some(fixture) = &accounted {
+        let child = fixture
+            .command()
             .stdout(Stdio::null())
             .stderr(fs::File::create(&stderr).unwrap())
             .spawn()
-            .unwrap(),
-    );
-    let stage_root = Path::new(config["directories"]["stage_inventory"].as_str().unwrap()).join(id);
-    if !matches!(case, Case::StaleClock) {
-        let request_path = stage_root.join("authority-requests/acquisition.request.json");
-        let deadline = Instant::now() + Duration::from_secs(60);
-        let request = loop {
-            if let Ok(raw) = fs::read(&request_path) {
-                break raw;
-            }
-            assert!(
-                operator.0.try_wait().unwrap().is_none() && Instant::now() < deadline,
-                "no authority request: {}",
-                fs::read_to_string(&stderr).unwrap()
-            );
-            std::thread::sleep(Duration::from_millis(20));
+            .unwrap();
+        (Process(child), fixture.output())
+    } else {
+        let custodian = scratch.0.join("custodian");
+        private_tree(&custodian);
+        let clock = if matches!(case, Case::StaleClock) {
+            let mut clock: Value = serde_json::from_slice(&stage_clock()).unwrap();
+            clock["clock_origin_sha256"] = json!("0".repeat(64));
+            canonical(&clock)
+        } else {
+            stage_clock()
         };
-        let document: Value = serde_json::from_slice(&request).unwrap();
-        assert_eq!(document["scope"], "acquisition");
-        assert_eq!(document["stage_uuid"], id);
-        assert_eq!(document["source_revision"], config["source_revision"]);
-        assert_eq!(document["clock_sha256"], clock_pin);
-        assert_eq!(document["config_sha256"], config_pin);
-        assert_eq!(document["executable_sha256"], executable_pin);
-        assert_eq!(
-            document["bindings"]["pool_input_mode"],
-            "live-acquisition/1"
+        let clock_pin = write_private(&custodian.join("clock.json"), &clock);
+        let mut control = canonical(&json!({
+            "schema":"coverage-native-operator-control/1","stage_uuid":id,
+            "source_revision":config["source_revision"],"config_sha256":config_pin,
+            "executable_sha256":executable_pin,"clock_sha256":clock_pin,
+        }));
+        control.push(b'\n');
+        let control_pin = write_private(&custodian.join("operator.json"), &control);
+        let output = scratch.0.join("output");
+        let mut operator = Process(
+            Command::new(BINARY)
+                .env_clear()
+                .env("PATH", "/no-python-no-user-tools")
+                .env("SSL_CERT_FILE", wire.join("ca.pem"))
+                .args(["run-registered-live-acquisition", "--config"])
+                .arg(&config_path)
+                .args(["--config-sha256", &config_pin, "--checkout"])
+                .arg(&checkout)
+                .arg("--authority-directory")
+                .arg(&custodian)
+                .args(["--authority-sha256", &control_pin, "--output-directory"])
+                .arg(&output)
+                .stdout(Stdio::null())
+                .stderr(fs::File::create(&stderr).unwrap())
+                .spawn()
+                .unwrap(),
         );
-        let pins = &document["bindings"]["permit_bindings"];
-        assert_eq!(pins["stage_manifest_sha256"], manifest_pin);
-        assert_eq!(pins["acquisition_plan_sha256"], plan_pin);
-        publish_approval(&custodian, &request, pins, &manifest, case);
-    }
-    let status = wait_for(&mut operator.0, Duration::from_secs(200), &stderr);
+        if !matches!(case, Case::StaleClock) {
+            let request_path = stage_root.join("authority-requests/acquisition.request.json");
+            let deadline = Instant::now() + Duration::from_secs(60);
+            let request = loop {
+                if let Ok(raw) = fs::read(&request_path) {
+                    break raw;
+                }
+                assert!(
+                    operator.0.try_wait().unwrap().is_none() && Instant::now() < deadline,
+                    "no authority request: {}",
+                    fs::read_to_string(&stderr).unwrap()
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            };
+            let document: Value = serde_json::from_slice(&request).unwrap();
+            assert_eq!(document["scope"], "acquisition");
+            assert_eq!(document["stage_uuid"], id);
+            assert_eq!(document["source_revision"], config["source_revision"]);
+            assert_eq!(document["clock_sha256"], clock_pin);
+            assert_eq!(document["config_sha256"], config_pin);
+            assert_eq!(document["executable_sha256"], executable_pin);
+            assert_eq!(
+                document["bindings"]["pool_input_mode"],
+                "live-acquisition/1"
+            );
+            let pins = &document["bindings"]["permit_bindings"];
+            assert_eq!(pins["stage_manifest_sha256"], manifest_pin);
+            assert_eq!(pins["acquisition_plan_sha256"], plan_pin);
+            publish_approval(&custodian, &request, pins, &manifest, case);
+        }
+        (operator, output)
+    };
+    let status = wait_for(&mut operator.0, Duration::from_secs(255), &stderr);
     assert_eq!(
         status.success(),
-        matches!(case, Case::Complete),
+        signed_authority || matches!(case, Case::Complete),
         "{}",
         fs::read_to_string(&stderr).unwrap()
     );
@@ -459,7 +494,7 @@ fn one_case(profile: usize, case: Case, label: &str) {
         invoked,
         match case {
             Case::WrongTarget if profile == 1 => 9,
-            Case::RateLimited => 1,
+            Case::RateLimited | Case::Unacknowledged => 1,
             _ => 13,
         }
     );
@@ -472,7 +507,7 @@ fn one_case(profile: usize, case: Case, label: &str) {
         write_private(&evidence.join(name), &raw);
     }
     assert_eq!(
-        json_at(&lease_root.join(lease_name))["scope"],
+        json_at(&lease_root.join(&lease_name))["scope"],
         "acquisition"
     );
     if matches!(case, Case::Complete) {
@@ -517,7 +552,7 @@ fn one_case(profile: usize, case: Case, label: &str) {
         assert!(!output.join("source-capture-manifest.json").exists());
         assert!(!output.join("task-input-manifest.json").exists());
         assert_eq!(
-            terminal_operations[if matches!(case, Case::RateLimited) {
+            terminal_operations[if matches!(case, Case::RateLimited | Case::Unacknowledged) {
                 0
             } else {
                 8
@@ -536,6 +571,21 @@ fn one_case(profile: usize, case: Case, label: &str) {
         );
     }
     write_private(&evidence.join("wire.jsonl"), calls.as_bytes());
+    if let Some(fixture) = accounted {
+        let expected = match case {
+            Case::Complete => "accepted",
+            Case::RateLimited => "failure",
+            Case::Unacknowledged => "outcome_unknown",
+            _ => panic!("unexpected signed acquisition fixture case"),
+        };
+        fixture.check(
+            &evidence,
+            &stage_root,
+            &wire.join("wire.jsonl"),
+            &lease_root.join(&lease_name),
+            expected,
+        );
+    }
     write_private(
         &evidence.join("proof.json"),
         &canonical(&json!({
@@ -549,7 +599,7 @@ fn one_case(profile: usize, case: Case, label: &str) {
 #[test]
 #[ignore = "requires the hosted disposable Linux network with verified no egress"]
 fn profile_one_acquires_complete_inputs_and_stops_on_an_ordinary_failure() {
-    one_case(1, Case::Complete, "complete");
+    run_case(1, Case::Complete, "complete", true);
     one_case(1, Case::WrongTarget, "ordinary-failure");
 }
 
@@ -567,4 +617,11 @@ fn nonfrozen_acquisition_refuses_wrong_permit_reused_lease_and_stale_clock_witho
     one_case(1, Case::Denied, "permit-refusal");
     one_case(2, Case::AlreadySpent, "lease-refusal");
     one_case(2, Case::StaleClock, "clock-refusal");
+}
+
+#[test]
+#[ignore = "requires the hosted disposable Linux network with verified no egress"]
+fn accounted_profile_one_distinguishes_known_failure_and_unresolved_dispatch() {
+    run_case(1, Case::RateLimited, "o08-known-failure", true);
+    run_case(1, Case::Unacknowledged, "o08-unresolved", true);
 }

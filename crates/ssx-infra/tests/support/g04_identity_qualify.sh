@@ -21,6 +21,14 @@ case "${1-identity}" in
     schema=g04-private-final-state/1
     scope=private-final-state-fixture
     ;;
+  research-operator)
+    suffix=research-operator
+    target=g04_research
+    test_name=operator_case::research_checkpoint_operator_keeps_latest_writes
+    marker=G04_RESEARCH_OPERATOR
+    schema=g04-research-operator/1
+    scope=private-research-checkpoint-operator
+    ;;
   *) exit 2 ;;
 esac
 evidence=target/rust-evidence/partitions/runtime
@@ -37,6 +45,27 @@ test_bin=$(jq -ser --arg target "$target" '
   | if length == 1 then .[0] else error("expected one exact G04 test executable") end
 ' "$evidence/G04-$suffix-build.jsonl")
 test -x "$test_bin"
+operator_sha256=
+legacy_lua_sha256=
+legacy_python_sha256=
+if [[ "$suffix" == research-operator ]]; then
+  operator_bin=$(jq -ser '
+    [.[] | select(.reason == "compiler-artifact" and .target.name == "ssx-state-migrate"
+      and .target.kind == ["bin"] and .profile.test == false and .executable != null) | .executable]
+    | if length == 1 then .[0] else error("expected one exact migration operator executable") end
+  ' "$evidence/G04-$suffix-build.jsonl")
+  test -x "$operator_bin"
+  operator_sha256=$(sha256sum "$operator_bin" | cut -d ' ' -f 1)
+  legacy_source=slopsearx/research_store.py
+  legacy_lua=crates/ssx-infra/src/valkey/scripts/research_idempotent_create_script.lua
+  cmp "$legacy_source" <(git show "577973146b9c78c212dc6005a603156eb9cd65d7:$legacy_source")
+  # Preserve the leading line break after the Python opening delimiter.
+  awk '/^_IDEMPOTENT_CREATE_SCRIPT = """$/ { in_script=1; print ""; next }
+       in_script && /^"""$/ { exit }
+       in_script { print }' "$legacy_source" | cmp - "$legacy_lua"
+  legacy_lua_sha256=$(sha256sum "$legacy_lua" | cut -d ' ' -f 1)
+  legacy_python_sha256=$(sha256sum "$legacy_source" | cut -d ' ' -f 1)
+fi
 test_root=$(mktemp -d "$RUNNER_TEMP/g04.XXXXXX")
 trap 'rm -rf -- "$test_root"' EXIT
 trap 'exit 130' INT
@@ -78,14 +107,37 @@ sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
 test "$(grep -Fxc "test $test_name ... ok" "$evidence/G04-$suffix.log")" = 1
 test "$(grep -c '^G04_PRIVATE_NETWORK net:' "$evidence/G04-$suffix.log")" = 1
 test "$(grep -c "^$marker " "$evidence/G04-$suffix.log")" = 1
-sed -n "s/^$marker //p" "$evidence/G04-$suffix.log" | jq -e \
-  --arg schema "$schema" --arg scope "$scope" --arg source "$GITHUB_SHA" --arg test_sha256 "$(sha256sum "$test_bin" | cut -d ' ' -f 1)" \
-  --arg valkey_sha256 "$SLOPSEARX_TEST_VALKEY_SERVER_SHA256" '
-    select(.schema == $schema
-      and .external_provider_calls == 0 and .production_fencing_tested == false
-      and .legacy_reader_executed == false)
-    | {source:$source,test_sha256:$test_sha256,valkey_sha256:$valkey_sha256,
-       network_namespace:"loopback-interface-only",scope:$scope,result:.}
-  ' > "$evidence/G04-$suffix.json"
+test_sha256=$(sha256sum "$test_bin" | cut -d ' ' -f 1)
+if [[ "$suffix" == research-operator ]]; then
+  test "$(sha256sum "$operator_bin" | cut -d ' ' -f 1)" = "$operator_sha256"
+  test "$(sha256sum "$legacy_lua" | cut -d ' ' -f 1)" = "$legacy_lua_sha256"
+  test "$(sha256sum "$legacy_source" | cut -d ' ' -f 1)" = "$legacy_python_sha256"
+  sed -n "s/^$marker //p" "$evidence/G04-$suffix.log" | jq -e \
+    --arg schema "$schema" --arg scope "$scope" --arg source "$GITHUB_SHA" \
+    --arg test_sha256 "$test_sha256" --arg operator_sha256 "$operator_sha256" \
+    --arg legacy_lua_sha256 "$legacy_lua_sha256" --arg legacy_python_sha256 "$legacy_python_sha256" \
+    --arg valkey_sha256 "$SLOPSEARX_TEST_VALKEY_SERVER_SHA256" '
+      select(.schema == $schema and .operator_sha256 == $operator_sha256
+        and .legacy_original_script_sha256 == $legacy_lua_sha256
+        and .commands == ["inspect","export","validate","migrate","reconcile"]
+        and .source_job_count == 2 and .source_snapshot_count == 1 and .retained_index_count == 4
+        and .retained_ready_cursor_count == 2
+        and .unsettled_charged_attempts == 1 and .forward_aliases == 1 and .rollback_aliases == 1
+        and .external_provider_calls == 0 and .production_promotion == false)
+      | {source:$source,test_sha256:$test_sha256,valkey_sha256:$valkey_sha256,
+         legacy_python_sha256:$legacy_python_sha256,
+         network_namespace:"loopback-interface-only",scope:$scope,result:.}
+    ' > "$evidence/G04-$suffix.json"
+else
+  sed -n "s/^$marker //p" "$evidence/G04-$suffix.log" | jq -e \
+    --arg schema "$schema" --arg scope "$scope" --arg source "$GITHUB_SHA" --arg test_sha256 "$test_sha256" \
+    --arg valkey_sha256 "$SLOPSEARX_TEST_VALKEY_SERVER_SHA256" '
+      select(.schema == $schema
+        and .external_provider_calls == 0 and .production_fencing_tested == false
+        and .legacy_reader_executed == false)
+      | {source:$source,test_sha256:$test_sha256,valkey_sha256:$valkey_sha256,
+         network_namespace:"loopback-interface-only",scope:$scope,result:.}
+    ' > "$evidence/G04-$suffix.json"
+fi
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 test -z "$(find "$test_root" -mindepth 1 -maxdepth 1 -print -quit)"

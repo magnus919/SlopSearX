@@ -20,6 +20,7 @@ live_cases=(
   positive::live_profiles::profile_one_acquires_complete_inputs_and_stops_on_an_ordinary_failure
   positive::live_profiles::profile_two_acquires_complete_inputs_and_continues_only_after_ordinary_failure
   positive::live_profiles::nonfrozen_acquisition_refuses_wrong_permit_reused_lease_and_stale_clock_without_dispatch
+  positive::live_profiles::accounted_profile_one_distinguishes_known_failure_and_unresolved_dispatch
 )
 cargo test --locked -p ssx-infra --test coverage_operator_inputs --no-run     --message-format=json-render-diagnostics > "$evidence/build.jsonl"
 test_bin=$(jq -ser '
@@ -67,7 +68,12 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-mkdir -m 700 "$test_root/tmp" "$test_root/retained"
+mkdir -m 700 "$test_root/tmp" "$test_root/retained" "$test_root/empty-accounting"
+zero_case=linux::acquisition::accounting::tests::sealed_zero_dispatch_distinguishes_empty_from_missing_private_payload
+SSX_O08_EMPTY_ARCHIVE="$test_root/empty-accounting" SSX_O08_TEST_OPERATOR="$operator" \
+  cargo test --locked --offline -p ssx-infra --bin ssx-coverage-evidence "$zero_case" -- --exact --ignored \
+  2>&1 | tee "$evidence/O08-sealed-zero.log"
+test "$(grep -Fxc "test $zero_case ... ok" "$evidence/O08-sealed-zero.log")" = 1
 # This build observation is produced outside the issuing and verifying CLI.
 # The custodian pins its exact bytes when preparing each isolated fixture reservation.
 (
@@ -194,6 +200,39 @@ for label in frozen composed-live-profile-1 composed-live-profile-2 composed-sav
 done
 cp "$test_root"/retained/*.json "$test_root/retained/wire.jsonl" "$evidence/"
 cp -R "$test_root/retained/receipts" "$evidence/receipts"
+for case in complete o08-known-failure o08-unresolved; do
+  case "$case" in
+    complete) outcome=accepted ;;
+    o08-known-failure) outcome=failure ;;
+    o08-unresolved) outcome=outcome_unknown ;;
+  esac
+  jq -e --arg source "$GITHUB_SHA" --arg outcome "$outcome" '
+    .schema == "slopsearx-o08-native-acquisition-verification/1"
+    and .runtime.source.git_commit == $source
+    and .runtime.outcome == $outcome and .qualification.outcome == $outcome
+    and .qualification.decision_timestamp_unix_ms >= .settled_unix_ms
+    and .settled_unix_ms >= .runtime.clock.finished_unix_ms
+    and .issuer_authenticated == true and .production_authority == false
+    and .runtime.accounting.requests_reserved == 53
+    and .runtime.accounting.requests_reserved == (.runtime.accounting.requests_dispatched + .runtime.accounting.requests_released)
+    and .runtime.accounting.requests_dispatched == (.runtime.accounting.requests_settled + .runtime.accounting.requests_unresolved)
+    and (if $outcome == "outcome_unknown" then .runtime.accounting.actual_cost.status == "unknown"
+      and .runtime.accounting.requests_unresolved > 0 else .runtime.accounting.actual_cost == {"status":"known","microusd":0}
+      and .runtime.accounting.requests_unresolved == 0 end)
+  ' "$test_root/retained/live-profile-1-$case/O08-acquisition/verification.json" > /dev/null
+  jq -e --arg outcome "$outcome" '
+    .invalid_signature_refused == true and .expired_reservation_refused == true
+    and .unenforceable_cap_refused == true and .substituted_permit_refused == true
+    and .single_use_refusal == true and .same_stage_new_reservation_refused == true
+    and .missing_archive_refused == true and .resigned_substituted_peer_request_refused == true
+    and (if $outcome == "accepted" then .rehashed_native_request_refused == true
+      and .normalized_equivalent_raw_target_refused == true
+      and .empty_trace_with_dispatch_refused == true and .missing_trace_refused == true else true end)
+    and (.permission_readback | .requested == 2432
+      and (if .result == "rejected" then .path_mode == .requested and .fd_mode == .requested
+        else .result == "setup_inconclusive" end))
+  ' "$test_root/retained/live-profile-1-$case/O08-acquisition/controls.json" > /dev/null
+done
 cp -R "$test_root"/retained/live-profile-* "$evidence/"
 for label in composed-live-profile-1 composed-live-profile-2 composed-saved-development; do
   jq -e --arg source "$GITHUB_SHA" --arg operator "$(sha256sum "$operator" | cut -d ' ' -f 1)" --arg label "$label" '
