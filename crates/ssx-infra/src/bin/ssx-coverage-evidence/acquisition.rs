@@ -1,13 +1,22 @@
 //! Accounted native O07 acquisition under a separately authenticated reservation.
 #[path = "acquisition_accounting.rs"]
 mod accounting;
+// O07 also uses this module to enforce its collector's finalization window.
+#[allow(
+    dead_code,
+    reason = "O08 evaluates the pinned clock and uses the shared dispatch window"
+)]
+#[path = "../../coverage_collection/frozen_clock.rs"]
+mod frozen_clock;
 
 use super::{
     Build, Image, METADATA_LIMIT, Mode, Pin, Result, custody, json_line, operation, read_json,
     sha256_hex, source, valid_git_commit, valid_plan_id, valid_sha256,
 };
+use super::{sha256_hex as digest, valid_sha256 as valid_digest};
 use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
 use base64::{Engine, prelude::BASE64_STANDARD};
+use frozen_clock::FrozenStageClock;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
@@ -127,6 +136,7 @@ struct Context {
     config: OperatorConfig,
     stage_root: PathBuf,
     clock: Vec<u8>,
+    stage_clock: FrozenStageClock,
     ca: Vec<u8>,
     permit: Vec<u8>,
     response: Vec<u8>,
@@ -152,6 +162,22 @@ fn canonical_line(value: &Value) -> Result<Vec<u8>> {
             .map_err(|_| "O08 authority document cannot be canonicalized")?;
     bytes.push(b'\n');
     Ok(bytes)
+}
+
+fn pinned_stage_clock(raw: &[u8], pin: &str, deadline_unix_ms: u64) -> Result<FrozenStageClock> {
+    let clock = FrozenStageClock::from_pinned_bytes(raw, pin)?;
+    let value: ssx_json::Value =
+        ssx_json::from_slice(raw).map_err(|_| "invalid O07 stage clock document")?;
+    let deadline = value["stage_deadline_utc"]
+        .as_str()
+        .ok_or("signed stage deadline missing")?;
+    let deadline = OffsetDateTime::parse(deadline, &Rfc3339)
+        .map(|time| time.unix_timestamp_nanos() / 1_000_000)
+        .map_err(|_| "signed stage deadline invalid")?;
+    if deadline != i128::from(deadline_unix_ms) {
+        return Err("signed O08 deadline must match the O07 stage clock".into());
+    }
+    Ok(clock)
 }
 
 fn loopback_namespace(expected: &str) -> Result<()> {
@@ -256,16 +282,11 @@ impl Context {
             }
         }
         let clock = reservation.stage_clock.read(METADATA_LIMIT)?;
-        let clock_value: Value = read_json(&clock)?;
-        let deadline = clock_value["stage_deadline_utc"]
-            .as_str()
-            .ok_or("signed stage deadline missing")?;
-        let deadline = OffsetDateTime::parse(deadline, &Rfc3339)
-            .map(|time| time.unix_timestamp_nanos() / 1_000_000)
-            .map_err(|_| "signed stage deadline invalid")?;
-        if deadline != i128::from(reservation.deadline_unix_ms) {
-            return Err("signed O08 deadline must match the O07 stage clock".into());
-        }
+        let stage_clock = pinned_stage_clock(
+            &clock,
+            &reservation.stage_clock.sha256,
+            reservation.deadline_unix_ms,
+        )?;
         let wire_plan = read_json(&reservation.wire_plan.read(METADATA_LIMIT)?)?;
         accounting::check_wire_plan(&wire_plan)?;
         let ca = reservation.fixture_ca.read(METADATA_LIMIT)?;
@@ -324,6 +345,7 @@ impl Context {
             config,
             stage_root,
             clock,
+            stage_clock,
             ca,
             permit,
             response,
@@ -383,6 +405,7 @@ impl Context {
         if operation::now_ms()? >= self.reservation.deadline_unix_ms {
             return Err("reservation expired before releasing the acquisition permit".into());
         }
+        self.stage_clock.dispatch_remaining()?;
         let directory = authority.join("acquisition");
         custody::fresh_output(&directory)?;
         custody::write_new(&directory, "permit.json", &self.permit)?;
@@ -594,5 +617,24 @@ pub(super) async fn dispatch(verb: &str, flags: &BTreeMap<&OsStr, &OsStr>) -> Re
             .filter(|expected| valid_sha256(expected))
             .ok_or("invalid withheld acquisition observation pin")?;
         accounting::verify(&context, bundle, settlement, observation)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pinned_o07_clock_accepts_fractional_monotonic_time_without_relaxing_o03() {
+        let raw = br#"{"clock_origin_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","schema":"coverage-frozen-collection-stage-clock/1","stage_deadline_monotonic":39874.937681829004,"stage_deadline_utc":"2026-12-19T08:00:00Z","stage_started_monotonic":11074.937681829,"stage_started_utc":"2026-12-19T00:00:00Z"}"#;
+        let deadline = OffsetDateTime::parse("2026-12-19T08:00:00Z", &Rfc3339)
+            .unwrap()
+            .unix_timestamp() as u64
+            * 1000;
+        let pin = sha256_hex(raw);
+        assert!(pinned_stage_clock(raw, &pin, deadline).is_ok());
+        assert!(pinned_stage_clock(raw, &pin, deadline + 1).is_err());
+        assert!(pinned_stage_clock(raw, &"0".repeat(64), deadline).is_err());
+        assert!(read_json::<Value>(raw).is_err());
     }
 }

@@ -10,6 +10,7 @@ use crate::coverage_evidence_contract::{
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use ssx_json::Value as NativeValue;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -273,6 +274,30 @@ fn evidence_file(
     Ok(raw)
 }
 
+fn read_native_archive(raw: &[u8]) -> Result<NativeValue> {
+    let text = std::str::from_utf8(raw)
+        .ok()
+        .and_then(|text| text.strip_suffix('\n'))
+        .ok_or("native acquisition archive JSON line is invalid")?;
+    let canonical = ssx_json::canonical_json_text(text, ssx_json::JsonProfile::Utf8Compact)
+        .map_err(|_| "native acquisition archive JSON is invalid")?;
+    if canonical != text.as_bytes() {
+        return Err("native acquisition archive is not canonical JSON".into());
+    }
+    ssx_json::from_slice(raw).map_err(|_| "native acquisition archive JSON is invalid".into())
+}
+
+fn native_optional_unsigned(document: &NativeValue, key: &str) -> Result<Option<u64>> {
+    match document.get(key) {
+        Some(NativeValue::Null) => Ok(None),
+        Some(value) => value
+            .as_u64()
+            .map(Some)
+            .ok_or_else(|| format!("native acquisition {key} is not an unsigned integer")),
+        None => Err(format!("native acquisition {key} is missing")),
+    }
+}
+
 fn expected_names(sequence: u64) -> [String; 3] {
     [
         format!("http-{sequence:04}-start.json"),
@@ -388,8 +413,8 @@ fn reconcile(
             row.raw_response_bytes,
             BODY_LIMIT,
         )?;
-        let start: Value = read_json(&start_raw)?;
-        let end: Value = read_json(&end_raw)?;
+        let start = read_native_archive(&start_raw)?;
+        let end = read_native_archive(&end_raw)?;
         let operation = plan
             .operations
             .iter()
@@ -397,12 +422,18 @@ fn reconcile(
             .ok_or("archived acquisition operation is unregistered")?;
         if operation < previous_operation
             || start["schema"] != RECEIPT_SCHEMA
-            || start["sequence"] != sequence
+            || start["sequence"].as_u64() != Some(sequence)
             || start["status"] != "attempted"
-            || start["operation_id"] != row.operation_id
-            || start["engine"] != row.engine
+            || start["operation_id"] != row.operation_id.as_str()
+            || start["engine"] != row.engine.as_str()
             || start["method"] != "GET"
             || !start["request_sha256"].as_str().is_some_and(valid_sha256)
+            || start["request_bytes"]
+                .as_u64()
+                .is_none_or(|bytes| bytes == 0)
+            || start["timeout_seconds"]
+                .as_f64()
+                .is_none_or(|seconds| seconds <= 0.0)
             || BINDINGS
                 .iter()
                 .any(|key| start.get(key).is_none() || start.get(key) != end.get(key))
@@ -415,13 +446,17 @@ fn reconcile(
         let dispatched = end["dispatched"]
             .as_bool()
             .ok_or("O08 dispatch fact missing")?;
-        let offset = end["dispatch_offset_us"].as_u64();
+        let offset = native_optional_unsigned(&end, "dispatch_offset_us")?;
+        let response_status = native_optional_unsigned(&end, "response_status")?;
+        if response_status.is_some_and(|status| !(100..=599).contains(&status)) {
+            return Err("native acquisition response status is outside HTTP range".into());
+        }
         if !dispatched {
             if !body.is_empty()
                 || offset.is_some()
                 || row.raw_response_complete
-                || !end["response_status"].is_null()
-                || !end["response_sha256"].is_null()
+                || response_status.is_some()
+                || end.get("response_sha256") != Some(&NativeValue::Null)
                 || end["response_bytes"] != 0
                 || end["status"] != "failed-before-dispatch"
             {
@@ -444,12 +479,11 @@ fn reconcile(
                     .into(),
             );
         }
-        let response_status = end["response_status"].as_u64();
         let raw_digest = sha256_hex(&body);
         if row.raw_response_complete {
-            if end["response_bytes"] != body.len()
-                || end["response_sha256"] != raw_digest
-                || !response_status.is_some_and(|status| (100..=599).contains(&status))
+            if end["response_bytes"].as_u64() != Some(body.len() as u64)
+                || end["response_sha256"] != raw_digest.as_str()
+                || response_status.is_none()
                 || !matches!(
                     end["status"].as_str(),
                     Some("complete" | "rejected-response")
@@ -468,14 +502,15 @@ fn reconcile(
                 {
                     return Err("native incomplete acquisition overflow evidence invalid".into());
                 }
-                json!(sha256_hex(&body[..BODY_LIMIT - 1]))
+                NativeValue::String(sha256_hex(&body[..BODY_LIMIT - 1]))
             } else if body.is_empty() {
-                Value::Null
+                NativeValue::Null
             } else {
-                json!(raw_digest)
+                NativeValue::String(raw_digest.clone())
             };
-            if end["response_sha256"] != retained
-                || (!row.raw_response_overflow_witness && end["response_bytes"] != body.len())
+            if end.get("response_sha256") != Some(&retained)
+                || (!row.raw_response_overflow_witness
+                    && end["response_bytes"].as_u64() != Some(body.len() as u64))
                 || end["status"] != "partial-or-transport-failure"
             {
                 return Err(
@@ -492,8 +527,8 @@ fn reconcile(
                 let expected = planned[*id];
                 expected.operation_id == row.operation_id
                     && expected.engine == row.engine
-                    && start["host"] == url.host
-                    && start["path"] == url.path
+                    && start["host"] == url.host.as_str()
+                    && start["path"] == url.path.as_str()
                     && if row.raw_response_complete {
                         observed.response_status.map(u64::from) == response_status
                             && observed.response_sha256.as_deref() == Some(raw_digest.as_str())
@@ -511,7 +546,9 @@ fn reconcile(
         let (observed, _, (native_sha256, native_bytes)) = witness
             .remove(witness_id)
             .ok_or("peer observation disappeared")?;
-        if start["request_sha256"] != native_sha256 || start["request_bytes"] != native_bytes {
+        if start["request_sha256"] != native_sha256.as_str()
+            || start["request_bytes"].as_u64() != Some(native_bytes as u64)
+        {
             return Err(
                 "native acquisition commitment differs from independently observed request bytes"
                     .into(),
@@ -642,16 +679,20 @@ fn validate_operations<'a>(
                 "native acquisition operation order differs from signed authorization".into(),
             );
         }
-        let operation: Value = read_json(&evidence_file(
+        let operation = read_native_archive(&evidence_file(
             directory,
             &filename,
             pin,
             size,
             DOCUMENT_LIMIT,
         )?)?;
-        if operation["operation_id"] != *id
-            || operation["kind"] != row["kind"]
-            || operation["status"] != row["status"]
+        if operation["operation_id"] != id.as_str()
+            || !row["kind"]
+                .as_str()
+                .is_some_and(|kind| operation["kind"] == kind)
+            || !row["status"]
+                .as_str()
+                .is_some_and(|status| operation["status"] == status)
         {
             return Err(
                 "native acquisition operation content differs from the terminal row".into(),
@@ -666,8 +707,8 @@ fn validate_operations<'a>(
                 previous_end = end;
             }
             (None, None)
-                if invocation["start_offset_us"].is_null()
-                    && invocation["end_offset_us"].is_null() =>
+                if invocation.get("start_offset_us") == Some(&Value::Null)
+                    && invocation.get("end_offset_us") == Some(&Value::Null) =>
             {
                 stopped = true
             }
@@ -922,6 +963,33 @@ pub(super) fn verify(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_archive_accepts_fractional_metadata_but_requires_exact_shape_and_counters() {
+        let raw = b"{\"counter\":7,\"nullable\":null,\"snapshot\":{\"score\":1.25},\"timeout_seconds\":2.5}\n";
+        let document = read_native_archive(raw).unwrap();
+        assert_eq!(document["timeout_seconds"].as_f64(), Some(2.5));
+        assert_eq!(document["snapshot"]["score"].as_f64(), Some(1.25));
+        assert_eq!(
+            native_optional_unsigned(&document, "counter").unwrap(),
+            Some(7)
+        );
+        assert_eq!(
+            native_optional_unsigned(&document, "nullable").unwrap(),
+            None
+        );
+        assert!(native_optional_unsigned(&document, "missing").is_err());
+        assert!(native_optional_unsigned(&document, "timeout_seconds").is_err());
+        assert!(read_json::<Value>(raw).is_err());
+        for corrupt in [
+            b"{\"outer\":{\"score\":1.25,\"score\":1.25}}\n".as_slice(),
+            b"{\"score\": 1.25}\n",
+            b"{\"score\":1.25}",
+            b"{\"score\":1.25}\n\n",
+        ] {
+            assert!(read_native_archive(corrupt).is_err());
+        }
+    }
 
     #[test]
     fn zero_dispatch_is_inconclusive_regardless_of_known_cost_or_completion() {
