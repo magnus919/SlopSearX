@@ -127,6 +127,8 @@ async function secure(request, response) {
   } else {
     assert.equal(request.method, 'GET');
     assert.equal(request.headers.authorization, undefined);
+    assert.ok(request.url.startsWith('/') && !request.url.startsWith('//'));
+    const requestUrl = `https://${request.headers.host}${request.url}`;
     const key = requestKey(url);
     const scenario = scenarios.get(key);
     assert.ok(scenario, `unexpected acquisition request to ${url.hostname}`);
@@ -143,12 +145,12 @@ async function secure(request, response) {
     };
     assert.equal(requestBody.length, 0);
     if (scenario.row.outcome.disconnect_after_receive === true) {
-      record('acquisition', scenario.row.scenario_id, Buffer.from(url.href), null, url.href, null, requestFacts);
+      record('acquisition', scenario.row.scenario_id, Buffer.from(requestUrl), null, requestUrl, null, requestFacts);
       response.destroy();
       return;
     }
     exchange(response, 'acquisition', scenario.row.scenario_id,
-      Buffer.from(url.href), scenario.body, url.href, scenario.row.outcome.status_code, requestFacts);
+      Buffer.from(requestUrl), scenario.body, requestUrl, scenario.row.outcome.status_code, requestFacts);
   }
 }
 

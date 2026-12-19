@@ -924,8 +924,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn zero_dispatch_is_inconclusive_regardless_of_known_cost_or_completion() {
+        let accounting = Accounting {
+            dispatched: 0,
+            settled: 0,
+            unresolved: 0,
+            failed: None,
+            commitments: Vec::new(),
+        };
+        for known_cost in [false, true] {
+            for complete in [false, true] {
+                assert_eq!(
+                    runtime_outcome(&accounting, known_cost, complete),
+                    "inconclusive"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires protected O08 scratch and the source-bound native ledger compiler"]
     fn sealed_zero_dispatch_distinguishes_empty_from_missing_private_payload() {
-        let root = std::path::PathBuf::from(std::env::var_os("SSX_O08_EMPTY_ARCHIVE").unwrap());
+        let root = std::path::PathBuf::from(
+            std::env::var_os("SSX_O08_EMPTY_ARCHIVE").expect("protected O08 scratch is required"),
+        );
         let archive = root.join("sealed-zero");
         custody::fresh_output(&archive).unwrap();
         for name in ["peer.jsonl", "empty-response.bin"] {
@@ -964,7 +986,8 @@ mod tests {
         let stage = "12345678-1234-4567-8abc-123456789012";
         let manifest = json_line(&json!({"stage_uuid":stage})).unwrap();
         custody::write_new(&archive, "acquisition-manifest.json", &manifest).unwrap();
-        let operator = std::env::var_os("SSX_O08_TEST_OPERATOR").unwrap();
+        let operator = std::env::var_os("SSX_O08_TEST_OPERATOR")
+            .expect("the qualified native compiler is required");
         let compiled = std::process::Command::new(operator)
             .env_clear()
             .arg("compile-frozen-request-ledger")

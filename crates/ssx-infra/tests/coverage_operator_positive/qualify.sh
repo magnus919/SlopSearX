@@ -71,8 +71,8 @@ trap 'exit 143' TERM
 mkdir -m 700 "$test_root/tmp" "$test_root/retained" "$test_root/empty-accounting"
 zero_case=linux::acquisition::accounting::tests::sealed_zero_dispatch_distinguishes_empty_from_missing_private_payload
 SSX_O08_EMPTY_ARCHIVE="$test_root/empty-accounting" SSX_O08_TEST_OPERATOR="$operator" \
-  cargo test --locked --offline -p ssx-infra --bin ssx-coverage-evidence "$zero_case" -- --exact \
-  | tee "$evidence/O08-sealed-zero.log"
+  cargo test --locked --offline -p ssx-infra --bin ssx-coverage-evidence "$zero_case" -- --exact --ignored \
+  2>&1 | tee "$evidence/O08-sealed-zero.log"
 test "$(grep -Fxc "test $zero_case ... ok" "$evidence/O08-sealed-zero.log")" = 1
 # This build observation is produced outside the issuing and verifying CLI.
 # The custodian pins its exact bytes when preparing each isolated fixture reservation.
@@ -226,6 +226,7 @@ for case in complete o08-known-failure o08-unresolved; do
     and .single_use_refusal == true and .same_stage_new_reservation_refused == true
     and .missing_archive_refused == true and .resigned_substituted_peer_request_refused == true
     and (if $outcome == "accepted" then .rehashed_native_request_refused == true
+      and .normalized_equivalent_raw_target_refused == true
       and .empty_trace_with_dispatch_refused == true and .missing_trace_refused == true else true end)
     and (.permission_readback | .requested == 2432
       and (if .result == "rejected" then .path_mode == .requested and .fd_mode == .requested

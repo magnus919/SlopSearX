@@ -563,28 +563,39 @@ impl Fixture {
             .lines()
             .map(|row| serde_json::from_str(row).unwrap())
             .collect();
-        let url = format!(
-            "{}&o08-unreserved=1",
-            peer_rows[0]["request_url"].as_str().unwrap()
-        );
-        peer_rows[0]["request_sha256"] = json!(sha256(url.as_bytes()));
-        peer_rows[0]["request_url"] = json!(url);
-        let alternate_wire = stored.join("wire-substituted.jsonl");
-        let alternate_bytes = peer_rows.iter().flat_map(line).collect::<Vec<_>>();
-        let alternate_pin = write_private(&alternate_wire, &alternate_bytes);
-        let mut altered = settlement.clone();
-        altered["wire"] = json!({"path":alternate_wire,"sha256":alternate_pin});
-        let independently_signed = stored.join("settlement-substituted-wire.json");
-        let independently_signed_pin =
-            write_private(&independently_signed, &sign(&self.key, &altered));
-        refusal(
-            invoke(
-                &independently_signed,
-                &independently_signed_pin,
-                &observation_pin,
-            ),
+        let original_url = peer_rows[0]["request_url"].as_str().unwrap().to_owned();
+        let mut verify_changed_wire = |name: &str, url: &str, reason: &str| {
+            peer_rows[0]["request_sha256"] = json!(sha256(url.as_bytes()));
+            peer_rows[0]["request_url"] = json!(url);
+            let changed_wire = stored.join(format!("wire-{name}.jsonl"));
+            let changed_bytes = peer_rows.iter().flat_map(line).collect::<Vec<_>>();
+            let changed_pin = write_private(&changed_wire, &changed_bytes);
+            let mut altered = settlement.clone();
+            altered["wire"] = json!({"path":changed_wire,"sha256":changed_pin});
+            let signed_path = stored.join(format!("settlement-{name}-wire.json"));
+            let signed_pin = write_private(&signed_path, &sign(&self.key, &altered));
+            refusal(invoke(&signed_path, &signed_pin, &observation_pin), reason);
+        };
+        verify_changed_wire(
+            "substituted",
+            &format!("{original_url}&o08-unreserved=1"),
             "peer request or response contradicts",
         );
+        if expected == "accepted" {
+            let (scheme, authority_and_target) = original_url.split_once("://").unwrap();
+            let (authority, target) = authority_and_target.split_once('/').unwrap();
+            let raw_alternative = format!("{scheme}://{authority}/%2e/{target}");
+            assert_ne!(raw_alternative, original_url);
+            assert_eq!(
+                reqwest::Url::parse(&raw_alternative).unwrap(),
+                reqwest::Url::parse(&original_url).unwrap()
+            );
+            verify_changed_wire(
+                "normalized-equivalent",
+                &raw_alternative,
+                "commitment differs from independently observed request bytes",
+            );
+        }
         write_private(
             &stored.join("controls.json"),
             &line(&json!({
@@ -593,6 +604,7 @@ impl Fixture {
                 "single_use_refusal":true,"same_stage_new_reservation_refused":true,"missing_archive_refused":true,
                 "resigned_substituted_peer_request_refused":true,
                 "rehashed_native_request_refused":if expected=="accepted" {Some(true)} else {None::<bool>},
+                "normalized_equivalent_raw_target_refused":if expected=="accepted" {Some(true)} else {None::<bool>},
                 "empty_trace_with_dispatch_refused":if expected=="accepted" {Some(true)} else {None::<bool>},
                 "missing_trace_refused":if expected=="accepted" {Some(true)} else {None::<bool>},
                 "permission_readback":self.permission_readback,
