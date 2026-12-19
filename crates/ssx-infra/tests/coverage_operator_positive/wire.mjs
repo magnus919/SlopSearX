@@ -35,15 +35,17 @@ function result(response, value, status = 200) {
   response.end(data);
 }
 
-function record(phase, id, request, response, requestUrl) {
+function record(phase, id, request, response, requestUrl, status) {
   appendFileSync(`${directory}/wire.jsonl`, JSON.stringify({
-    phase, id, request_url: requestUrl, request_sha256: hash(request), response_sha256: hash(response),
+    phase, id, request_url: requestUrl, request_sha256: hash(request),
+    response_sha256: response === null ? null : hash(response),
+    ...(phase === 'acquisition' ? { response_status: status } : {}),
   }) + '\n', { mode: 0o600 });
 }
 
 function exchange(response, phase, id, request, value, requestUrl, status = 200) {
   const raw = Buffer.isBuffer(value) ? value : Buffer.from(JSON.stringify(value));
-  record(phase, id, request, raw, requestUrl);
+  record(phase, id, request, raw, requestUrl, status);
   result(response, raw, status);
 }
 
@@ -129,6 +131,11 @@ async function secure(request, response) {
     const scenario = scenarios.get(key);
     assert.ok(scenario, `unexpected acquisition request to ${url.hostname}`);
     scenarios.delete(key);
+    if (scenario.row.outcome.disconnect_after_receive === true) {
+      record('acquisition', scenario.row.scenario_id, Buffer.from(url.href), null, url.href, null);
+      response.destroy();
+      return;
+    }
     exchange(response, 'acquisition', scenario.row.scenario_id,
       Buffer.from(url.href), scenario.body, url.href, scenario.row.outcome.status_code);
   }
