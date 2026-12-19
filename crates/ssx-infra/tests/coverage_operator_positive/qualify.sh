@@ -162,3 +162,84 @@ timeout --kill-after=10s 2m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
   tee "$evidence/saved-development-import.log"
 test "$(grep -Fxc "${saved_case##*.} ($saved_case) ... ok" "$evidence/saved-development-import.log")" = 1
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+# Use the same absolute Cargo target and toolchain as the operator build. The
+# private Cargo home overlays the original path and borrows only its cached
+# registry, so compiled dependency paths remain stable and credentials/config
+# are excluded. The job's sources and Git metadata remain read-only.
+cargo_home=$(realpath "${CARGO_HOME:-$HOME/.cargo}")
+toolchain_bin=$(dirname "$(rustup which cargo)")
+target_dir=$(realpath "$(dirname "$binary_dir")")
+gate_root="$test_root/full-gate"
+mkdir -m 700 "$gate_root"
+mkdir -m 700 "$gate_root/home" "$gate_root/cargo" "$gate_root/cargo/registry" "$gate_root/tmp"
+test -d "$cargo_home/registry" && test -x "$toolchain_bin/rustc"
+test -z "$(git --no-optional-locks status --porcelain=v1 --untracked-files=all)"
+gate_status=0
+timeout --kill-after=10s 25m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
+  host_netns=$1
+  uid=$2
+  gid=$3
+  shift 3
+  test "$host_netns" != "$(/usr/bin/readlink /proc/self/ns/net)"
+  /usr/sbin/ip link set lo up
+  exec /usr/bin/setpriv --reuid "$uid" --regid "$gid" --clear-groups \
+    --bounding-set=-all --inh-caps=-all --ambient-caps=-all -- /usr/bin/bwrap "$@"
+' bash "$host_netns" "$uid" "$gid" \
+  --unshare-user --unshare-pid --disable-userns --cap-drop ALL --clearenv \
+  --new-session --die-with-parent --ro-bind / / --proc /proc --dev /dev \
+  --tmpfs /run --tmpfs /tmp --bind "$gate_root" "$gate_root" \
+  --bind "$target_dir" "$target_dir" \
+  --bind "$gate_root/cargo" "$cargo_home" \
+  --ro-bind "$cargo_home/registry" "$cargo_home/registry" --chdir "$PWD" \
+  --setenv PATH "$toolchain_bin:/usr/local/bin:/usr/bin:/bin" \
+  --setenv HOME "$gate_root/home" --setenv GIT_OPTIONAL_LOCKS 0 \
+  --setenv CARGO_HOME "$cargo_home" --setenv CARGO_TARGET_DIR "$target_dir" \
+  --setenv CARGO_NET_OFFLINE true --setenv CARGO_BUILD_JOBS 4 \
+  --setenv RUST_TEST_THREADS 4 --setenv TMPDIR "$gate_root/tmp" \
+  --setenv SLOPSEARX_TEST_TEMP_ROOT "$gate_root/tmp" -- \
+  /bin/bash -ceu '
+    expected_source=$1
+    host_netns=$2
+    runner_uid=$3
+    receipt=$4
+    test "$(id -u)" = "$runner_uid" && test "$runner_uid" -ne 0
+    test "$(readlink /proc/self/ns/net)" != "$host_netns"
+    test "$(/usr/sbin/ip -o link show | cut -d: -f2 | tr -d " ")" = lo
+    /usr/sbin/ip -4 route get 127.0.0.1 | grep -Eq " dev lo( |$)"
+    if /usr/sbin/ip -4 route get 203.0.113.1 >/dev/null 2>&1 ||
+       /usr/sbin/ip -6 route get 2001:db8::1 >/dev/null 2>&1; then
+      echo "O07 offline gate found an off-loopback route" >&2
+      exit 1
+    fi
+    test "$(grep -Ec "^Cap(Eff|Prm|Amb|Bnd):[[:space:]]+0+$" /proc/self/status)" = 4
+    test "$(git rev-parse HEAD)" = "$expected_source"
+    test -z "$(git status --porcelain=v1 --untracked-files=all)"
+    cargo xtask check O07 --output "$receipt"
+    test "$(git rev-parse HEAD)" = "$expected_source"
+    test -z "$(git status --porcelain=v1 --untracked-files=all)"
+  ' bash "$GITHUB_SHA" "$host_netns" "$uid" "$gate_root/O07.json" \
+  > "$evidence/O07-full.log" 2>&1 || gate_status=$?
+printf '%s\n' "$gate_status" > "$evidence/O07-full.exit"
+if test -s "$gate_root/O07.json"; then
+  cp "$gate_root/O07.json" "$evidence/O07.json"
+  (cd "$evidence" && sha256sum O07.json > O07.json.sha256)
+fi
+cat "$evidence/O07-full.log"
+test "$gate_status" = 0
+jq -e --arg source "$GITHUB_SHA" '
+  .plan_id == "O07" and .status == "passed"
+  and .source.head == $source and .source.working_tree == ""
+  and (.source.files | length) > 0
+  and ([.commands[].O07_selected_test_target.target // empty] | sort) == [
+    "bin:ssx-coverage-replay",
+    "integration:coverage_acquisition_schedule",
+    "integration:coverage_engine_replay",
+    "integration:coverage_operator_checkout",
+    "integration:coverage_operator_inputs",
+    "integration:coverage_study_preflight",
+    "integration:o07_migration_ledger"
+  ]
+' "$evidence/O07.json" > /dev/null
+test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+test -z "$(git --no-optional-locks status --porcelain=v1 --untracked-files=all)"

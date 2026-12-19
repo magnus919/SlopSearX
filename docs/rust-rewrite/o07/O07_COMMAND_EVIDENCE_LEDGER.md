@@ -230,10 +230,11 @@ material through the historical consumer from the fixture bytes.
 
 | Existing Python caller | Tested native surface | Remaining work |
 | --- | --- | --- |
-| `coverage_external_invocation.py` → `coverage_operator_launcher.py` → `coverage_operator_runner.py` | `verify-operator-inputs`, Linux `run-registered-stage` for frozen profile 2, both nonfrozen live profiles, and registered saved development | Switch the active external invocation. Its Python environment receipt and issuer exchange remain coupled to the legacy workflow. |
+| `coverage_operator_launcher.py` → `coverage_operator_runner.py` | `verify-operator-inputs`, Linux `run-registered-stage` for frozen profile 2, both nonfrozen live profiles, and registered saved development | The native runner is the O07 handoff. The outer `coverage_external_invocation.py` controller, issuer preflight, process-exit receipt and active cutover belong to O08 in O03. |
 | `coverage_stage_orchestration.py` saved preflight, selector-map build and verification, and selector dispatch | `derive-registered-selector` reconstructs the ordered map material. Linux `run-registered-stage` consumes separately admitted maps and permits and executes the registered schedule. | Migrate the external caller and keep the prior Python pathways available until their historical variants are dispositioned. |
 | `coverage_external_issuer.py` and `coverage_local_authority.py` selector-map, selector-permit and answer-handoff rebuilds | `derive-registered-selector` gives an independent consumer exact scope and hashes. `prepare-registered-frozen-pairs` and the native answer handoff inspector cover retained frozen pairing and answer input checks. | #941 must integrate an independent issuer and authenticate its custody. The legacy issuer still builds its Python-shaped map and answer handoffs. |
-| `coverage_guarded_driver.py` no-call staging and facts | `guarded-driver inspect` and `verify-operator-inputs` check registered facts. `derive-registered-selector` derives after collection and late registration. | Independent verifier/grade evidence and acceptance remain open. The no-call staging contract and historical Python replay have their own scope. |
+| `coverage_guarded_driver.py --status` and its previously injected no-call helper | `guarded-driver --status` covers the advertised command. `guarded-driver inspect` checks registered facts, and the binary-local tests check the no-call write contract. | The Python write helper has no in-repo production caller. Trusted no-call receipt verification belongs to O08. |
+| Standalone selector dispatch and historical replay | `run-registered-stage` owns the active selector dispatch. `replay-selector-stage` and `replay-intent-ranking` provide pinned offline replay for the documented contracts. | The hidden dispatch branch has no independent advertised driver. Preserve the historical source and distinguish the replay cases with an independent byte oracle from native-only fixtures. |
 
 The hosted O07 operator fixture exercises derivation for four registered origins
 with an empty tools path for the derivation itself. The independent synthetic
@@ -247,3 +248,15 @@ more than forty cards. Refusals cover substituted origin pins, missing
 archives, a retained live terminal marked inconclusive, and both an unpinned
 and independently resealed wrong late registration. Production traffic,
 issuer integration and final #940 acceptance remain open.
+
+The x64 Foundation qualification also runs the full
+`cargo xtask check O07 --output PATH` after the separately selected isolated
+operator cases. The full gate checks all seven native test targets, keeps the
+checkout read-only, and uses a fresh loopback-only network namespace with
+offline Cargo and the existing job target. Foundation retains `O07.json`
+with the exact checkout, toolchain and named test evidence, its SHA-256,
+and the command output and exit. The full O07 gate and the separate historical
+comparison must pass on the accepted revision before handing the native
+execution and replay interfaces to O08. Independent production issuance,
+final qualification and Python retirement require the O08 cutover, while
+production provider runs require separate authorization.

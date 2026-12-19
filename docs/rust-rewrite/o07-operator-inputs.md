@@ -50,7 +50,9 @@ place.
 ## Independently derive the registered selector map
 
 ```text
-ssx-coverage-replay derive-registered-selector   --config PATH --config-sha256 SHA256 --checkout PATH   --retained-input PATH --retained-input-sha256 SHA256
+ssx-coverage-replay derive-registered-selector \
+  --config PATH --config-sha256 SHA256 --checkout PATH \
+  --retained-input PATH --retained-input-sha256 SHA256
 ```
 
 Run on Linux after collection and late registration. Supply the configuration
@@ -84,4 +86,4 @@ The derivation only reads custody and emits the report. The saved import permit
 is a retained lineage input. O08 still owns admission, signer trust, permits and the independent
 execution and quality decision.
 
-Rollback is local to this operator-input and coordinator work: remove the associated CLI dispatch/help entries, `operator_inputs.rs`, `offline_stage.rs` and `registered_stage.rs`, their executable-level tests and O07 gate entries, and these mapping notes. The associated command entries include `verify-operator-inputs`, `replay-registered-frozen-stage`, `run-registered-stage` and `derive-registered-selector`. Keep the operator-input module if the coordinator is retained, since it verifies the config and development receipt consumed by the coordinator. No historical manifests, registrations, source materials, Python callables, or authority records are changed.
+Rollback is local to this operator-input and coordinator work: remove the associated CLI dispatch/help entries, `operator_inputs.rs`, `offline_stage.rs`, `registered_stage.rs` and `registered_selector.rs`, their executable-level tests and O07 gate entries, and these mapping notes. The associated command entries include `verify-operator-inputs`, `replay-registered-frozen-stage`, `run-registered-stage` and `derive-registered-selector`. Keep the operator-input module if the coordinator is retained, since it verifies the config and development receipt consumed by the coordinator. No historical manifests, registrations, source materials, Python callables, or authority records are changed.
