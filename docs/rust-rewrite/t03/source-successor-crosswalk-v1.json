@@ -40,7 +40,7 @@
     },
     {
       "path": ".github/workflows/ci.yml",
-      "sha256": "300d4034d01e17a95fb1a08730bd4ba052870855ef298dcb49d5c22d20eb8409"
+      "sha256": "7f1e573e149769682a143c181d70f6ac06b42f4eabb4cc762d546437606eb02d"
     }
   ],
   "native_target_contract": {
@@ -84,7 +84,7 @@
   },
   "protected_workflow_contract": {
     "path": ".github/workflows/ci.yml",
-    "sha256": "300d4034d01e17a95fb1a08730bd4ba052870855ef298dcb49d5c22d20eb8409",
+    "sha256": "7f1e573e149769682a143c181d70f6ac06b42f4eabb4cc762d546437606eb02d",
     "job_id": "native-t03-browser",
     "job_name": "Native T03 browser acceptance",
     "command": "cargo xtask check T03 --output",

@@ -296,7 +296,7 @@ fn classified_paths(f01: &Value, live: &BTreeSet<String>) -> Result<Value> {
     let paths = live.iter().map(|path| {
         let row = files.get(path.as_str()).ok_or_else(|| format!("O05 missing F01 disposition for {path}"))?;
         let completion = if path == "tests/test_native_html_theme_browser.py" {
-            "wire-only-client-in-required-legacy-ci"
+            "wire-only-reference-with-separate-native-browser-successor"
         } else if matches!(path.as_str(), "tests/test_server.py" | "tests/test_searxng_api_contract.py") {
             "case-level-http-reconciliation-requires-native-execution"
         } else if path == SAVED_SOURCE {
@@ -378,18 +378,48 @@ fn wire_lanes(inventory: &Value) -> Result<Value> {
                 && run.contains("tests/test_native_html_theme_browser.py")
         })
     });
-    let theme_required = array(&inventory["ci.yml:integration-ci"]["job"], "needs")?
-        .iter()
-        .any(|name| name == "native-portal-theme-browser");
-    if !theme_runs_python || !theme_required {
+    let integration_needs = array(&inventory["ci.yml:integration-ci"]["job"], "needs")?;
+    if !theme_runs_python
+        || !integration_needs
+            .iter()
+            .any(|name| name == "native-portal-theme-browser")
+    {
         return Err("O05 native-theme legacy gate changed and needs reconciliation".into());
+    }
+    let browser = &inventory["ci.yml:native-t03-browser"]["job"];
+    let browser_steps = array(browser, "steps")?;
+    let native_theme = browser_steps
+        .iter()
+        .enumerate()
+        .filter(|(_, step)| step["name"] == "Reconcile native O05 portal browser successors")
+        .collect::<Vec<_>>();
+    let [(index, step)] = native_theme.as_slice() else {
+        return Err("O05 requires exactly one hosted native browser successor".into());
+    };
+    if step.get("if").is_some()
+        || !step["run"]
+            .as_str()
+            .is_some_and(|run| run.contains("o05-browser.mjs") && run.contains("O05-browser.json"))
+        || !browser_steps[..*index]
+            .iter()
+            .any(|step| step["name"] == "Run native Rust portal HTTP and browser acceptance")
+        || !browser_steps[*index + 1..]
+            .iter()
+            .any(|step| step["name"] == "Retain T03 browser and Rust evidence")
+        || !integration_needs
+            .iter()
+            .any(|name| name == "native-t03-browser")
+    {
+        return Err("O05 native browser successor lost its required evidence boundary".into());
     }
     Ok(json!({
         "standalone_wire_client": key,
         "standalone_executable": "ssx",
         "standalone_disposition": "manual-only client",
         "required_legacy_theme": "ci.yml:native-portal-theme-browser",
-        "required_legacy_theme_disposition": "Python wire client replacement open"
+        "required_legacy_theme_disposition": "retained pending the O09 required CI switch",
+        "native_theme_successor": "ci.yml:native-t03-browser",
+        "native_theme_evidence": "O05-browser.json in the separate same-revision hosted T03 artifact"
     }))
 }
 
@@ -526,7 +556,7 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
         "f01_contract_references":source_contracts,
         "remaining":[
             "complete reviewed native or redundancy mapping for remaining Python capability cases",
-            "replace the required Python native-theme browser client",
+            "reconcile remaining public portal predicates and switch the required Python native-theme browser client in O09",
             "separate Python baseline launchers and qualify the full native replacement set",
         ]
     }));
@@ -806,6 +836,15 @@ mod tests {
         required["rust-ci-successors.yml:successors"]["job"]["needs"] =
             json!(["optional-python-client"]);
         assert!(wire_lanes(&required).is_err());
+        let mut skipped = inventory.clone();
+        let theme_step = skipped["ci.yml:native-t03-browser"]["job"]["steps"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|step| step["name"] == "Reconcile native O05 portal browser successors")
+            .unwrap();
+        theme_step["if"] = json!("false");
+        assert!(wire_lanes(&skipped).is_err());
         let mut invoked = inventory;
         invoked["rust-ci-successors.yml:optional-python-client"]["job"]["if"] =
             json!("github.event_name == 'pull_request'");

@@ -4542,6 +4542,11 @@
               "run": "set -euo pipefail\ncargo xtask check T03 --output \"$T03_EVIDENCE_DIR/T03.json\"\nif [ ! -s \"$T03_EVIDENCE_DIR/T03.json\" ]; then\n  echo \"::error::T03 gate exited zero without writing $T03_EVIDENCE_DIR/T03.json\"\n  exit 1\nfi\nif ! git diff --exit-code; then\n  echo \"::error::T03 gate modified tracked files\"\n  git status --porcelain=v1\n  exit 1\nfi\nstaged=\"$(git diff --cached --name-only)\"\nif [ -n \"$staged\" ]; then\n  echo \"::error::T03 gate left staged changes\"\n  echo \"$staged\"\n  exit 1\nfi\n"
             },
             {
+              "name": "Reconcile native O05 portal browser successors",
+              "run": "set -euo pipefail\ncargo build --locked -p ssx-http --example t02_fixture --message-format=json-render-diagnostics > \"$TMPDIR/o05-theme-build.jsonl\"\nnode=\"$(command -v node)\"\ntest -x \"$node\"\nrun=\"$TMPDIR/o05-browser\"\nmkdir -m 0700 \"$run\" \"$run/home\" \"$run/home/bin\"\nln -s -- \"$node\" \"$run/home/bin/node\"\nhost_netns=\"$(/usr/bin/readlink /proc/self/ns/net)\"\nuid=\"$(/usr/bin/id -u)\"\ngid=\"$(/usr/bin/id -g)\"\ntest \"$uid\" -ne 0\n# Only fixed system setup runs with privilege, in a private namespace.\nsudo -n /usr/bin/unshare --net --pid --fork --kill-child --mount-proc -- /bin/bash -ceu '\n  host_netns=$1\n  uid=$2\n  gid=$3\n  shift 3\n  test \"$host_netns\" != \"$(/usr/bin/readlink /proc/self/ns/net)\"\n  /usr/sbin/ip link set lo up\n  exec /usr/bin/setpriv --reuid \"$uid\" --regid \"$gid\" --clear-groups --no-new-privs \\\n    --bounding-set=-all --inh-caps=-all --ambient-caps=-all -- /usr/bin/env -i \"$@\"\n' bash \"$host_netns\" \"$uid\" \"$gid\" \\\n  HOME=\"$run/home\" PATH=\"$run/home/bin\" TMPDIR=\"$run\" LANG=C.UTF-8 \\\n  PLAYWRIGHT_BROWSERS_PATH=\"$PLAYWRIGHT_BROWSERS_PATH\" \\\n  \"$node\" \"$T03_BROWSER_DIR/o05-browser.mjs\" \"$GITHUB_SHA\" \"$GITHUB_RUN_ID\" \"$GITHUB_RUN_ATTEMPT\" \\\n  \"$T03_EVIDENCE_DIR\" \"$CARGO_TARGET_DIR\" \"$TMPDIR/o05-theme-build.jsonl\" \"$host_netns\" \"$uid\"\ntest -s \"$T03_EVIDENCE_DIR/O05-browser.json\"\n",
+              "timeout-minutes": 12
+            },
+            {
               "if": "always()",
               "name": "Retain T03 browser and Rust evidence",
               "uses": "actions/upload-artifact@v7",

@@ -2,10 +2,10 @@
 
 [Issue #934](https://github.com/magnus919/SlopSearX/issues/934) owns behavioral
 successors for the backend-coupled Python tests and the isolation of any
-remaining optional Python wire client. The first gate uses the accepted test
+remaining optional Python wire client. The Rust gate uses the accepted test
 inventory at `80a39718041c9a47b722ca626af3f10fbd53e8da`. It runs reviewed
-HTTP successors and one saved-search successor. Its overall result remains
-incomplete, with Python retirement and release qualification tracked separately.
+HTTP successors and one saved-search successor. The protected T03 job produces
+separate O05 browser evidence. Full O05 remains incomplete.
 
 ## Evidence and ownership
 
@@ -15,7 +15,7 @@ incomplete, with Python retirement and release qualification tracked separately.
 | A06 cross-surface source discovery | Retain exact source test identities and function hashes. Unreviewed rows remain open. Coverage and evaluation cases keep their existing O07 and O08 handoffs. |
 | T02 HTTP source nodes and original witnesses | Reconcile all 162 retained Python nodes with the reviewed [HTTP successor map](http-successors.json). Admit all 162 exact successors after execution. The HTTP subset does not complete O05. |
 | W00 workflow discovery | Bind the exact original row for the recent saved-search test and record the executed W10 case as its successor. Other cases in the same Python module remain open. |
-| Optional and legacy wire clients | Preserve the source-bound standalone `ssx` script in its existing manual-only client job. The independent Python Playwright theme test still runs in required legacy CI. Its native evidence transition remains open. Neither Python client is invoked by O05. |
+| Optional and legacy wire clients | Preserve the source-bound standalone `ssx` script in its existing manual-only client job. The independent Python Playwright theme test still runs in required legacy CI. Its native successor runs separately in the protected T03 job. Neither Python client is invoked by O05. |
 
 F01, A06 and W00 are the source ledgers. O05 consumes them and adds receipts
 for executed successors. A reference to a native gate or another task
@@ -73,6 +73,43 @@ and the test also verifies that IPv4 and IPv6 egress fail before any
 adapter runs. Its package and file names are synthetic. The qualification
 does not contact outside services or alter the product's grant policy.
 
+## Public portal browser evidence
+
+The protected T03 job runs the native O05 browser successor after the complete
+T03 check. It archives `O05-browser.json` with the same-run T03 evidence. The
+Playwright version comes from the existing Node lockfile. The original Python
+wire case is source-bound. Both `t02_fixture` (the exact original HTTP fixture)
+and `t03_fixture` (the native public portal renderer used by the shipped
+server) serve their real landing route in both configured themes.
+
+Each fixture and default theme gets four fresh 390×844 Chromium contexts.
+The matrix checks the configured default, button role and accessible name,
+Playwright visibility, exact button inner text, pressed state and computed
+body background color. It records a
+toggle, the stored value and reload, a valid opposite preference, an
+invalid light preference, and clicking after storage raises an exception.
+Every landing reply is HTTP 200, both fixtures gain zero engine dispatches,
+and each process joins after its stop command. The new fixture and browser
+processes run under the same loopback-only Linux namespace with a Python-free
+PATH. The runner verifies separation from the host namespace, unprivileged
+process capabilities, and OS-level IPv4 and IPv6 denial before launching
+any fixture or browser. The protected legacy Python job stays required
+pending O09.
+
+The receipt also reconciles the complete 98-row T03 crosswalk against
+same-revision evidence. It verifies exact raw receipt digests, retained
+HTTP predicates, native test completions, the three pinned desktop browser
+engines' named journeys, and formatter budget measurements. The native
+`state-media` HTTP response binds all four original specialist/media
+assertions to the same vulnerability result card. The receipt
+distinguishes exact behavior, reviewed native counterparts, and theme
+implementation details covered by the new behavior from observations that
+still need fixture equivalence or a direct assertion. A source case counts
+as covered only when every frozen predicate has a supported disposition.
+The original T03 inventory and its historical acceptance flags remain
+intact. The W10 workflow-console browser case and the machine formatter
+tests outside the frozen public portal inventory remain outside this scope.
+
 ## Running the scoped gate
 
 Use the pinned Rust toolchain, disposable Valkey, and
@@ -99,8 +136,7 @@ items in `o05-coverage-reconciliation` remain. A missing Valkey prerequisite,
 changed source inventory, detected interpreter, build failure or missing test
 completion produces its own failure before the gate issues successful replacement evidence.
 
-Continue with reviewed source-to-native mappings and additional real
-replacements, including the remaining Python Playwright theme controls.
-Legacy reference jobs and their existing coverage policies remain available
-during migration. O09 owns switching required gates. G08 owns the later
-repository-wide cleanup.
+Continue with the remaining native replacements and reviews of partial
+portal mappings. Legacy reference jobs and their existing coverage policies
+remain available during migration. O09 owns switching required gates. G08
+owns the later repository-wide cleanup.
