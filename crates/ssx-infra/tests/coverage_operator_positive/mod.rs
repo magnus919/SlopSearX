@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod acquisition_evidence;
 mod custodian;
 mod evidence;
 mod live_profiles;
