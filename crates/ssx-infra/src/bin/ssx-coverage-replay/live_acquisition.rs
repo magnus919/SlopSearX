@@ -7,8 +7,7 @@ use super::{
     acquisition_live_stage::{DispatchPolicy, OperationBatch, open_output, run_ordered},
     acquisition_wire::AcquisitionWire,
     coverage_collection::consume_stage_lease_recording_open,
-    coverage_request::request_sha256,
-    frozen_collection_selector::{capture_bindings, navigation_task_input, project},
+    frozen_collection_selector::{RegisteredSelectorMaterial, capture_bindings, project},
     frozen_pipeline::{Pipeline, canonical_line},
     frozen_request_ledger::{dispatch_evidence, index_in_directory, write_capture_file},
     intent_replay::canonical,
@@ -122,7 +121,7 @@ fn verify_permit(raw: &[u8], pin: &str, bindings: &Value) -> Result<(), String> 
 
 struct PipelineMaterials {
     pipeline: Value,
-    task_input_manifest: Value,
+    selector: RegisteredSelectorMaterial,
 }
 
 fn pipeline_material(
@@ -147,8 +146,7 @@ fn pipeline_material(
         );
     }
     let mut pipeline = Pipeline::default();
-    let mut research_inputs = Vec::with_capacity(research.len());
-    let mut navigation_inputs = Vec::with_capacity(navigation.len());
+    let mut selector = RegisteredSelectorMaterial::default();
     for ((operation, planned), task_plan) in operations
         .iter()
         .zip(scheduled)
@@ -174,6 +172,7 @@ fn pipeline_material(
                     .into(),
             );
         }
+        let snapshot_pin = json!(digest(&canonical_line(operation)?));
         let response = &operation["canonical_response"];
         let count = response["results"]
             .as_array()
@@ -187,17 +186,10 @@ fn pipeline_material(
             "operation":operation,
         });
         let mut projection = project(&pool, &json!({"card_count":count}), planned)?;
+        selector.push(&pool, planned, &projection, &snapshot_pin)?;
         if planned["kind"] == "research" {
-            research_inputs.push(json!({
-                "task_id":planned["operation_id"],"query":projection["query"],
-                "purpose":projection["purpose"],"facets":projection["facets"],
-                "candidates":projection["candidates"],"incumbent_order":projection["incumbent_order"],
-                "compiled_request_sha256":request_sha256(&projection)?,
-            }));
             projection["capture_bindings"] = json!(capture_bindings(&pool)?);
             pipeline.add(task_plan, &pool, &projection)?;
-        } else {
-            navigation_inputs.push(navigation_task_input(&pool, planned)?);
         }
     }
     let endpoint = verified.config["candidate_base_url"]
@@ -210,16 +202,7 @@ fn pipeline_material(
             "candidate_endpoint_sha256":digest(endpoint.trim_end_matches('/').as_bytes()),
         }),
     )?;
-    let task_input_manifest = json!({
-        "schema":"coverage-study-input-manifest/1",
-        "stage_uuid":manifest["stage_uuid"],
-        "research_tasks":research_inputs,
-        "navigation_tasks":navigation_inputs,
-    });
-    Ok(PipelineMaterials {
-        pipeline,
-        task_input_manifest,
-    })
+    Ok(PipelineMaterials { pipeline, selector })
 }
 
 const ADMISSION: &str = "admission.json";
@@ -234,7 +217,7 @@ struct TransportEvidence {
 
 struct TerminalOutcome {
     bytes: Vec<u8>,
-    outcome: Result<(), String>,
+    outcome: Result<PipelineMaterials, String>,
 }
 
 struct Retained<'a> {
@@ -495,6 +478,47 @@ pub(super) async fn run(
     outbound: &Path,
     output: &Path,
 ) -> Result<(), String> {
+    execute(verified, authority, stage_root, outbound, output, false)
+        .await
+        .map(|_| ())
+}
+
+pub(super) async fn run_for_stage(
+    verified: &VerifiedOperatorInputs,
+    authority: &Authority,
+    stage_root: &Path,
+    outbound: &Path,
+    output: &Path,
+) -> Result<Value, String> {
+    let (materials, terminal) =
+        execute(verified, authority, stage_root, outbound, output, true).await?;
+    let terminal_pin = digest(&terminal);
+    let terminal: Value =
+        serde_json::from_slice(&terminal).map_err(|_| "invalid sealed acquisition terminal")?;
+    // The terminal is the exact, ordered snapshot index, sealed after every
+    // operation archive and the physical request ledger have been published.
+    materials.selector.finish(
+        materials.pipeline,
+        &digest(&verified.acquisition_manifest),
+        &terminal_pin,
+        json!({
+            "pool_input_mode": MODE,
+            "acquisition_execution_sha256": terminal_pin,
+            "request_ledger_sha256": terminal["request_ledger_sha256"],
+            "authority_response_sha256": terminal["authority_response_sha256"],
+            "physical_search_requests": terminal["physical_search_requests"],
+        }),
+    )
+}
+
+async fn execute(
+    verified: &VerifiedOperatorInputs,
+    authority: &Authority,
+    stage_root: &Path,
+    outbound: &Path,
+    output: &Path,
+    composed: bool,
+) -> Result<(PipelineMaterials, Vec<u8>), String> {
     let manifest_pin = digest(&verified.acquisition_manifest);
     let manifest: Value = serde_json::from_slice(&verified.acquisition_manifest)
         .map_err(|_| "invalid registered live acquisition manifest")?;
@@ -506,8 +530,10 @@ pub(super) async fn run(
         &verified.acquisition_plan,
     )?;
     validate_profile(&protocol, &schedule)?;
-    create_private_directory(stage_root)?;
-    create_private_directory(outbound)?;
+    if !composed {
+        create_private_directory(stage_root)?;
+        create_private_directory(outbound)?;
+    }
     create_private_directory(output)?;
     let bindings = permit_bindings(&manifest, &schedule);
     let approved = authority
@@ -558,7 +584,7 @@ pub(super) async fn run(
         let (pipeline_pin, capture_pin, task_pin) = if let Ok(materials) = &pipeline {
             let bytes = canonical_line(&materials.pipeline)?;
             let capture = canonical_line(&materials.pipeline["capture_manifest"])?;
-            let tasks = canonical(&materials.task_input_manifest)?;
+            let tasks = canonical(&materials.selector.task_manifest(&manifest["stage_uuid"]))?;
             if materials.pipeline["capture_manifest_sha256"] != digest(&capture) {
                 return Err("native pipeline capture manifest pin differs from published bytes".into());
             }
@@ -588,7 +614,7 @@ pub(super) async fn run(
         terminal.as_object_mut().expect("terminal bindings object").extend(
             facts.as_object().expect("terminal facts object").clone(),
         );
-        Ok(TerminalOutcome { bytes: canonical_line(&terminal)?, outcome: pipeline.map(|_| ()) })
+        Ok(TerminalOutcome { bytes: canonical_line(&terminal)?, outcome: pipeline })
     }
     .await;
     let TerminalOutcome {
@@ -609,15 +635,17 @@ pub(super) async fn run(
     };
     if let Err(seal_error) = retained.seal(&terminal) {
         return Err(match outcome {
-            Ok(()) => seal_error,
+            Ok(_) => seal_error,
             Err(error) => format!("{error}; terminal evidence: {seal_error}"),
         });
     }
-    io::stdout()
-        .lock()
-        .write_all(&terminal)
-        .map_err(|error| error.to_string())?;
-    outcome
+    if !composed {
+        io::stdout()
+            .lock()
+            .write_all(&terminal)
+            .map_err(|error| error.to_string())?;
+    }
+    outcome.map(|materials| (materials, terminal))
 }
 
 #[cfg(test)]

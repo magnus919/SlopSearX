@@ -111,6 +111,25 @@
             }
           ],
           "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "run-registered-stage",
+          "argument_contract": "--config PATH --config-sha256 SHA256 --checkout PATH --authority-directory PATH --authority-sha256 SHA256 --output-directory PATH (Linux)",
+          "help_line": "ssx-coverage-replay run-registered-stage --config PATH --config-sha256 SHA256 --checkout PATH --authority-directory PATH --authority-sha256 SHA256 --output-directory PATH (Linux)",
+          "platform": "linux",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_stage.rs",
+              "symbol": "Stage::run"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_authority.rs",
+              "symbol": "Authority::request"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
@@ -221,11 +240,18 @@
           "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_stage.rs",
           "platform": "unix"
+        },
+        {
+          "name": "saved_development_answer_commands_require_native_and_late_registration_pins",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "linux"
         }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "The native inspector and executor accept a separately pinned profile-2 frozen request and native runtime, alongside the original Python request form. Native receipt issuance, issuer and provider qualification, and O08 accounting remain external."
+        "The native inspector and executor accept independently pinned frozen, live-acquisition and saved-development requests. The two additional native origins require an independent late-registration pin and exact origin-specific capture evidence. The original Python request form is still supported.",
+        "Provider qualification, independent O08 receipt issuance and Python retirement remain open."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,
@@ -527,6 +553,14 @@
             }
           ],
           "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "library",
+          "crate": "ssx-infra",
+          "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_stage.rs",
+          "symbol": "Stage::run",
+          "platform": "linux",
+          "contract_boundary": "The authority-directory argument form of run-registered-stage composes independently admitted frozen, live acquisition and saved-development stages through the pre-gate handoff."
         }
       ],
       "required_o07_tests": [
@@ -569,10 +603,9 @@
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "The frozen successor composes sealed capture contexts and paired answer material in native code. Arbitrary-input module API compatibility and live Python workflow substitution remain open.",
-        "The native operator composes profile-2 evidence through the pre-gate handoff. The end-to-end fixture is synthetic; the retained collection reader rechecks collector evidence but does not independently verify downstream archive origin or issue O08 receipts.",
-        "The retained profile-2 route reconstructs the active paired projection and validates source availability. Historical and live Python callers and post-import saved-development orchestration remain active.",
-        "The saved-development CLI verifies and transfers historical capture contexts to the late-registration handoff. The downstream saved-development selector and answer caller and arbitrary-input module compatibility remain open."
+        "The Linux coordinator replays the registered selector archive and derives pairs from custody-checked live capture or verified saved contexts. Frozen retained pairing remains available separately.",
+        "Arbitrary-input module compatibility remains outside the registered path.",
+        "Provider qualification, independent O08 receipt issuance and Python retirement remain open."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,
@@ -1022,6 +1055,14 @@
             }
           ],
           "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "library",
+          "crate": "ssx-infra",
+          "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_stage.rs",
+          "symbol": "Stage::run",
+          "platform": "linux",
+          "contract_boundary": "The authority-directory argument form of run-registered-stage composes independently admitted frozen, live acquisition and saved-development stages through the pre-gate handoff."
         }
       ],
       "required_o07_tests": [
@@ -1112,9 +1153,9 @@
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "The offline command verifies the native collection and projects the full frozen pipeline. The registered Python runtime still wires the legacy live phase and its clock checks; this mapping confers no collection or dispatch authority.",
-        "The native operator composes profile-2 evidence through the pre-gate handoff. The end-to-end fixture is synthetic; the retained collection reader rechecks collector evidence but does not independently verify downstream archive origin or issue O08 receipts.",
-        "Saved-development import verifies the original flat frozen collection, retains acquisition outcomes separately from pool eligibility, and projects the registered research pools. Arbitrary caller compatibility and live collection qualification remain open."
+        "The standalone reader verifies and projects the native frozen terminal collection. The Linux saved-development route additionally reconciles the historical request ledger and projects all registered navigation alongside research.",
+        "Historical acquisition outcomes and pool eligibility remain distinct. Arbitrary archived formats and qualified provider runs remain outside this scope.",
+        "Provider qualification, independent O08 receipt issuance and Python retirement remain open."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,
@@ -1203,6 +1244,12 @@
         },
         {
           "name": "guarded_driver_inspection_emits_registered_untrusted_facts",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "guarded_driver_inspection_refuses_saved_development_before_checkout",
           "target": "integration:coverage_operator_inputs",
           "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
           "platform": "unix"
@@ -1421,6 +1468,25 @@
           "symbol": "OperatorSelector::execute",
           "platform": "linux",
           "contract_boundary": "The Linux registered operator preflights the complete ordered map and independent permits, advances one owned exchange at a time, and stops after incomplete or unverified work."
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "run-registered-stage",
+          "argument_contract": "--config PATH --config-sha256 SHA256 --checkout PATH --authority-directory PATH --authority-sha256 SHA256 --output-directory PATH (Linux)",
+          "help_line": "ssx-coverage-replay run-registered-stage --config PATH --config-sha256 SHA256 --checkout PATH --authority-directory PATH --authority-sha256 SHA256 --output-directory PATH (Linux)",
+          "platform": "linux",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_stage.rs",
+              "symbol": "Stage::run"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_authority.rs",
+              "symbol": "Authority::request"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
@@ -1481,9 +1547,9 @@
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "The Linux registered coordinator owns the admitted profile-2 selector lifecycle. Standalone dispatch remains a legacy/internal surface; independent map and operation permit issuance and live provider qualification remain open.",
-        "Its existing fallback consumer synthesizes c0.. IDs from the length of ordered_source_ids instead of preserving source identities; rotated fallback identity is not validated by this Python caller.",
-        "The retained profile-2 route verifies the complete terminal, result receipts and response archive to reconstruct orders. Legacy active fallback semantics and independent admission remain separate."
+        "The Linux coordinator runs the independently admitted registered selector lifecycle for frozen, live-acquisition and saved-development origins. It replays the terminal inventory and each sealed response archive before pairing.",
+        "Standalone dispatch remains a legacy internal surface. The existing Python fallback consumer still synthesizes c0.. IDs from a count rather than preserving rotated source identities.",
+        "Provider qualification, independent O08 receipt issuance and Python retirement remain open."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,
@@ -2027,6 +2093,14 @@
             }
           ],
           "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "library",
+          "crate": "ssx-infra",
+          "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_stage.rs",
+          "symbol": "Stage::run",
+          "platform": "linux",
+          "contract_boundary": "The authority-directory argument form of run-registered-stage composes independently admitted frozen, live acquisition and saved-development stages through the pre-gate handoff."
         }
       ],
       "required_o07_tests": [
@@ -2081,10 +2155,9 @@
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "The admitted Linux profile-2 form owns ordered execution with independent artifacts. It does not retire the Python runtime preflight, legacy supported modes or O08 receipt issuance.",
-        "The native operator composes profile-2 evidence through the pre-gate handoff. The end-to-end fixture is synthetic; the retained collection reader rechecks collector evidence but does not independently verify downstream archive origin or issue O08 receipts.",
-        "The independent saved-development permit and existing pinned registered config now drive the native saved-corpus import. The saved-development caller after import, arbitrary live-acquisition and profile-1 live transport, and independent O08 issuance remain open.",
-        "The native nonfrozen entry runs acquisition and seals capture/task input materials for independent late registration. Later nonfrozen phases and post-import saved-development orchestration remain Python callers."
+        "The authority-directory form composes frozen, both live-acquisition profiles, and registered saved development through answers and the pre-gate handoff. The three origins use their own independent request and evidence pins.",
+        "Arbitrary historical modes and terminal acceptance remain outside the covered stage contracts.",
+        "Provider qualification, independent O08 receipt issuance and Python retirement remain open."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,
@@ -2316,6 +2389,14 @@
             }
           ],
           "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "library",
+          "crate": "ssx-infra",
+          "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_stage.rs",
+          "symbol": "Stage::run",
+          "platform": "linux",
+          "contract_boundary": "The authority-directory argument form of run-registered-stage composes independently admitted frozen, live acquisition and saved-development stages through the pre-gate handoff."
         }
       ],
       "required_o07_tests": [
@@ -2358,9 +2439,9 @@
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "The native nonfrozen phase builds ordered capture, research and navigation inputs and their digests for both registered profiles after complete acquisition. Arbitrary historical snapshot compatibility and independent late-registration verification remain outside this mapping.",
-        "The native operator composes profile-2 evidence through the pre-gate handoff. The end-to-end fixture is synthetic; the retained collection reader rechecks collector evidence but does not independently verify downstream archive origin or issue O08 receipts.",
-        "The saved-development CLI projects the original native-order cards with the historical source manifest and current stage identity. Arbitrary acquisition and live Python caller parity remain open."
+        "Both complete registered live-acquisition profiles and saved development produce the ordered selector, capture, research and navigation material used by the Linux coordinator. Invalid or incomplete acquisition stops before late registration.",
+        "Arbitrary historical input compatibility remains outside this mapping.",
+        "Provider qualification, independent O08 receipt issuance and Python retirement remain open."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,
@@ -2529,6 +2610,25 @@
             }
           ],
           "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "run-registered-stage",
+          "argument_contract": "--config PATH --config-sha256 SHA256 --checkout PATH --authority-directory PATH --authority-sha256 SHA256 --output-directory PATH (Linux)",
+          "help_line": "ssx-coverage-replay run-registered-stage --config PATH --config-sha256 SHA256 --checkout PATH --authority-directory PATH --authority-sha256 SHA256 --output-directory PATH (Linux)",
+          "platform": "linux",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_stage.rs",
+              "symbol": "Stage::run"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_authority.rs",
+              "symbol": "Authority::request"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
@@ -2559,7 +2659,9 @@
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "Frozen registered subset only; legacy import/saved-pool alternatives unverified."
+        "The Linux coordinator compiles the ordered selector input map from a qualified frozen collection, complete registered live acquisition or verified saved-development archive. The map and each operation still need independent admission.",
+        "Arbitrary legacy import and saved-pool variants remain unverified.",
+        "Provider qualification, independent O08 receipt issuance and Python retirement remain open."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,
@@ -2903,7 +3005,7 @@
           "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_stage.rs",
           "symbol": "Stage::run",
           "platform": "linux",
-          "contract_boundary": "Registered profile-2 coordinator invoked by the Linux authority-directory argument form. Independently admitted phases run in registered order and produce a structurally bound pre-gate handoff."
+          "contract_boundary": "The Linux authority-directory form executes independently admitted frozen, live-acquisition or saved-development stages in registered order and retains a digest-bound pre-gate handoff."
         },
         {
           "kind": "cli",
@@ -3006,17 +3108,20 @@
           "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/late_registration.rs",
           "platform": "unix"
+        },
+        {
+          "name": "saved_import::collection::tests::composed_saved_request_count_refuses_conflicting_counts_and_missing_archives",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_import_collection.rs",
+          "platform": "unix"
         }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "The Linux registered operator checks independent authority per phase. No terminal gate calculation, development-pass receipt, O08 authority issuance or product/study execution authorization.",
-        "Inconclusive acquisition/selector and terminal-incomplete capture stop before later children; ordinary capture source failures continue context and answer archival but leave the aggregate inconclusive with no gate credit.",
-        "The complete composition path uses synthetic fixtures; no recorded-provider origin or live qualification is claimed.",
-        "The native operator composes profile-2 evidence through the pre-gate handoff. The end-to-end fixture is synthetic; the retained collection reader rechecks collector evidence but does not independently verify downstream archive origin or issue O08 receipts.",
-        "Retained profile-2 replay and the admitted Linux phase order remain separate from post-import saved-development orchestration, legacy live-acquisition profiles and independent O08 issuance.",
-        "The native saved-development import reaches the verified late-registration input boundary. Saved-development selector and answer orchestration, older live-acquisition profiles, terminal gate calculation and independent O08 issuance remain open.",
-        "The native nonfrozen entry replaces acquisition and pipeline preparation with a sealed handoff for independent late registration. The succeeding nonfrozen capture, selector and answer stages remain open."
+        "The registered Linux command composes independently admitted execution through answers for frozen and both nonfrozen profiles. Saved development reuses verified historical capture and performs zero current acquisition or capture requests.",
+        "Terminal acquisition, capture or selector failures stop later phases. Ordinary retained source failures can support structural answer evidence while the overall stage stays inconclusive.",
+        "End-to-end tests use an isolated synthetic custodian and loopback peers. Real retained package formats have a separate importer differential. No semantic grades or terminal decisions are created.",
+        "Provider qualification, independent O08 receipt issuance and Python retirement remain open."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,

@@ -110,7 +110,7 @@ fn project_capture(owner: &Source, raw: &str) -> Result<Value, String> {
 }
 
 fn project(input: Input, pin: &str) -> Result<Value, String> {
-    project_inventory(input, pin, None)
+    project_inventory(input, pin, None, "coverage-source-capture-inventory/1")
 }
 
 pub(super) fn project_bound(
@@ -123,7 +123,27 @@ pub(super) fn project_bound(
     if input.stage_uuid != stage {
         return Err("frozen capture stage binding mismatch".into());
     }
-    project_inventory(input, pin, Some((manifest_pin, sources)))
+    project_inventory(
+        input,
+        pin,
+        Some((manifest_pin, sources)),
+        "coverage-source-capture-inventory/1",
+    )
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn project_saved(
+    input: Input,
+    manifest_pin: &str,
+    sources: &[Value],
+) -> Result<Value, String> {
+    let pin = input.inventory_sha256.clone();
+    project_inventory(
+        input,
+        &pin,
+        Some((manifest_pin, sources)),
+        "coverage-saved-source-capture-inventory/1",
+    )
 }
 
 pub(super) fn project_bound_raw(
@@ -144,6 +164,7 @@ fn project_inventory(
     input: Input,
     pin: &str,
     binding: Option<(&str, &[Value])>,
+    schema: &str,
 ) -> Result<Value, String> {
     if input.inventory_json.len() > MAX_INVENTORY_BYTES
         || digest(input.inventory_json.as_bytes()) != input.inventory_sha256
@@ -152,7 +173,7 @@ fn project_inventory(
     }
     let inventory: Inventory = serde_json::from_str(&input.inventory_json)
         .map_err(|_| "invalid capture inventory JSON")?;
-    if inventory.schema != "coverage-source-capture-inventory/1"
+    if inventory.schema != schema
         || inventory.stage_uuid != input.stage_uuid
         || !matches!(
             inventory.status.as_str(),

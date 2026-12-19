@@ -35,7 +35,9 @@ operation order, and task and arm bindings.
 ## Native frozen request
 
 Invoke either command with both `--native-request-sha256 SHA256` and
-`--native-executable-sha256 SHA256` for a registered profile-2 frozen stage.
+`--native-executable-sha256 SHA256` for a registered native stage. The Linux
+operator also supplies these pins for both nonfrozen acquisition profiles
+and registered saved development.
 Obtain the first digest from an independently verified copy of the exact
 canonical request bytes and the second from the qualified executable record.
 The verifier compares the executable pin with the running binary. Supply both
@@ -57,8 +59,12 @@ issuer response at
 `operator_handoff/<stage_uuid>/late-registration/responses/registration-1.receipt`.
 Only the task-input and source-capture manifest pins can change, and both must
 match the phase artifacts. The source-capture manifest must also match the
-retained capture stage. Omit this flag for native requests that use the initial
-registration and for historical Python requests.
+retained capture stage. Native nonfrozen and saved-development handoffs
+require the independent late-registration pin and an origin-matched capture
+inventory. A saved inventory binds the pinned historical package and the
+current import receipt with zero current search and capture calls. Native
+frozen requests that use the initial registration and historical Python
+requests omit this flag.
 
 The native bindings include the independently supplied
 `answer_pair_input_sha256` and a `native_runtime` object with exactly four

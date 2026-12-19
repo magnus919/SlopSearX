@@ -4733,6 +4733,133 @@ fn answer_stage_fixture_material_has_complete_wire_inventory() {
     }
 }
 
+#[cfg(unix)]
+fn saved_development_diagnostic_config(scratch: &Scratch) -> (PathBuf, String, Value) {
+    let (config_path, _, artifacts) = registered_frozen_v4_config(scratch, "development");
+    let mut config: Value = serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+    let mut protocol: Value =
+        serde_json::from_slice(&fs::read(&artifacts["protocol"]).unwrap()).unwrap();
+    let independent_pin = "a".repeat(64);
+    protocol["schema"] = json!("coverage-first-study-protocol/3");
+    protocol["pool_input_mode_by_stage"]["development"] = json!("saved-corpus/1");
+    protocol["inputs"]["source_artifact_reuse"] = json!("development-only");
+    protocol["saved_development_origin"] = json!({
+        "stage_uuid":"00968873-0cde-4173-902e-1e1d9f94ae52",
+        "source_revision":"b".repeat(40), "package_sha256":independent_pin,
+        "capture_producer_source_sha256":independent_pin,
+        "historical_grades_reused":false,"original_quality_credit":false,
+    });
+    let protocol = serde_json::to_vec(&protocol).unwrap();
+    fs::write(&artifacts["protocol"], &protocol).unwrap();
+    let mut registration: Value =
+        serde_json::from_slice(&fs::read(&artifacts["initial_registration"]).unwrap()).unwrap();
+    registration["pins"]["protocol"] = json!(sha256(&protocol));
+    let registration = serde_json::to_vec(&registration).unwrap();
+    fs::write(&artifacts["initial_registration"], &registration).unwrap();
+    config["initial_registration_sha256"] = json!(sha256(&registration));
+    config["saved_origin"] = json!({"expected_package_sha256":independent_pin});
+    config["private_paths"]
+        .as_object_mut()
+        .unwrap()
+        .remove("candidate_operator_token");
+    let bytes = serde_json::to_vec(&config).unwrap();
+    fs::write(&config_path, &bytes).unwrap();
+    (config_path, sha256(&bytes), config)
+}
+
+#[cfg(unix)]
+#[test]
+fn guarded_driver_inspection_refuses_saved_development_before_checkout() {
+    let scratch = Scratch::new();
+    let (config_path, config_pin, config) = saved_development_diagnostic_config(&scratch);
+    let diagnostic = invoke(&config_path, &config_pin);
+    assert!(
+        diagnostic.status.success(),
+        "{}",
+        String::from_utf8_lossy(&diagnostic.stderr)
+    );
+    let diagnostic: Value = serde_json::from_slice(&diagnostic.stdout).unwrap();
+    assert_eq!(
+        diagnostic["registered_plan"]["pool_input_mode"],
+        "saved-corpus/1"
+    );
+
+    let checkout = scratch.0.join("unopened-checkout");
+    let refusal = inspect_guarded_driver(&config_path, &config_pin, &checkout);
+    assert!(!refusal.status.success());
+    assert!(refusal.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&refusal.stderr);
+    assert!(
+        stderr.contains("guarded driver inspection does not support saved development"),
+        "{stderr}"
+    );
+    assert!(!checkout.exists());
+    for directory in config["directories"].as_object().unwrap().values() {
+        assert!(!Path::new(directory.as_str().unwrap()).exists());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn saved_development_answer_commands_require_native_and_late_registration_pins() {
+    let scratch = Scratch::new();
+    let (config_path, config_pin, config) = saved_development_diagnostic_config(&scratch);
+    let independent_pin = "a".repeat(64);
+    let binary = env!("CARGO_BIN_EXE_ssx-coverage-replay");
+    let registered = accepted_process(
+        Command::new(binary)
+            .args(["verify-operator-inputs", "--config"])
+            .arg(&config_path)
+            .args(["--config-sha256", &config_pin]),
+        "saved mode registration preflight",
+    );
+    assert_eq!(
+        registered["registered_plan"]["pool_input_mode"],
+        "saved-corpus/1"
+    );
+    for command in [
+        "inspect-answer-stage-handoff",
+        "execute-registered-answer-stage",
+    ] {
+        for (options, expected) in [
+            (
+                vec![],
+                "saved-development answer handoff requires native request and executable pins",
+            ),
+            (
+                vec![
+                    "--native-request-sha256",
+                    independent_pin.as_str(),
+                    "--native-executable-sha256",
+                    independent_pin.as_str(),
+                ],
+                "saved-development answer handoff requires an independent late registration pin",
+            ),
+        ] {
+            let result = Command::new(binary)
+                .env_clear()
+                .env("PATH", "/no-python-no-user-tools")
+                .args([command, "--config"])
+                .arg(&config_path)
+                .args(["--config-sha256", &config_pin, "--checkout"])
+                .arg(scratch.0.join("unopened-checkout"))
+                .arg("--answer-pair-input")
+                .arg(scratch.0.join("unopened-pair"))
+                .args(["--answer-pair-input-sha256", &independent_pin])
+                .args(options)
+                .output()
+                .unwrap();
+            assert!(!result.status.success(), "{command}");
+            assert!(result.stdout.is_empty(), "{command}");
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            assert!(stderr.contains(expected), "{command}: {stderr}");
+        }
+    }
+    for directory in config["directories"].as_object().unwrap().values() {
+        assert!(!Path::new(directory.as_str().unwrap()).exists());
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn inspect_answer_stage_handoff_cli_refuses_missing_or_duplicate_arguments() {

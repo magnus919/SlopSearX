@@ -362,11 +362,253 @@ impl Inputs {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(super) struct RegisteredImport {
+    pub(super) projection: Value,
+    pub(super) receipt_sha256: String,
+    pub(super) inventory_sha256: String,
+    pub(super) had_source_failures: bool,
+    files: BTreeMap<String, Vec<u8>>,
+}
+
+#[cfg(target_os = "linux")]
+impl RegisteredImport {
+    pub(super) fn publish(&self, output: &Path) -> Result<(), String> {
+        publish_import(output, &self.files)
+    }
+
+    pub(super) fn capture_evidence(&self, output: &Path) -> Result<(), String> {
+        super::operator_authority::create_private_directory(output)?;
+        for (name, raw) in &self.files {
+            let target = match name.as_str() {
+                "capture-manifest.json" => "source-manifest.json",
+                "capture-inventory.json" => "inventory.json",
+                "import-reference.json" | "import-receipt.json" => name,
+                name if name.starts_with("context-") => name,
+                _ => continue,
+            };
+            write_once(&output.join(target), raw)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn permit_bindings(
+    verified: &super::operator_inputs::VerifiedOperatorInputs,
+) -> Result<Value, String> {
+    let endpoint = verified.config["candidate_base_url"]
+        .as_str()
+        .ok_or("saved import candidate endpoint missing")?;
+    Ok(json!({
+        "stage_uuid": verified.config["stage_uuid"],
+        "packet_stage_uuid": verified.config["packet_stage_uuid"],
+        "source_revision": verified.checkout.source_revision,
+        "source_closure_sha256": verified.artifact_sha256["qualified_source_closure"],
+        "protocol_sha256": verified.artifact_sha256["protocol"],
+        "cohorts_sha256": verified.artifact_sha256["cohorts"],
+        "candidate_identity_sha256": verified.artifact_sha256["candidate_identity"],
+        "candidate_endpoint_sha256": digest(endpoint.trim_end_matches('/').as_bytes()),
+        "origin_package_sha256": verified.config["saved_origin"]["expected_package_sha256"],
+    }))
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn prepare_registered(
+    verified: &super::operator_inputs::VerifiedOperatorInputs,
+    permit: &[u8],
+    permit_pin: &str,
+    output: &Path,
+) -> Result<RegisteredImport, String> {
+    let receipt = strict_json(permit, true)?;
+    if receipt["bindings"] != permit_bindings(verified)?
+        || digest(permit) != permit_pin
+        || super::intent_replay::canonical(&receipt)? != permit
+    {
+        return Err("saved import permit differs from current registered authority".into());
+    }
+    let inputs = Inputs::from_registered_config(&verified.config, &receipt)?;
+    check_output(&inputs, output)?;
+    for root in [&inputs.collection, &inputs.capture] {
+        let directions = &verified.checkout.directories;
+        let stage = &inputs.stage.stage_uuid;
+        let stage_roots = [
+            "stage_inventory",
+            "operator_handoff",
+            "capture_receipts",
+            "selector_archive",
+            "answer_archive",
+        ];
+        if stage_roots.into_iter().any(|key| {
+            let current = directions[key].join(stage);
+            root.starts_with(&current) || current.starts_with(root)
+        }) || directions
+            .values()
+            .any(|directory| directory.starts_with(root))
+        {
+            return Err("saved origin archive overlaps current stage custody".into());
+        }
+    }
+    let acquisition_pin = digest(&verified.acquisition_manifest);
+    let schedule = super::acquisition::prepare(
+        &verified.acquisition_manifest,
+        &acquisition_pin,
+        &verified.acquisition_plan,
+    )?;
+    let (files, projection) = import(
+        &inputs,
+        &receipt,
+        permit_pin,
+        Some((&schedule, &acquisition_pin)),
+    )?;
+    let projection = projection.ok_or("saved import selector material missing")?;
+    let inventory = strict_json(&files["capture-inventory.json"], true)?;
+    Ok(RegisteredImport {
+        projection,
+        receipt_sha256: digest(&files["import-receipt.json"]),
+        inventory_sha256: digest(&files["capture-inventory.json"]),
+        had_source_failures: inventory["status"] == "complete-with-source-failures",
+        files,
+    })
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn verify_registered_capture(
+    root: &Path,
+    inventory: &Value,
+    stage: &str,
+    manifest_pin: &str,
+    import_pin: &str,
+    package_pin: &Value,
+) -> Result<(), String> {
+    let receipt = read_pinned_file(
+        &root.join("import-receipt.json"),
+        import_pin,
+        JSON_LIMIT,
+        true,
+    )?;
+    let receipt = strict_json(&receipt, true)?;
+    let rows = inventory["sources"]
+        .as_array()
+        .ok_or("saved capture rows missing")?;
+    let captured = rows
+        .iter()
+        .filter(|row| row["status"] == "captured")
+        .count();
+    let failed = rows
+        .iter()
+        .filter(|row| row["status"] == "source_response_failure")
+        .count();
+    let unattempted = rows.len() - captured - failed;
+    if inventory["schema"] != "coverage-saved-source-capture-inventory/1"
+        || inventory["capture_origin"] != "saved-corpus-import/1"
+        || inventory["stage_uuid"] != stage
+        || inventory["source_manifest_sha256"] != manifest_pin
+        || inventory["import_receipt_sha256"] != import_pin
+        || inventory["origin_stage_uuid"] == stage
+        || inventory["origin_stage_uuid"] != receipt["origin_stage_uuid"]
+        || inventory["origin_inventory_sha256"] != receipt["origin_capture_inventory_sha256"]
+        || inventory["status"]
+            != if failed == 0 {
+                "complete"
+            } else {
+                "complete-with-source-failures"
+            }
+        || inventory["quality_credit"] != false
+        || ["owned_http_calls", "health_calls", "scrape_calls"]
+            .into_iter()
+            .any(|key| inventory[key] != 0)
+        || inventory["source_count"] != rows.len()
+        || inventory["captured_count"] != captured
+        || inventory["failed_count"] != failed
+        || inventory["unattempted_count"] != unattempted
+        || receipt["schema"] != IMPORT_SCHEMA
+        || receipt["status"] != "verified-for-fresh-grading"
+        || receipt["stage_uuid"] != stage
+        || receipt["origin_package_sha256"] != *package_pin
+        || receipt["derived_capture_manifest_sha256"] != manifest_pin
+        || receipt["source_revision"] != inventory["source_revision"]
+        || receipt["protocol_sha256"] != inventory["protocol_sha256"]
+        || receipt["cohorts_sha256"] != inventory["cohorts_sha256"]
+        || receipt["source_rows"] != rows.len()
+        || receipt["captured_contexts"] != captured
+        || receipt["source_failures"] != failed
+        || receipt["historical_scrape_calls"] != captured + failed
+        || receipt["historical_health_calls"] != 1
+        || receipt["historical_capture_calls"] != captured + failed + 1
+        || receipt["current_capture_calls"] != 0
+        || receipt["current_search_calls"] != 0
+    {
+        return Err(
+            "saved capture provenance or call accounting conflicts with its import receipt".into(),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn project_registered_capture(
+    root: &Path,
+    stage: &str,
+    manifest_pin: &str,
+    inventory_pin: &str,
+    import_pin: &str,
+    package_pin: &Value,
+    manifest: &Value,
+) -> Result<Value, String> {
+    private_directory(root)?;
+    let raw = read_pinned_file(&root.join("inventory.json"), inventory_pin, 4_000_000, true)?;
+    let inventory = strict_json(&raw, true)?;
+    verify_registered_capture(
+        root,
+        &inventory,
+        stage,
+        manifest_pin,
+        import_pin,
+        package_pin,
+    )?;
+    let mut artifacts = BTreeMap::new();
+    let rows = inventory["sources"]
+        .as_array()
+        .ok_or("saved capture rows missing")?;
+    for (position, row) in rows.iter().enumerate() {
+        if row["status"] == "captured" {
+            let name = format!("context-{:04}.json", position + 1);
+            let pin = row["context_artifact_sha256"]
+                .as_str()
+                .ok_or("saved context pin missing")?;
+            if row["context_artifact"] != name {
+                return Err("saved capture context archive order mismatch".into());
+            }
+            let bytes = read_pinned_file(&root.join(&name), pin, 64_000, true)?;
+            artifacts.insert(
+                name,
+                String::from_utf8(bytes).map_err(|_| "saved context UTF-8 invalid")?,
+            );
+        }
+    }
+    super::capture_contexts::project_saved(
+        super::capture_contexts::Input {
+            stage_uuid: stage.into(),
+            inventory_json: String::from_utf8(raw).map_err(|_| "saved inventory UTF-8 invalid")?,
+            inventory_sha256: inventory_pin.into(),
+            context_artifacts: artifacts,
+        },
+        manifest_pin,
+        manifest["sources"]
+            .as_array()
+            .ok_or("registered saved capture sources missing")?,
+    )
+}
+
+type ImportDocuments = (BTreeMap<String, Vec<u8>>, Option<Value>);
+
 fn import(
     inputs: &Inputs,
     receipt: &Value,
     receipt_pin: &str,
-) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    registered: Option<(&Value, &str)>,
+) -> Result<ImportDocuments, String> {
     let (bindings, stage_cohorts) = inputs.validate(receipt)?;
     let origin = &inputs.origin;
     let rows = verify_import_package(
@@ -386,6 +628,7 @@ fn import(
         &Archive::new(&inputs.collection, &rows, "collection"),
         inputs,
         &stage_cohorts,
+        registered.map(|(schedule, _)| schedule),
     )?;
     let captured = capture::verify(
         &Archive::new(&inputs.capture, &rows, "capture"),
@@ -444,7 +687,7 @@ fn import(
         );
     let receipt_bytes = canonical_line(&receipt)?;
     let import_pin = digest(&receipt_bytes);
-    let inventory = json!({
+    let mut inventory = json!({
         "schema": "coverage-saved-source-capture-inventory/1",
         "stage_uuid": inputs.stage.stage_uuid, "source_revision": inputs.stage.source_revision,
         "source_manifest_sha256": manifest_pin, "protocol_sha256": inputs.stage.protocol_sha256,
@@ -456,6 +699,23 @@ fn import(
         "failed_count": captured.failed, "unattempted_count": captured.rows.len() - captured.attempts,
         "sources": captured.rows,
     });
+    if registered.is_some() {
+        for row in inventory["sources"]
+            .as_array_mut()
+            .ok_or("saved capture rows missing")?
+        {
+            if row["status"] == "captured" {
+                let name = row["context_artifact"]
+                    .as_str()
+                    .ok_or("saved context archive missing")?;
+                let raw = captured
+                    .contexts
+                    .get(name)
+                    .ok_or("saved context archive missing")?;
+                row["context_artifact_sha256"] = json!(digest(raw));
+            }
+        }
+    }
     let inventory_bytes = canonical_line(&inventory)?;
     let reference = json!({
         "schema": "coverage-saved-corpus-import-reference/1",
@@ -476,7 +736,21 @@ fn import(
         ),
         ("import-receipt.json".into(), receipt_bytes),
     ]);
-    Ok(files)
+    let projection = match (registered, collection.selector) {
+        (Some((_, manifest_pin)), Some(selector)) => Some(selector.finish(
+            pipeline,
+            manifest_pin,
+            &collection.index_pin,
+            json!({
+                "pool_input_mode": "saved-corpus/1",
+                "import_receipt_sha256": import_pin,
+                "origin_package_sha256": origin.package_sha256,
+                "origin_stage_uuid": origin.stage_uuid,
+            }),
+        )?),
+        _ => None,
+    };
+    Ok((files, projection))
 }
 
 pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
@@ -535,6 +809,12 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
         serde_json::from_value(input).map_err(|error| error.to_string())?
     };
     let output = Path::new(output_path);
+    check_output(&input, output)?;
+    let (files, _) = import(&input, &permit, permit_pin, None)?;
+    publish_import(output, &files)
+}
+
+fn check_output(input: &Inputs, output: &Path) -> Result<(), String> {
     let parent = output.parent().ok_or("saved import output has no parent")?;
     absolute_path(parent)?;
     private_directory(parent)?;
@@ -546,12 +826,15 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
     {
         return Err("saved import requires a fresh directory outside input custody".into());
     }
-    let files = import(&input, &permit, permit_pin)?;
+    Ok(())
+}
+
+fn publish_import(output: &Path, files: &BTreeMap<String, Vec<u8>>) -> Result<(), String> {
     DirBuilder::new()
         .mode(0o700)
         .create(output)
         .map_err(|error| error.to_string())?;
-    for (name, bytes) in &files {
+    for (name, bytes) in files {
         if name != "import-reference.json" {
             write_once(&output.join(name), bytes)?;
         }
@@ -605,6 +888,12 @@ mod tests {
             "saved import requires canonical absolute input paths"
         );
         permit["bindings"]["origin_package_sha256"] = json!("c".repeat(64));
+        assert_eq!(
+            inputs.validate(&permit).unwrap_err(),
+            "independent saved import permit does not match registration"
+        );
+        permit["bindings"]["origin_package_sha256"] = json!(pin);
+        permit["scope"] = json!("source-acquisition");
         assert_eq!(
             inputs.validate(&permit).unwrap_err(),
             "independent saved import permit does not match registration"

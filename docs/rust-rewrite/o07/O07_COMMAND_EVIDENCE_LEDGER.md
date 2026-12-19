@@ -209,10 +209,12 @@ This replaces the paired-material preparation branch of
 `coverage_stage_orchestration._prepare_answer_tasks`, the associated
 `coverage_consumer_inputs` projections, and the retained selector
 reconstruction needed by that branch in the native profile-2 operator path.
-The live selector dispatcher, orchestration after nonfrozen acquisition or
-saved-development import, and #941 authority remain open. The current
-registered confirmation cohort with one check per facet still fails the
-existing check-count contract.
+The authority-directory form of `run-registered-stage` also composes both
+registered nonfrozen profiles and saved development through selector replay,
+pairing and native answer execution. Saved development verifies the origin
+archives, reconciles historical request counters and reuses captured context
+with zero current search or capture calls. The independent #941 authority
+and existing confirmation check-count contract still apply.
 
 The deterministic retained fixture uses the native collection and capture
 artifact writers and the production selector file formats, with synthetic raw

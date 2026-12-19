@@ -1,4 +1,4 @@
-//! Run an admitted profile-2 stage using native executors and independent receipts.
+//! Run registered stages using native executors and independent receipts.
 
 use super::{
     LIVE_ACQUISITION_USAGE, OPERATOR_STAGE_USAGE, acquisition_execution,
@@ -6,14 +6,14 @@ use super::{
     answer_stage::{OperatorAnswer, execute_operator_answer},
     capture_live, capture_schedule, frozen_collection_selector, frozen_pipeline,
     frozen_pools::write_once,
-    late_registration, offline_stage,
+    late_registration, live_acquisition, offline_stage,
     operator_authority::{
         Authority, Scope, absolute_private_directory, create_private_directory, publish_document,
     },
     operator_checkout,
-    operator_inputs::VerifiedOperatorInputs,
+    operator_inputs::{PoolInputMode, VerifiedOperatorInputs},
     private_artifacts::read_private_file,
-    retained_pairs, selector_stage,
+    retained_pairs, saved_import, selector_stage,
     transport::{digest, is_digest},
 };
 use serde_json::{Value, json};
@@ -98,8 +98,32 @@ struct Stage<'a> {
 
 struct Collection {
     projection: Value,
-    admission_pin: String,
-    evidence_pin: String,
+    origin: CollectionOrigin,
+}
+
+enum CollectionOrigin {
+    Frozen { admission: String, evidence: String },
+    Live { terminal: String },
+    Saved(saved_import::RegisteredImport),
+}
+
+impl CollectionOrigin {
+    fn add_binding(&self, mut bindings: Value) -> Value {
+        match self {
+            Self::Frozen { evidence, .. } => {
+                bindings["frozen_pool_evidence_sha256"] = json!(evidence)
+            }
+            Self::Live { terminal } => {
+                bindings["pool_input_mode"] = json!(PoolInputMode::LiveAcquisition.as_str());
+                bindings["acquisition_execution_sha256"] = json!(terminal);
+            }
+            Self::Saved(imported) => {
+                bindings["pool_input_mode"] = json!(PoolInputMode::SavedDevelopment.as_str());
+                bindings["import_receipt_sha256"] = json!(imported.receipt_sha256);
+            }
+        }
+        bindings
+    }
 }
 
 struct Registration {
@@ -111,10 +135,14 @@ struct Registration {
 
 struct Capture {
     inventory_pin: String,
+    live: Option<LiveCapture>,
+    had_source_failures: bool,
+}
+
+struct LiveCapture {
     qualification_pin: String,
     producer_pin: String,
     transport_pin: String,
-    had_source_failures: bool,
 }
 
 fn private_json(path: &Path, limit: usize) -> Result<(Value, Vec<u8>), String> {
@@ -150,24 +178,27 @@ fn overlap(left: &Path, right: &Path) -> bool {
 }
 
 impl<'a> Stage<'a> {
-    fn preflight(options: Options<'a>, frozen: bool) -> Result<Self, String> {
+    fn preflight(options: Options<'a>, acquisition_only: bool) -> Result<Self, String> {
         let verified = super::operator_inputs::verify(options.config, options.config_pin)?;
-        if frozen {
-            if !verified.checkout.frozen_pool_mode
-                || verified.config.get("native_frozen_collection").is_none()
-            {
-                return Err(
-                    "admitted native operator requires registered profile-2 frozen collection"
-                        .into(),
-                );
-            }
-        } else if verified.checkout.frozen_pool_mode {
+        let frozen = verified.pool_mode == PoolInputMode::FrozenPool;
+        if acquisition_only && verified.pool_mode != PoolInputMode::LiveAcquisition {
             return Err("registered live acquisition requires live-acquisition/1".into());
         }
-        let capture_ca_bundle = verified.config["private_paths"]["capture_ca_bundle"]
-            .as_str()
-            .map(|path| read_private_file(Path::new(path), super::capture_http::MAX_CA_BYTES, true))
-            .transpose()?;
+        if frozen && verified.config.get("native_frozen_collection").is_none() {
+            return Err(
+                "admitted native operator requires registered profile-2 frozen collection".into(),
+            );
+        }
+        let capture_ca_bundle = if verified.pool_mode == PoolInputMode::SavedDevelopment {
+            None
+        } else {
+            verified.config["private_paths"]["capture_ca_bundle"]
+                .as_str()
+                .map(|path| {
+                    read_private_file(Path::new(path), super::capture_http::MAX_CA_BYTES, true)
+                })
+                .transpose()?
+        };
         if let Some(bytes) = capture_ca_bundle.as_deref() {
             super::capture_http::scoped_roots(bytes)?;
         }
@@ -180,7 +211,7 @@ impl<'a> Stage<'a> {
             &verified.checkout.source_revision,
             &verified.checkout.paths,
             &verified.checkout.material_bytes,
-            verified.checkout.frozen_pool_mode,
+            verified.pool_mode.permits_retained_rerank(),
             verified.checkout.source_pins.as_ref(),
         )
         .map_err(str::to_string)?;
@@ -295,6 +326,64 @@ impl<'a> Stage<'a> {
     }
 
     async fn collect(&mut self) -> Result<Collection, String> {
+        let stage_root = self.root("stage_inventory").join(self.id());
+        match self.verified.pool_mode {
+            PoolInputMode::FrozenPool => self.collect_frozen().await,
+            PoolInputMode::LiveAcquisition => {
+                let projection = live_acquisition::run_for_stage(
+                    &self.verified,
+                    &self.authority,
+                    &stage_root,
+                    &self.outbound,
+                    &self.options.output.join("live-acquisition-inputs"),
+                )
+                .await?;
+                let origin = &projection["origin"];
+                let terminal = sha_field(origin, "acquisition_execution_sha256")?.to_owned();
+                self.phase("acquisition", origin.clone())?;
+                Ok(Collection {
+                    projection,
+                    origin: CollectionOrigin::Live { terminal },
+                })
+            }
+            PoolInputMode::SavedDevelopment => {
+                let approved = self
+                    .authority
+                    .request(
+                        &self.outbound,
+                        Scope::SavedImport,
+                        json!({"pool_input_mode":self.verified.pool_mode.as_str(),
+                        "permit_bindings":saved_import::permit_bindings(&self.verified)?}),
+                        &["permit.json"],
+                    )
+                    .await?;
+                let output = self.options.output.join("saved-corpus-import");
+                let mut imported = saved_import::prepare_registered(
+                    &self.verified,
+                    &approved.read("permit.json", 16_384)?,
+                    approved.pin("permit.json")?,
+                    &output,
+                )?;
+                imported.publish(&output)?;
+                let projection = imported.projection.take();
+                self.phase(
+                    "acquisition",
+                    json!({
+                        "pool_input_mode": self.verified.pool_mode.as_str(),
+                        "authority_response_sha256": approved.response_sha256,
+                        "import_receipt_sha256": imported.receipt_sha256,
+                        "physical_search_requests": 0,
+                    }),
+                )?;
+                Ok(Collection {
+                    projection,
+                    origin: CollectionOrigin::Saved(imported),
+                })
+            }
+        }
+    }
+
+    async fn collect_frozen(&mut self) -> Result<Collection, String> {
         let manifest_pin = digest(&self.verified.acquisition_manifest);
         let stage_root = self.root("stage_inventory").join(self.id());
         let collection_root = stage_root.join("collection");
@@ -351,8 +440,10 @@ impl<'a> Stage<'a> {
         )?;
         Ok(Collection {
             projection: projection?,
-            admission_pin: output.admission_sha256,
-            evidence_pin,
+            origin: CollectionOrigin::Frozen {
+                admission: output.admission_sha256,
+                evidence: evidence_pin,
+            },
         })
     }
 
@@ -375,12 +466,11 @@ impl<'a> Stage<'a> {
         let approval = self.authority.request(
             &self.outbound,
             Scope::LateRegistration,
-            json!({
+            collection.origin.add_binding(json!({
                 "initial_registration_sha256":self.verified.artifact_sha256["initial_registration"],
-                "frozen_pool_evidence_sha256":collection.evidence_pin,
                 "source_capture_manifest_sha256":digest(&manifest),
                 "task_input_manifest_sha256":digest(task_manifest.as_bytes()),
-            }),
+            })),
             &["registration-1.receipt"],
         ).await?;
         let raw = approval.read("registration-1.receipt", JSON_LIMIT)?;
@@ -415,7 +505,29 @@ impl<'a> Stage<'a> {
         })
     }
 
-    async fn capture(&mut self, registration: &Registration) -> Result<Capture, String> {
+    async fn capture(
+        &mut self,
+        collection: &Collection,
+        registration: &Registration,
+    ) -> Result<Capture, String> {
+        if let CollectionOrigin::Saved(imported) = &collection.origin {
+            let root = self.root("capture_receipts").join(self.id());
+            imported.capture_evidence(&root)?;
+            self.phase(
+                "source-capture",
+                json!({
+                    "pool_input_mode": self.verified.pool_mode.as_str(),
+                    "import_receipt_sha256": imported.receipt_sha256,
+                    "capture_inventory_sha256": imported.inventory_sha256,
+                    "physical_capture_requests": 0,
+                }),
+            )?;
+            return Ok(Capture {
+                inventory_pin: imported.inventory_sha256.clone(),
+                live: None,
+                had_source_failures: imported.had_source_failures,
+            });
+        }
         let manifest_pin = sha_field(&registration.value["pins"], "source_capture_manifest")?;
         let protocol_pin = &self.verified.artifact_sha256["protocol"];
         let source_pin = capture_live::source_sha256()?;
@@ -483,9 +595,11 @@ impl<'a> Stage<'a> {
         }
         Ok(Capture {
             inventory_pin: sha_field(&outcome.report, "inventory_sha256")?.into(),
-            qualification_pin,
-            producer_pin: source_pin,
-            transport_pin,
+            live: Some(LiveCapture {
+                qualification_pin,
+                producer_pin: source_pin,
+                transport_pin,
+            }),
             had_source_failures: outcome.report["status"] == "complete-with-source-failures",
         })
     }
@@ -543,13 +657,12 @@ impl<'a> Stage<'a> {
             .request(
                 &self.outbound,
                 Scope::Selector,
-                json!({
+                collection.origin.add_binding(json!({
                     "active_registration_sha256":registration.pin,
-                    "frozen_pool_evidence_sha256":collection.evidence_pin,
                     "reference_grade_receipt_sha256":reference_pin,
                     "selector_stage_inputs_sha256":digest(&native_inputs),
                     "operation_input_map":plan.approval_material(),
-                }),
+                })),
                 &["input-map.json", "map-admission.json", "permits.json"],
             )
             .await?;
@@ -579,25 +692,44 @@ impl<'a> Stage<'a> {
         reference_pin: &str,
         selector_pin: &str,
     ) -> Result<retained_pairs::PairArtifacts, String> {
-        let pins_raw = frozen_pipeline::canonical_line(&json!({
-            "schema":"slopsearx-coverage-retained-pair-input/1",
-            "stage_uuid":self.id(),
-            "source_revision":self.verified.checkout.source_revision,
-            "active_registration_sha256":registration.pin,
-            "collection_admission_sha256":collection.admission_pin,
-            "collection_evidence_sha256":collection.evidence_pin,
-            "capture_inventory_sha256":capture.inventory_pin,
-            "capture_qualification_sha256":capture.qualification_pin,
-            "capture_producer_sha256":capture.producer_pin,
-            "capture_transport_sha256":capture.transport_pin,
-            "reference_grade_receipt_sha256":reference_pin,
-            "selector_terminal_sha256":selector_pin,
-        }))?;
-        let pin = digest(&pins_raw);
-        let input = self.options.output.join("retained-pair-input.json");
-        publish_document(self.options.output, "retained-pair-input.json", &pins_raw)?;
-        let pins = retained_pairs::EvidencePins::read(&input, &pin, &self.verified.config)?;
-        let pairs = retained_pairs::prepare(&self.verified, &pins, &pin).await?;
+        let pairs = if let CollectionOrigin::Frozen {
+            admission,
+            evidence,
+        } = &collection.origin
+        {
+            let live = capture
+                .live
+                .as_ref()
+                .ok_or("frozen collection capture evidence missing")?;
+            let pins_raw = frozen_pipeline::canonical_line(&json!({
+                "schema":"slopsearx-coverage-retained-pair-input/1",
+                "stage_uuid":self.id(),
+                "source_revision":self.verified.checkout.source_revision,
+                "active_registration_sha256":registration.pin,
+                "collection_admission_sha256":admission,
+                "collection_evidence_sha256":evidence,
+                "capture_inventory_sha256":capture.inventory_pin,
+                "capture_qualification_sha256":live.qualification_pin,
+                "capture_producer_sha256":live.producer_pin,
+                "capture_transport_sha256":live.transport_pin,
+                "reference_grade_receipt_sha256":reference_pin,
+                "selector_terminal_sha256":selector_pin,
+            }))?;
+            let pin = digest(&pins_raw);
+            let input = self.options.output.join("retained-pair-input.json");
+            publish_document(self.options.output, "retained-pair-input.json", &pins_raw)?;
+            let pins = retained_pairs::EvidencePins::read(&input, &pin, &self.verified.config)?;
+            retained_pairs::prepare(&self.verified, &pins, &pin).await?
+        } else {
+            self.prepare_composed_pairs(
+                collection,
+                registration,
+                capture,
+                reference_pin,
+                selector_pin,
+            )
+            .await?
+        };
         for (name, raw) in [
             ("answer-pairs-input.json", &pairs.pair_bytes),
             ("answer-task-material.json", &pairs.material),
@@ -616,6 +748,81 @@ impl<'a> Stage<'a> {
             }),
         )?;
         Ok(pairs)
+    }
+
+    async fn prepare_composed_pairs(
+        &self,
+        collection: &Collection,
+        registration: &Registration,
+        capture: &Capture,
+        reference_pin: &str,
+        selector_pin: &str,
+    ) -> Result<retained_pairs::PairArtifacts, String> {
+        let root = self.root("capture_receipts").join(self.id());
+        let pipeline = &collection.projection["pipeline"];
+        let manifest = frozen_pipeline::canonical_line(&pipeline["capture_manifest"])?;
+        let pin = digest(&manifest);
+        if pipeline["capture_manifest_sha256"] != pin
+            || registration.value["pins"]["source_capture_manifest"] != pin
+            || read_private_file(
+                &root.join("source-manifest.json"),
+                capture_schedule::MAX_MANIFEST_BYTES,
+                true,
+            )? != manifest
+        {
+            return Err(
+                "capture archive differs from the independently registered source manifest".into(),
+            );
+        }
+        let contexts = match (&collection.origin, &capture.live) {
+            (CollectionOrigin::Live { .. }, Some(live)) => {
+                retained_pairs::capture_context_projection(
+                    &self.verified,
+                    &retained_pairs::LiveCapturePins {
+                        stage_uuid: self.id(),
+                        source_revision: &self.verified.checkout.source_revision,
+                        inventory_sha256: &capture.inventory_pin,
+                        qualification_sha256: &live.qualification_pin,
+                        producer_sha256: &live.producer_pin,
+                        transport_sha256: &live.transport_pin,
+                    },
+                    pipeline,
+                    &root,
+                    &manifest,
+                )?
+            }
+            (CollectionOrigin::Saved(imported), None) => saved_import::project_registered_capture(
+                &root,
+                self.id(),
+                &pin,
+                &capture.inventory_pin,
+                &imported.receipt_sha256,
+                &self.verified.config["saved_origin"]["expected_package_sha256"],
+                &pipeline["capture_manifest"],
+            )?,
+            _ => {
+                return Err(
+                    "capture evidence does not match the registered acquisition origin".into(),
+                );
+            }
+        };
+        retained_pairs::check_reference_closure(&self.verified, reference_pin)?;
+        retained_pairs::assemble(
+            &self.verified,
+            &collection.projection,
+            pipeline,
+            &contexts,
+            registration.value.clone(),
+            retained_pairs::PairPins {
+                inventory: &capture.inventory_pin,
+                terminal: selector_pin,
+                registration: &registration.pin,
+            },
+            collection
+                .origin
+                .add_binding(json!({"reference_grade_receipt_sha256":reference_pin})),
+        )
+        .await
     }
 
     async fn answer(
@@ -669,7 +876,7 @@ impl<'a> Stage<'a> {
     async fn run_phases(&mut self) -> Result<(), String> {
         let collection = self.collect().await?;
         let registration = self.late_registration(&collection).await?;
-        let capture = self.capture(&registration).await?;
+        let capture = self.capture(&collection, &registration).await?;
         let reference_pin = self.reference_closure(&registration, &capture).await?;
         let selector_pin = self
             .selector(&collection, &registration, &reference_pin)
@@ -726,13 +933,13 @@ impl<'a> Stage<'a> {
 }
 
 pub(super) async fn cli(args: &[OsString]) -> Result<(), String> {
-    Stage::preflight(Options::parse(args, OPERATOR_STAGE_USAGE)?, true)?
+    Stage::preflight(Options::parse(args, OPERATOR_STAGE_USAGE)?, false)?
         .run()
         .await
 }
 
 pub(super) async fn live_acquisition_cli(args: &[OsString]) -> Result<(), String> {
-    let stage = Stage::preflight(Options::parse(args, LIVE_ACQUISITION_USAGE)?, false)?;
+    let stage = Stage::preflight(Options::parse(args, LIVE_ACQUISITION_USAGE)?, true)?;
     let stage_root = stage.root("stage_inventory").join(stage.id());
     super::live_acquisition::run(
         &stage.verified,

@@ -74,10 +74,10 @@ nonzero. Invalid bindings refuse the command without a final handoff. An
 existing output directory is refused, including a retry against a prior
 partial or final directory.
 
-## Independently admitted profile-2 execution on Linux
+## Independently admitted execution on Linux
 
-The native executor for a separately admitted profile-2 frozen registration
-uses the same command with a different input form.
+The authority-directory form supports frozen profile 2, registered nonfrozen
+profiles 1 and 2, and registered saved development.
 
 ```text
 ssx-coverage-replay run-registered-stage \
@@ -88,8 +88,11 @@ ssx-coverage-replay run-registered-stage \
 
 The operator checks the exact registered config, checkout and cohort before
 writing requests or claiming an execution. The existing C27 confirmation
-refusal applies here. Configure a native frozen collector, a fresh stage
-identity and disjoint private custody and output directories. The native
+refusal applies here. Give each invocation a fresh stage identity and disjoint
+private custody and output directories. Frozen registrations require the native
+collector binding. Saved development requires a pinned protocol-v3
+`saved-corpus/1` development registration, distinct saved-origin archives and
+the independent import permit. The native
 binary requires no Python runtime. Existing registrations still verify their
 historical source bytes, including the legacy files named in their source
 closure. The independently recorded control pin
@@ -115,9 +118,11 @@ digests. Publish the one-line digest in `response.sha256` last.
 
 | Scope | Independently supplied files or bindings |
 | --- | --- |
-| `acquisition` | `descriptor.json` and its associated native manifest, plan, permit, candidate identity, and clock |
+| `acquisition` with frozen pools | `descriptor.json` and its associated native manifest, plan, permit, candidate identity, and clock |
+| `acquisition` with either nonfrozen profile | `permit.json` for the registered source acquisition manifest and plan, with the shared one-shot acquisition lease |
+| `saved-corpus-import` | `permit.json` for the current development identity and exact historical package digest |
 | `late-registration` | `registration-1.receipt`, against the derived task and source capture manifests |
-| `source-capture` | `descriptor.json`, `qualification.json` and the existing native permit and clock artifacts |
+| `source-capture` | `descriptor.json`, `qualification.json` and the existing native permit and clock artifacts for frozen and nonfrozen live acquisition. Saved development reuses audited contexts without this request. |
 | `reference-closure` | `grade-closure-receipt.json` pin for the original O08 receipt in the registered grader root |
 | `selector` | `input-map.json`, `map-admission.json`, and `permits.json` binding one canonical permit per registered operation in order |
 | `answer-execution` | `request.json` and `permit.receipt` pins for the custodian's existing native answer handoff request and artifacts |
@@ -133,9 +138,13 @@ This exchange does not authenticate a remote signer or create independent
 authority itself.
 
 The operator owns dispatch ordering and does not retry an already claimed
-selector operation. It derives the paired answer input by rereading the
-retained collection, capture and selector artifacts through the same
-verifiers as the standalone retained-pair command. Capture can use the
+selector operation. Frozen stages preserve the existing frozen evidence
+binding. Live acquisition binds the exact acquisition terminal, ordered pool
+archive and physical request ledger. Saved development binds the current
+import receipt to the separately pinned historical collection, response and
+capture package. Late registration and selector admission each bind the
+origin-specific evidence digest. The operator replays the selector and verifies
+every captured context before deriving the paired answer input. Capture can use the
 system-default trust roots or exact private PEM certificate bytes bound to
 the approved capture qualification and permit. Custom roots are used only
 by the capture client. Its archive records the trust mode and pin.
@@ -145,11 +154,11 @@ digests, and the resulting pre-gate handoff. Missing phase authority and
 terminal-incomplete provider operations leave later work uninvoked. Ordinary
 capture source failures allow later structural evidence collection while the
 stage remains inconclusive. Assessment grading, final gate calculation and
-authority issuance remain #941 work. The nonfrozen `live-acquisition/1`
-profiles use [registered live acquisition](O07_COMMAND_EVIDENCE_LEDGER.md#registered-nonfrozen-acquisition-and-late-registration-inputs)
-for native acquisition and late-registration input preparation. Saved-development
-import retains its separate prospective contract. Retained frozen profile-2
-collection replay uses the offline form above.
+authority issuance remain #941 work. The standalone nonfrozen acquisition,
+saved-development import and retained frozen replay commands retain their
+own invocation contracts. The saved-development operator records historical
+counts separately from its zero current search and capture calls. Its selector
+and answer execution still require fresh independent permits.
 
 ### Hosted positive execution proof
 
@@ -166,7 +175,9 @@ destination.
 
 The runtime artifact `O07-operator` includes the exact source and executable
 pins, request and response digests, phase reports, observed operation counts,
-and the terminal receipt for each scheduled phase. The test requires all
+and the terminal receipt for each scheduled phase. Separate reports identify
+both complete nonfrozen profiles and fresh selector and answer execution
+after saved-development import. The test requires all
 acquisition requests and 18 answer requests and reconciles the actual capture
 and selector wire results with the archived response receipts in registered
 order. The retained fixture evidence carries synthetic provenance, no
