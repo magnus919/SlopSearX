@@ -186,7 +186,7 @@ fn packaged_evidence(result: &Value, server: &Path) -> Result<()> {
     let credential = &result["credential"];
     let budget = &result["budget"];
     if Path::new(field(result, "server_binary")?) != server
-        || result["graceful_joins"] != 2
+        || result["graceful_joins"] != 1
         || date
             != &json!({
                 "status":200,"published_dates":["2024-02-29"],"engine_status":"ok","enforcement":"enforced",
@@ -204,6 +204,12 @@ fn packaged_evidence(result: &Value, server: &Path) -> Result<()> {
         || budget["changed"] != json!([1, "paid", 0])
         || budget["before"] != json!({"status":200,"engine":"openalex","coverage_warning":true})
         || budget["after"] != budget["before"]
+        || budget["source_reads"] != 1
+        || budget["in_process_joins"] != 2
+        || budget["context_before"] != json!({"engines":["openalex"],"coverage_warning":true})
+        || budget["context_after"] != budget["context_before"]
+        || budget["context_restart"] != json!({"engines":["brave"],"coverage_warning":false})
+        || budget["live_reresolve_engines"] != json!(["brave"])
         || budget["restart"] != json!({"status":200,"engine":"brave","coverage_warning":false})
         || budget["outbound"]
             != json!([
