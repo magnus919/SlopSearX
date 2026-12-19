@@ -3,10 +3,11 @@ use super::custody::{Mode, directory, hash_file, read};
 use crate::coverage_evidence_contract::{portable_source_path, sha256_hex, valid_sha256};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{
-    io::{BufRead, BufReader, Read, Write},
-    path::Path,
-    process::{Command, Stdio},
+use std::{fs, path::Path, process::Stdio, time::Duration};
+use tokio::{
+    io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
+    process::{Child, Command},
+    time::{error::Elapsed, timeout},
 };
 
 type Result<T> = std::result::Result<T, String>;
@@ -15,6 +16,9 @@ const MAX_GIT_OUTPUT: u64 = 4 * 1024 * 1024;
 const MAX_SOURCE_FILE: u64 = 64 * 1024 * 1024;
 const MAX_SOURCE_TOTAL: u64 = 768 * 1024 * 1024;
 const MAX_SOURCE_FILES: usize = 20_000;
+const GIT_METADATA_TIMEOUT: Duration = Duration::from_secs(15);
+const GIT_BATCH_TIMEOUT: Duration = Duration::from_secs(120);
+const GIT_REAP_TIMEOUT: Duration = Duration::from_secs(3);
 
 fn git(root: &Path) -> Command {
     let mut command = Command::new("/usr/bin/git");
@@ -26,8 +30,19 @@ fn git(root: &Path) -> Command {
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_NO_REPLACE_OBJECTS", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_PROTOCOL_FROM_USER", "0")
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .env("GIT_ATTR_NOSYSTEM", "1")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .args([
+            "--no-pager",
+            "--no-replace-objects",
+            "-c",
+            "protocol.allow=never",
+            "-c",
+            "core.hooksPath=/dev/null",
             "-c",
             "core.fsmonitor=false",
             "-c",
@@ -36,60 +51,131 @@ fn git(root: &Path) -> Command {
             "core.ignoreStat=false",
         ])
         .stdin(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
     command
 }
 
-fn output(mut command: Command, limit: u64) -> Result<Vec<u8>> {
+async fn complete_git<T>(
+    child: &mut Child,
+    result: std::result::Result<Result<T>, Elapsed>,
+    timeout_message: &str,
+) -> Result<T> {
+    let error = match result {
+        Ok(Ok(value)) => return Ok(value),
+        Ok(Err(error)) => error,
+        Err(_) => timeout_message.to_owned(),
+    };
+    let _ = child.start_kill();
+    if !matches!(timeout(GIT_REAP_TIMEOUT, child.wait()).await, Ok(Ok(_))) {
+        return Err(format!(
+            "{error}; source Git process did not reap within its cleanup window"
+        ));
+    }
+    Err(error)
+}
+
+async fn output(mut command: Command, limit: u64, input: Option<Vec<u8>>) -> Result<Vec<u8>> {
+    if input.is_some() {
+        command.stdin(Stdio::piped());
+    }
     let mut child = command
         .stdout(Stdio::piped())
         .spawn()
         .map_err(|_| "cannot start source custody command")?;
-    let mut data = Vec::new();
-    let read = child
-        .stdout
-        .take()
-        .ok_or("source custody stdout unavailable")?
-        .take(limit + 1)
-        .read_to_end(&mut data);
-    if read.is_err() || data.len() as u64 > limit {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err("source custody command output invalid or over limit".into());
-    }
-    if !child.wait().map_err(|error| error.to_string())?.success() {
-        return Err("source custody command failed".into());
-    }
-    Ok(data)
+    let completed = timeout(GIT_METADATA_TIMEOUT, async {
+        let mut stdout = child
+            .stdout
+            .take()
+            .ok_or("source custody stdout unavailable")?
+            .take(limit + 1);
+        let stdin = child.stdin.take();
+        let write = async move {
+            if let Some(input) = input {
+                stdin
+                    .ok_or("source custody stdin unavailable")?
+                    .write_all(&input)
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
+            Ok::<_, String>(())
+        };
+        let read = async {
+            let mut data = Vec::new();
+            stdout
+                .read_to_end(&mut data)
+                .await
+                .map_err(|error| error.to_string())?;
+            if data.len() as u64 > limit {
+                return Err("source custody command output exceeds its byte limit".into());
+            }
+            Ok(data)
+        };
+        let (_, data) = tokio::try_join!(write, read)?;
+        if !child
+            .wait()
+            .await
+            .map_err(|error| error.to_string())?
+            .success()
+        {
+            return Err("source custody command failed".into());
+        }
+        Ok(data)
+    })
+    .await;
+    complete_git(
+        &mut child,
+        completed,
+        "source Git metadata command timed out",
+    )
+    .await
 }
 
-fn exact_output(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
+async fn exact_output(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let mut command = git(root);
     command.args(args);
-    output(command, MAX_GIT_OUTPUT)
+    output(command, MAX_GIT_OUTPUT, None).await
 }
 
-fn validate_checkout(root: &Path, expected: &str) -> Result<()> {
+fn require_absent(path: &Path) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Ok(_) => Err("source Git metadata indirection or worktree config unsupported".into()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+async fn validate_config(root: &Path) -> Result<()> {
     directory(root)?;
-    directory(&root.join(".git"))?;
-    let config = root.join(".git/config");
-    read(&config, Mode::Source(0o644), 64 * 1024)?;
-    let keys = exact_output(
-        root,
-        &[
-            "config",
-            "--no-includes",
-            "--file",
-            ".git/config",
-            "--list",
-            "--name-only",
-            "-z",
-        ],
-    )?;
+    let git_dir = root.join(".git");
+    directory(&git_dir)?;
+    for name in ["commondir", "gitdir", "config.worktree"] {
+        require_absent(&git_dir.join(name))?;
+    }
+    // Parse only bytes from the bounded, opened config. No checkout discovery,
+    // include expansion or object reads can precede this check.
+    let config = read(&git_dir.join("config"), Mode::Source(0o644), 64 * 1024)?;
+    let mut command = git(Path::new("/"));
+    command.args([
+        "config",
+        "--no-includes",
+        "--file",
+        "-",
+        "--list",
+        "--name-only",
+        "-z",
+    ]);
+    let keys = output(command, 64 * 1024, Some(config)).await?;
     for key in keys.split(|&byte| byte == 0) {
         let key = std::str::from_utf8(key)
             .map_err(|_| "source Git configuration key is not UTF-8")?
             .to_ascii_lowercase();
+        if key == "extensions.partialclone"
+            || (key.starts_with("remote.")
+                && (key.ends_with(".promisor") || key.ends_with(".partialclonefilter")))
+        {
+            return Err("source Git partial clone or promisor config unsupported".into());
+        }
         if key.starts_with("include.")
             || key.starts_with("includeif.")
             || key.starts_with("filter.")
@@ -101,16 +187,39 @@ fn validate_checkout(root: &Path, expected: &str) -> Result<()> {
             );
         }
     }
-    if exact_output(root, &["rev-parse", "HEAD"])?.strip_suffix(b"\n") != Some(expected.as_bytes())
+    let objects = git_dir.join("objects");
+    directory(&objects)?;
+    let info = objects.join("info");
+    if fs::symlink_metadata(&info).is_ok() {
+        directory(&info)?;
+    }
+    require_absent(&info.join("alternates"))?;
+    require_absent(&info.join("http-alternates"))?;
+    Ok(())
+}
+
+async fn validate_checkout(root: &Path, expected: &str) -> Result<()> {
+    validate_config(root).await?;
+    if exact_output(root, &["rev-parse", "HEAD"])
+        .await?
+        .strip_suffix(b"\n")
+        != Some(expected.as_bytes())
         || !exact_output(
             root,
-            &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
-        )?
+            &[
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--untracked-files=all",
+                "--ignore-submodules=all",
+            ],
+        )
+        .await?
         .is_empty()
     {
         return Err("source revision differs or checkout is dirty".into());
     }
-    let tracked = exact_output(root, &["ls-files", "-v", "-z"])?;
+    let tracked = exact_output(root, &["ls-files", "-v", "-z"]).await?;
     if tracked
         .strip_suffix(&[0])
         .ok_or("source checkout has no tracked entries")?
@@ -128,8 +237,8 @@ struct Blob {
     mode: u32,
 }
 
-fn listed_tree(root: &Path, revision: &str) -> Result<Vec<Blob>> {
-    let tree = exact_output(root, &["ls-tree", "-r", "-z", "--full-tree", revision])?;
+async fn listed_tree(root: &Path, revision: &str) -> Result<Vec<Blob>> {
+    let tree = exact_output(root, &["ls-tree", "-r", "-z", "--full-tree", revision]).await?;
     let text = std::str::from_utf8(&tree).map_err(|_| "source tree paths are not UTF-8")?;
     let mut blobs = Vec::new();
     for entry in text.split_terminator('\0') {
@@ -171,16 +280,20 @@ fn listed_tree(root: &Path, revision: &str) -> Result<Vec<Blob>> {
     Ok(blobs)
 }
 
-fn blob_digest(
-    input: &mut impl Write,
-    output: &mut impl BufRead,
+async fn blob_digest(
+    input: &mut (impl AsyncWrite + Unpin),
+    output: &mut (impl AsyncBufRead + Unpin),
     blob: &Blob,
 ) -> Result<(String, u64)> {
-    writeln!(input, "{}", blob.git_oid).map_err(|error| error.to_string())?;
+    input
+        .write_all(format!("{}\n", blob.git_oid).as_bytes())
+        .await
+        .map_err(|error| error.to_string())?;
     let mut line = String::new();
     (&mut *output)
         .take(512)
         .read_line(&mut line)
+        .await
         .map_err(|error| error.to_string())?;
     let line = line
         .strip_suffix('\n')
@@ -203,6 +316,7 @@ fn blob_digest(
     while content.limit() != 0 {
         let count = content
             .read(&mut buffer)
+            .await
             .map_err(|error| error.to_string())?;
         if count == 0 {
             return Err("source Git object was truncated".into());
@@ -212,6 +326,7 @@ fn blob_digest(
     let mut newline = [0];
     output
         .read_exact(&mut newline)
+        .await
         .map_err(|error| error.to_string())?;
     if newline != [b'\n'] {
         return Err("source Git object delimiter invalid".into());
@@ -219,16 +334,16 @@ fn blob_digest(
     Ok((format!("{:x}", digest.finalize()), size))
 }
 
-pub(super) fn measure(root: &Path, revision: &str) -> Result<Value> {
-    validate_checkout(root, revision)?;
-    let blobs = listed_tree(root, revision)?;
+pub(super) async fn measure(root: &Path, revision: &str) -> Result<Value> {
+    validate_checkout(root, revision).await?;
+    let blobs = listed_tree(root, revision).await?;
     let mut process = git(root)
         .args(["cat-file", "--batch"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .map_err(|_| "cannot start source Git object reader")?;
-    let result = (|| {
+    let completed = timeout(GIT_BATCH_TIMEOUT, async {
         let mut input = process.stdin.take().ok_or("source Git input unavailable")?;
         let mut output = BufReader::new(
             process
@@ -241,7 +356,7 @@ pub(super) fn measure(root: &Path, revision: &str) -> Result<Value> {
         let mut tree = Sha256::new();
         tree.update(b"slopsearx-o08-tracked-tree/1\0");
         for blob in blobs {
-            let (observed, size) = blob_digest(&mut input, &mut output, &blob)?;
+            let (observed, size) = blob_digest(&mut input, &mut output, &blob).await?;
             total += size;
             if total > MAX_SOURCE_TOTAL {
                 return Err("source Git tree exceeds byte limit".into());
@@ -260,22 +375,27 @@ pub(super) fn measure(root: &Path, revision: &str) -> Result<Value> {
             tree.update(b"\n");
             files.push(row);
         }
+        drop(input);
+        drop(output);
+        if !process
+            .wait()
+            .await
+            .map_err(|error| error.to_string())?
+            .success()
+        {
+            return Err("source Git object reader exited unsuccessfully".into());
+        }
         Ok(json!({
             "git_commit":revision,
             "dirty":false,
             "tree_sha256":format!("{:x}",tree.finalize()),
             "files":files,
         }))
-    })();
-    if result.is_err() {
-        let _ = process.kill();
-    }
-    let status = process.wait().map_err(|error| error.to_string())?;
-    let measured = result?;
-    if !status.success() {
-        return Err("source Git object reader exited unsuccessfully".into());
-    }
-    validate_checkout(root, revision)?;
+    })
+    .await;
+    let measured =
+        complete_git(&mut process, completed, "source Git object batch timed out").await?;
+    validate_checkout(root, revision).await?;
     Ok(measured)
 }
 

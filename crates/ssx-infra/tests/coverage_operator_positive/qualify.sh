@@ -171,6 +171,9 @@ jq -e --arg source "$GITHUB_SHA" \
   and .accepted == true and .rejected == true and .inconclusive == true and .corrupt_pin_refused == true
   and .substituted_output_refused_after_rehash == true and .private_network_verified == true
   and .symlink_reservation_refused == true and .overlong_observation_refused == true
+  and .git_config_refusals == {
+    "promisor":true,"partial-clone":true,"partial-filter":true,"include":true,"external-filter":true
+  }
   and (.forbidden_reservation_mode.result == "rejected"
     or .forbidden_reservation_mode.result == "setup_inconclusive")
   and .wire_before_sha256 == .wire_after_sha256

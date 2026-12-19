@@ -120,7 +120,7 @@ struct Context {
 }
 
 impl Context {
-    fn read(reservation: &Path, expected: &str) -> Result<Self> {
+    async fn read(reservation: &Path, expected: &str) -> Result<Self> {
         if !valid_sha256(expected) {
             return Err("invalid independent reservation digest".into());
         }
@@ -133,7 +133,7 @@ impl Context {
         plan.validate()?;
         let build: Build = read_json(&plan.locked_build.read(METADATA_LIMIT)?)?;
         let toolchain = build.toolchain(&plan.checkout, &plan.source_revision)?;
-        let source = source::measure(&plan.checkout, &plan.source_revision)?;
+        let source = source::measure(&plan.checkout, &plan.source_revision).await?;
         let image = Image::seal(&plan.executable, &build)?;
         let config = plan.config.read(ssx_json::MAX_JSON_BYTES)?;
         let config: ssx_json::Value =
@@ -386,15 +386,16 @@ pub(super) fn main() -> Result<()> {
         (Some("verify"), 4) => Some(get("--observation-sha256")?.to_str().ok_or(USAGE)?),
         _ => return Err(USAGE.into()),
     };
-    let context = Context::read(Path::new(reservation), reservation_pin)?;
-    if bundle.starts_with(&context.plan.checkout) {
-        return Err("evidence bundle must be outside the source checkout".into());
-    }
     let reactor = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|error| error.to_string())?;
     let output = reactor.block_on(async {
+        let context = Context::read(Path::new(reservation), reservation_pin).await?;
+        if bundle.starts_with(&context.plan.checkout) {
+            return Err("evidence bundle must be outside the source checkout".into());
+        }
+
         match verify_pin {
             None => issue(&context, bundle).await,
             Some(pin) => verify(&context, bundle, pin).await,

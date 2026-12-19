@@ -115,6 +115,54 @@ pub(super) fn check(
         }
         child.output().unwrap()
     };
+    let config_controls = [
+        (
+            "promisor",
+            "[remote \"fixture\"]\n\tpromisor = true\n",
+            "partial clone or promisor",
+        ),
+        (
+            "partial-clone",
+            "[extensions]\n\tpartialClone = fixture\n",
+            "partial clone or promisor",
+        ),
+        (
+            "partial-filter",
+            "[remote \"fixture\"]\n\tpartialCloneFilter = blob:none\n",
+            "partial clone or promisor",
+        ),
+        (
+            "include",
+            "[include]\n\tpath = /o08-fixture-absent\n",
+            "unsupported includes, filters, or worktree",
+        ),
+        (
+            "external-filter",
+            "[filter \"fixture\"]\n\tclean = /o08-fixture-absent\n",
+            "unsupported includes, filters, or worktree",
+        ),
+    ];
+    let mut config_refusals = BTreeMap::new();
+    for (case, config, refusal) in config_controls {
+        // There is deliberately no fetch URL, commit or object database.
+        // Git configuration must be refused before repo-aware commands.
+        let root = issuer.root.join(format!("o08-source-{case}"));
+        private_tree(&root.join(".git"));
+        write_private(&root.join(".git/config"), config.as_bytes());
+        fs::copy(checkout.join("Cargo.lock"), root.join("Cargo.lock")).unwrap();
+        let mut denied_reservation = reservation.clone();
+        denied_reservation["checkout"] = json!(root);
+        let path = root.join("reservation.json");
+        let pin = write_private(&path, &json_line(&denied_reservation));
+        let bundle = root.join("must-not-exist");
+        let denied = invoke("issue", &path, &pin, &bundle, None);
+        assert!(!denied.status.success() && denied.stdout.is_empty() && !bundle.exists());
+        assert!(
+            String::from_utf8_lossy(&denied.stderr).contains(refusal),
+            "{case}: {denied:?}"
+        );
+        config_refusals.insert(case, true);
+    }
     let mut control = None;
     for (outcome, comparison) in [
         (
@@ -312,7 +360,7 @@ pub(super) fn check(
             "accepted":true,"rejected":true,"inconclusive":true,
             "corrupt_pin_refused":true,"substituted_output_refused_after_rehash":true,
             "private_network_verified":true,"wire_before_sha256":wire_before,"wire_after_sha256":hash_file(&wire),
-            "symlink_reservation_refused":true,"overlong_observation_refused":true,
+            "symlink_reservation_refused":true,"overlong_observation_refused":true,"git_config_refusals":config_refusals,
             "forbidden_reservation_mode":{"result":custody_result,"requested":requested,"path_mode":path_mode,"fd_mode":fd_mode},
             "issuer_authenticated":false,"production_authority":false,
         })),
