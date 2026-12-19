@@ -33,7 +33,32 @@ parser="$binary_dir/ssx-atom-parser"
 test -x "$operator" && test -x "$parser"
 sha256sum "$test_bin" "$operator" "$parser" > "$evidence/binary-pins.txt"
 test_root=$(mktemp -d "$RUNNER_TEMP/o07-operator.XXXXXX")
-trap 'rm -rf -- "$test_root"' EXIT
+gate_started=0
+gate_finished=0
+gate_retirement_attempted=0
+cleanup() {
+  local status=$?
+  if (( gate_finished && ! gate_retirement_attempted )); then
+    if ! retire_gate_outputs && (( status == 0 )); then
+      status=1
+    fi
+  fi
+  if (( ! gate_started || gate_finished )); then
+    if rm -rf -- "$test_root" && test ! -e "$test_root"; then
+      if (( gate_finished )) && ! record_gate_storage after_scratch_retirement && (( status == 0 )); then
+        status=1
+      fi
+    elif (( status == 0 )); then
+      status=1
+    fi
+  else
+    echo "O07 child may still be active; leave its scratch to runner cleanup" >&2
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 mkdir -m 700 "$test_root/tmp" "$test_root/retained"
 printf '%s\n' '127.0.0.1 localhost api.github.com export.arxiv.org api.openalex.org en.wikipedia.org candidate.example api.typesafe.ai' > "$test_root/hosts"
 host_netns=$(/usr/bin/readlink /proc/self/ns/net)
@@ -92,6 +117,26 @@ jq -e --arg source "$GITHUB_SHA"   --arg test_binary "$(sha256sum "$test_bin" | 
    and .non_loopback_ipv4_denied and .non_loopback_ipv6_denied
    and (.production_authority | not) and (.quality_credit | not)
    and .acquisition > 0 and .capture > 1 and .selector > 0 and .answer == 18'   "$test_root/retained/summary.json" > /dev/null
+# The witness was independently compiled from archived exact #1465 pools
+# using the pinned historical Python compilers. Qualification itself runs
+# the shipped Rust derivation and compares every ordered row.
+witness=crates/ssx-infra/tests/coverage_operator_positive/selector-oracle-witness.json
+printf '%s  %s\n' d55e610417c63efc52891a52bb6220ff68e2e4c4c1711db1c7fee210383d315f "$witness" | sha256sum --check
+for label in frozen composed-live-profile-1 composed-live-profile-2 composed-saved-development; do
+  case "$label" in
+    frozen) retained="$test_root/retained"; mode=frozen-pool/1 ;;
+    composed-saved-development) retained="$test_root/retained/$label"; mode=saved-corpus/1 ;;
+    *) retained="$test_root/retained/$label"; mode=live-acquisition/1 ;;
+  esac
+  jq -e --arg source "$GITHUB_SHA" --arg label "$label" --arg mode "$mode" --slurpfile witness "$witness" '
+    .source_revision == $source and .pool_input_mode == $mode
+    and .status == "derived-awaiting-independent-admission" and .selector_dispatches == 0
+    and (.authority_created | not) and (.quality_credit | not)
+    and ($witness[0].operations | length) == 39
+    and .operation_input_map.operations == ($witness[0].operations |
+      map(select($label != "composed-live-profile-1" or .operation_id != "navigation-03-w0")))
+  ' "$retained/selector-derivation.json" >/dev/null
+done
 cp "$test_root"/retained/*.json "$test_root/retained/wire.jsonl" "$evidence/"
 cp -R "$test_root/retained/receipts" "$evidence/receipts"
 cp -R "$test_root"/retained/live-profile-* "$evidence/"
@@ -142,3 +187,198 @@ timeout --kill-after=10s 2m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
   tee "$evidence/saved-development-import.log"
 test "$(grep -Fxc "${saved_case##*.} ($saved_case) ... ok" "$evidence/saved-development-import.log")" = 1
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+# Use the same absolute Cargo target and toolchain as the operator build. The
+# private Cargo home overlays the original path and borrows only its cached
+# registry, so compiled dependency paths remain stable and credentials/config
+# are excluded. The job's sources and Git metadata remain read-only.
+cargo_home=$(realpath "${CARGO_HOME:-$HOME/.cargo}")
+toolchain_bin=$(dirname "$(rustup which cargo)")
+target_dir=$(realpath "$(dirname "$binary_dir")")
+gate_root="$test_root/full-gate"
+mkdir -m 700 "$gate_root"
+mkdir -m 700 "$gate_root/home" "$gate_root/cargo" "$gate_root/cargo/registry" "$gate_root/tmp" "$gate_root/incremental"
+# The Linux unit-test harness contains every replay module. Omit its package
+# debuginfo and strip linked debuginfo from this package's test images so
+# identity tests exercise the same executable-size bound as production.
+# Dependency compilation and later workflow jobs keep their ordinary profiles.
+printf '%s\n' '[profile.test.package.ssx-infra]' 'debug = 0' 'strip = "debuginfo"' > "$gate_root/cargo/config.toml"
+cp "$gate_root/cargo/config.toml" "$evidence/O07-full-cargo.toml"
+test -d "$cargo_home/registry" && test -x "$toolchain_bin/rustc"
+test -z "$(git --no-optional-locks status --porcelain=v1 --untracked-files=all)"
+test "$target_dir" = "$PWD/target"
+target_debug="$target_dir/debug"
+test "$binary_dir" = "$target_debug"
+test "$(realpath -e -- "$target_debug")" = "$target_debug"
+test ! -L "$target_debug/incremental"
+mkdir -p "$target_debug/incremental"
+shared_incremental_id=$(stat -c '%d:%i' "$target_debug/incremental")
+
+# This runner step is the only writer to this target while the isolated
+# Cargo child runs. Later steps build with the ordinary profile. Keep all
+# existing output paths, root-level tools and evidence. Do not partially
+# empty native build trees: build scripts may use directory presence as a
+# marker that extraction is complete. Incremental caches are private to
+# the isolated compilation and are retired with its owned scratch.
+inventory_gate_outputs() {
+  {
+    for directory in .fingerprint deps; do
+      path="$target_debug/$directory"
+      test ! -L "$path" || exit 1
+      if test -e "$path"; then
+        test -d "$path" || exit 1
+        find "$path" -xdev -type f -print0 || exit 1
+      fi
+    done
+  } | LC_ALL=C sort -z
+}
+
+record_gate_storage() {
+  local allocated available private_incremental=0
+  allocated=$(du -skx "$target_debug" | cut -f1) || return
+  available=$(df -Pk "$target_debug" | awk 'NR == 2 { print $4 }') || return
+  if test -d "$gate_root/incremental"; then
+    private_incremental=$(du -skx "$gate_root/incremental" | cut -f1) || return
+  fi
+  [[ "$allocated" =~ ^[0-9]+$ && "$available" =~ ^[0-9]+$ && "$private_incremental" =~ ^[0-9]+$ ]] || return 1
+  printf '%s\t%s\t%s\t%s\n' "$1" "$allocated" "$available" "$private_incremental" >> "$evidence/O07-full-storage.tsv"
+}
+
+retire_gate_outputs() {
+  gate_retirement_attempted=1
+  record_gate_storage after_gate || return
+  inventory_gate_outputs > "$gate_root/after.z" || return
+  LC_ALL=C comm -z -13 "$gate_root/before.z" "$gate_root/after.z" > "$gate_root/new.z" || return
+  LC_ALL=C comm -z -12 "$gate_root/before.z" "$gate_root/after.z" > "$gate_root/keep.z" || return
+  if test -s "$gate_root/new.z"; then
+    # Refuse paths whose ancestry changed or which resolve through symlinks.
+    xargs -0 realpath -ez -- < "$gate_root/new.z" | LC_ALL=C sort -z > "$gate_root/resolved.z" || return
+    cmp "$gate_root/new.z" "$gate_root/resolved.z" || return
+  fi
+  gzip -cn "$gate_root/new.z" > "$evidence/O07-full-retired-paths.z.gz" || return
+  if test -s "$gate_root/new.z"; then
+    xargs -0 rm -- < "$gate_root/new.z" || return
+  fi
+  inventory_gate_outputs > "$gate_root/retired.z" || return
+  cmp "$gate_root/keep.z" "$gate_root/retired.z" || return
+  record_gate_storage after_retirement
+}
+
+printf '%s\n' $'phase\ttarget_debug_kib\tfilesystem_available_kib\tprivate_incremental_kib' > "$evidence/O07-full-storage.tsv"
+record_gate_storage before_gate
+inventory_gate_outputs > "$gate_root/before.z"
+gate_started=1
+gate_status=0
+timeout --kill-after=10s 25m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
+  host_netns=$1
+  uid=$2
+  gid=$3
+  shift 3
+  test "$host_netns" != "$(/usr/bin/readlink /proc/self/ns/net)"
+  /usr/sbin/ip link set lo up
+  exec /usr/bin/setpriv --reuid "$uid" --regid "$gid" --clear-groups \
+    --bounding-set=-all --inh-caps=-all --ambient-caps=-all -- /usr/bin/bwrap "$@"
+' bash "$host_netns" "$uid" "$gid" \
+  --unshare-user --unshare-pid --disable-userns --cap-drop ALL --clearenv \
+  --new-session --die-with-parent --ro-bind / / --proc /proc --dev /dev \
+  --tmpfs /run --tmpfs /tmp --bind "$gate_root" "$gate_root" \
+  --bind "$target_dir" "$target_dir" \
+  --bind "$gate_root/incremental" "$target_debug/incremental" \
+  --bind "$gate_root/cargo" "$cargo_home" \
+  --ro-bind "$cargo_home/registry" "$cargo_home/registry" --chdir "$PWD" \
+  --setenv PATH "$toolchain_bin:/usr/local/bin:/usr/bin:/bin" \
+  --setenv HOME "$gate_root/home" --setenv GIT_OPTIONAL_LOCKS 0 \
+  --setenv CARGO_HOME "$cargo_home" --setenv CARGO_TARGET_DIR "$target_dir" \
+  --setenv CARGO_NET_OFFLINE true --setenv CARGO_BUILD_JOBS 4 \
+  --setenv RUST_TEST_THREADS 4 --setenv TMPDIR "$gate_root/tmp" \
+  --setenv SLOPSEARX_TEST_TEMP_ROOT "$gate_root/tmp" -- \
+  /bin/bash -ceu '
+    expected_source=$1
+    host_netns=$2
+    runner_uid=$3
+    receipt=$4
+    test "$(id -u)" = "$runner_uid"
+    test "$runner_uid" -ne 0
+    test "$(readlink /proc/self/ns/net)" != "$host_netns"
+    test "$(/usr/sbin/ip -o link show | cut -d: -f2 | tr -d " ")" = lo
+    /usr/sbin/ip -4 route get 127.0.0.1 | grep -Eq " dev lo( |$)"
+    if /usr/sbin/ip -4 route get 203.0.113.1 >/dev/null 2>&1 ||
+       /usr/sbin/ip -6 route get 2001:db8::1 >/dev/null 2>&1; then
+      echo "O07 offline gate found an off-loopback route" >&2
+      exit 1
+    fi
+    test "$(grep -Ec "^Cap(Eff|Prm|Amb|Bnd):[[:space:]]+0+$" /proc/self/status)" = 4
+    test "$(git rev-parse HEAD)" = "$expected_source"
+    test -z "$(git status --porcelain=v1 --untracked-files=all)"
+    output_dir=$(dirname "$receipt")
+    test "$(stat -c "%d:%i" "$CARGO_TARGET_DIR/debug/incremental")" = "$(stat -c "%d:%i" "$output_dir/incremental")"
+    cargo test --locked --offline -p ssx-infra --bin ssx-coverage-replay --no-run \
+      --message-format=json-render-diagnostics > "$output_dir/test-build.jsonl"
+    test_image=$(jq -ser '"'"'
+      [.[] | select(.reason == "compiler-artifact" and .target.name == "ssx-coverage-replay"
+        and (.target.kind | index("bin") != null) and .profile.test and .executable != null)]
+      | if length == 1 then .[0] else error("expected one exact O07 test executable") end
+    '"'"' "$output_dir/test-build.jsonl")
+    test_executable=$(jq -er .executable <<< "$test_image")
+    test -x "$test_executable"
+    test_bytes=$(stat -c %s "$test_executable")
+    test "$test_bytes" -gt 0
+    test "$test_bytes" -le 268435456
+    test_sha256=$(sha256sum "$test_executable" | cut -d " " -f 1)
+    config_sha256=$(sha256sum "$CARGO_HOME/config.toml" | cut -d " " -f 1)
+    jq -n --arg source "$expected_source" --arg path "$test_executable" \
+      --arg executable_sha256 "$test_sha256" --arg cargo_config_sha256 "$config_sha256" \
+      --argjson bytes "$test_bytes" --argjson artifact "$test_image" '"'"'
+      {source_revision:$source, test_executable:$path, executable_sha256:$executable_sha256,
+        executable_bytes:$bytes, cargo_config_sha256:$cargo_config_sha256, profile:$artifact.profile}
+    '"'"' > "$output_dir/test-image.json"
+    cargo xtask check O07 --output "$receipt"
+    test "$(stat -c %s "$test_executable")" = "$test_bytes"
+    test "$(sha256sum "$test_executable" | cut -d " " -f 1)" = "$test_sha256"
+    jq -e --arg image "$(basename "$test_executable")" '"'"'
+      [.commands[] | select(.program == "cargo" and .args[-2:] == ["--bin", "ssx-coverage-replay"])
+        | (.exit_code == 0 and (.stderr | contains($image)))] == [true]
+    '"'"' "$receipt" > /dev/null
+    test "$(git rev-parse HEAD)" = "$expected_source"
+    test -z "$(git status --porcelain=v1 --untracked-files=all)"
+  ' bash "$GITHUB_SHA" "$host_netns" "$uid" "$gate_root/O07.json" \
+  > "$evidence/O07-full.log" 2>&1 || gate_status=$?
+gate_finished=1
+test "$(stat -c '%d:%i' "$target_debug/incremental")" = "$shared_incremental_id"
+printf '%s\n' "$gate_status" > "$evidence/O07-full.exit"
+for file in test-build.jsonl test-image.json; do
+  if test -s "$gate_root/$file"; then
+    cp "$gate_root/$file" "$evidence/O07-full-$file"
+  fi
+done
+if test -s "$gate_root/O07.json"; then
+  cp "$gate_root/O07.json" "$evidence/O07.json"
+  (cd "$evidence" && sha256sum O07.json > O07.json.sha256)
+fi
+cat "$evidence/O07-full.log"
+test "$gate_status" = 0
+jq -e --arg source "$GITHUB_SHA" \
+  --arg config "$(sha256sum "$evidence/O07-full-cargo.toml" | cut -d ' ' -f 1)" '
+  .source_revision == $source and .cargo_config_sha256 == $config
+  and (.executable_bytes > 0 and .executable_bytes <= 268435456)
+  and .profile.test == true
+  and (.profile | has("debuginfo"))
+  and (.profile.debuginfo == 0 or .profile.debuginfo == null)
+' "$evidence/O07-full-test-image.json" > /dev/null
+jq -e --arg source "$GITHUB_SHA" '
+  .plan_id == "O07" and .status == "passed"
+  and .source.head == $source and .source.working_tree == ""
+  and (.source.files | length) > 0
+  and ([.commands[].O07_selected_test_target.target // empty] | sort) == [
+    "bin:ssx-coverage-replay",
+    "integration:coverage_acquisition_schedule",
+    "integration:coverage_engine_replay",
+    "integration:coverage_operator_checkout",
+    "integration:coverage_operator_inputs",
+    "integration:coverage_study_preflight",
+    "integration:o07_migration_ledger"
+  ]
+' "$evidence/O07.json" > /dev/null
+retire_gate_outputs
+test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+test -z "$(git --no-optional-locks status --porcelain=v1 --untracked-files=all)"

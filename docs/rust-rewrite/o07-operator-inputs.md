@@ -47,4 +47,43 @@ inventory. It is not compiled into the production binary, is not a public
 verification remain separate dependencies, so the Python driver remains in
 place.
 
-Rollback is local to this operator-input and coordinator work: remove the associated CLI dispatch/help entries, `operator_inputs.rs`, `offline_stage.rs` and `registered_stage.rs`, their executable-level tests and O07 gate entries, and these mapping notes. The associated command entries include `verify-operator-inputs`, `replay-registered-frozen-stage` and `run-registered-stage`. Keep the operator-input module if the coordinator is retained, since it verifies the config and development receipt consumed by the coordinator. No historical manifests, registrations, source materials, Python callables, or authority records are changed.
+## Independently derive the registered selector map
+
+```text
+ssx-coverage-replay derive-registered-selector \
+  --config PATH --config-sha256 SHA256 --checkout PATH \
+  --retained-input PATH --retained-input-sha256 SHA256
+```
+
+Run on Linux after collection and late registration. Supply the configuration
+and its pin from the registered workflow, a clean checkout at the registered
+revision, and a private retained-input document with its independently held
+digest. Obtain the terminal and late receipt pins through the workflow's
+independent custody. An operator's proposed selector map is never an input.
+
+The retained-input schema is `slopsearx-coverage-retained-selector-input/1`.
+The top-level fields are `schema`, `stage_uuid`, `source_revision`,
+`active_registration_sha256`, and `origin`. Choose the origin that matches the
+registered pool mode.
+
+| `origin.pool_input_mode` | Additional origin fields | Retained source |
+| --- | --- | --- |
+| `frozen-pool/1` | `collection_admission_sha256`, `collection_evidence_sha256` | Complete native collection at `stage_inventory/<stage>/collection` |
+| `live-acquisition/1` | `acquisition_execution_sha256` | Sealed native live profile 1 or 2 operation archive and HTTP ledger at `stage_inventory/<stage>/acquisition` |
+| `saved-corpus/1` | `import_permit` (absolute private file), `import_permit_sha256`, `import_receipt_sha256` | Original registered package and retained `capture_receipts/<stage>/import-receipt.json` |
+
+The command rebuilds the task and source-capture manifests and checks the exact
+`operator_handoff/<stage>/late-registration/responses/registration-1.receipt`
+against the independently held active pin and the initial registration. It
+fails before emitting map data for corrupt or incomplete archives, changed
+registration fields, or a mode mismatch.
+
+The JSON report carries `operation_input_map` with the acquisition manifest,
+snapshot index and task-manifest digests plus the ordered operation IDs, parser
+modes, input digests and request-body digests. These are the same deterministic
+values that `run-registered-stage` sends to independent selector admission.
+The derivation only reads custody and emits the report. The saved import permit
+is a retained lineage input. O08 still owns admission, signer trust, permits and the independent
+execution and quality decision.
+
+Rollback is local to this operator-input and coordinator work: remove the associated CLI dispatch/help entries, `operator_inputs.rs`, `offline_stage.rs`, `registered_stage.rs` and `registered_selector.rs`, their executable-level tests and O07 gate entries, and these mapping notes. The associated command entries include `verify-operator-inputs`, `replay-registered-frozen-stage`, `run-registered-stage` and `derive-registered-selector`. Keep the operator-input module if the coordinator is retained, since it verifies the config and development receipt consumed by the coordinator. No historical manifests, registrations, source materials, Python callables, or authority records are changed.

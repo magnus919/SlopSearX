@@ -2629,6 +2629,41 @@
             }
           ],
           "probe": "missing-arguments-refusal"
+        },
+        {
+          "kind": "cli",
+          "executable": "ssx-coverage-replay",
+          "command": "derive-registered-selector",
+          "argument_contract": "--config PATH --config-sha256 SHA256 --checkout PATH --retained-input PATH --retained-input-sha256 SHA256 (Linux; read-only)",
+          "help_line": "ssx-coverage-replay derive-registered-selector --config PATH --config-sha256 SHA256 --checkout PATH --retained-input PATH --retained-input-sha256 SHA256 (Linux; read-only)",
+          "platform": "linux",
+          "components": [
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/registered_selector.rs",
+              "symbol": "cli"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/live_acquisition.rs",
+              "symbol": "rederive_retained"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_collection_selector.rs",
+              "symbol": "prepare_registered_stage"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_import.rs",
+              "symbol": "prepare_registered"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/late_registration.rs",
+              "symbol": "verify"
+            },
+            {
+              "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/selector_operator.rs",
+              "symbol": "OperatorSelector::approval_material"
+            }
+          ],
+          "probe": "missing-arguments-refusal"
         }
       ],
       "required_o07_tests": [
@@ -2655,13 +2690,19 @@
           "target": "integration:coverage_acquisition_schedule",
           "source": "crates/ssx-infra/tests/coverage_acquisition_schedule.rs",
           "platform": "any"
+        },
+        {
+          "name": "live_acquisition::tests::retained_live_operation_preserves_exact_float_metadata_and_refuses_ambiguous_json",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/live_acquisition.rs",
+          "platform": "linux"
         }
       ],
       "parity_boundary": "tested-subset-only",
       "residual_gaps": [
-        "The Linux coordinator compiles the ordered selector input map from a qualified frozen collection, complete registered live acquisition or verified saved-development archive. The map and each operation still need independent admission.",
-        "Arbitrary legacy import and saved-pool variants remain unverified.",
-        "Provider qualification, independent O08 receipt issuance and Python retirement remain open."
+        "The Linux derive-registered-selector command reconstructs the same ordered selector hash inventory as the native coordinator from independently pinned complete frozen, both live, or saved development archives and the exact late registration.",
+        "The independent issuer and legacy invocation still build or consume the Python-shaped map. The native derivation supplies map material while #941 retains admission, permit issuance, and verifier trust.",
+        "Arbitrary legacy import and saved-pool variants, production qualification, and Python retirement remain open."
       ],
       "python_retirement_accepted": false,
       "o08_accepted": false,

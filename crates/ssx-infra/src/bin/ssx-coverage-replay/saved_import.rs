@@ -418,7 +418,7 @@ pub(super) fn prepare_registered(
     verified: &super::operator_inputs::VerifiedOperatorInputs,
     permit: &[u8],
     permit_pin: &str,
-    output: &Path,
+    output: Option<&Path>,
 ) -> Result<RegisteredImport, String> {
     let receipt = strict_json(permit, true)?;
     if receipt["bindings"] != permit_bindings(verified)?
@@ -428,7 +428,9 @@ pub(super) fn prepare_registered(
         return Err("saved import permit differs from current registered authority".into());
     }
     let inputs = Inputs::from_registered_config(&verified.config, &receipt)?;
-    check_output(&inputs, output)?;
+    if let Some(output) = output {
+        check_output(&inputs, output)?;
+    }
     for root in [&inputs.collection, &inputs.capture] {
         let directions = &verified.checkout.directories;
         let stage = &inputs.stage.stage_uuid;

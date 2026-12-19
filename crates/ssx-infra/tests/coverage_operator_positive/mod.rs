@@ -225,7 +225,8 @@ fn shipped_operator_composes_both_live_profiles_through_answer_execution() {
     for profile in [1, 2] {
         let scratch = Scratch::new();
         fs::set_permissions(&scratch.0, fs::Permissions::from_mode(0o700)).unwrap();
-        let fixture = live_profiles::from_fixture(&scratch, profile, &repository_root());
+        let fixture =
+            live_profiles::from_fixture(&scratch, profile, &repository_root(), profile == 1);
         let manifest = scratch.0.join("manifest.json");
         let plan = scratch.0.join("plan.json");
         write_private(&manifest, &fixture.manifest);
@@ -395,13 +396,33 @@ fn run_fixture(
     );
     let operations = schedule["operations"].as_array().unwrap();
     assert_eq!(operations.len(), 13);
+    let registration = json_at(&artifacts["initial_registration"]);
     let scenarios = if config["saved_origin"].is_object() {
         Vec::new()
     } else {
         operations
             .iter()
             .enumerate()
-            .flat_map(|(i, operation)| synthetic_acquisition_scenarios(operation, i + 1))
+            .flat_map(|(i, operation)| {
+                let mut scenarios = synthetic_acquisition_scenarios(operation, i + 1);
+                if i >= 8
+                    && registration["navigation_skip_reasons"][i - 8] == "production-arity-lt-2"
+                {
+                    let [scenario] = scenarios.as_mut_slice() else {
+                        panic!("navigation arity fixture requires one GitHub response");
+                    };
+                    let bytes = STANDARD
+                        .decode(scenario["outcome"]["body_base64"].as_str().unwrap())
+                        .unwrap();
+                    let mut body: Value = serde_json::from_slice(&bytes).unwrap();
+                    body["items"].as_array_mut().unwrap().truncate(1);
+                    body["total_count"] = json!(1);
+                    let bytes = canonical(&body);
+                    scenario["outcome"]["body_base64"] = json!(STANDARD.encode(&bytes));
+                    scenario["outcome"]["body_sha256"] = json!(sha256(&bytes));
+                }
+                scenarios
+            })
             .collect::<Vec<_>>()
     };
 
@@ -498,6 +519,7 @@ fn run_fixture(
     );
     let mut issuer = custodian::FixtureCustodian {
         config,
+        config_path: config_path.to_path_buf(),
         artifacts,
         root,
         output,
