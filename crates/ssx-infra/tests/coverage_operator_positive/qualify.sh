@@ -93,6 +93,7 @@ test -x "$node"
 # The Cargo binaries remain under the read-only root. The fixture tree is the
 # only writable bind here and supplies the negative executable-mount control.
 # Root changes only the disposable network before dropping all capabilities.
+fixture_status=0
 timeout --kill-after=10s 25m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
   host_netns=$1
   uid=$2
@@ -114,7 +115,36 @@ timeout --kill-after=10s 25m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
     "$test_bin" --exact "$name" --ignored --test-threads=1 --show-output
   done
 ' bash "$test_bin" "${#refusal_cases[@]}" "${refusal_cases[@]}" "$test_name" "${live_cases[@]}" "${composed_cases[@]}" |
-  tee "$evidence/test.log"
+  tee "$evidence/test.log" || fixture_status=$?
+# Keep the completed O08 proof even if a later fixture case fails.
+if test "$(grep -Fxc "test $test_name ... ok" "$evidence/test.log")" = 1; then
+  o08="$test_root/retained/O08-selector-evidence"
+  jq -e --arg source "$GITHUB_SHA" \
+    --arg operator "$(sha256sum "$operator" | cut -d ' ' -f 1)" \
+    --arg verifier "$(sha256sum "$verifier" | cut -d ' ' -f 1)" '
+    .schema == "slopsearx-o08-selector-proof/1" and .source_revision == $source
+    and .binary_sha256 == $operator and .verifier_sha256 == $verifier
+    and .image_custody == "verified-running-image-on-read-only-mount"
+    and .writable_operator_mount_refused == true and .substituted_operator_digest_refused == true
+    and .accepted == true and .rejected == true and .inconclusive == true and .corrupt_pin_refused == true
+    and .substituted_output_refused_after_rehash == true and .private_network_verified == true
+    and .symlink_reservation_refused == true and .overlong_observation_refused == true
+    and .git_config_refusals == {
+      "promisor":true,"partial-clone":true,"partial-filter":true,"include":true,"external-filter":true,
+      "active-worktree-config":true,"enabled-sparse-setting":true,"unknown-inert-setting":true,
+      "missing-inert-setting":true,"duplicate-inert-setting":true,"symlink-worktree-config":true,"foreign-gitdir":true
+    }
+    and (.inactive_worktree_config_present | type) == "boolean"
+    and (.forbidden_reservation_mode.result == "rejected"
+      or .forbidden_reservation_mode.result == "setup_inconclusive")
+    and .wire_before_sha256 == .wire_after_sha256
+    and .issuer_authenticated == false and .production_authority == false
+  ' "$o08/summary.json" > /dev/null
+  cp -R "$o08" "$evidence/"
+fi
+if (( fixture_status )); then
+  exit "$fixture_status"
+fi
 for name in "${refusal_cases[@]}"; do
   test "$(grep -Fxc "test $name ... ok" "$evidence/test.log")" = 1
 done
@@ -164,30 +194,6 @@ for label in frozen composed-live-profile-1 composed-live-profile-2 composed-sav
 done
 cp "$test_root"/retained/*.json "$test_root/retained/wire.jsonl" "$evidence/"
 cp -R "$test_root/retained/receipts" "$evidence/receipts"
-o08="$test_root/retained/O08-selector-evidence"
-jq -e --arg source "$GITHUB_SHA" \
-  --arg operator "$(sha256sum "$operator" | cut -d ' ' -f 1)" \
-  --arg verifier "$(sha256sum "$verifier" | cut -d ' ' -f 1)" '
-  .schema == "slopsearx-o08-selector-proof/1" and .source_revision == $source
-  and .binary_sha256 == $operator and .verifier_sha256 == $verifier
-  and .image_custody == "verified-running-image-on-read-only-mount"
-  and .writable_operator_mount_refused == true and .substituted_operator_digest_refused == true
-  and .accepted == true and .rejected == true and .inconclusive == true and .corrupt_pin_refused == true
-  and .substituted_output_refused_after_rehash == true and .private_network_verified == true
-  and .symlink_reservation_refused == true and .overlong_observation_refused == true
-  and .git_config_refusals == {
-    "promisor":true,"partial-clone":true,"partial-filter":true,"include":true,"external-filter":true,
-    "active-worktree-config":true,"enabled-sparse-setting":true,"unknown-inert-setting":true,
-    "missing-inert-setting":true,"duplicate-inert-setting":true,"symlink-worktree-config":true,"foreign-gitdir":true
-  }
-  and (.inactive_worktree_config_present | type) == "boolean"
-  and (.forbidden_reservation_mode.result == "rejected"
-    or .forbidden_reservation_mode.result == "setup_inconclusive")
-  and .wire_before_sha256 == .wire_after_sha256
-  and .issuer_authenticated == false and .production_authority == false
-' "$o08/summary.json" > /dev/null
-cp -R "$o08" "$evidence/"
-
 cp -R "$test_root"/retained/live-profile-* "$evidence/"
 for label in composed-live-profile-1 composed-live-profile-2 composed-saved-development; do
   jq -e --arg source "$GITHUB_SHA" --arg operator "$(sha256sum "$operator" | cut -d ' ' -f 1)" --arg label "$label" '

@@ -16,15 +16,14 @@ fn hash_file(path: &Path) -> String {
 
 pub(super) fn check(
     issuer: &FixtureCustodian,
+    evidence: &Path,
     retained_input: &Path,
     active_pin: &str,
     derived_output: &[u8],
 ) {
     assert_private_network();
     let checkout = repository_root();
-    let evidence =
-        PathBuf::from(std::env::var_os("SSX_O07_EVIDENCE").unwrap()).join("O08-selector-evidence");
-    private_tree(&evidence);
+    fs::DirBuilder::new().mode(0o700).create(evidence).unwrap();
     let build_path = PathBuf::from(std::env::var_os("SSX_O08_LOCKED_BUILD").unwrap());
     let witness = checkout
         .join("crates/ssx-infra/tests/coverage_operator_positive/selector-oracle-witness.json");
