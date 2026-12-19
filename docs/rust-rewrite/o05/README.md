@@ -110,6 +110,43 @@ The original T03 inventory and its historical acceptance flags remain
 intact. The W10 workflow-console browser case and the machine formatter
 tests outside the frozen public portal inventory remain outside this scope.
 
+### Completing the scoped portal crosswalk
+
+The six remaining source cases cover 39 frozen assertions. The O05 browser
+step checks them in the existing guarded job, then reports the disposition
+for all 98 predicates and all 18 scoped Python portal cases. The original
+inventory and crosswalk keep their review history.
+
+| Original case | Additional evidence required |
+| --- | --- |
+| Jev specialist names and escaping | Direct `PublicPortal` output with the original two injected labels. The configured display name is `PubMed`. The unregistered hostile fallback label appears as escaped text and never enters a live policy decision. |
+| A successful empty scrape beside a usable result | The HTML request returns Wikipedia's result and a successful empty DuckDuckGo scrape. The response names the empty source and omits the partial-failure notice. |
+| Scope and filter preservation | The page-two `valkey` request uses packages, English, Past month and moderate SafeSearch. The selected controls and both page links preserve those values and target pages one and three. The earlier injected partial-enforcement formatter predicate remains separate. |
+| Result provenance, consensus, machine link and pagination | One native result card shows the exact consensus label and title, both source names, Research badge, and Open result link. The summary exposes a real JSON target. The HTTP page uses unknown availability. The known-more and known-last variants exercise typed renderer input only. |
+| Result explanation | Direct formatter output binds the disclosure, configured RRF label, structural handoff eligibility, and the disclaimer to the same safe URL. Earlier reviewed grouping rules for injected fields remain in force. |
+| Real browser result journey | Chromium loads a native page-two result at 1440×900, verifies the same-card title and attribution, script count, machine and page links, and interactive explanation, and resizes the same page to 390×844. The Jev label is a reviewed split witness. |
+
+The browser result fixture uses active Brave and Wikipedia sources to produce
+two-source consensus and the original title as literal text. The old Python
+browser injected both an explicit general category and a Jev-added PubMed
+source. Native policy suppresses optional advice whenever an explicit
+category or engine is supplied. The protected evidence therefore requires
+three separate live requests for the same synthetic query. Automatic scope
+calls the loopback adviser and dispatches PubMed. The explicit general
+category and explicit Wikipedia engine neither call the adviser nor dispatch
+PubMed. The browser result with general scope also has no Jev note.
+The receipt records the split separately rather than counting the injected
+combination as an exact HTTP replacement.
+
+Each live search uses one fixture process that accepts one exact method,
+target and request ID. The native response echoes the ID, and each engine,
+adviser and completed exchange record carries that same ID. The archive keeps
+the response body and call log with their digests and each process's joined
+termination. The separate renderer mode returns its input/output evidence
+without opening an HTTP listener. The verifier rejects substituted request
+IDs, the wrong pagination destinations, missing explicit-scope suppression
+and manufactured HTTP claims for direct renderer output.
+
 ## Running the scoped gate
 
 Use the pinned Rust toolchain, disposable Valkey, and

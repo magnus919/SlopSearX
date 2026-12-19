@@ -185,7 +185,7 @@ export function validateTheme(proof) {
   }
 }
 
-async function fixtureCase(browser, spec, binary, theme, root) {
+export async function fixtureProcess(spec, binary, theme, root, use) {
   const calls = join(root, `${spec.name}-${theme}.calls`);
   const child = spawn(binary, [calls, theme, ...spec.args], {
     stdio: ['pipe', 'pipe', 'pipe'], env: {},
@@ -208,28 +208,12 @@ async function fixtureCase(browser, spec, binary, theme, root) {
     assert.equal(startup.mode, spec.mode);
     if (spec.renderer) assert.equal(startup.renderer, spec.renderer);
     const origin = `http://${startup.address}`;
-    const next = other(theme);
-    const activate = async (page, mode) => page.getByRole('button', { name: toggle[mode].name, exact: true }).click();
-    const contexts = [];
-    contexts.push(await chromiumContext(browser, origin, null, async (page, wire) => {
-      const initial = await observe(page, 'initial', theme);
-      await activate(page, theme);
-      const toggled = await observe(page, 'toggle', next);
-      wire.push(navigation(await page.reload({ waitUntil: 'load' }), origin));
-      return [initial, toggled, await observe(page, 'reload', next)];
-    }));
-    contexts.push(await chromiumContext(browser, origin, next, async page => [await observe(page, 'override', next)]));
-    contexts.push(await chromiumContext(browser, origin, 'light', async page => [await observe(page, 'invalid', theme)]));
-    contexts.push(await chromiumContext(browser, origin, 'blocked', async page => {
-      const initial = await observe(page, 'blocked-initial', theme);
-      await activate(page, theme);
-      return [initial, await observe(page, 'blocked-toggle', next)];
-    }));
+    const result = await use(origin, startup);
     child.stdin.end('STOP\n');
     joined = await timeout(exited, 5000, 'Fixture did not join after STOP');
     const stat = await lstat(calls);
     assert.ok(stat.isFile());
-    return { fixture: spec.name, theme, origin, startup, contexts, terminal: { ...joined, dispatchedBytes: stat.size } };
+    return { origin, startup, result, calls, terminal: { ...joined, dispatchedBytes: stat.size } };
   } finally {
     lines.close();
     if (!joined) {
@@ -238,6 +222,31 @@ async function fixtureCase(browser, spec, binary, theme, root) {
       await timeout(exited, 5000, 'Fixture did not join after termination');
     }
   }
+}
+
+async function fixtureCase(browser, spec, binary, theme, root) {
+  const { origin, startup, result: contexts, terminal } = await fixtureProcess(
+    spec, binary, theme, root, async origin => {
+      const next = other(theme);
+      const activate = async (page, mode) => page.getByRole('button', { name: toggle[mode].name, exact: true }).click();
+      const contexts = [];
+      contexts.push(await chromiumContext(browser, origin, null, async (page, wire) => {
+        const initial = await observe(page, 'initial', theme);
+        await activate(page, theme);
+        const toggled = await observe(page, 'toggle', next);
+        wire.push(navigation(await page.reload({ waitUntil: 'load' }), origin));
+        return [initial, toggled, await observe(page, 'reload', next)];
+      }));
+      contexts.push(await chromiumContext(browser, origin, next, async page => [await observe(page, 'override', next)]));
+      contexts.push(await chromiumContext(browser, origin, 'light', async page => [await observe(page, 'invalid', theme)]));
+      contexts.push(await chromiumContext(browser, origin, 'blocked', async page => {
+        const initial = await observe(page, 'blocked-initial', theme);
+        await activate(page, theme);
+        return [initial, await observe(page, 'blocked-toggle', next)];
+      }));
+      return contexts;
+    });
+  return { fixture: spec.name, theme, origin, startup, contexts, terminal };
 }
 
 export async function executeTheme(browserModules, binaries, runRoot) {

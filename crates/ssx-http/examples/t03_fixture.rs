@@ -29,14 +29,18 @@ use std::{
     time::Duration,
 };
 
+#[path = "support/o05_portal.rs"]
+mod o05_portal;
+
 struct FixtureEngine {
     name: String,
+    o05_case: Option<&'static o05_portal::SearchCase>,
     calls: Arc<Mutex<std::fs::File>>,
 }
 impl SearchEngine for FixtureEngine {
     fn search<'a>(&'a self, request: &'a SearchRequest) -> PortFuture<'a, AdapterResponse> {
         Box::pin(async move {
-            let call = json!({
+            let mut call = json!({
                 "engine": self.name,
                 "query": request.query,
                 "engines": request.engines,
@@ -45,11 +49,22 @@ impl SearchEngine for FixtureEngine {
                 "date_to": request.date_to,
                 "time_range": request.time_range,
             });
+            if let Some(case) = self.o05_case {
+                call["kind"] = json!("engine");
+                call["request_id"] = json!(case.id);
+                call["categories"] = json!(request.categories);
+                call["language"] = json!(request.language);
+                call["safesearch"] = json!(request.safesearch);
+            }
             writeln!(self.calls.lock().unwrap(), "{call}").unwrap();
             let mut response = AdapterResponse {
                 latency_ms: FiniteF64::new(1.0).unwrap(),
                 ..Default::default()
             };
+            if let Some(case) = self.o05_case {
+                case.populate(&self.name, &mut response);
+                return response;
+            }
             if request.query == "source-availability" {
                 match self.name.as_str() {
                     "google" => {
@@ -255,10 +270,10 @@ fn capability(name: &str, available: bool) -> EngineCapability {
         active: true,
         available,
         categories: vec![
-            if matches!(name, "openalex" | "pubmed") {
-                "science"
-            } else {
-                "general"
+            match name {
+                "openalex" | "pubmed" => "science",
+                "npm" | "crates" => "packages",
+                _ => "general",
             }
             .into(),
         ],
@@ -279,7 +294,12 @@ fn capability(name: &str, available: bool) -> EngineCapability {
         },
     }
 }
-async fn specialist_advice(body: axum::body::Bytes) -> axum::response::Response {
+async fn specialist_advice(
+    axum::extract::State(trace): axum::extract::State<
+        Option<(&'static o05_portal::SearchCase, o05_portal::Calls)>,
+    >,
+    body: axum::body::Bytes,
+) -> axum::response::Response {
     use axum::{http::StatusCode, response::IntoResponse};
 
     let Ok(request) = ssx_json::from_slice::<Value>(&body) else {
@@ -290,6 +310,15 @@ async fn specialist_advice(body: axum::body::Bytes) -> axum::response::Response 
         || request["questions"]["pubmed"]["type"] != "noul"
     {
         return StatusCode::BAD_REQUEST.into_response();
+    }
+    if let Some((case, calls)) = trace {
+        let recorded = json!({
+            "kind": "advice",
+            "request_id": case.id,
+            "query": request["state"]["user_query"],
+            "specialist": "pubmed",
+        });
+        writeln!(calls.lock().unwrap(), "{recorded}").unwrap();
     }
     (
         [("content-type", "application/json")],
@@ -302,17 +331,26 @@ async fn specialist_advice(body: axum::body::Bytes) -> axum::response::Response 
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let calls_path = args.next().ok_or("owned call log path required")?;
+    if calls_path == "--o05-formatter" {
+        if args.next().is_some() {
+            return Err("unexpected formatter argument".into());
+        }
+        println!("{}", o05_portal::formatter_cases());
+        return Ok(());
+    }
     let theme = args.next().unwrap_or_else(|| "dark".into());
     let scenario = args.next().unwrap_or_else(|| "contract".into());
-    if ![
-        "contract",
-        "cached-error",
-        "rate-limited",
-        "html-disabled",
-        "unavailable",
-        "source-availability",
-    ]
-    .contains(&scenario.as_str())
+    let o05_case = o05_portal::case(&scenario);
+    if o05_case.is_none()
+        && ![
+            "contract",
+            "cached-error",
+            "rate-limited",
+            "html-disabled",
+            "unavailable",
+            "source-availability",
+        ]
+        .contains(&scenario.as_str())
     {
         return Err("unknown fixture scenario".into());
     }
@@ -322,12 +360,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .create_new(true)
             .open(calls_path)?,
     ));
-    let names: &[&str] = if scenario == "source-availability" {
+    let names: &[&str] = if let Some(case) = o05_case {
+        case.names
+    } else if scenario == "source-availability" {
         &["google", "reddit", "duckduckgo", "wikipedia", "pubmed"]
     } else {
         &["alpha", "beta", "openalex", "hibp"]
     };
-    let (jev, advice_server) = if scenario == "source-availability" {
+    let route_specialists =
+        scenario == "source-availability" || o05_case.is_some_and(|case| case.jev);
+    let (jev, advice_server) = if route_specialists {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let endpoint = format!("http://{}/advice", listener.local_addr()?);
         let config = JevConfig::from_environment(&BTreeMap::from([(
@@ -338,9 +380,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let router =
             JevRouter::with_endpoint(config, ssx_registry::Registry::builtins()?, endpoint);
         let (stop, stopped) = tokio::sync::oneshot::channel();
+        let trace = o05_case.map(|case| (case, calls.clone()));
         let server = tokio::spawn(async move {
-            let routes =
-                axum::Router::new().route("/advice", axum::routing::post(specialist_advice));
+            let routes = axum::Router::new()
+                .route("/advice", axum::routing::post(specialist_advice))
+                .with_state(trace);
             axum::serve(listener, routes)
                 .with_graceful_shutdown(async {
                     let _ = stopped.await;
@@ -378,7 +422,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )?,
                 resolver: ScopeResolver {
                     catalog_routing: false,
-                    topics: (scenario == "source-availability").then(Vec::new),
+                    topics: route_specialists.then(Vec::new),
                     ..Default::default()
                 },
             },
@@ -390,12 +434,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         EngineBinding {
                             engine: Arc::new(FixtureEngine {
                                 name: (*name).into(),
+                                o05_case,
                                 calls: calls.clone(),
                             }),
                             generation: "t03-synthetic-v1".into(),
                             timeout: Duration::from_secs(2),
                             scrape: *name == "beta"
-                                || (scenario == "source-availability" && *name == "duckduckgo"),
+                                || ((scenario == "source-availability" || o05_case.is_some())
+                                    && *name == "duckduckgo"),
                         },
                     )
                 })
@@ -437,12 +483,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
     )
     .map_err(|e| format!("fixture service: {e:?}"))?;
-    let category_engines = if scenario == "source-availability" {
+    let category_engines = if o05_case.is_some() {
+        let by_category = ["general", "packages", "science"]
+            .into_iter()
+            .map(|category| {
+                let engines = names
+                    .iter()
+                    .copied()
+                    .filter(|name| {
+                        capability(name, true)
+                            .categories
+                            .iter()
+                            .any(|value| value == category)
+                    })
+                    .collect::<Vec<_>>();
+                (category, engines)
+            })
+            .collect::<BTreeMap<_, _>>();
+        json!(by_category)
+    } else if scenario == "source-availability" {
         json!({"general":["google","reddit","duckduckgo","wikipedia"],"science":["pubmed"],"sensitive-only":[]})
     } else {
         json!({"general":["alpha","beta"],"science":["openalex"],"sensitive-only":["hibp"]})
     };
-    let discovery = json!({"categories":["general","science","sensitive-only"],"category_engines":category_engines,"engines":names.iter().map(|name|{let available = !(scenario == "unavailable" && *name == "alpha");let c=capability(name,available);let display_name=match *name{"beta"=>"Beta <source>","google"=>"Google","reddit"=>"Reddit","duckduckgo"=>"Duckduckgo","wikipedia"=>"Wikipedia","pubmed"=>"PubMed",_=>*name};json!({"name":name,"display_name":display_name,"enabled":true,"available":available,"sensitive":*name=="hibp","categories":if *name=="hibp"{vec!["sensitive-only".to_string()]}else{c.categories},"enforced_filters":c.enforced_filters})}).collect::<Vec<Value>>()});
+    let categories = if o05_case.is_some() {
+        ["general", "packages", "science"]
+    } else {
+        ["general", "science", "sensitive-only"]
+    };
+    let discovery = json!({"categories":categories,"category_engines":category_engines,"engines":names.iter().map(|name|{let available = !(scenario == "unavailable" && *name == "alpha");let c=capability(name,available);let display_name=match *name{"beta"=>"Beta <source>","google"=>"Google","reddit"=>"Reddit","duckduckgo"=>"Duckduckgo","wikipedia"=>"Wikipedia","pubmed"=>"PubMed","brave"=>"Brave",_=>*name};json!({"name":name,"display_name":display_name,"enabled":true,"available":available,"sensitive":*name=="hibp","categories":if *name=="hibp"{vec!["sensitive-only".to_string()]}else{c.categories},"enforced_filters":c.enforced_filters})}).collect::<Vec<Value>>()});
     let state = HttpState {
         search: service,
         policy: policy_arc,
@@ -464,10 +533,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     .with_public_portal(&theme);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    println!(
-        "{}",
-        json!({"address":listener.local_addr()?.to_string(),"mode":"offline-t03-fixture","renderer":"PublicPortal","scenario":scenario})
-    );
+    let mut startup = json!({"address":listener.local_addr()?.to_string(),"mode":"offline-t03-fixture","renderer":"PublicPortal","scenario":scenario});
+    if let Some(case) = o05_case {
+        startup["request_id"] = json!(case.id);
+        startup["target"] = json!(case.target);
+    }
+    println!("{startup}");
     let (tx, rx) = tokio::sync::oneshot::channel();
     let input = std::thread::spawn(move || {
         let mut line = String::new();
@@ -475,10 +546,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let _ = tx.send(());
         }
     });
-    let serving = ssx_http::native::serve_with_shutdown(listener, state, async {
-        let _ = rx.await;
-    })
-    .await;
+    let serving = if let Some(case) = o05_case {
+        o05_portal::serve(listener, state, rx, case, calls).await
+    } else {
+        ssx_http::native::serve_with_shutdown(listener, state, async {
+            let _ = rx.await;
+        })
+        .await
+    };
     if let Some((stop, server)) = advice_server {
         let _ = stop.send(());
         server.await??;
