@@ -12,7 +12,15 @@ mod persistence;
 use persistence::{Binary, Store, checkpoint_hex, query, server_ms, sha256};
 use serde_json::{Value, json};
 use ssx_infra::valkey::keys;
-use std::{collections::BTreeMap, sync::Barrier, time::Instant};
+use std::{
+    collections::BTreeMap,
+    future::{Future, poll_fn},
+    panic::{AssertUnwindSafe, catch_unwind},
+    pin::pin,
+    sync::Barrier,
+    task::Poll,
+    time::Instant,
+};
 
 const OWNER: &str = "g04:final-state:owner";
 const UNKNOWN_KEY: &str = "g04:uncertain-observation";
@@ -277,6 +285,20 @@ async fn composition_replay_evidence(
     )
 }
 
+// Complete sibling checks on this disposable store even if one fixture fails.
+// The panic hook prints the exact failure, and the combined case still fails.
+async fn fixture_branch<T>(label: &str, future: impl Future<Output = T>) -> Result<T, String> {
+    let mut future = pin!(future);
+    poll_fn(
+        |context| match catch_unwind(AssertUnwindSafe(|| future.as_mut().poll(context))) {
+            Ok(Poll::Ready(value)) => Poll::Ready(Ok(value)),
+            Ok(Poll::Pending) => Poll::Pending,
+            Err(_) => Poll::Ready(Err(format!("{label} failed; see the fixture panic above"))),
+        },
+    )
+    .await
+}
+
 #[tokio::test]
 #[ignore = "run the G04 gate with pinned private Valkey and denied egress"]
 async fn g04_final_state_handoff() {
@@ -295,8 +317,26 @@ async fn g04_final_state_handoff() {
         "changed_owner"
     );
 
-    let commands = mutations::admit(&source).await;
-    let native_observations = observations::exercise(&source, &binary).await;
+    let (admission, observations) = tokio::join!(
+        mutations::admit(&source),
+        fixture_branch(
+            "O01 telemetry admission and interruption",
+            observations::exercise(&source, &binary)
+        )
+    );
+    let (commands, native_observations) = match (admission, observations) {
+        (Ok(commands), Ok(observations)) => (commands, observations),
+        (commands, observations) => panic!(
+            "G04 fixture failures: {}",
+            commands
+                .err()
+                .into_iter()
+                .chain(observations.err())
+                .collect::<Vec<_>>()
+                .join("; ")
+        ),
+    };
+    let _ = mutations::verify_record(&source).await;
     let written = read_image(&source);
     preserved(&old_image, &written);
     let receipts = protected_receipts(&written);

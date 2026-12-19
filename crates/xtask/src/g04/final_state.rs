@@ -15,6 +15,8 @@ const ORIGINAL: &[&str] = &[
     "slopsearx/stats.py",
     "slopsearx/adapter.py",
     "crates/ssx-http/src/browser_identity.rs",
+    "crates/ssx-application/src/policy.rs",
+    "docs/rust-rewrite/f09/profiles.json",
     "crates/ssx-infra/src/browser_identity/sessions.rs",
     "crates/ssx-infra/src/browser_identity/workflows.rs",
     "crates/ssx-infra/src/browser_identity/workflows/compose.rs",

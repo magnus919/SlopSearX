@@ -13,6 +13,11 @@ or runtime endpoint.
 | `state.query_audit` (O01) | The restored audit stream retains original entries, IDs and absolute deadlines. Native telemetry writes redacted records. A private Unix relay forwards one transaction and withholds its reply. The writer reports unsuccessful delivery. The relay observes one connection, one transaction and one corresponding stored stream row. A separate control detects two connections and commits. | The unknown observation marker is a test record. The production telemetry writer has no durable delivery acknowledgement. |
 | `state.engine_stats` (O01) | The legacy and native daily hashes retain exact counters and deadlines. A caller-cancelled fixture dispatch and a cache hit add no observations. A separate control rejects substitution of that dispatch for an observed adapter error. A never-observed engine has no hash. | No historical engine status is inferred from missing counters. |
 
+The admission checks use the W10 policy and fixture shapes for each workflow,
+including the research `web` intent with an explicit Wikipedia engine. The
+three workflow checks and the telemetry checks complete independently before
+the combined case decides whether to proceed with backup and recovery.
+
 The rehearsal records a legacy owner, a native owner and a held recovery
 generation. It rejects an extra key and a changed absolute deadline before
 changing ownership. It checkpoints and restarts the private store, then

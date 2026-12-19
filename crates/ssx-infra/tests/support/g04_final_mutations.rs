@@ -1,11 +1,14 @@
 //! Production browser admission and workflow calls with synthetic authority.
-use super::persistence::{Store, server_ms, sha256};
+use super::{
+    fixture_branch,
+    persistence::{Store, server_ms, sha256},
+};
 use ssx_application::{
     browser_identity::{
         BrowserIdentity, BrowserMutation, BrowserWorkflow, BrowserWorkflowDetail,
         BrowserWorkflowKind, BrowserWorkflowPage, BrowserWorkflowRead,
     },
-    policy::{PolicyService, SearchPolicy},
+    policy::{PolicyService, ScopeProposal, SearchPolicy},
     saved::{SavedLimits, SavedPolicy, prepare_create},
     scope::{CatalogSnapshot, EngineCapability, ScopeResolver},
     snapshot::SnapshotRepository,
@@ -18,7 +21,7 @@ use ssx_domain::{
         BrowserAdmission, BrowserContext, BrowserError, BrowserMembership, BrowserPrincipal,
         BrowserSecret,
     },
-    research::{ResearchCeilings, ResearchJob},
+    research::{ResearchCeilings, ResearchJob, ResearchQuery},
 };
 use ssx_infra::{
     browser_identity::{
@@ -197,12 +200,28 @@ impl TokenSource<JobId> for Token {
 
 async fn seed_research(store: &Store<'_>, now: f64) {
     let research = ResearchStore::new(store.native(), tenant());
-    let job = ResearchJob::from_payload(json!({
-        "job_id":RESEARCH, "tenant":TENANT, "question":"Synthetic unknown outcome",
-        "created_at":now, "deadline":now+600.0, "strategy":"broad",
-        "queries":[{"index":0,"query":"fixture","intent":"general","engines":["wikipedia"]}]
-    }))
-    .unwrap();
+    // The existing protected W10 research fixture admits the web intent
+    // with an explicit Wikipedia engine. "general" is a category.
+    let query = ResearchQuery {
+        query: "fixture".into(),
+        intent: "web".into(),
+        engines: vec!["wikipedia".into()],
+        ..Default::default()
+    };
+    let authorized = policy()
+        .authorize(&ScopeProposal::from_research_query(&query))
+        .expect("the synthetic W10 research query uses an admitted intent and scope");
+    assert_eq!(authorized.preview().scope.selected_engines, query.engines);
+    let job = ResearchJob {
+        job_id: RESEARCH.into(),
+        tenant: TENANT.into(),
+        question: "Synthetic unknown outcome".into(),
+        created_at: ssx_domain::FiniteF64::new(now).unwrap(),
+        deadline: ssx_domain::FiniteF64::new(now + 600.0).unwrap(),
+        strategy: "broad".into(),
+        queries: vec![query],
+        ..Default::default()
+    };
     assert!(research.create(&job).await.unwrap().1);
     let id = JobId::new(RESEARCH).unwrap();
     let owner = research
@@ -364,9 +383,9 @@ async fn detail(
             },
         )
         .await
-        .unwrap()
+        .unwrap_or_else(|error| panic!("retained fixture detail {}/{id}: {error:?}", kind.path()))
     else {
-        panic!("expected retained fixture detail");
+        panic!("expected retained fixture detail {}/{id}", kind.path());
     };
     view
 }
@@ -378,46 +397,40 @@ pub struct Commands {
     staged_revision: u64,
 }
 
-impl Commands {
-    fn cancel(&self) -> BrowserMutation<'_> {
-        BrowserMutation {
-            kind: "research",
-            id: RESEARCH,
-            action: "cancel",
-            revision: self.research_revision,
-            idempotency: "g04-research-cancel-once",
-            fields: &[],
-        }
+fn cancel(revision: u64) -> BrowserMutation<'static> {
+    BrowserMutation {
+        kind: "research",
+        id: RESEARCH,
+        action: "cancel",
+        revision,
+        idempotency: "g04-research-cancel-once",
+        fields: &[],
     }
+}
 
-    fn ack(&self) -> BrowserMutation<'_> {
-        BrowserMutation {
-            kind: "saved_search",
-            id: SAVED,
-            action: "ack",
-            revision: self.saved_revision,
-            idempotency: GUARD_DONE,
-            fields: &self.saved_fields,
-        }
+fn ack(revision: u64, fields: &[(String, String)]) -> BrowserMutation<'_> {
+    BrowserMutation {
+        kind: "saved_search",
+        id: SAVED,
+        action: "ack",
+        revision,
+        idempotency: GUARD_DONE,
+        fields,
     }
+}
 
-    fn ack_digest(&self) -> String {
-        let revision = self.saved_revision;
-        let cursor = &self.saved_fields[0].1;
-        sha256(
-            format!("saved_search\0{SAVED}\0ack\0{revision}\0{cursor}\0\0triangulate").as_bytes(),
-        )
-    }
+fn ack_digest(revision: u64, cursor: &str) -> String {
+    sha256(format!("saved_search\0{SAVED}\0ack\0{revision}\0{cursor}\0\0triangulate").as_bytes())
+}
 
-    fn compose<'a>(&self, fields: &'a [(String, String)]) -> BrowserMutation<'a> {
-        BrowserMutation {
-            kind: "staged_search",
-            id: STAGED,
-            action: "compose",
-            revision: self.staged_revision,
-            idempotency: "g04-staged-compose-once",
-            fields,
-        }
+fn compose(revision: u64, fields: &[(String, String)]) -> BrowserMutation<'_> {
+    BrowserMutation {
+        kind: "staged_search",
+        id: STAGED,
+        action: "compose",
+        revision,
+        idempotency: "g04-staged-compose-once",
+        fields,
     }
 }
 
@@ -428,64 +441,106 @@ fn compose_fields(question: &str) -> [(String, String); 2] {
     ]
 }
 
-pub async fn admit(store: &Store<'_>) -> Commands {
+pub async fn admit(store: &Store<'_>) -> Result<Commands, String> {
     let now = server_ms(&mut store.connection()) as f64 / 1000.0;
-    seed_research(store, now).await;
-    seed_saved(store, now).await;
-    seed_staged(store, now).await;
     let workflow = workflows(store.native());
-    let auth = authority(store).await;
     let context = context();
-    let research = detail(&workflow, &context, BrowserWorkflowKind::Research, RESEARCH).await;
-    assert!(research.research_control.as_ref().unwrap().can_cancel);
-    let saved = detail(&workflow, &context, BrowserWorkflowKind::SavedSearch, SAVED).await;
-    let staged = detail(
-        &workflow,
-        &context,
-        BrowserWorkflowKind::StagedSearch,
-        STAGED,
-    )
-    .await;
-    let commands = Commands {
-        research_revision: research.research_control.unwrap().revision,
-        saved_revision: saved.saved_control.unwrap().revision,
-        saved_fields: [(
-            "cursor".into(),
-            saved.saved_inbox.unwrap().acknowledgement.unwrap(),
-        )],
-        staged_revision: staged.staged_compose.unwrap().revision,
-    };
+    let (research, saved, staged) = tokio::join!(
+        fixture_branch("W10 research", async {
+            seed_research(store, now).await;
+            let view = detail(&workflow, &context, BrowserWorkflowKind::Research, RESEARCH).await;
+            let control = view
+                .research_control
+                .expect("research cancellation control");
+            assert!(
+                control.can_cancel,
+                "charged research job is eligible for cancellation"
+            );
+            workflow
+                .mutate(&context, cancel(control.revision))
+                .await
+                .expect("research cancel");
+            control.revision
+        }),
+        fixture_branch("W10 saved acknowledgement", async {
+            seed_saved(store, now).await;
+            let view = detail(&workflow, &context, BrowserWorkflowKind::SavedSearch, SAVED).await;
+            let revision = view
+                .saved_control
+                .expect("saved definition control")
+                .revision;
+            let cursor = view
+                .saved_inbox
+                .expect("saved event inbox")
+                .acknowledgement
+                .expect("acknowledgement cursor for the retained event");
+            let digest = ack_digest(revision, &cursor);
+            let fields = [("cursor".into(), cursor)];
+            let auth = authority(store).await;
 
-    let digest = commands.ack_digest();
-    // Exercise the outer W10 generic guard too. One claim is deliberately
-    // left pending to represent an interrupted unknown outcome.
-    assert!(matches!(
-        auth.claim_mutation(&context, GUARD_ACTION, GUARD_PENDING, &digest)
-            .await
-            .unwrap(),
-        BrowserAdmission::Claimed(_)
-    ));
-    let BrowserAdmission::Claimed(claim) = auth
-        .claim_mutation(&context, GUARD_ACTION, GUARD_DONE, &digest)
-        .await
-        .unwrap()
-    else {
-        panic!("expected one initial acknowledgement claim");
-    };
-    workflow.mutate(&context, commands.ack()).await.unwrap();
-    auth.finish_mutation(&context, GUARD_ACTION, GUARD_DONE, &digest, &claim)
-        .await
-        .unwrap();
-    workflow.mutate(&context, commands.cancel()).await.unwrap();
-    workflow
-        .mutate(
-            &context,
-            commands.compose(&compose_fields("G04 compose once")),
-        )
-        .await
-        .unwrap();
-    let _ = verify_record(store).await;
-    commands
+            // One claim stays pending to represent an interrupted outcome.
+            assert!(matches!(
+                auth.claim_mutation(&context, GUARD_ACTION, GUARD_PENDING, &digest)
+                    .await
+                    .expect("initial pending claim"),
+                BrowserAdmission::Claimed(_)
+            ));
+            let BrowserAdmission::Claimed(claim) = auth
+                .claim_mutation(&context, GUARD_ACTION, GUARD_DONE, &digest)
+                .await
+                .expect("initial acknowledgement claim")
+            else {
+                panic!("expected one initial acknowledgement claim");
+            };
+            workflow
+                .mutate(&context, ack(revision, &fields))
+                .await
+                .expect("saved event acknowledgement");
+            auth.finish_mutation(&context, GUARD_ACTION, GUARD_DONE, &digest, &claim)
+                .await
+                .expect("finish acknowledgement claim");
+            (revision, fields)
+        }),
+        fixture_branch("W10 staged composition", async {
+            seed_staged(store, now).await;
+            let view = detail(
+                &workflow,
+                &context,
+                BrowserWorkflowKind::StagedSearch,
+                STAGED,
+            )
+            .await;
+            let revision = view
+                .staged_compose
+                .expect("staged composition control")
+                .revision;
+            workflow
+                .mutate(
+                    &context,
+                    compose(revision, &compose_fields("G04 compose once")),
+                )
+                .await
+                .expect("staged composition");
+            revision
+        }),
+    );
+    match (research, saved, staged) {
+        (Ok(research_revision), Ok((saved_revision, saved_fields)), Ok(staged_revision)) => {
+            Ok(Commands {
+                research_revision,
+                saved_revision,
+                saved_fields,
+                staged_revision,
+            })
+        }
+        (research, saved, staged) => Err(research
+            .err()
+            .into_iter()
+            .chain(saved.err())
+            .chain(staged.err())
+            .collect::<Vec<_>>()
+            .join("; ")),
+    }
 }
 
 pub async fn verify_record(store: &Store<'_>) -> String {
@@ -554,7 +609,7 @@ pub async fn verify_record(store: &Store<'_>) -> String {
 pub async fn replay_unchanged(store: &Store<'_>, commands: &Commands) {
     let workflow = workflows(store.native());
     let auth = authority(store).await;
-    let digest = commands.ack_digest();
+    let digest = ack_digest(commands.saved_revision, &commands.saved_fields[0].1);
     let mut context = context();
     assert!(matches!(
         auth.claim_mutation(&context, GUARD_ACTION, GUARD_DONE, &digest)
@@ -578,9 +633,18 @@ pub async fn replay_unchanged(store: &Store<'_>, commands: &Commands) {
             .await,
         Err(BrowserError::Conflict)
     );
-    workflow.mutate(&context, commands.cancel()).await.unwrap();
-    workflow.mutate(&context, commands.ack()).await.unwrap();
-    let mut changed = commands.cancel();
+    workflow
+        .mutate(&context, cancel(commands.research_revision))
+        .await
+        .unwrap();
+    workflow
+        .mutate(
+            &context,
+            ack(commands.saved_revision, &commands.saved_fields),
+        )
+        .await
+        .unwrap();
+    let mut changed = cancel(commands.research_revision);
     changed.revision = changed.revision.wrapping_add(1);
     assert_eq!(
         workflow.mutate(&context, changed).await,
@@ -588,11 +652,18 @@ pub async fn replay_unchanged(store: &Store<'_>, commands: &Commands) {
     );
     context.tenant_id = "g04-other-tenant".into();
     assert_eq!(
-        workflow.mutate(&context, commands.cancel()).await,
+        workflow
+            .mutate(&context, cancel(commands.research_revision))
+            .await,
         Err(BrowserError::Missing)
     );
     assert_eq!(
-        workflow.mutate(&context, commands.ack()).await,
+        workflow
+            .mutate(
+                &context,
+                ack(commands.saved_revision, &commands.saved_fields)
+            )
+            .await,
         Err(BrowserError::Missing)
     );
 }
@@ -601,7 +672,10 @@ pub async fn replay_composition(store: &Store<'_>, commands: &Commands) {
     workflows(store.native())
         .mutate(
             &context(),
-            commands.compose(&compose_fields("G04 compose once")),
+            compose(
+                commands.staged_revision,
+                &compose_fields("G04 compose once"),
+            ),
         )
         .await
         .unwrap();
@@ -612,7 +686,10 @@ pub async fn deny_changed_composition(store: &Store<'_>, commands: &Commands) {
         workflows(store.native())
             .mutate(
                 &context(),
-                commands.compose(&compose_fields("G04 changed question"))
+                compose(
+                    commands.staged_revision,
+                    &compose_fields("G04 changed question")
+                )
             )
             .await,
         Err(BrowserError::Conflict)
