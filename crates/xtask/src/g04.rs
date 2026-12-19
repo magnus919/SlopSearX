@@ -8,6 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod final_state;
 mod identity;
 mod saved_events;
 mod saved_workflows;
@@ -166,7 +167,10 @@ fn scope(root: &Path) -> Result<Value> {
             | "state.portal_oidc_transaction"
             | "state.portal_session" => Some("exclusive_fixture_drain_reissue"),
             "state.portal_rate_limit" => Some("controlled_fixture_drain"),
-            "state.portal_audit" => Some("preserved_fixture_evidence"),
+            "state.portal_audit" | "state.query_audit" | "state.engine_stats" => {
+                Some("preserved_fixture_evidence")
+            }
+            "state.portal_mutation" => Some("retained_fixture_replay_and_hold"),
             _ => None,
         };
         let stage = match id {
@@ -205,16 +209,16 @@ fn scope(root: &Path) -> Result<Value> {
         "state_records":rows.into_values().collect::<Vec<_>>(),
         "remaining":[
             "full representative authority, expiry and cross-index reconciliation",
-            "production operator commands and restore drills for remaining namespaces",
+            "production operator commands and full deployment restore rehearsal",
             "approved handling for legacy alias collisions and unresolved authority",
             "exclusive saved-workflow writer drain and same-ID admission safety with retained tombstones",
             "exact rollback image and exclusive writer recovery for retrieval receipts",
             "staged exclusive writer drain and reconciliation of unresolved external outcomes",
             "saved-event reverse readers from the exact rollback image and unsupported cursor projections",
             "approved OAuth reauthorization and browser relogin with exact rollback images and writer shutdown proof",
-            "browser workflow admission reconciliation and old outcome recovery",
+            "browser workflow pending outcome reconciliation and mixed-version admission fencing",
             "operator drain for legacy quota writers, unresolved bucket provenance and remaining quota evidence",
-            "remaining observation evidence, exact rollback image and timed rehearsal"
+            "production observation reconciliation and exact cutover-time rollback image"
         ]
     }))
 }
@@ -339,6 +343,7 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     let workflow_pins = saved_workflows::Pins::capture(root, records)?;
     let search_pins = search_state::Pins::capture(root, records)?;
     let identity_pins = identity::Pins::capture(root, records)?;
+    let final_pins = final_state::Pins::capture(root, records)?;
     let stdout = command(
         root,
         "cargo",
@@ -363,6 +368,7 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     let workflows = saved_workflows::execute(root, records)?;
     let search = search_state::execute(root, records)?;
     let identity = identity::execute(root, records)?;
+    let final_state = final_state::execute(root, records)?;
     let legacy = fs::read(root.join(LEGACY_SOURCE)).map_err(|error| error.to_string())?;
     if digest(&legacy) != legacy_sha {
         return Err("G04 legacy research source changed during the rehearsal".into());
@@ -372,8 +378,18 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     workflow_pins.revalidate(root)?;
     search_pins.revalidate(root)?;
     identity_pins.revalidate(root)?;
+    final_pins.revalidate(root)?;
     crate::partial_evidence::defer_all(
-        [census, research, saved, staged, workflows, search, identity],
+        [
+            census,
+            research,
+            saved,
+            staged,
+            workflows,
+            search,
+            identity,
+            final_state,
+        ],
         records,
     );
     Ok(())

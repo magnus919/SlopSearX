@@ -47,7 +47,8 @@ async fn w10_browser_recovery_and_stale_form() {
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/w10-browser.mjs");
     for width in [320, 1280] {
         let fixture = Fixture::with_saved(true, true).await;
-        timeout(Duration::from_secs(90), async {
+        let mut phase = "launch";
+        let recovery = timeout(Duration::from_secs(90), async {
             let mut child = Command::new("node")
                 .arg(&script)
                 .arg(&fixture.portal.url)
@@ -63,11 +64,12 @@ async fn w10_browser_recovery_and_stale_form() {
                 .unwrap();
             let mut controls = child.stdin.take().unwrap();
             let mut stdout = BufReader::new(child.stdout.take().unwrap()).lines();
-            assert_eq!(
-                stdout.next_line().await.unwrap().as_deref(),
-                Some(EXPIRE_SESSION),
-                "browser must open its form before the fixture expires the session",
+            phase = "expiry-request";
+            assert!(
+                stdout.next_line().await.unwrap().as_deref() == Some(EXPIRE_SESSION),
+                "browser must open its form before the fixture expires the session at {width} CSS px",
             );
+            phase = "fixture-expiry";
             let before = definition(&fixture).await;
             assert_eq!(before.revision, 2);
             assert!(before.paused);
@@ -75,6 +77,7 @@ async fn w10_browser_recovery_and_stale_form() {
             expire_session(&fixture).await;
             controls.write_all(b"expired\n").await.unwrap();
             drop(controls);
+            phase = "browser-receipt";
             let line =
                 stdout.next_line().await.unwrap().unwrap_or_else(|| {
                     panic!("missing browser recovery receipt for {width} CSS px")
@@ -87,7 +90,13 @@ async fn w10_browser_recovery_and_stale_form() {
             assert_eq!(receipt["forbidden"], 403);
             assert_eq!(receipt["expired"], 303);
             assert_eq!(receipt["logout"], 303);
-            assert!(child.wait().await.unwrap().success());
+            phase = "child-exit-and-stdout";
+            let (status, extra_output) = tokio::try_join!(child.wait(), stdout.next_line()).unwrap();
+            assert!(
+                status.success() && extra_output.is_none(),
+                "browser must exit successfully with no extra stdout at {width} CSS px",
+            );
+            phase = "retained-state";
             assert_eq!(fixture.idp.token_calls.load(Ordering::SeqCst), 3);
             let after = definition(&fixture).await;
             assert_eq!(after.revision, before.revision);
@@ -95,8 +104,11 @@ async fn w10_browser_recovery_and_stale_form() {
             assert_eq!(events(&fixture), 1);
             println!("W10_RECOVERY_RECEIPT {receipt}");
         })
-        .await
-        .expect("bounded browser recovery journey");
+        .await;
+        assert!(
+            recovery.is_ok(),
+            "bounded browser recovery journey exceeded 90 seconds at {width} CSS px during {phase}",
+        );
     }
 }
 

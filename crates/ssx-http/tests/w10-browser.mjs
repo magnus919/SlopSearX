@@ -4,7 +4,21 @@ import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 
 const [origin, issuer, client, journey, requestedWidth] = process.argv.slice(2);
-const width = journey === 'recovery' ? Number(requestedWidth) : 320;
+const recovery = journey === 'recovery';
+const width = recovery ? Number(requestedWidth) : 320;
+const recoveryOperationTimeout = 10_000;
+
+function recoveryPhase(phase) {
+  console.error(`W10_RECOVERY_PHASE width=${width} phase=${phase} elapsed_ms=${Math.round(performance.now())}`);
+}
+
+function recoveryError(error) {
+  let reason = 'error';
+  if (error?.name === 'TimeoutError') reason = 'timeout';
+  if (error?.name === 'AssertionError') reason = 'assertion';
+  console.error(`W10_RECOVERY_ERROR width=${width} reason=${reason}`);
+  process.exitCode = 1;
+}
 assert([320, 1280].includes(width));
 const viewport = { width, height: width === 320 ? 640 : 800 };
 const origins = new Set([origin, issuer]);
@@ -179,16 +193,21 @@ async function chooseWorkspace(page, workspace) {
   const button = page.getByRole('button', { name: workspace, exact: true });
   await reachByTab(page, button);
   assert(await button.evaluate(node => node.matches(':focus-visible')));
-  await button.press('Enter');
+  await Promise.all([
+    page.waitForURL(`${origin}/workflows`),
+    button.press('Enter'),
+  ]);
   await page.getByText(`Workspace: ${workspace}`, { exact: true }).waitFor();
 }
 
 async function submitByKeyboard(page, button, suffix) {
   await reachByTab(page, button);
   assert(await button.evaluate(node => node.matches(':focus-visible')));
-  const response = page.waitForResponse(value => value.request().method() === 'POST' && new URL(value.url()).pathname.endsWith(suffix));
-  await button.press('Enter');
-  return await response;
+  const [response] = await Promise.all([
+    page.waitForResponse(value => value.request().method() === 'POST' && new URL(value.url()).pathname.endsWith(suffix)),
+    button.press('Enter'),
+  ]);
+  return response;
 }
 
 async function expireActiveSession() {
@@ -204,16 +223,20 @@ async function expireActiveSession() {
 }
 
 async function browserRecovery(page, context) {
+  recoveryPhase('initial-sign-in');
   const rejected = await page.goto(`${origin}/auth/callback?error=access_denied`);
   assert.equal(rejected.status(), 401);
   await recoveryDocument(page, 'Sign-in failed');
   const tryAgain = page.getByRole('link', { name: 'Try again', exact: true });
   await reachByTab(page, tryAgain);
   assert(await tryAgain.evaluate(node => node.matches(':focus-visible')));
-  await tryAgain.press('Enter');
-  await page.waitForURL(`${origin}/auth/tenant`);
+  await Promise.all([
+    page.waitForURL(`${origin}/auth/tenant`),
+    tryAgain.press('Enter'),
+  ]);
   await chooseWorkspace(page, 'Tenant A');
 
+  recoveryPhase('pause-and-replay');
   const savedTitle = 'Saved <script>literal</script> & text';
   const savedLink = page.getByRole('link', { name: savedTitle, exact: true });
   await readByKeyboard(page, savedLink);
@@ -226,27 +249,36 @@ async function browserRecovery(page, context) {
     return { destination: form.action, fields: Object.fromEntries(new FormData(form)) };
   });
   assert.equal(new URL(submission.destination).origin, origin);
-  assert.equal((await submitByKeyboard(page, pause, '/pause')).status(), 303);
+  const [, paused] = await Promise.all([
+    page.waitForURL(`${origin}/workflows`),
+    submitByKeyboard(page, pause, '/pause'),
+  ]);
+  assert.equal(paused.status(), 303);
   await savedLink.waitFor();
   const duplicate = await context.request.post(submission.destination, {
-    form: submission.fields, headers: { origin }, maxRedirects: 0,
+    form: submission.fields, headers: { origin }, maxRedirects: 0, timeout: recoveryOperationTimeout,
   });
   assert.equal(duplicate.status(), 303);
   assert.equal(duplicate.headers().location, '/workflows');
 
+  recoveryPhase('stale-tab-and-workspace-switch');
   const stale = await context.newPage();
   await stale.goto(savedUrl);
   const staleResume = stale.getByRole('button', { name: 'Resume saved search' });
   await staleResume.waitFor();
+  await page.bringToFront();
   await readByKeyboard(page, page.getByRole('link', { name: 'Change workspace' }));
   await chooseWorkspace(page, 'Tenant B');
   await readByKeyboard(page, page.getByRole('link', { name: 'Other workspace' }));
   assert.equal(await page.getByRole('button', { name: /Pause|Resume saved search/ }).count(), 0);
+  await stale.bringToFront();
   const forbidden = await submitByKeyboard(stale, staleResume, '/resume');
   assert.equal(forbidden.status(), 403);
   assert.equal(forbidden.headers().location, undefined);
   await stale.close();
+  await page.bringToFront();
 
+  recoveryPhase('denied-object-recovery');
   const unavailable = await page.goto(savedUrl);
   assert.equal(unavailable.status(), 404);
   await recoveryDocument(page, 'Not found or unavailable');
@@ -257,8 +289,14 @@ async function browserRecovery(page, context) {
 
   const resume = page.getByRole('button', { name: 'Resume saved search' });
   assert(await resume.isVisible());
+  recoveryPhase('expire-session-handshake');
   await expireActiveSession();
-  const expired = await submitByKeyboard(page, resume, '/resume');
+  recoveryPhase('expired-form-redirect');
+  const [, expired] = await Promise.all([
+    page.waitForURL(url => url.origin === origin && url.pathname === '/auth/login' &&
+      url.searchParams.get('return_to') === '/workflows' && url.searchParams.get('recover') === '1'),
+    submitByKeyboard(page, resume, '/resume'),
+  ]);
   assert.equal(expired.status(), 303);
   assert.match(expired.headers()['content-security-policy'], /form-action 'self'/);
   const login = new URL(expired.headers().location, origin);
@@ -269,6 +307,7 @@ async function browserRecovery(page, context) {
   assert.equal(login.searchParams.get('recover'), '1');
   await page.waitForURL(login.href);
   await recoveryDocument(page, 'Sign in again');
+  recoveryPhase('reauthentication');
   const reauthenticate = page.getByRole('link', { name: 'Continue to sign in' });
   const nextLogin = new URL(await reauthenticate.evaluate(link => link.href));
   assert.equal(nextLogin.origin, origin);
@@ -277,17 +316,25 @@ async function browserRecovery(page, context) {
   assert.equal(nextLogin.searchParams.get('return_to'), '/workflows');
   await reachByTab(page, reauthenticate);
   assert(await reauthenticate.evaluate(link => link.matches(':focus-visible')));
-  await reauthenticate.press('Enter');
-  await page.waitForURL(`${origin}/auth/tenant`);
+  await Promise.all([
+    page.waitForURL(`${origin}/auth/tenant`),
+    reauthenticate.press('Enter'),
+  ]);
   await chooseWorkspace(page, 'Tenant A');
   await readByKeyboard(page, savedLink);
   assert(await page.getByRole('status').filter({ hasText: /^Paused$/ }).isVisible());
 
-  const logout = await submitByKeyboard(page, page.getByRole('button', { name: 'Sign out' }), '/auth/logout');
+  recoveryPhase('sign-out-and-return');
+  const [, logout] = await Promise.all([
+    page.waitForURL(`${origin}/`),
+    submitByKeyboard(page, page.getByRole('button', { name: 'Sign out' }), '/auth/logout'),
+  ]);
   assert.equal(logout.status(), 303);
-  await page.waitForURL(`${origin}/`);
   assert(!(await context.cookies(origin)).some(cookie => cookie.name === '__Host-slopsearx_session'));
-  await page.goto(`${origin}/workflows`);
+  await Promise.all([
+    page.waitForURL(`${origin}/auth/tenant`),
+    page.goto(`${origin}/workflows`),
+  ]);
   await recoveryDocument(page, 'Choose workspace');
   await chooseWorkspace(page, 'Tenant A');
   return {
@@ -297,10 +344,17 @@ async function browserRecovery(page, context) {
   };
 }
 
-const { chromium } = await import(pathToFileURL(client));
-const browser = await chromium.launch({ headless: true });
+let browser;
 try {
+  if (recovery) recoveryPhase('browser-launch');
+  const { chromium } = await import(pathToFileURL(client));
+  browser = await chromium.launch({ headless: true, ...(recovery && { timeout: recoveryOperationTimeout }) });
+  if (recovery) recoveryPhase('browser-setup');
   const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport });
+  if (recovery) {
+    context.setDefaultTimeout(recoveryOperationTimeout);
+    context.setDefaultNavigationTimeout(recoveryOperationTimeout);
+  }
   const unexpected = [];
   await context.route('**/*', route => {
     const url = new URL(route.request().url());
@@ -311,30 +365,12 @@ try {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  if (journey === 'recovery') {
-    const navigation = [];
-    page.on('response', response => {
-      if (response.request().isNavigationRequest()) {
-        navigation.push([response.request().method(), new URL(response.url()).pathname, response.status()]);
-      }
-    });
-    const navigationFailures = [];
+  if (recovery) {
     let formActionBlocked = false;
-    page.on('requestfailed', request => {
-      if (request.isNavigationRequest()) {
-        navigationFailures.push([new URL(request.url()).pathname, request.failure()?.errorText]);
-      }
-    });
     page.on('console', message => {
       if (message.type() === 'error' && message.text().includes('form-action')) formActionBlocked = true;
     });
-    let receipt;
-    try {
-      receipt = await browserRecovery(page, context);
-    } catch (error) {
-      console.error('W10 browser navigation', JSON.stringify({ navigation, navigationFailures, formActionBlocked }));
-      throw error;
-    }
+    const receipt = await browserRecovery(page, context);
     assert.deepEqual(errors, []);
     assert.deepEqual(unexpected, []);
     assert.equal(formActionBlocked, false);
@@ -387,6 +423,18 @@ try {
   assert.deepEqual(errors, []);
   assert.deepEqual(unexpected, []);
   if (journey !== 'recovery') console.log(`W10 ${journey === 'index' ? 'combined' : journey === 'inbox' ? 'inbox' : journey === 'inbox-ack' || journey?.startsWith('research-') || journey?.startsWith('compose-') ? journey : 'saved'} Chromium journey passed, Chromium ${browser.version()}, viewport 320x640 CSS px`);
+} catch (error) {
+  if (!recovery) throw error;
+  recoveryError(error);
 } finally {
-  await browser.close();
+  if (browser) {
+    if (recovery) recoveryPhase('browser-close');
+    try {
+      await browser.close();
+      if (recovery) recoveryPhase('browser-closed');
+    } catch (error) {
+      if (!recovery) throw error;
+      recoveryError(error);
+    }
+  }
 }

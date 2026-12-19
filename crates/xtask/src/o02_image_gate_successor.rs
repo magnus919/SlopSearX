@@ -117,6 +117,12 @@ const CONSTRAINED_CI_WORKFLOW_SHA: &str =
 const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
+// Reverse the G04 retained mutation and observation rehearsal before O05 HTTP.
+const G04_FINAL_CATALOG_BYTES: usize = 301760;
+const G04_FINAL_CATALOG_SHA: &str =
+    "02eaf98bba0ba3130ceade0e50577fec1d4fec020a3971a58d872c51fad4c860";
+const G04_FINAL_CATALOG_INSERTIONS: &[(usize, usize)] = &[(236959, 314), (244343, 105)];
+
 // Reverse the G04 identity qualification before the O04 archive gate.
 const G04_IDENTITY_CATALOG_BYTES: usize = 301088;
 const G04_IDENTITY_CATALOG_SHA: &str =
@@ -652,10 +658,10 @@ fn reverse_integration_edits(
     Ok(raw)
 }
 
-const O05_BROWSER_CATALOG_BYTES: usize = 302901;
+const O05_BROWSER_CATALOG_BYTES: usize = 303320;
 const O05_BROWSER_CATALOG_SHA: &str =
-    "fafddeb8b5e90b84d70a67b4287739194e9ca63abd7ce62426a48cab5f4c0f84";
-const O05_BROWSER_CATALOG_EDITS: &[(usize, usize)] = &[(283052, 1560)];
+    "da85f6e1a663430f92c64d669bc8f3207a67b3a4d972007ec335bf09c7120fa4";
+const O05_BROWSER_CATALOG_EDITS: &[(usize, usize)] = &[(283471, 1560)];
 
 const O05_BROWSER_CI_BYTES: usize = 24664;
 const O05_BROWSER_CI_SHA: &str = "7f1e573e149769682a143c181d70f6ac06b42f4eabb4cc762d546437606eb02d";
@@ -666,8 +672,8 @@ fn o05_browser_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
         raw,
         O05_BROWSER_CATALOG_BYTES,
         O05_BROWSER_CATALOG_SHA,
-        O05_HTTP_CATALOG_BYTES,
-        O05_HTTP_CATALOG_SHA,
+        G04_FINAL_CATALOG_BYTES,
+        G04_FINAL_CATALOG_SHA,
         O05_BROWSER_CATALOG_EDITS,
     )
 }
@@ -687,6 +693,17 @@ const O05_HTTP_CATALOG_BYTES: usize = 301341;
 const O05_HTTP_CATALOG_SHA: &str =
     "0c97a304646c15b7426579f165557ad65838defec82e801a511d95a41db7b50b";
 const O05_HTTP_CATALOG_EDITS: &[(usize, usize)] = &[(235426, 253)];
+
+fn g04_final_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
+    reverse_integration_edits(
+        raw,
+        G04_FINAL_CATALOG_BYTES,
+        G04_FINAL_CATALOG_SHA,
+        O05_HTTP_CATALOG_BYTES,
+        O05_HTTP_CATALOG_SHA,
+        G04_FINAL_CATALOG_INSERTIONS,
+    )
+}
 
 fn o05_http_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
     reverse_integration_edits(
@@ -1224,6 +1241,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
         return Ok(raw);
     }
     let raw = o05_browser_catalog_prior(raw)?;
+    let raw = g04_final_catalog_prior(raw)?;
     let raw = g04_identity_catalog_prior(o05_http_catalog_prior(raw)?)?;
     let raw = o04_archive_upgrade_catalog_prior(raw)?;
     let raw = o04_release_version_catalog_prior(o04_runtime_gate_prior(raw)?)?;
@@ -1370,7 +1388,7 @@ pub(super) fn controls(root: &std::path::Path) {
     assert_eq!(hash(&prior), PRIOR_SHA);
     let current_width = raw.len();
     let before_browser = o05_browser_catalog_prior(raw.clone()).unwrap();
-    assert_eq!(hash(&before_browser), O05_HTTP_CATALOG_SHA);
+    assert_eq!(hash(&before_browser), G04_FINAL_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_browser.clone()).is_err());
     for position in [0, O05_BROWSER_CATALOG_EDITS[0].0] {
         let mut drift = raw.clone();
@@ -1378,6 +1396,16 @@ pub(super) fn controls(root: &std::path::Path) {
         assert!(o05_browser_catalog_prior(drift).is_err());
     }
     let raw = before_browser;
+    let before_final = g04_final_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_final), O05_HTTP_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_final.clone()).is_err());
+    for position in std::iter::once(0).chain(G04_FINAL_CATALOG_INSERTIONS.iter().map(|edit| edit.0))
+    {
+        let mut drift = raw.clone();
+        drift[position] ^= 1;
+        assert!(g04_final_catalog_prior(drift).is_err());
+    }
+    let raw = before_final;
     let before_o05 = o05_http_catalog_prior(raw.clone()).unwrap();
     assert_eq!(hash(&before_o05), G04_IDENTITY_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_o05.clone()).is_err());
