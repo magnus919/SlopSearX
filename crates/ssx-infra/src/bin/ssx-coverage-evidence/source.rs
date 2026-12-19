@@ -3,7 +3,7 @@ use super::custody::{Mode, digest_hex, directory, hash_file, read};
 use crate::coverage_evidence_contract::{portable_source_path, sha256_hex, valid_sha256};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{fs, path::Path, process::Stdio, time::Duration};
+use std::{collections::BTreeSet, fs, path::Path, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
     process::{Child, Command},
