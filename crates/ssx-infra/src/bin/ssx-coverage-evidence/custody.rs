@@ -62,6 +62,13 @@ fn identity(m: &Metadata) -> (u64, u64, u32, u32, u64, i64, i64, i64, i64) {
     )
 }
 
+pub(super) fn io_at(phase: &str, error: std::io::Error) -> String {
+    match error.raw_os_error() {
+        Some(errno) => format!("{phase}: {:?} (os error {errno})", error.kind()),
+        None => format!("{phase}: {:?}", error.kind()),
+    }
+}
+
 pub(super) fn directory(path: &Path) -> Result<File> {
     let mut components = path.components();
     if components.next() != Some(Component::RootDir) {
@@ -69,14 +76,15 @@ pub(super) fn directory(path: &Path) -> Result<File> {
     }
     let flags = OPEN.union(OFlag::O_DIRECTORY);
     let no_create = nix::sys::stat::Mode::empty();
-    let mut fd = open(Path::new("/"), flags, no_create).map_err(|error| error.to_string())?;
+    let mut fd = open(Path::new("/"), flags, no_create)
+        .map_err(|error| format!("evidence root directory open failed: {error}"))?;
     let mut canonical = std::path::PathBuf::from("/");
     for component in components {
         let Component::Normal(name) = component else {
             return Err("evidence directory must use a canonical absolute path".into());
         };
         fd = openat(&fd, name, flags, no_create)
-            .map_err(|_| "evidence directory path is unavailable or uses a symlink")?;
+            .map_err(|error| format!("evidence ancestor directory open failed: {error}"))?;
         canonical.push(name);
     }
     if canonical.as_os_str() != path.as_os_str() {
@@ -87,7 +95,9 @@ pub(super) fn directory(path: &Path) -> Result<File> {
 
 pub(super) fn private_directory(path: &Path) -> Result<File> {
     let fd = directory(path)?;
-    let metadata = fd.metadata().map_err(|error| error.to_string())?;
+    let metadata = fd
+        .metadata()
+        .map_err(|error| io_at("evidence directory metadata failed", error))?;
     if metadata.uid() != geteuid().as_raw() || metadata.mode() & 0o7777 != 0o700 {
         return Err("evidence directory ownership or mode invalid".into());
     }
@@ -107,7 +117,9 @@ fn open_file(path: &Path, mode: Mode, limit: u64) -> Result<(File, Metadata)> {
         openat(&dir, name, OPEN, nix::sys::stat::Mode::empty())
             .map_err(|_| "evidence file open failed")?,
     );
-    let opened = file.metadata().map_err(|error| error.to_string())?;
+    let opened = file
+        .metadata()
+        .map_err(|error| io_at("evidence opened file metadata failed", error))?;
     if (opened.dev(), opened.ino(), opened.mode(), opened.uid())
         != (entry.st_dev, entry.st_ino, entry.st_mode, entry.st_uid)
     {
@@ -123,9 +135,13 @@ pub(super) fn read(path: &Path, mode: Mode, limit: usize) -> Result<Vec<u8>> {
     (&mut file)
         .take(limit as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| io_at("evidence file read failed", error))?;
     if bytes.len() as u64 != opened.len()
-        || identity(&file.metadata().map_err(|error| error.to_string())?) != identity(&opened)
+        || identity(
+            &file
+                .metadata()
+                .map_err(|error| io_at("evidence stable file metadata failed", error))?,
+        ) != identity(&opened)
     {
         return Err("evidence file changed during read".into());
     }
@@ -152,7 +168,7 @@ pub(super) fn hash_file(path: &Path, mode: Mode, limit: u64) -> Result<(String, 
     loop {
         let size = remaining
             .read(&mut buffer)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| io_at("evidence file hashing read failed", error))?;
         if size == 0 {
             break;
         }
@@ -160,7 +176,11 @@ pub(super) fn hash_file(path: &Path, mode: Mode, limit: u64) -> Result<(String, 
     }
     let size = limit + 1 - remaining.limit();
     if size != opened.len()
-        || identity(&file.metadata().map_err(|error| error.to_string())?) != identity(&opened)
+        || identity(
+            &file
+                .metadata()
+                .map_err(|error| io_at("evidence stable file metadata failed", error))?,
+        ) != identity(&opened)
     {
         return Err("evidence file changed during hashing".into());
     }
@@ -178,11 +198,15 @@ pub(super) fn write_new(root: &Path, name: &str, bytes: &[u8]) -> Result<()> {
             OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
             nix::sys::stat::Mode::S_IRUSR | nix::sys::stat::Mode::S_IWUSR,
         )
-        .map_err(|error| error.to_string())?,
+        .map_err(|error| format!("evidence output file create failed: {error}"))?,
     );
-    file.write_all(bytes).map_err(|error| error.to_string())?;
-    file.sync_all().map_err(|error| error.to_string())?;
-    directory.sync_all().map_err(|error| error.to_string())
+    file.write_all(bytes)
+        .map_err(|error| io_at("evidence output write failed", error))?;
+    file.sync_all()
+        .map_err(|error| io_at("evidence output sync failed", error))?;
+    directory
+        .sync_all()
+        .map_err(|error| io_at("evidence output directory sync failed", error))
 }
 
 pub(super) fn fresh_output(path: &Path) -> Result<()> {
@@ -193,8 +217,10 @@ pub(super) fn fresh_output(path: &Path) -> Result<()> {
     }
     let parent = private_directory(parent)?;
     nix::sys::stat::mkdirat(&parent, name, nix::sys::stat::Mode::S_IRWXU)
-        .map_err(|error| error.to_string())?;
-    parent.sync_all().map_err(|error| error.to_string())
+        .map_err(|error| format!("evidence output directory create failed: {error}"))?;
+    parent
+        .sync_all()
+        .map_err(|error| io_at("evidence output parent sync failed", error))
 }
 
 pub(super) fn open_image(path: &Path, limit: u64) -> Result<(File, Metadata)> {

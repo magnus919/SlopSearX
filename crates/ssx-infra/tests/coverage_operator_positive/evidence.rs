@@ -247,11 +247,32 @@ pub(super) fn check(
         let reservation_pin = write_private(&reservation_path, &json_line(&reservation));
         let bundle = evidence.join(outcome);
         let issued = invoke("issue", &reservation_path, &reservation_pin, &bundle, None);
-        assert!(
-            issued.status.success(),
-            "{outcome}: {}",
-            String::from_utf8_lossy(&issued.stderr)
-        );
+        if !issued.status.success() {
+            // Diagnose ordinary launch in the same network and capability
+            // boundary. This control cannot substitute for O08 verification.
+            let operator = Path::new(BINARY);
+            let pinned_before = hash_file(operator) == issuer.executable_pin;
+            let probe = pinned_before
+                && Command::new(operator)
+                    .env_clear()
+                    .arg("derive-registered-selector")
+                    .arg("--checkout")
+                    .arg(&checkout)
+                    .arg("--config")
+                    .arg(&issuer.config_path)
+                    .args(["--config-sha256", &issuer.config_pin])
+                    .arg("--retained-input")
+                    .arg(retained_input)
+                    .arg("--retained-input-sha256")
+                    .arg(hash_file(retained_input))
+                    .output()
+                    .is_ok_and(|output| output.status.success() && output.stdout == expected);
+            assert_eq!(hash_file(operator), issuer.executable_pin);
+            panic!(
+                "{outcome}: {}; ordinary pinned read-only probe matched: {probe}",
+                String::from_utf8_lossy(&issued.stderr),
+            );
+        }
         assert_eq!(issued.stdout, fs::read(bundle.join("bundle.json")).unwrap());
         let observed_pin = hash_file(&bundle.join("observation.json"));
         let verified = invoke(

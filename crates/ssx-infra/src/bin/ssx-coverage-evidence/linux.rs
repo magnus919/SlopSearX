@@ -132,8 +132,12 @@ impl Context {
         )?)?;
         plan.validate()?;
         let build: Build = read_json(&plan.locked_build.read(METADATA_LIMIT)?)?;
-        let toolchain = build.toolchain(&plan.checkout, &plan.source_revision)?;
-        let source = source::measure(&plan.checkout, &plan.source_revision).await?;
+        let toolchain = build
+            .toolchain(&plan.checkout, &plan.source_revision)
+            .map_err(|error| format!("locked source toolchain check failed: {error}"))?;
+        let source = source::measure(&plan.checkout, &plan.source_revision)
+            .await
+            .map_err(|error| format!("native source custody failed: {error}"))?;
         let image = Image::seal(&plan.executable, &build)?;
         let config = plan.config.read(ssx_json::MAX_JSON_BYTES)?;
         let config: ssx_json::Value =

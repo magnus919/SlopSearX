@@ -51,41 +51,49 @@ pub(super) struct Image(File);
 
 impl Image {
     pub(super) fn seal(path: &Path, build: &Build) -> Result<Self> {
-        let (mut input, metadata) = custody::open_image(path, MAX_IMAGE)?;
+        let (mut input, metadata) = custody::open_image(path, MAX_IMAGE)
+            .map_err(|error| format!("operator image custody failed: {error}"))?;
         if metadata.len() != build.binary_bytes {
             return Err("locked build image length mismatch".into());
         }
         let mut image = File::from(
             memfd_create(c"ssx-o08-verified-image", MFdFlags::MFD_ALLOW_SEALING)
-                .map_err(|error| error.to_string())?,
+                .map_err(|error| format!("operator memfd creation failed: {error}"))?,
         );
         let mut magic = [0; 4];
         input
             .read_exact(&mut magic)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| custody::io_at("operator ELF header read failed", error))?;
         if &magic != b"\x7fELF" {
             return Err("locked build image is not an ELF executable".into());
         }
-        image.write_all(&magic).map_err(|error| error.to_string())?;
+        image
+            .write_all(&magic)
+            .map_err(|error| custody::io_at("operator memfd write failed", error))?;
         let mut hash = Sha256::new();
         hash.update(magic);
         let mut slice = input.take(metadata.len() - 4);
         let mut buffer = [0; 64 * 1024];
         while slice.limit() > 0 {
-            let size = slice.read(&mut buffer).map_err(|error| error.to_string())?;
+            let size = slice
+                .read(&mut buffer)
+                .map_err(|error| custody::io_at("operator image read failed", error))?;
             if size == 0 {
                 return Err("locked image was truncated".into());
             }
             hash.update(&buffer[..size]);
             image
                 .write_all(&buffer[..size])
-                .map_err(|error| error.to_string())?;
+                .map_err(|error| custody::io_at("operator memfd write failed", error))?;
         }
         if custody::digest_hex(hash.finalize().as_slice()) != build.binary_sha256 {
             return Err("locked build image digest mismatch".into());
         }
-        image.rewind().map_err(|error| error.to_string())?;
-        fchmod(&image, Mode::S_IRUSR | Mode::S_IXUSR).map_err(|error| error.to_string())?;
+        image
+            .rewind()
+            .map_err(|error| custody::io_at("operator memfd rewind failed", error))?;
+        fchmod(&image, Mode::S_IRUSR | Mode::S_IXUSR)
+            .map_err(|error| format!("operator memfd executable mode failed: {error}"))?;
         fcntl(
             &image,
             FcntlArg::F_ADD_SEALS(
@@ -95,7 +103,7 @@ impl Image {
                     | SealFlag::F_SEAL_SEAL,
             ),
         )
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| format!("operator memfd sealing failed: {error}"))?;
         Ok(Self(image))
     }
 
@@ -141,7 +149,9 @@ impl Image {
                 .map(|remaining| Duration::from_millis(remaining).min(MAX_PROCESS_TIME))
                 .ok_or("reservation deadline reached before execution")
         })?;
-        let mut child = command.spawn().map_err(|error| error.to_string())?;
+        let mut child = command
+            .spawn()
+            .map_err(|error| custody::io_at("sealed operator spawn failed", error))?;
         let mut stdout = child
             .stdout
             .take()
@@ -152,11 +162,14 @@ impl Image {
             stdout
                 .read_to_end(&mut output)
                 .await
-                .map_err(|error| error.to_string())?;
+                .map_err(|error| custody::io_at("sealed operator stdout read failed", error))?;
             if output.len() > CAPTURE_LIMIT {
                 return Err("selector result exceeds byte limit".to_owned());
             }
-            child.wait().await.map_err(|error| error.to_string())
+            child
+                .wait()
+                .await
+                .map_err(|error| custody::io_at("sealed operator wait failed", error))
         })
         .await;
         let status = match completed {
