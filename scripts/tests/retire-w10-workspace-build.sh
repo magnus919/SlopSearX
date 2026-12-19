@@ -91,7 +91,7 @@ sample before "$allocated"
 
 # Any matches, warnings or inability to inspect the tree prevent retirement.
 lsof_status=0
-open_files=$(sudo -n timeout --kill-after=5s 75s /usr/bin/lsof -Di +D "$triple" 2>&1) || lsof_status=$?
+open_files=$(sudo -n timeout --kill-after=5s 75s /usr/bin/lsof +D "$triple" 2>&1) || lsof_status=$?
 [[ "$lsof_status" == 1 && -z "$open_files" ]] || fail "explicit target tree is in use or cannot be audited (lsof status $lsof_status)"
 has_no_mounts
 owned_dir "$triple"
