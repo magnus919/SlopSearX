@@ -461,6 +461,76 @@ pub(super) fn stage_remaining(clock: &Value) -> Result<std::time::Duration, Stri
     .map_err(|_| "answer stage deadline invalid".into())
 }
 
+fn native_capture_mode(
+    verified: &super::operator_inputs::VerifiedOperatorInputs,
+    root: &Path,
+    raw: &[u8],
+    manifest: Option<&[u8]>,
+) -> Result<(), String> {
+    use super::operator_inputs::PoolInputMode;
+    if verified.pool_mode == PoolInputMode::FrozenPool {
+        return Ok(());
+    }
+    super::capture_schedule::validate_unique_json_keys(raw)?;
+    let inventory: Value =
+        serde_json::from_slice(raw).map_err(|_| "native answer capture inventory invalid")?;
+    let stage = verified.config["stage_uuid"]
+        .as_str()
+        .ok_or("registered answer stage missing")?;
+    let manifest = manifest.ok_or("answer capture manifest missing")?;
+    if inventory["source_manifest_sha256"] != sha256(manifest)
+        || inventory["stage_uuid"] != stage
+        || inventory["source_revision"] != verified.checkout.source_revision
+        || inventory["protocol_sha256"] != verified.artifact_sha256["protocol"]
+        || inventory["cohorts_sha256"] != verified.artifact_sha256["cohorts"]
+    {
+        return Err("answer capture evidence does not bind the current registered stage".into());
+    }
+    match verified.pool_mode {
+        PoolInputMode::LiveAcquisition
+            if inventory["schema"] == "coverage-source-capture-inventory/1" =>
+        {
+            Ok(())
+        }
+        PoolInputMode::SavedDevelopment => {
+            let manifest_pin = inventory["source_manifest_sha256"]
+                .as_str()
+                .ok_or("answer saved capture manifest pin missing")?;
+            let import_pin = inventory["import_receipt_sha256"]
+                .as_str()
+                .ok_or("answer saved import receipt pin missing")?;
+            let reference = read_private_file(&root.join("import-reference.json"), 16_384, true)?;
+            super::capture_schedule::validate_unique_json_keys(&reference)?;
+            let reference: Value = serde_json::from_slice(&reference)
+                .map_err(|_| "answer saved import reference invalid")?;
+            if reference["schema"] != "coverage-saved-corpus-import-reference/1"
+                || reference["stage_uuid"] != stage
+                || reference["origin_package_sha256"]
+                    != verified.config["saved_origin"]["expected_package_sha256"]
+                || reference["origin_stage_uuid"] != inventory["origin_stage_uuid"]
+                || reference["capture_inventory_sha256"] != sha256(raw)
+                || reference["capture_manifest_sha256"] != manifest_pin
+                || reference["import_receipt_sha256"] != import_pin
+                || reference["current_capture_calls"] != 0
+                || reference["current_search_calls"] != 0
+            {
+                return Err(
+                    "answer saved corpus import and capture inventory bindings conflict".into(),
+                );
+            }
+            super::saved_import::verify_registered_capture(
+                root,
+                &inventory,
+                stage,
+                manifest_pin,
+                import_pin,
+                &verified.config["saved_origin"]["expected_package_sha256"],
+            )
+        }
+        _ => Err("answer capture evidence does not match registered pool mode".into()),
+    }
+}
+
 fn validate_request_context(
     request: &Value,
     verified: &super::operator_inputs::VerifiedOperatorInputs,
@@ -499,9 +569,10 @@ fn validate_request_context(
     }
 
     if let Some(pins) = &locator.native {
-        // Frozen registrations verified by operator_inputs require profile 2.
-        if !verified.checkout.frozen_pool_mode {
-            return Err("native answer handoff requires registered frozen profile 2".into());
+        if verified.pool_mode != super::operator_inputs::PoolInputMode::FrozenPool
+            && locator.active_registration_sha256.is_none()
+        {
+            return Err("native answer handoff requires independently pinned late registration for this pool mode".into());
         }
         let runtime = json!({
             "schema": "coverage-native-answer-runtime/1",
@@ -537,12 +608,26 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
         return Err("answer stage locator invalid".into());
     }
     let verified = super::operator_inputs::verify(&locator.config_path, &locator.config_sha256)?;
+    if verified.pool_mode == super::operator_inputs::PoolInputMode::SavedDevelopment {
+        if locator.native.is_none() {
+            return Err(
+                "saved-development answer handoff requires native request and executable pins"
+                    .into(),
+            );
+        }
+        if locator.active_registration_sha256.is_none() {
+            return Err(
+                "saved-development answer handoff requires an independent late registration pin"
+                    .into(),
+            );
+        }
+    }
     let checkout = super::operator_checkout::verify_checkout_sources_with_pins(
         &locator.checkout_path,
         &verified.checkout.source_revision,
         &verified.checkout.paths,
         &verified.checkout.material_bytes,
-        verified.checkout.frozen_pool_mode,
+        verified.pool_mode.permits_retained_rerank(),
         verified.checkout.source_pins.as_ref(),
     )
     .map_err(str::to_string)?;
@@ -709,11 +794,8 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
     let protocol = registered
         .get("protocol")
         .ok_or("answer handoff protocol missing")?;
-    let pool_mode = protocol["pool_input_mode"]
-        .as_str()
-        .unwrap_or("live-acquisition/1");
-    let retained_capture_manifest = match pool_mode {
-        "frozen-pool/1" | "saved-corpus/1" => {
+    let retained_capture_manifest =
+        if locator.native.is_some() || verified.pool_mode.permits_retained_rerank() {
             let reference_raw = artifacts
                 .get("answer-source-reference")
                 .ok_or("answer source reference missing")?;
@@ -751,23 +833,26 @@ fn inspect_handoff(locator: &StageLocator) -> Result<VerifiedAnswerHandoff, Stri
             {
                 return Err("answer source reference binding mismatch".into());
             }
+            if locator.native.is_some() {
+                native_capture_mode(
+                    &verified,
+                    &capture_root,
+                    &capture_inventory,
+                    artifacts.get("capture-manifest").map(Vec::as_slice),
+                )?;
+            }
             Some(capture_root.join("source-manifest.json"))
-        }
-        "live-acquisition/1" => {
+        } else {
             if artifacts.contains_key("answer-source-reference") {
                 return Err("answer source reference unexpected for live mode".into());
             }
             None
-        }
-        _ => return Err("answer stage pool input mode unsupported".into()),
-    };
+        };
     let active_registration = &artifacts["active-registration"];
     let initial_registration = &artifacts["initial-registration"];
     let registration = if let Some(pin) = locator.active_registration_sha256.as_deref() {
-        if locator.native.is_none() || pool_mode != "frozen-pool/1" {
-            return Err(
-                "independent late registration requires native frozen answer handoff".into(),
-            );
+        if locator.native.is_none() {
+            return Err("independent late registration requires native answer handoff".into());
         }
         let late_scope = stage_root.join("late-registration");
         private_directory(&late_scope)?;

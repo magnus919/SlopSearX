@@ -207,10 +207,184 @@ fn shipped_operator_executes_complete_registered_stage_with_synthetic_peers() {
     let scratch = Scratch::new();
     fs::set_permissions(&scratch.0, fs::Permissions::from_mode(0o700)).unwrap();
     let (config_path, _, artifacts) = registered_frozen_v4_config(&scratch, "development");
-    let checkout = repository_root().canonicalize().unwrap();
     let (_, _, offline_fixture) = offline_inconclusive_fixture(&scratch, &config_path, &artifacts);
     let manifest = offline_fixture.join("acquisition-manifest.json");
     let plan = offline_fixture.join("acquisition-plan.json");
+    let mut config = json_at(&config_path);
+    config["native_frozen_collection"] =
+        json!({"executable":BINARY,"executable_sha256":sha256(&fs::read(BINARY).unwrap())});
+    let (issuer, stdout, scenarios) =
+        run_fixture(&scratch, &config_path, config, artifacts, manifest, plan);
+    verify::complete(&issuer, &stdout, &scenarios);
+}
+
+#[test]
+#[ignore = "requires the hosted disposable Linux network with verified no egress"]
+fn shipped_operator_composes_both_live_profiles_through_answer_execution() {
+    assert_private_network();
+    for profile in [1, 2] {
+        let scratch = Scratch::new();
+        fs::set_permissions(&scratch.0, fs::Permissions::from_mode(0o700)).unwrap();
+        let fixture = live_profiles::from_fixture(&scratch, profile, &repository_root());
+        let manifest = scratch.0.join("manifest.json");
+        let plan = scratch.0.join("plan.json");
+        write_private(&manifest, &fixture.manifest);
+        write_private(&plan, &fixture.plan);
+        let (issuer, stdout, scenarios) = run_fixture(
+            &scratch,
+            &fixture.config_path,
+            fixture.config,
+            fixture.paths,
+            manifest,
+            plan,
+        );
+        verify::composed(
+            &issuer,
+            &stdout,
+            &scenarios,
+            &format!("composed-live-profile-{profile}"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires the hosted disposable Linux network with verified no egress"]
+fn shipped_operator_imports_saved_development_and_executes_fresh_selector_and_answers() {
+    assert_private_network();
+    let origin_scratch = Scratch::new();
+    fs::set_permissions(&origin_scratch.0, fs::Permissions::from_mode(0o700)).unwrap();
+    let (origin_path, _, origin_artifacts) =
+        registered_frozen_v4_config(&origin_scratch, "development");
+    let (_, _, fixture) =
+        offline_inconclusive_fixture(&origin_scratch, &origin_path, &origin_artifacts);
+    let mut origin_config = json_at(&origin_path);
+    origin_config["native_frozen_collection"] =
+        json!({"executable":BINARY,"executable_sha256":sha256(&fs::read(BINARY).unwrap())});
+    let (origin, _, _) = run_fixture(
+        &origin_scratch,
+        &origin_path,
+        origin_config,
+        origin_artifacts,
+        fixture.join("acquisition-manifest.json"),
+        fixture.join("acquisition-plan.json"),
+    );
+
+    let scratch = Scratch::new();
+    fs::set_permissions(&scratch.0, fs::Permissions::from_mode(0o700)).unwrap();
+    let (config_path, _, artifacts) = registered_frozen_v4_config(&scratch, "development");
+    let mut config = json_at(&config_path);
+    let collection = origin.stage_root().join("collection");
+    let capture = origin.root_for("capture_receipts").join(origin.stage());
+    let collection_files = inventory(&collection, "collection");
+    let captures = inventory(&capture, "capture");
+    let mut package = canonical(&json!(
+        collection_files.iter().chain(&captures).collect::<Vec<_>>()
+    ));
+    package.push(b'\n');
+    let package_pin = sha256(&package);
+    let mut collection_rows = collection_files;
+    for row in &mut collection_rows {
+        row.as_object_mut().unwrap().remove("tree");
+    }
+    let historical = json_at(&collection.join("frozen-pool-evidence.json"));
+    let qualification = json_at(&capture.join("protected-capture-qualification.json"));
+    let runner_source = scratch.0.join("historical-runner.rs");
+    let runner_pin = write_private(
+        &runner_source,
+        &fs::read(
+            repository_root()
+                .join("crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_live_stage.rs"),
+        )
+        .unwrap(),
+    );
+    let mut protocol = json_at(&artifacts["protocol"]);
+    protocol["schema"] = json!("coverage-first-study-protocol/3");
+    protocol["pool_input_mode_by_stage"]["development"] = json!("saved-corpus/1");
+    protocol["inputs"]["source_artifact_reuse"] = json!("development-only");
+    protocol["saved_development_origin"] = json!({
+        "stage_uuid":origin.stage(),"source_revision":historical["source_revision"],
+        "package_sha256":package_pin,
+        "capture_producer_source_sha256":qualification["bindings"]["capture_module_sha256"],
+        "historical_grades_reused":false,"original_quality_credit":false,
+    });
+    let protocol_raw = canonical(&protocol);
+    fs::write(&artifacts["protocol"], &protocol_raw).unwrap();
+    let mut initial = json_at(&artifacts["initial_registration"]);
+    initial["pins"]["protocol"] = json!(sha256(&protocol_raw));
+    let initial = canonical(&initial);
+    fs::write(&artifacts["initial_registration"], &initial).unwrap();
+    config["initial_registration_sha256"] = json!(sha256(&initial));
+    config["saved_origin"] = json!({
+        "registration":{
+            "stage_kind":"development","stage_uuid":origin.stage(),"source_revision":historical["source_revision"],
+            "source_closure_sha256":historical["source_closure_sha256"],"protocol_sha256":historical["protocol_sha256"],
+            "cohorts_sha256":historical["cohorts_sha256"],"candidate_identity_sha256":historical["candidate_identity_sha256"],
+            "candidate_endpoint_sha256":historical["candidate_endpoint_sha256"],"acquisition_plan_sha256":historical["acquisition_plan_sha256"],
+            "evidence_sha256":sha256(&fs::read(collection.join("frozen-pool-evidence.json")).unwrap()),
+            "collector_receipt_sha256":historical["collector_receipt_sha256"],"availability_sha256":historical["availability_sha256"],
+        },
+        "collection_directory":collection,"capture_stage_directory":capture,
+        "operation_runner_source_sha256":runner_pin,"operation_runner_source_sidecar":runner_source,
+        "expected_package_sha256":package_pin,"expected_collection_receipt_inventory_sha256":sha256(&canonical(&json!(collection_rows))),
+        "expected_capture_manifest_sha256":sha256(&fs::read(capture.join("source-manifest.json")).unwrap()),
+        "expected_capture_inventory_sha256":sha256(&fs::read(capture.join("inventory.json")).unwrap()),
+    });
+    fs::write(&config_path, canonical(&config)).unwrap();
+    let (_, _, fixture) = offline_inconclusive_fixture(&scratch, &config_path, &artifacts);
+    let (issuer, stdout, scenarios) = run_fixture(
+        &scratch,
+        &config_path,
+        config,
+        artifacts,
+        fixture.join("acquisition-manifest.json"),
+        fixture.join("acquisition-plan.json"),
+    );
+    verify::composed(&issuer, &stdout, &scenarios, "composed-saved-development");
+    assert_eq!(inventory(&collection, "collection"), {
+        let mut rows = collection_rows;
+        for row in &mut rows {
+            row["tree"] = json!("collection");
+        }
+        rows
+    });
+    assert_eq!(inventory(&capture, "capture"), captures);
+}
+
+fn inventory(root: &Path, tree: &str) -> Vec<Value> {
+    fn collect(root: &Path, dir: &Path, files: &mut BTreeMap<String, Vec<u8>>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                collect(root, &path, files);
+            } else {
+                files.insert(
+                    path.strip_prefix(root).unwrap().to_str().unwrap().into(),
+                    fs::read(path).unwrap(),
+                );
+            }
+        }
+    }
+    let mut files = BTreeMap::new();
+    collect(root, root, &mut files);
+    files
+        .into_iter()
+        .map(|(name, bytes)| {
+            json!({
+                "bytes":bytes.len(),"name":name,"sha256":sha256(&bytes),"tree":tree,
+            })
+        })
+        .collect()
+}
+
+fn run_fixture(
+    scratch: &Scratch,
+    config_path: &Path,
+    mut config: Value,
+    artifacts: BTreeMap<String, PathBuf>,
+    manifest: PathBuf,
+    plan: PathBuf,
+) -> (custodian::FixtureCustodian, PathBuf, Vec<Value>) {
+    let checkout = repository_root().canonicalize().unwrap();
     let schedule = accepted_process(
         Command::new(BINARY)
             .arg("prepare-acquisition")
@@ -221,11 +395,15 @@ fn shipped_operator_executes_complete_registered_stage_with_synthetic_peers() {
     );
     let operations = schedule["operations"].as_array().unwrap();
     assert_eq!(operations.len(), 13);
-    let scenarios = operations
-        .iter()
-        .enumerate()
-        .flat_map(|(i, operation)| synthetic_acquisition_scenarios(operation, i + 1))
-        .collect::<Vec<_>>();
+    let scenarios = if config["saved_origin"].is_object() {
+        Vec::new()
+    } else {
+        operations
+            .iter()
+            .enumerate()
+            .flat_map(|(i, operation)| synthetic_acquisition_scenarios(operation, i + 1))
+            .collect::<Vec<_>>()
+    };
 
     let wire = scratch.0.join("wire");
     private_tree(&wire);
@@ -260,11 +438,15 @@ fn shipped_operator_executes_complete_registered_stage_with_synthetic_peers() {
     let port = u16::try_from(startup["answer_port"].as_u64().unwrap()).unwrap();
     assert_ne!(port, 0);
 
-    let mut config = json_at(&config_path);
     let executable_pin = sha256(&fs::read(BINARY).unwrap());
-    config["native_frozen_collection"] =
-        json!({"executable":BINARY,"executable_sha256":executable_pin});
-    config["private_paths"]["capture_ca_bundle"] = json!(wire.join("ca.pem"));
+    if config["saved_origin"].is_object() {
+        config["private_paths"]
+            .as_object_mut()
+            .unwrap()
+            .remove("candidate_operator_token");
+    } else {
+        config["private_paths"]["capture_ca_bundle"] = json!(wire.join("ca.pem"));
+    }
     config["answer_endpoint"] = json!(format!("http://127.0.0.1:{port}/v1"));
     config["allow_trusted_private_http"] = json!(true);
     for dir in config["directories"].as_object().unwrap().values() {
@@ -275,13 +457,12 @@ fn shipped_operator_executes_complete_registered_stage_with_synthetic_peers() {
         ("selector_api_key", "o07-synthetic-selector"),
         ("answer_api_key", "o07-synthetic-answer"),
     ] {
-        write_private(
-            Path::new(config["private_paths"][field].as_str().unwrap()),
-            key.as_bytes(),
-        );
+        if let Some(path) = config["private_paths"][field].as_str() {
+            write_private(Path::new(path), key.as_bytes());
+        }
     }
     let config_raw = canonical(&config);
-    fs::write(&config_path, &config_raw).unwrap();
+    fs::write(config_path, &config_raw).unwrap();
     let config_pin = sha256(&config_raw);
     let root = scratch.0.join("custodian");
     let output = scratch.0.join("operator");
@@ -303,7 +484,7 @@ fn shipped_operator_executes_complete_registered_stage_with_synthetic_peers() {
             .env("PATH", "/no-python-no-user-tools")
             .env("SSL_CERT_FILE", wire.join("ca.pem"))
             .args(["run-registered-stage", "--config"])
-            .arg(&config_path)
+            .arg(config_path)
             .args(["--config-sha256", &config_pin, "--checkout"])
             .arg(&checkout)
             .arg("--authority-directory")
@@ -341,5 +522,5 @@ fn shipped_operator_executes_complete_registered_stage_with_synthetic_peers() {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
-    verify::complete(&issuer, &stdout, &scenarios);
+    (issuer, stdout, scenarios)
 }

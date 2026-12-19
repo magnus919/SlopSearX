@@ -2005,6 +2005,7 @@ mod tests {
         receipt_sha256: String,
     ) -> operator_inputs::VerifiedOperatorInputs {
         operator_inputs::VerifiedOperatorInputs {
+            pool_mode: operator_inputs::PoolInputMode::FrozenPool,
             config: json!({
                 "stage_kind": "confirmation",
                 "stage_uuid": "11111111-1111-4111-8111-111111111111",

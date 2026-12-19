@@ -38,6 +38,7 @@ struct Control {
 #[derive(Clone, Copy)]
 pub(super) enum Scope {
     Acquisition,
+    SavedImport,
     LateRegistration,
     Capture,
     ReferenceClosure,
@@ -49,6 +50,7 @@ impl Scope {
     fn name(self) -> &'static str {
         match self {
             Self::Acquisition => "acquisition",
+            Self::SavedImport => "saved-corpus-import",
             Self::LateRegistration => "late-registration",
             Self::Capture => "source-capture",
             Self::ReferenceClosure => "reference-closure",
