@@ -4,10 +4,6 @@ use serde_json::{Value, json};
 
 const PENDING: &str = "evidence_before_source_revalidation";
 
-pub(super) fn defer(candidate: Value, records: &mut Vec<Value>) {
-    defer_all([candidate], records);
-}
-
 pub(super) fn defer_all(candidates: impl IntoIterator<Item = Value>, records: &mut Vec<Value>) {
     records.push(json!({(PENDING):candidates.into_iter().collect::<Vec<_>>()}));
 }
