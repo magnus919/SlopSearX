@@ -1,0 +1,2 @@
+MCP startup problem: intent 'images' has media types matching no enabled engines: ['image']
+MCP startup problem: intent 'videos' has media types matching no enabled engines: ['video']
