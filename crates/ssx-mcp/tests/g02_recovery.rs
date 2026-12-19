@@ -90,6 +90,7 @@ async fn read_job(store: &ResearchStore, id: &JobId) -> ResearchJob {
 }
 
 #[tokio::test]
+#[ignore = "requires the protected G02 runner and exact O04 executable witnesses"]
 async fn packaged_research_worker_recovers_charged_attempts() {
     let fixture = Fixture::start("worker").await;
     let mut provider = Upstream::start().await;
@@ -338,6 +339,7 @@ async fn assert_publication(
 }
 
 #[tokio::test]
+#[ignore = "requires the protected G02 runner and exact O04 executable witnesses"]
 async fn packaged_mcp_scheduler_deduplicates_committed_lost_reply() {
     let fixture = Fixture::start("scheduler").await;
     let mut provider = Upstream::start().await;

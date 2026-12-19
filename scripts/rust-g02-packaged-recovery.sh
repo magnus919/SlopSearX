@@ -109,9 +109,11 @@ run_case() {
       --setenv SLOPSEARX_TEST_VALKEY_SERVER /fixture/valkey-server \
       --setenv SLOPSEARX_G02_WORKER /fixture/ssx-worker \
       --setenv SLOPSEARX_G02_MCP /fixture/ssx-mcp \
-      -- /fixture/g02-recovery --exact "$name" --test-threads=1 --show-output \
+      -- /fixture/g02-recovery --ignored --exact "$name" --test-threads=1 --show-output \
       2>&1 | tee "$log"
   test "$(grep -Fxc "test $name ... ok" "$log")" = 1
+  test "$(grep -Fxc "running 1 test" "$log")" = 1
+  test "$(grep -Ec '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log")" = 1
   test "$(grep -Fxc "$proof" "$log")" = 1
   remaining=$(find "$private/work" -mindepth 1 -print -quit)
   test -z "$remaining"
