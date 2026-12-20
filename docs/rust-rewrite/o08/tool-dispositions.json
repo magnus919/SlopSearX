@@ -1,0 +1,155 @@
+{
+  "original_inventory": "docs/rust-rewrite/inventory/o03-active-tooling.json",
+  "original_inventory_active_rows": 21,
+  "retirement_authorized": false,
+  "rows": [
+    {
+      "legacy_path": "scripts/coverage_assessment_checkpoint.py",
+      "native_evidence": "",
+      "original_blob": "8d2f9683b4fdcd66aa3c09bdaeddfcb164e40ae8",
+      "remaining": "Resume and exact one-shot prepared and validated grade checkpoints remain uncovered.",
+      "status": "unresolved"
+    },
+    {
+      "legacy_path": "scripts/coverage_assessment_packets.py",
+      "native_evidence": "",
+      "original_blob": "b62d32345facc4e46551df4a3560d8353277fe8d",
+      "remaining": "Blinded canonical reference and answer packet preparation remains uncovered.",
+      "status": "unresolved"
+    },
+    {
+      "legacy_path": "scripts/coverage_atomic_io.py",
+      "native_evidence": "ssx-coverage-evidence private file custody and create-once acquisition claims",
+      "original_blob": "1c19a07ff7b9cd8534fc0c88aeabd065e42fa72f",
+      "remaining": "Publication and durability recovery compatibility across the outer controller remain uncovered.",
+      "status": "partial"
+    },
+    {
+      "legacy_path": "scripts/coverage_band_companion.py",
+      "native_evidence": "ssx-coverage-evidence evaluate-stage; exact frozen band companion oracle",
+      "original_blob": "56ebb97f03358fd843fe564060d40a6c9c1848c7",
+      "remaining": "",
+      "status": "qualified"
+    },
+    {
+      "legacy_path": "scripts/coverage_external_controller.py",
+      "native_evidence": "",
+      "original_blob": "0ab906ded72c9794a578a6004f92494de6d5b107",
+      "remaining": "One-shot cross-phase issuer control and exit/archive verification remain uncovered.",
+      "status": "unresolved"
+    },
+    {
+      "legacy_path": "scripts/coverage_external_invocation.py",
+      "native_evidence": "ssx-coverage-evidence run-acquisition; actual native profile 1 synthetic invocation",
+      "original_blob": "f06280fae3acfcec93bd2575fcf139d3251cecae",
+      "remaining": "Full registered stage invocation and terminal exit binding across origins remain uncovered.",
+      "status": "partial"
+    },
+    {
+      "legacy_path": "scripts/coverage_external_issuer.py",
+      "native_evidence": "ssx-coverage-evidence verify-acquisition and evaluate-stage; independently pinned signed synthetic issuer inputs",
+      "original_blob": "5224746f3ff83f9ef46ec590710df3c193f08f5e",
+      "remaining": "Independent issuance and live-stage authority consumption across all phases remain uncovered.",
+      "status": "partial"
+    },
+    {
+      "legacy_path": "scripts/coverage_gate_calculation.py",
+      "native_evidence": "ssx-coverage-evidence evaluate-stage; exact native frozen gate and EXP077 oracle",
+      "original_blob": "6a3a84003f3d40d0baacadd8d2f8804309cca330",
+      "remaining": "",
+      "status": "qualified"
+    },
+    {
+      "legacy_path": "scripts/coverage_grade_closure.py",
+      "native_evidence": "ssx-coverage-evidence evaluate-stage; pinned complete reference and answer outputs with original receipt linkage",
+      "original_blob": "e5220971c7001d21aeaa31e88feeae1ad5867c33",
+      "remaining": "Reclosing independently delivered raw assessor submissions and binding exact packets remains uncovered.",
+      "status": "partial"
+    },
+    {
+      "legacy_path": "scripts/coverage_late_registration.py",
+      "native_evidence": "ssx-coverage-replay prepare-registered-frozen-pairs, derive-registered-selector and run-registered-stage; O07 stage fixtures",
+      "original_blob": "aa54225377b6544d5bca6101e09dcd92346c075f",
+      "remaining": "Independent O08 signature and final authority across all origins remain uncovered.",
+      "status": "partial"
+    },
+    {
+      "legacy_path": "scripts/coverage_local_authority.py",
+      "native_evidence": "ssx-coverage-evidence run-acquisition; signed phase 1 permits and durable consumption",
+      "original_blob": "742b7b88f21a196de1a72457f41c34a004dd01d9",
+      "remaining": "Protected custody, authorization and settlement across capture, selector and answers remain uncovered.",
+      "status": "partial"
+    },
+    {
+      "legacy_path": "scripts/coverage_native_grader_handoff.py",
+      "native_evidence": "",
+      "original_blob": "6e78cc628364b92768fd1b2242c9fe96b65b5c23",
+      "remaining": "Independent native grading request/completion handoff and no-call closure remain uncovered.",
+      "status": "unresolved"
+    },
+    {
+      "legacy_path": "scripts/coverage_native_host_dispatch.py",
+      "native_evidence": "",
+      "original_blob": "e479bddda4b50e3af074be953b35ba7e383109da",
+      "remaining": "One-shot Codex host adapter and native retained transcript verifier remain uncovered.",
+      "status": "unresolved"
+    },
+    {
+      "legacy_path": "scripts/coverage_operator_handoff.py",
+      "native_evidence": "ssx-coverage-replay registered stage file authority and O08 signed profile 1 permit release",
+      "original_blob": "835e9c8b15b65aafcfccc5baf0bbf6e47f3b8be3",
+      "remaining": "End-to-end external authority handoff for the remaining phases remains uncovered.",
+      "status": "partial"
+    },
+    {
+      "legacy_path": "scripts/coverage_operator_launcher.py",
+      "native_evidence": "ssx-coverage-replay run-registered-stage and measured ssx-coverage-evidence executable launch",
+      "original_blob": "8f30fa07abeceeb26d84eff6c04221353a475a7a",
+      "remaining": "Whole-stage native O08 launcher/exit evidence and retirement path remain uncovered.",
+      "status": "partial"
+    },
+    {
+      "legacy_path": "scripts/coverage_resource_evidence.py",
+      "native_evidence": "ssx-coverage-evidence verify-acquisition and evaluate-stage; witnessed profile 1 conservation and complete resource budget evaluation",
+      "original_blob": "0ec65f35cb2fae6e7fedfb9898a71b7d677f4806",
+      "remaining": "Observation derivation and signed settlement from all raw capture, selector, answer and grader archives remain uncovered.",
+      "status": "partial"
+    },
+    {
+      "legacy_path": "scripts/coverage_runtime_environment.py",
+      "native_evidence": "ssx-coverage-evidence source, exact executable and recorded locked build custody",
+      "original_blob": "58433ff0a3a48f29f0f8c4342f4c01b09e10655e",
+      "remaining": "Outer registered stage and remaining active callers still use the Python environment contract.",
+      "status": "partial"
+    },
+    {
+      "legacy_path": "scripts/coverage_saved_corpus.py",
+      "native_evidence": "ssx-coverage-replay import-registered-development-corpus and registered saved development fixtures",
+      "original_blob": "4cfdd5ecd399ac5a170c66449d1dacdaed343316",
+      "remaining": "Independent O08 retained reuse accounting and closure of other active callers remain uncovered.",
+      "status": "partial"
+    },
+    {
+      "legacy_path": "scripts/coverage_stage_finalization.py",
+      "native_evidence": "ssx-coverage-evidence finalize-evaluation and read-historical-finalization; real gate recomputation and independent v2 closeout",
+      "original_blob": "b4a226920fdeeb26b1373c752e4ccd9388e1226e",
+      "remaining": "External development-pass issuance and whole-stage integration remain uncovered.",
+      "status": "partial"
+    },
+    {
+      "legacy_path": "scripts/coverage_stage_runtime.py",
+      "native_evidence": "ssx-coverage-replay run-registered-stage; actual capture, selector and answer fixture paths",
+      "original_blob": "69988f15e53ab87c114ff8fbb195849f9ad2c3b8",
+      "remaining": "Native assessor checkpointing, closure and end-to-end runtime accounting remain uncovered.",
+      "status": "partial"
+    },
+    {
+      "legacy_path": "scripts/intent_ranking_receipts.py",
+      "native_evidence": "ssx-coverage-replay replay-intent-ranking and ssx-coverage-evidence independently verified operation receipts",
+      "original_blob": "84807d6e98a42efe6a2477e04880adb8cdab0c04",
+      "remaining": "Native counterpart for every archived response issuance and active consumer remains uncovered.",
+      "status": "partial"
+    }
+  ],
+  "schema": "slopsearx-o08-tool-disposition/1"
+}
