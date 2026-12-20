@@ -102,8 +102,12 @@ sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
     test "$(awk -F: '\''NR>2 {gsub(/[[:space:]]/,"",$1); print $1}'\'' /proc/net/dev)" = lo
     grep -Eq "^CapEff:[[:space:]]*0+$" /proc/self/status
     printf "G04_PRIVATE_NETWORK %s\n" "$net"
-    exec "$2" --exact "$3" --ignored --show-output --test-threads=1
-  ' bash "$host_net" "$test_bin" "$test_name" "$runner_uid" | tee "$evidence/G04-$suffix.log"
+    "$2" --exact "$3" --ignored --show-output --test-threads=1
+    if [[ "$5" == research-operator ]]; then
+      "$2" --exact operator_case::workflows::workflow_checkpoint_operator_keeps_latest_writes \
+        --ignored --show-output --test-threads=1
+    fi
+  ' bash "$host_net" "$test_bin" "$test_name" "$runner_uid" "$suffix" | tee "$evidence/G04-$suffix.log"
 test "$(grep -Fxc "test $test_name ... ok" "$evidence/G04-$suffix.log")" = 1
 test "$(grep -c '^G04_PRIVATE_NETWORK net:' "$evidence/G04-$suffix.log")" = 1
 test "$(grep -c "^$marker " "$evidence/G04-$suffix.log")" = 1
@@ -128,6 +132,19 @@ if [[ "$suffix" == research-operator ]]; then
          legacy_python_sha256:$legacy_python_sha256,
          network_namespace:"loopback-interface-only",scope:$scope,result:.}
     ' > "$evidence/G04-$suffix.json"
+  workflow_test=operator_case::workflows::workflow_checkpoint_operator_keeps_latest_writes
+  test "$(grep -Fxc "test $workflow_test ... ok" "$evidence/G04-$suffix.log")" = 1
+  test "$(grep -c '^G04_WORKFLOW_OPERATOR ' "$evidence/G04-$suffix.log")" = 1
+  sed -n 's/^G04_WORKFLOW_OPERATOR //p' "$evidence/G04-$suffix.log" | jq -e \
+    --arg source "$GITHUB_SHA" --arg test_sha256 "$test_sha256" --arg operator_sha256 "$operator_sha256" \
+    --arg valkey_sha256 "$SLOPSEARX_TEST_VALKEY_SERVER_SHA256" '
+      select(.schema == "g04-workflow-operator/1" and .scope == "private-saved-staged-workflows"
+        and .operator_sha256 == $operator_sha256 and .external_provider_calls == 0
+        and .production_promotion == false and .legacy_writer_started_on_rollback == false
+        and .forward_acknowledgements == 1 and .rollback_acknowledgements == 1)
+      | {source:$source,test_sha256:$test_sha256,valkey_sha256:$valkey_sha256,
+         network_namespace:"loopback-interface-only",scope:.scope,result:.}
+    ' > "$evidence/G04-workflow-operator.json"
 else
   sed -n "s/^$marker //p" "$evidence/G04-$suffix.log" | jq -e \
     --arg schema "$schema" --arg scope "$scope" --arg source "$GITHUB_SHA" --arg test_sha256 "$test_sha256" \

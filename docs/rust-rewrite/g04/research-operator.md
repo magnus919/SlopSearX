@@ -3,7 +3,9 @@
 `ssx-state-migrate` is a native CLI for checking and transforming a drained
 research checkpoint in private disposable Valkey. It is a G04 rehearsal tool.
 It cannot pause writers, attach to an application datastore, publish a
-deployment, or certify the migration of other state families. Keep the
+deployment, or certify the migration of other state families. The separate
+[saved/staged workflow profile](workflow-operator.md) has its own acceptance
+scope. Keep the
 [exclusive-writer procedure](../../adr/004-rust-valkey-authority-and-migration.md)
 in force before capturing any source checkpoint. Start with a sanitized
 representative fixture.
