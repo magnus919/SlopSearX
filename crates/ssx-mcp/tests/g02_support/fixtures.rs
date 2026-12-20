@@ -6,7 +6,7 @@ use std::{
     fs,
     net::SocketAddr,
     os::unix::{fs::DirBuilderExt, process::ExitStatusExt},
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::Stdio,
     sync::Arc,
     time::Duration,
