@@ -1,7 +1,8 @@
 use super::{
-    Result,
+    Result, answer_packets,
     calculator::{self, Inputs},
-    canonical_document, closeout, materials, native,
+    canonical_document, checkpoint, closeout, host, materials, native, reference_packets,
+    synthetic_host,
 };
 use crate::{
     coverage_evidence_contract::{valid_git_commit, valid_sha256},
@@ -17,6 +18,16 @@ use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
 };
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HostTranscriptPins {
+    schema: String,
+    expected: host::Expected,
+    transcript: Pin,
+    packet: Pin,
+    response: Pin,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -518,6 +529,62 @@ pub(crate) fn dispatch(verb: &str, flags: &BTreeMap<&OsStr, &OsStr>) -> Result<V
         })
     };
     match (verb, flags.len()) {
+        ("run-synthetic-grader", 3) => {
+            let manifest = pin("--manifest", "--manifest-sha256")?;
+            let inputs: synthetic_host::Fixture =
+                serde_json::from_value(canonical_document(&manifest.read(2_000_000)?)?)
+                    .map_err(|_| "synthetic grader input manifest is invalid")?;
+            let reactor = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|error| error.to_string())?;
+            let result = reactor.block_on(synthetic_host::run(inputs, Path::new(arg("--bundle")?)));
+            reactor.shutdown_timeout(crate::operation::REAP_TIMEOUT);
+            result
+        }
+        ("prepare-answer-packets", 3) => {
+            let manifest = pin("--manifest", "--manifest-sha256")?;
+            let inputs: answer_packets::AnswerPins =
+                serde_json::from_value(canonical_document(&manifest.read(2_000_000)?)?)
+                    .map_err(|_| "answer packet input manifest is invalid")?;
+            answer_packets::prepare(inputs, Path::new(arg("--bundle")?))
+        }
+        ("prepare-reference-packets", 3) => {
+            let manifest = pin("--manifest", "--manifest-sha256")?;
+            let inputs: reference_packets::ReferencePins =
+                serde_json::from_value(canonical_document(&manifest.read(2_000_000)?)?)
+                    .map_err(|_| "reference packet input manifest is invalid")?;
+            reference_packets::prepare(inputs, Path::new(arg("--bundle")?))
+        }
+        ("prepare-grader-handoff", 3) => {
+            let manifest = pin("--manifest", "--manifest-sha256")?;
+            let prepared: checkpoint::PreparedPins =
+                serde_json::from_value(canonical_document(&manifest.read(2_000_000)?)?)
+                    .map_err(|_| "prepared grader input manifest is invalid")?;
+            checkpoint::prepare(prepared, Path::new(arg("--bundle")?))
+        }
+        ("seal-grader-handoff", 2) => {
+            let manifest = pin("--manifest", "--manifest-sha256")?;
+            let completed: checkpoint::CompletedPins =
+                serde_json::from_value(canonical_document(&manifest.read(2_000_000)?)?)
+                    .map_err(|_| "grader results input manifest is invalid")?;
+            checkpoint::seal(completed)
+        }
+        ("verify-host-transcript", 2) => {
+            let manifest = pin("--manifest", "--manifest-sha256")?;
+            let pins: HostTranscriptPins =
+                serde_json::from_value(canonical_document(&manifest.read(2_000_000)?)?)
+                    .map_err(|_| "host transcript manifest is invalid")?;
+            if pins.schema != "slopsearx-o08-host-transcript-input/1" {
+                return Err("host transcript manifest schema is not supported".into());
+            }
+            host::verify(
+                &pins.transcript.read(host::TRANSCRIPT_CAP)?,
+                &pins.packet.read(host::PACKET_CAP)?,
+                &pins.response.read(host::RESPONSE_CAP)?,
+                &pins.expected,
+            )
+        }
         ("audit-method-locks", 1) => materials::verify_all(Path::new(arg("--checkout")?)),
         ("read-historical-finalization", 2) => {
             let pin = pin("--manifest", "--manifest-sha256")?;

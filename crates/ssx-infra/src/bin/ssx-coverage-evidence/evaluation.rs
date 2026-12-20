@@ -3,18 +3,34 @@
 use serde_json::Value;
 use std::collections::BTreeSet;
 
+#[cfg(any(target_os = "linux", test))]
+mod assessment_schema;
+#[cfg(target_os = "linux")]
+mod answer_packets;
 mod bootstrap;
 mod calculator;
+#[cfg(target_os = "linux")]
+mod checkpoint;
 mod closeout;
 mod exact;
 use exact::decode;
+#[cfg(any(target_os = "linux", test))]
+mod host;
 #[cfg(target_os = "linux")]
 mod invocation;
 mod materials;
 #[cfg(target_os = "linux")]
 mod native;
+#[cfg(target_os = "linux")]
+mod reference_packets;
+#[cfg(target_os = "linux")]
+mod reference_closure;
 mod resources;
 mod scores;
+#[cfg(target_os = "linux")]
+mod synthetic_host;
+#[cfg(target_os = "linux")]
+pub(super) use synthetic_host::peer as synthetic_grader_peer;
 
 #[cfg(target_os = "linux")]
 pub(super) use invocation::dispatch;

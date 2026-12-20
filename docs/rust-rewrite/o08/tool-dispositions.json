@@ -5,17 +5,17 @@
   "rows": [
     {
       "legacy_path": "scripts/coverage_assessment_checkpoint.py",
-      "native_evidence": "",
+      "native_evidence": "Native grader preparation persists exact packets before queue publication, then seals verified reference grades and closure once.",
       "original_blob": "8d2f9683b4fdcd66aa3c09bdaeddfcb164e40ae8",
-      "remaining": "Resume and exact one-shot prepared and validated grade checkpoints remain uncovered.",
-      "status": "unresolved"
+      "remaining": "Resume across a process interruption remains uncovered. The native path preserves the incomplete claim and rejects replay.",
+      "status": "partial"
     },
     {
       "legacy_path": "scripts/coverage_assessment_packets.py",
-      "native_evidence": "",
+      "native_evidence": "prepare-reference-packets and prepare-answer-packets produce canonical blinded packets from pinned frozen inputs and the exact reference closure.",
       "original_blob": "b62d32345facc4e46551df4a3560d8353277fe8d",
-      "remaining": "Blinded canonical reference and answer packet preparation remains uncovered.",
-      "status": "unresolved"
+      "remaining": "Hosted native packet qualification and additional retained origins remain uncovered.",
+      "status": "partial"
     },
     {
       "legacy_path": "scripts/coverage_atomic_io.py",
@@ -82,17 +82,17 @@
     },
     {
       "legacy_path": "scripts/coverage_native_grader_handoff.py",
-      "native_evidence": "",
+      "native_evidence": "prepare-grader-handoff and seal-grader-handoff bind prepared packet queues, exclude no-call packets and seal exact verified submissions.",
       "original_blob": "6e78cc628364b92768fd1b2242c9fe96b65b5c23",
-      "remaining": "Independent native grading request/completion handoff and no-call closure remain uncovered.",
-      "status": "unresolved"
+      "remaining": "The protected fixture covers synthetic host invocations. Provider handoff and answer-grade closure remain uncovered.",
+      "status": "partial"
     },
     {
       "legacy_path": "scripts/coverage_native_host_dispatch.py",
-      "native_evidence": "",
+      "native_evidence": "run-synthetic-grader exercises one-shot native child execution. verify-host-transcript checks native retained app-server event and response bindings.",
       "original_blob": "e479bddda4b50e3af074be953b35ba7e383109da",
-      "remaining": "One-shot Codex host adapter and native retained transcript verifier remain uncovered.",
-      "status": "unresolved"
+      "remaining": "Only the synthetic local app-server peer is executable through the native path. Installed Codex provider dispatch and schema projection remain uncovered.",
+      "status": "partial"
     },
     {
       "legacy_path": "scripts/coverage_operator_handoff.py",
