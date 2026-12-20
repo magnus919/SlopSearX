@@ -80,6 +80,8 @@ mod private_artifacts;
 mod registered_selector;
 mod registered_stage;
 mod response_archive;
+#[cfg(target_os = "linux")]
+mod retained_evaluation;
 #[cfg(unix)]
 mod retained_pairs;
 #[cfg(unix)]
@@ -488,7 +490,7 @@ async fn main() -> Result<(), String> {
     if let [command, options @ ..] = args.as_slice()
         && command == OsStr::new("derive-registered-selector")
     {
-        return registered_selector::cli(options);
+        return registered_selector::cli(options).await;
     }
     #[cfg(unix)]
     if let [command, options @ ..] = args.as_slice()

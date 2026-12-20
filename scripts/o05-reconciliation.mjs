@@ -14,6 +14,19 @@ const REVIEW_SHA256 = '5d85002a675ba4f40c167b4d66cd6b157479bab009ca4a8c63ba05245
 const F01_PATH = 'inventory/python-disposition.json';
 const A06_PATH = 'a06/source-regression-inventory.json';
 const HTTP_PATH = 'o05/http-successors.json';
+const COVERAGE_REVIEW_PATH = 'o05/coverage-handoff-review.json';
+const COVERAGE_REVIEW_SHA256 = 'e525e6ae2fc96f50f335a8e7d6be288a87a5f1f8cffcc0331174889c30522f33';
+const COVERAGE_REPORT_FILES = {
+  O07: 'O07.json',
+  O08: 'O08-evaluation.json',
+  O08Cases: 'O08-evaluation-cases.json',
+  O08Finalization: 'O08-synthetic-finalization.json',
+};
+const COVERAGE_TEXT_FILES = {
+  O07Exit: 'O07-full.exit', O08Exit: 'O08-evaluation.exit', O08TestLog: 'test.log',
+};
+const PROTECTED_FINALIZATION_TEST =
+  'positive::evaluation::signed_evaluation_and_finalization_match_original_oracle_in_isolation';
 const PLAN_REVIEW = {
   A02: { mapping: 'a02/coverage.json', rows: 'source_tests', id: 'source_test',
     testSource: 'crates/ssx-infra/tests/a02_packages.rs', target: 'a02_packages',
@@ -182,11 +195,22 @@ export function joinPartitionReports(partition, reports, seal) {
 }
 
 function runReports(root, partition, expected) {
-  return Object.fromEntries(RUN_PLANS[partition].map((plan) => {
+  const reports = Object.fromEntries(RUN_PLANS[partition].map((plan) => {
     const receipt = document(join(root, plan + '.json'));
     envelope(receipt.data, plan, expected);
     return [plan, receipt];
   }));
+  if (partition === 'runtime') {
+    const directory = join(root, 'partitions', 'runtime', 'O07-operator');
+    for (const [label, file] of Object.entries(COVERAGE_REPORT_FILES)) {
+      reports[label] = document(join(directory, file));
+    }
+    for (const [label, file] of Object.entries(COVERAGE_TEXT_FILES)) {
+      const raw = readBounded(join(directory, file), 256 * 1024);
+      reports[label] = { data: raw.toString('utf8'), sha256: sha256(raw), bytes: raw.length };
+    }
+  }
+  return reports;
 }
 
 function seal(root, partitionName, expected) {
@@ -247,6 +271,161 @@ export function compareCase(plan, fixture, review) {
   }
 }
 
+export function originalHandoffDigest(raw, start, end) {
+  const lines = raw.toString('utf8').split('\n');
+  requireValue(Number.isInteger(start) && Number.isInteger(end) && start > 0 && end >= start && end < lines.length,
+    'invalid A06 source span');
+  const selected = lines.slice(start - 1, end);
+  // A06 records AST source segments, which omit the initial class indentation and final newline.
+  selected[0] = selected[0].trimStart();
+  return sha256(selected.join('\n'));
+}
+
+function exactNativeSpans(raw, spans, name) {
+  const lines = raw.toString('utf8').split('\n');
+  requireValue(Array.isArray(spans) && spans.length > 0, 'native assertion spans missing for ' + name);
+  let previousEnd = 0;
+  for (const { start, end, sha256: pin } of spans) {
+    requireValue(Number.isInteger(start) && Number.isInteger(end) && start > previousEnd && end >= start
+      && end < lines.length && sha256(lines.slice(start - 1, end).join('\n') + '\n') === pin,
+    'native assertion span changed: ' + name);
+    previousEnd = end;
+  }
+}
+
+function exactCoverageTest(commands, args, name) {
+  const run = single(commands, (entry) => entry.program === 'cargo' && isDeepStrictEqual(entry.args, args),
+    'coverage cargo command ' + name);
+  requireValue(run.exit_code === 0 && typeof run.stdout === 'string', 'coverage cargo command failed for ' + name);
+  const lines = run.stdout.split('\n');
+  const terminals = lines.filter((line) => line.startsWith('test result:'));
+  const terminal = terminals.length === 1
+    && /^test result: ok\. ([1-9]\d*) passed; 0 failed; (\d+) ignored; 0 measured; 0 filtered out; finished in [\d.]+s$/.exec(terminals[0]);
+  const passed = lines.filter((line) => /^test .+ \.\.\. ok$/.test(line));
+  const ignored = lines.filter((line) => /^test .+ \.\.\. ignored(?:, .*)?$/.test(line));
+  requireValue(terminal && passed.length === Number(terminal[1]) && ignored.length === Number(terminal[2])
+    && new Set(passed).size === passed.length && passed.includes('test ' + name + ' ... ok')
+    && !ignored.some((line) => line.startsWith('test ' + name + ' ... ignored')), 'missing or partial exact execution ' + name);
+  return { passed, stdout_sha256: sha256(run.stdout) };
+}
+
+export function coverageExecution(receipts, selector, file) {
+  const replay = selector.plan === 'O07';
+  requireValue(replay || selector.plan === 'O08', 'unreviewed coverage producer');
+  requireValue(file.sha256 === selector.sha256, 'O05 native source drift: ' + selector.path);
+  const report = receipts[selector.plan].data;
+  const identity = single(report.source.files, (row) => row.path === selector.path, 'native coverage source identity');
+  requireValue(identity.git_blob === file.git_blob, 'coverage receipt source mismatch: ' + selector.path);
+  const args = ['test', '--locked', '--offline', '-p', 'ssx-infra',
+    ...(replay ? ['--test', 'coverage_engine_replay'] : ['--bin', 'ssx-coverage-evidence'])];
+  const result = exactCoverageTest(report.commands, args, selector.name);
+  if (replay) {
+    const target = single(report.commands, (row) => row.O07_selected_test_target?.target === 'integration:coverage_engine_replay',
+      'O07 engine replay target').O07_selected_test_target;
+    requireValue(target.active_platform === 'linux' && target.test_output_sha256 === result.stdout_sha256
+      && target.linked_source_sha256[selector.path] === file.sha256, 'O07 selected replay target was substituted');
+    same(target.completed_test_lines.slice().sort(), result.passed.slice().sort(), 'O07 replay target completion lines');
+  }
+  return { plan: selector.plan, test: selector.name, source: selector.path, source_git_blob: file.git_blob,
+    source_sha256: file.sha256, stdout_sha256: result.stdout_sha256, receipt_sha256: receipts[selector.plan].sha256 };
+}
+
+export function coverageProducer(receipts, sourceRevision) {
+  const o07 = receipts.O07.data;
+  const o08 = receipts.O08.data;
+  for (const [plan, report, status] of [['O07', o07, 'passed'], ['O08', o08, 'evaluation-passed']]) {
+    requireValue(report.schema_version === 1 && report.plan_id === plan && report.status === status && report.error === null
+      && report.source.head === sourceRevision && report.source.working_tree === ''
+      && Array.isArray(report.source.files) && Array.isArray(report.commands)
+      && receipts[plan + 'Exit'].data === '0\n', 'stale or incomplete ' + plan + ' producer');
+  }
+  requireValue(o08.acceptance_complete === false && typeof o07.toolchain === 'string'
+    && o07.toolchain.split('\n').includes('host: ' + X64), 'coverage receipt scope or platform changed');
+  same(o08.source.files, o07.source.files, 'O07 and O08 source snapshot');
+  const cases = receipts.O08Cases.data;
+  const finalization = receipts.O08Finalization.data;
+  const binding = single(o08.commands, (row) => row.evaluation && row.selector_binary_sha256, 'protected O08 evaluation binding');
+  same(binding.evaluation, cases, 'protected O08 case file');
+  requireValue(cases.schema === 'slopsearx-o08-synthetic-evaluation-proof/1' && cases.status === 'passed'
+    && cases.source_revision === sourceRevision && cases.production_authority === false
+    && cases.non_loopback_ipv4_denied === true && cases.non_loopback_ipv6_denied === true
+    && cases.independent_closeout === true && /^[a-f0-9]{64}$/.test(cases.binary_sha256)
+    && cases.binary_sha256 === binding.selector_binary_sha256 && finalization.binary_sha256 === cases.binary_sha256
+    && finalization.source_revision === sourceRevision && finalization.issuer_authenticated === true
+    && finalization.production_authority === false, 'protected O08 closeout identity or isolation differs');
+  const testOutput = receipts.O08TestLog.data.split('\n');
+  const line = 'test ' + PROTECTED_FINALIZATION_TEST + ' ... ok';
+  const index = testOutput.indexOf(line);
+  const start = testOutput.slice(0, index).findLastIndex((row) => row.startsWith('running '));
+  const end = testOutput.findIndex((row, position) => position > index && row.startsWith('test result:'));
+  const assertions = testOutput.slice(start, end).filter((row) => /^test .+ \.\.\. /.test(row));
+  requireValue(index >= 0 && index === testOutput.lastIndexOf(line) && start >= 0 && end > index
+    && testOutput[start] === 'running 1 test' && isDeepStrictEqual(assertions, [line])
+    && /^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; \d+ filtered out; finished in [\d.]+s$/.test(testOutput[end]),
+  'protected O08 finalization exact case missing or incomplete');
+  return { cases, finalization };
+}
+
+export function coverageObservations(actual, expected, label) {
+  requireValue(expected && Object.keys(expected).length > 0, 'concrete coverage observations required: ' + label);
+  for (const [path, value] of Object.entries(expected)) {
+    const result = path.split('.').reduce((entry, field) => (
+      entry != null && Object.hasOwn(entry, field) ? entry[field] : undefined), actual);
+    same(result, value, 'coverage observation ' + label + ' ' + path);
+  }
+}
+
+function reconcileCoverageHandoffs(checkout, identity, receipts, frozen, gaps) {
+  const review = checkout.read(SOURCE_DIR + '/' + COVERAGE_REVIEW_PATH);
+  requireValue(review.sha256 === COVERAGE_REVIEW_SHA256, 'coverage handoff review differs');
+  const map = JSON.parse(review.raw);
+  requireValue(map.schema === 'slopsearx-o05-coverage-handoff-review/1', 'unknown coverage handoff review');
+  for (const plan of ['O07', 'O08']) identity(plan, SOURCE_DIR + '/' + COVERAGE_REVIEW_PATH);
+  const protectedCases = coverageProducer(receipts, receipts.O05.data.source.head);
+  identity('O08', 'crates/ssx-infra/tests/coverage_operator_positive/evaluation.rs');
+  const oracleFile = identity('O08', map.oracle.path);
+  requireValue(oracleFile.sha256 === map.oracle.sha256, 'coverage oracle bytes differ');
+  const oracle = JSON.parse(oracleFile.raw);
+  const selectors = new Map(Object.entries(map.selectors).map(([id, selector]) => {
+    const file = identity(selector.plan, selector.path);
+    return [id, { file, execution: coverageExecution(receipts, selector, file) }];
+  }));
+  const reviews = unique(map.reviews, (row) => row.source, 'reviewed coverage handoff');
+  for (const [name, reason] of Object.entries(map.deferred)) {
+    requireValue(frozen.has(name) && !reviews.has(name) && typeof reason === 'string' && reason.length > 20,
+      'invalid deferred coverage handoff ' + name);
+  }
+  const completed = [];
+  const remaining = [];
+  for (const handoff of gaps) {
+    const row = reviews.get(handoff.source);
+    if (!row) {
+      remaining.push({ ...handoff, reason: map.deferred[handoff.source] ?? handoff.reason });
+      continue;
+    }
+    reviews.delete(handoff.source);
+    const original = frozen.get(handoff.source);
+    const current = checkout.read(handoff.path);
+    requireValue(current.git_blob === row.source_git_blob
+      && originalHandoffDigest(current.raw, original.line, original.end_line) === handoff.source_function_sha256,
+    'A06 coverage source or assertion span drifted: ' + handoff.source);
+    const witness = selectors.get(row.selector);
+    requireValue(witness && Array.isArray(row.predicates) && row.predicates.length > 0
+      && row.predicates.every((value) => typeof value === 'string' && value.length > 20),
+      'coverage handoff is missing reviewed predicates: ' + handoff.source);
+    exactNativeSpans(witness.file.raw, row.native_spans, handoff.source);
+    if (row.oracle_observations) coverageObservations(oracle, row.oracle_observations, handoff.source);
+    if (row.protected_observations) coverageObservations(protectedCases, row.protected_observations, handoff.source);
+    completed.push({ ...handoff, status: 'reviewed-equivalent', reason: row.review_note,
+      source_git_blob: current.git_blob, source_span: { start: original.line, end: original.end_line },
+      execution: [witness.execution], native_spans: row.native_spans, predicates: row.predicates,
+      oracle_observations: row.oracle_observations ?? null, protected_observations: row.protected_observations ?? null,
+      ...(row.protected_observations ? { protected_test_log_sha256: receipts.O08TestLog.sha256 } : {}) });
+  }
+  requireValue(reviews.size === 0, 'coverage review has a node outside the frozen A06/O05 inventory');
+  return { completed, remaining, review_sha256: review.sha256 };
+}
+
 function normalizePaths(rows) {
   return rows.map((row) => row.path).sort();
 }
@@ -273,7 +452,7 @@ export function reviewedSources(checkout, receipts) {
   same(baseline.python_tests.wire_clients.slice().sort(), f01.client_only_files.slice().sort(), 'F01 optional client lanes');
   requireValue(f01.client_only_files.includes('tests/test_native_html_theme_browser.py'), 'F01 theme reference missing');
   const residualRows = a06.cross_surface_handoffs.filter((row) => row.owner === 'O05').map((row) => ({
-    source: row.source_identity, path: row.path, source_function_sha256: row.function_sha256,
+    source: row.source_identity, path: row.path, source_function_sha256: row.function_sha256, line: row.line, end_line: row.end_line,
   }));
   const frozenResiduals = unique(residualRows, (row) => row.source, 'A06 handoff');
   const recorded = unique(baseline.source_handoffs.a06_residuals, (row) => row.source, 'existing O05 handoff');
@@ -284,7 +463,8 @@ export function reviewedSources(checkout, receipts) {
       'A06/O05 frozen node identity differs');
     const reason = COVERAGE_GAPS[row.path.split('/').at(-1)];
     requireValue(reason && modules.has(row.path), 'unreviewed A06/O05 evidence category: ' + row.path);
-    return { ...row, status: 'unresolved', reason };
+    return { source: row.source, path: row.path, source_function_sha256: row.source_function_sha256,
+      status: 'unresolved', reason };
   });
   const http = single(prior, (row) => row.role === 'o05-executed-native-http-replacements', 'separate O05 HTTP proof');
   const httpMap = identity('O05', SOURCE_DIR + '/' + HTTP_PATH);
@@ -373,13 +553,15 @@ export function reviewedSources(checkout, receipts) {
     }
   }
   requireValue(reviewed.size === 0, 'behavior review contains a source case outside the frozen maps');
+  const coverage = reconcileCoverageHandoffs(checkout, identity, receipts, frozenResiduals, a06Gaps);
+  completed.push(...coverage.completed);
   const F11_MODULES = new Set(['tests/test_rank_fusion.py', 'tests/test_retrieval_handoff.py',
     'tests/test_scholarly.py', 'tests/test_scholarly_arxiv_html_identity.py']);
   const moduleRows = [...modules.entries()].map(([path, row]) => {
     const inPath = (proof) => proof.source.startsWith(path + '::');
     const executed = completed.filter(inPath).map((proof) => proof.source);
     const partial = deferred.filter(inPath).map((proof) => proof.source);
-    const residual = a06Gaps.filter(inPath).map((proof) => proof.source);
+    const residual = coverage.remaining.filter(inPath).map((proof) => proof.source);
     const replacement = ['tests/test_server.py', 'tests/test_searxng_api_contract.py'].includes(path) ? 'separate native HTTP case receipts'
       : ['tests/test_native_html_theme_browser.py', 'tests/test_portal_browser.py'].includes(path) ? 'separate hosted T03 browser receipts'
         : path === 'tests/test_workflow_recent_indexes.py' ? 'separate existing W10 saved-index proof' : null;
@@ -398,7 +580,9 @@ export function reviewedSources(checkout, receipts) {
   });
   return {
     review_sha256: review.sha256, modules: moduleRows, proved: completed, partial: deferred,
-    remaining_handoffs: a06Gaps,
+    remaining_handoffs: coverage.remaining,
+    coverage_handoffs: { review_sha256: coverage.review_sha256, proved: coverage.completed.length,
+      inventory: frozenResiduals.size, unresolved: coverage.remaining.length },
     separately_qualified: { http_map_sha256: httpMap.sha256, http_cases: http.case_scope.completed,
       saved_case: resolvedSave.source_case, portal_browser: 'independently retained protected T03 execution',
       f11: { corpus_sha256: f11.corpus_sha256, reason: 'no reviewed legacy source-node evidence join for the protected corpus' } },

@@ -11,6 +11,8 @@ use exact::decode;
 #[cfg(target_os = "linux")]
 mod invocation;
 mod materials;
+#[cfg(target_os = "linux")]
+mod native;
 mod resources;
 mod scores;
 

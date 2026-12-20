@@ -85,6 +85,7 @@ pub(super) fn source_sha256() -> Result<String, String> {
         "registered_stage.rs",
         "owned_wire.rs",
         "response_archive.rs",
+        "retained_evaluation.rs",
         "retained_pairs.rs",
         "retained_selector.rs",
         "saved_import.rs",

@@ -25,7 +25,7 @@ use std::{
 };
 
 const JSON_LIMIT: usize = 4_000_000;
-const PHASES: &[&str] = &[
+pub(super) const PHASES: &[&str] = &[
     "acquisition",
     "late-registration",
     "source-capture",
