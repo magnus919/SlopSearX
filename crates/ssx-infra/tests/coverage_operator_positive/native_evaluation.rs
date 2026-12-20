@@ -9,12 +9,12 @@ use std::process::Output;
 const METHOD: &str = "research-task-use-method-materials";
 const GRADERS: [&str; 4] = ["A", "B", "R1", "R2"];
 
-fn key() -> Ed25519KeyPair {
+pub(super) fn key() -> Ed25519KeyPair {
     let bytes = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
     Ed25519KeyPair::from_pkcs8(bytes.as_ref()).unwrap()
 }
 
-fn pin(path: &Path) -> Value {
+pub(super) fn pin(path: &Path) -> Value {
     json!({"path":path,"sha256":sha256(&fs::read(path).unwrap())})
 }
 
@@ -24,7 +24,12 @@ fn publish(directory: &Path, name: &str, value: &Value) -> Value {
     json!({"path":path,"sha256":digest})
 }
 
-fn signed(directory: &Path, name: &str, signer: &Ed25519KeyPair, value: &Value) -> Value {
+pub(super) fn signed(
+    directory: &Path,
+    name: &str,
+    signer: &Ed25519KeyPair,
+    value: &Value,
+) -> Value {
     let raw = canonical(value);
     publish(
         directory,

@@ -33,23 +33,23 @@
     },
     {
       "legacy_path": "scripts/coverage_external_controller.py",
-      "native_evidence": "",
+      "native_evidence": "run-frozen-stage and verify-frozen-stage; native synthetic one-shot reservation, exact phase approval sequence and measured settlement",
       "original_blob": "0ab906ded72c9794a578a6004f92494de6d5b107",
-      "remaining": "One-shot cross-phase issuer control and exit/archive verification remain uncovered.",
-      "status": "unresolved"
+      "remaining": "Production controller custody and native finalization integration across all supported origins remain uncovered.",
+      "status": "partial"
     },
     {
       "legacy_path": "scripts/coverage_external_invocation.py",
-      "native_evidence": "ssx-coverage-evidence run-acquisition; actual native profile 1 synthetic invocation",
+      "native_evidence": "run-acquisition and run-frozen-stage; measured native synthetic profile-1 acquisition and frozen profile-2 stage",
       "original_blob": "f06280fae3acfcec93bd2575fcf139d3251cecae",
-      "remaining": "Full registered stage invocation and terminal exit binding across origins remain uncovered.",
+      "remaining": "Production dispatch and terminal evidence for additional registered origins remain uncovered.",
       "status": "partial"
     },
     {
       "legacy_path": "scripts/coverage_external_issuer.py",
-      "native_evidence": "ssx-coverage-evidence verify-acquisition and evaluate-stage; independently pinned signed synthetic issuer inputs",
+      "native_evidence": "Signed synthetic stage reservation and chained phase approvals consumed by run-frozen-stage; independent wire settlement verifier",
       "original_blob": "5224746f3ff83f9ef46ec590710df3c193f08f5e",
-      "remaining": "Independent issuance and live-stage authority consumption across all phases remain uncovered.",
+      "remaining": "Native production issuer and independently signed settlement for additional registered origins remain uncovered.",
       "status": "partial"
     },
     {
@@ -75,9 +75,9 @@
     },
     {
       "legacy_path": "scripts/coverage_local_authority.py",
-      "native_evidence": "ssx-coverage-evidence run-acquisition; signed phase 1 permits and durable consumption",
+      "native_evidence": "run-frozen-stage verifies separate signed approvals and durable synthetic reservation/stage consumption across all six authority phases",
       "original_blob": "742b7b88f21a196de1a72457f41c34a004dd01d9",
-      "remaining": "Protected custody, authorization and settlement across capture, selector and answers remain uncovered.",
+      "remaining": "Production authority, cross-origin custody and full finalization remain uncovered.",
       "status": "partial"
     },
     {
@@ -96,23 +96,23 @@
     },
     {
       "legacy_path": "scripts/coverage_operator_handoff.py",
-      "native_evidence": "ssx-coverage-replay registered stage file authority and O08 signed profile 1 permit release",
+      "native_evidence": "Signed synthetic frozen profile-2 issuer exchange exposes exact phase artifacts to O07 only after measured image and request validation",
       "original_blob": "835e9c8b15b65aafcfccc5baf0bbf6e47f3b8be3",
-      "remaining": "End-to-end external authority handoff for the remaining phases remains uncovered.",
+      "remaining": "Live production issuer custody and additional origin handoffs remain uncovered.",
       "status": "partial"
     },
     {
       "legacy_path": "scripts/coverage_operator_launcher.py",
-      "native_evidence": "ssx-coverage-replay run-registered-stage and measured ssx-coverage-evidence executable launch",
+      "native_evidence": "ssx-coverage-replay run-registered-stage and the measured frozen-stage and profile-1 O08 launchers in kernel-isolated synthetic fixtures",
       "original_blob": "8f30fa07abeceeb26d84eff6c04221353a475a7a",
-      "remaining": "Whole-stage native O08 launcher/exit evidence and retirement path remain uncovered.",
+      "remaining": "Additional origins and production launch eligibility remain uncovered.",
       "status": "partial"
     },
     {
       "legacy_path": "scripts/coverage_resource_evidence.py",
-      "native_evidence": "ssx-coverage-evidence verify-acquisition and evaluate-stage; witnessed profile 1 conservation and complete resource budget evaluation",
+      "native_evidence": "verify-acquisition and evaluate-stage preserve the profile-1 and oracle controls; verify-frozen-stage reconciles signed independent synthetic wire events against O07 claims, archive bytes and terminal inventory",
       "original_blob": "0ec65f35cb2fae6e7fedfb9898a71b7d677f4806",
-      "remaining": "Retained selector usage and measured zero-dispatch evaluation are derived from native archives. Independent observation and settlement across capture, answers and grading remain uncovered.",
+      "remaining": "Production cost and observer support and native finalization integration remain uncovered.",
       "status": "partial"
     },
     {
@@ -138,9 +138,9 @@
     },
     {
       "legacy_path": "scripts/coverage_stage_runtime.py",
-      "native_evidence": "ssx-coverage-replay run-registered-stage; actual capture, selector and answer fixture paths",
+      "native_evidence": "Verified exact synthetic frozen-stage invocation and O03 accounting receipt with unknown dispatch retained",
       "original_blob": "69988f15e53ab87c114ff8fbb195849f9ad2c3b8",
-      "remaining": "Native assessor checkpointing, closure and end-to-end runtime accounting remain uncovered.",
+      "remaining": "Real retained runtime settlement across additional origins and finalization remain uncovered.",
       "status": "partial"
     },
     {

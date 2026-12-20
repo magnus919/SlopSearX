@@ -148,7 +148,7 @@ struct Context {
     effective_keys: Vec<String>,
 }
 
-fn label(value: &str) -> bool {
+pub(super) fn label(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
         && value
@@ -156,7 +156,7 @@ fn label(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"-_./:".contains(&byte))
 }
 
-fn canonical_line(value: &Value) -> Result<Vec<u8>> {
+pub(super) fn canonical_line(value: &Value) -> Result<Vec<u8>> {
     let mut bytes =
         ssx_json::canonical_json_text(&value.to_string(), ssx_json::JsonProfile::Utf8Compact)
             .map_err(|_| "O08 authority document cannot be canonicalized")?;
@@ -164,7 +164,11 @@ fn canonical_line(value: &Value) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn pinned_stage_clock(raw: &[u8], pin: &str, deadline_unix_ms: u64) -> Result<FrozenStageClock> {
+pub(super) fn pinned_stage_clock(
+    raw: &[u8],
+    pin: &str,
+    deadline_unix_ms: u64,
+) -> Result<FrozenStageClock> {
     let clock = FrozenStageClock::from_pinned_bytes(raw, pin)?;
     let value: ssx_json::Value =
         ssx_json::from_slice(raw).map_err(|_| "invalid O07 stage clock document")?;
@@ -180,7 +184,7 @@ fn pinned_stage_clock(raw: &[u8], pin: &str, deadline_unix_ms: u64) -> Result<Fr
     Ok(clock)
 }
 
-fn loopback_namespace(expected: &str) -> Result<()> {
+pub(super) fn loopback_namespace(expected: &str) -> Result<()> {
     operation::proc_directory(Path::new("/proc"))?;
     let namespace = fs::read_link("/proc/self/ns/net")
         .map_err(|_| "O08 Linux network namespace unavailable")?;

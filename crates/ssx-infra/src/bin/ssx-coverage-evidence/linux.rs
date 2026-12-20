@@ -1,5 +1,7 @@
 #[path = "acquisition.rs"]
 pub(crate) mod acquisition;
+#[path = "stage_controller.rs"]
+mod stage_controller;
 
 use super::{
     custody::{self, Mode},
@@ -26,7 +28,7 @@ const RESERVATION_SCHEMA: &str = "slopsearx-o08-selector-reservation/1";
 const BUNDLE_SCHEMA: &str = "slopsearx-o08-selector-receipt-bundle/1";
 const METADATA_LIMIT: usize = 64 * 1024;
 const RECEIPT_LIMIT: usize = 4 * 1024 * 1024;
-const USAGE: &str = "Usage: ssx-coverage-evidence audit-method-locks --checkout PATH\n       ssx-coverage-evidence evaluate-stage --manifest PATH --manifest-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA [--grader-keys PATH --grader-keys-sha256 SHA]\n       ssx-coverage-evidence finalize-evaluation --manifest PATH --manifest-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA\n       ssx-coverage-evidence read-historical-finalization --manifest PATH --manifest-sha256 SHA\n       ssx-coverage-evidence issue --reservation PATH --reservation-sha256 SHA --bundle NEW_DIR\n       ssx-coverage-evidence verify --reservation PATH --reservation-sha256 SHA --bundle DIR --observation-sha256 SHA\n       ssx-coverage-evidence run-acquisition --reservation PATH --reservation-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA --bundle NEW_DIR\n       ssx-coverage-evidence verify-acquisition --reservation PATH --reservation-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA --bundle DIR --observation-sha256 SHA --settlement PATH --settlement-sha256 SHA";
+const USAGE: &str = "Usage: ssx-coverage-evidence audit-method-locks --checkout PATH\n       ssx-coverage-evidence evaluate-stage --manifest PATH --manifest-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA [--grader-keys PATH --grader-keys-sha256 SHA]\n       ssx-coverage-evidence finalize-evaluation --manifest PATH --manifest-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA\n       ssx-coverage-evidence read-historical-finalization --manifest PATH --manifest-sha256 SHA\n       ssx-coverage-evidence issue --reservation PATH --reservation-sha256 SHA --bundle NEW_DIR\n       ssx-coverage-evidence verify --reservation PATH --reservation-sha256 SHA --bundle DIR --observation-sha256 SHA\n       ssx-coverage-evidence run-acquisition --reservation PATH --reservation-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA --bundle NEW_DIR\n       ssx-coverage-evidence verify-acquisition --reservation PATH --reservation-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA --bundle DIR --observation-sha256 SHA --settlement PATH --settlement-sha256 SHA\n       ssx-coverage-evidence run-frozen-stage --reservation PATH --reservation-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA --bundle NEW_DIR\n       ssx-coverage-evidence verify-frozen-stage --reservation PATH --reservation-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA --bundle DIR --observation-sha256 SHA --observer-key PATH --observer-key-sha256 SHA --settlement PATH --settlement-sha256 SHA";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -401,12 +403,22 @@ pub(super) fn main() -> Result<()> {
     let get = |flag| flags.get(OsStr::new(flag)).copied().ok_or(USAGE);
     let reservation = get("--reservation")?;
     let reservation_pin = get("--reservation-sha256")?.to_str().ok_or(USAGE)?;
-    if let Some(verb @ ("run-acquisition" | "verify-acquisition")) = verb.to_str() {
+    if let Some(
+        verb @ ("run-acquisition"
+        | "verify-acquisition"
+        | "run-frozen-stage"
+        | "verify-frozen-stage"),
+    ) = verb.to_str()
+    {
         let reactor = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|error| error.to_string())?;
-        let output = reactor.block_on(acquisition::dispatch(verb, &flags));
+        let output = if matches!(verb, "run-frozen-stage" | "verify-frozen-stage") {
+            reactor.block_on(stage_controller::dispatch(verb, &flags))
+        } else {
+            reactor.block_on(acquisition::dispatch(verb, &flags))
+        };
         reactor.shutdown_timeout(operation::REAP_TIMEOUT);
         return std::io::stdout()
             .lock()
