@@ -88,8 +88,19 @@ valkey=$(realpath -e -- "$SLOPSEARX_TEST_VALKEY_SERVER")
 worker_identity=$(executable_identity "$worker" "$worker_digest")
 mcp_identity=$(executable_identity "$mcp" "$mcp_digest")
 valkey_identity=$(executable_identity "$valkey" "$valkey_digest")
-verify_executables() {
-  test "$(executable_identity "$worker" "$worker_digest")" = "$worker_identity" &&
+# The default Linux TLS verifier needs the platform trust bundle during client startup.
+ca_bundle=/etc/ssl/certs/ca-certificates.crt
+if [[ ! -f "$ca_bundle" || ! -r "$ca_bundle" || ! -s "$ca_bundle" || -L "$ca_bundle" ]] ||
+   [[ "$(realpath -e -- "$ca_bundle")" != "$ca_bundle" ]]; then
+  echo "G02 requires the canonical platform CA bundle" >&2
+  exit 1
+fi
+ca_digest=$(sha256 "$ca_bundle")
+[[ "$ca_digest" =~ ^[0-9a-f]{64}$ ]]
+printf 'G02 platform CA bundle SHA-256 %s\n' "$ca_digest"
+verify_inputs() {
+  test "$(sha256 "$ca_bundle")" = "$ca_digest" &&
+    test "$(executable_identity "$worker" "$worker_digest")" = "$worker_identity" &&
     test "$(executable_identity "$mcp" "$mcp_digest")" = "$mcp_identity" &&
     test "$(executable_identity "$valkey" "$valkey_digest")" = "$valkey_identity" &&
     test "$(executable_identity "$test_bin" "$test_digest")" = "$test_identity"
@@ -117,13 +128,14 @@ run_case() {
   local name=$1 proof=$2 log="$output/$1.log" remaining status=0
   # Bind only the four prebuilt files into /fixture, with no writable
   # directory or sibling build outputs from the host checkout exposed.
-  verify_executables
+  verify_inputs
   /usr/bin/env -i PATH=/usr/bin:/bin \
     /usr/bin/timeout --kill-after=3s 100s \
     /usr/bin/bwrap --unshare-user --unshare-net --unshare-pid --unshare-ipc \
       --disable-userns --cap-drop ALL --new-session --die-with-parent \
       --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 \
       --ro-bind /etc/ld.so.cache /etc/ld.so.cache --ro-bind /etc/passwd /etc/passwd \
+      --ro-bind "$ca_bundle" "$ca_bundle" \
       --proc /proc --dev /dev --dir /fixture \
       --ro-bind "$worker" /fixture/ssx-worker --ro-bind "$mcp" /fixture/ssx-mcp \
       --ro-bind "$valkey" /fixture/valkey-server --ro-bind "$test_bin" /fixture/g02-recovery \
@@ -133,9 +145,15 @@ run_case() {
       --setenv SLOPSEARX_TEST_VALKEY_SERVER /fixture/valkey-server \
       --setenv SLOPSEARX_G02_WORKER /fixture/ssx-worker \
       --setenv SLOPSEARX_G02_MCP /fixture/ssx-mcp \
-      -- /fixture/g02-recovery --ignored --exact "$name" --test-threads=1 --show-output \
+      -- /bin/bash -c '
+        if ! printf "%s  /etc/ssl/certs/ca-certificates.crt\n" "$1" | /usr/bin/sha256sum --check --status; then
+          echo "G02 private platform CA bundle is unreadable or changed" >&2
+          exit 1
+        fi
+        exec /fixture/g02-recovery --ignored --exact "$2" --test-threads=1 --show-output
+      ' g02 "$ca_digest" "$name" \
       2>&1 | tee "$log" || status=$?
-  verify_executables || return 1
+  verify_inputs || return 1
   if (( status != 0 )); then return "$status"; fi
   test "$(grep -Fxc "test $name ... ok" "$log")" = 1
   test "$(grep -Fxc "running 1 test" "$log")" = 1
@@ -157,11 +175,12 @@ test -z "$(git status --porcelain=v1 --untracked-files=all)"
 jq -n --arg revision "$GITHUB_SHA" --arg tree "$tree" --arg run "$GITHUB_RUN_ID" \
   --arg attempt "$GITHUB_RUN_ATTEMPT" --arg target "$target" \
   --arg o04 "$o04_digest" --arg build "$build_digest" --arg harness "$test_digest" --arg inventory "$image_inventory_digest" \
-  --argjson binaries "$pinned" \
+  --argjson binaries "$pinned" --arg platform_ca "$ca_digest" \
   --arg worker "$worker_case" --arg worker_log "$(sha256 "$output/$worker_case.log")" \
   --arg mcp "$mcp_case" --arg mcp_log "$(sha256 "$output/$mcp_case.log")" '
   {schema:"slopsearx-g02-packaged-recovery/1", status:"passed", scope:"packaged-recovery-only",
    revision:$revision, tree:$tree, run:$run, attempt:$attempt, target:$target,
-   o04_sha256:$o04, harness_build_sha256:$build, compiler_images_sha256:$inventory, harness_sha256:$harness, binaries:$binaries,
+   o04_sha256:$o04, harness_build_sha256:$build, compiler_images_sha256:$inventory, harness_sha256:$harness,
+   binaries:$binaries, platform_ca_sha256:$platform_ca,
    cases:[{name:$worker, log_sha256:$worker_log}, {name:$mcp, log_sha256:$mcp_log}]}
 ' > "$output/recovery.json"
