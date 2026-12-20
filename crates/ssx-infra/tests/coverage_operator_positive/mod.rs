@@ -234,13 +234,15 @@ fn shipped_operator_executes_complete_registered_stage_with_synthetic_peers() {
             .controller
             .as_ref()
             .expect("measured controller was required");
-        controller.check(&issuer, &stdout, &scenarios);
         if case == Case::Complete {
             verify::complete(
                 &issuer,
                 &controller.bundle.join("operator-terminal.json"),
                 &scenarios,
             );
+        }
+        controller.check(&issuer, &stdout, &scenarios);
+        if case == Case::Complete {
             native_evaluation::check(&issuer);
         }
     }

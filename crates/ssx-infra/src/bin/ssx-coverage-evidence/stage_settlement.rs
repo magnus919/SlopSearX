@@ -65,7 +65,7 @@ fn operation_id(value: &Value, field: &str) -> Result<String> {
         || id.is_empty()
         || !id
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
     {
         return Err("operation ID cannot name a native archive".into());
     }
@@ -181,8 +181,19 @@ fn acquisition(context: &Context, evidence: &Value, phase: &Approval) -> Result<
         &root.join("acquisition-plan.json"),
         &phase.artifacts["acquisition-plan.json"],
     )?;
-    let plan_ops = array(&plan, "operations", CAPS[0])?;
+    if plan["schema"] != "coverage-study-acquisition-plan/1"
+        || plan["stage_uuid"] != context.reservation.stage_uuid
+        || ledger["schema"] != "coverage-frozen-request-ledger-index/1"
+        || ledger["stage_uuid"] != context.reservation.stage_uuid
+    {
+        return Err("raw acquisition call plan or HTTP ledger belongs to another stage".into());
+    }
+    let plan_ops = array(&plan, "tasks", 13)?;
+    if plan_ops.len() != 13 {
+        return Err("expected all 13 registered acquisition call-plan tasks".into());
+    }
     let mut last_group = 0;
+    let mut per_engine = BTreeMap::<(usize, String), u64>::new();
     let mut attempts = Vec::new();
     for (index, row) in array(&ledger, "entries", CAPS[0])?.iter().enumerate() {
         let seq = index + 1;
@@ -222,13 +233,12 @@ fn acquisition(context: &Context, evidence: &Value, phase: &Approval) -> Result<
         let engine = operation_id(&start, "engine")?;
         let group = plan_ops
             .iter()
-            .position(|slot| {
-                slot["operation_id"] == operation
-                    && slot["engines"]
-                        .as_array()
-                        .is_some_and(|engines| engines.iter().any(|value| value == &engine))
-            })
-            .ok_or("native acquisition operation outside the signed plan")?;
+            .position(|slot| slot["task_id"] == operation)
+            .ok_or("native acquisition operation outside the signed call plan")?;
+        let call_cap = number(&plan_ops[group]["engine_calls"], &engine)?;
+        if call_cap == 0 {
+            return Err("native acquisition engine outside the signed call plan".into());
+        }
         if group < last_group
             || start["schema"] != "coverage-acquisition-http-receipt/1"
             || start["sequence"] != seq
@@ -267,6 +277,13 @@ fn acquisition(context: &Context, evidence: &Value, phase: &Approval) -> Result<
             return Err("frozen acquisition response bytes or dispatch count differ".into());
         }
         if dispatched {
+            let observed = per_engine.entry((group, engine.clone())).or_default();
+            *observed = observed
+                .checked_add(1)
+                .ok_or("physical engine count overflow")?;
+            if *observed > call_cap {
+                return Err("physical engine calls exceed the signed task limit".into());
+            }
             let request = text(&start, "request_sha256")?;
             attempts.push(Attempt {
                 phase: "acquisition",
@@ -905,12 +922,13 @@ pub(super) fn verify(
             custody::pinned(&authority.join(name), pin, Mode::Private, DOCUMENT_LIMIT)?;
         }
         let found = match index {
-            0 => acquisition(context, &evidence, &approval)?,
-            2 => capture(context, &evidence, &approval)?,
-            4 => selector(context, &evidence, &authority, &approval)?,
-            6 => answer(context, &evidence, &authority, &approval)?,
-            _ => Vec::new(),
-        };
+            0 => acquisition(context, &evidence, &approval),
+            2 => capture(context, &evidence, &approval),
+            4 => selector(context, &evidence, &authority, &approval),
+            6 => answer(context, &evidence, &authority, &approval),
+            _ => Ok(Vec::new()),
+        }
+        .map_err(|error| format!("{phase} settlement: {error}"))?;
         if health_stop
             && index == 2
             && (found.len() != 1

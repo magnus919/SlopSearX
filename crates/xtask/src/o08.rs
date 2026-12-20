@@ -403,8 +403,7 @@ fn protected(
             || receipt["runtime_outcome"] != outcome
             || requests["reserved"] != reserved
             || requests["unresolved"] != unresolved
-            || dispatched >= 751
-            || dispatched < 1
+            || !(1..751).contains(&dispatched)
             || settled.checked_add(unresolved) != Some(dispatched)
             || released.checked_add(dispatched) != Some(reserved)
             || (unresolved == 0
