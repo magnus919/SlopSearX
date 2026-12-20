@@ -1,5 +1,8 @@
 //! A bounded research and snapshot inventory and the only writes this pilot allows.
-use super::{Failure, Result, hash};
+#[path = "workflows.rs"]
+mod workflows;
+
+use super::{Failure, Profile, Result, hash};
 use redis::Connection;
 use serde::{Deserialize, Serialize};
 use ssx_domain::{JobId, SnapshotId, TenantId, research::ResearchJob, storage};
@@ -75,10 +78,16 @@ enum Kind {
     ReadyTenants,
     ReadyTurn,
     ReadyCursor,
+    Workflow(workflows::Kind),
 }
 
 impl Kind {
-    fn of(key: &str) -> Result<Self> {
+    fn of(key: &str, profile: Profile) -> Result<Self> {
+        if profile == Profile::Workflows
+            && let Some(kind) = workflows::Kind::of(key)?
+        {
+            return Ok(Self::Workflow(kind));
+        }
         if key.starts_with("mcp:joblease:")
             || key.starts_with("mcp:jobcancel:")
             || key == "mcp:ready:v1:reconcile-lock"
@@ -120,6 +129,7 @@ impl Kind {
 
     fn sorted_set(self) -> bool {
         matches!(self, Self::Recent | Self::Ready | Self::ReadyTenants)
+            || matches!(self, Self::Workflow(kind) if kind.sorted_set())
     }
 }
 
@@ -145,12 +155,18 @@ pub struct Summary {
     pub earliest_absolute_expiry_ms: Option<i64>,
     pub latest_absolute_expiry_ms: Option<i64>,
     pub inventory_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workflows: Option<workflows::Summary>,
 }
 
 #[derive(Clone, Eq, PartialEq)]
 enum Value {
     String(Vec<u8>),
     SortedSet(Vec<(String, String)>),
+    Stream {
+        dump: Vec<u8>,
+        entries: workflows::StreamEntries,
+    },
 }
 
 #[derive(Clone, Eq, PartialEq)]
@@ -179,6 +195,7 @@ impl Record {
         let value_sha256 = match &self.value {
             Value::String(bytes) => hash(bytes),
             Value::SortedSet(members) => hash(&serde_json::to_vec(members).unwrap()),
+            Value::Stream { dump, .. } => hash(dump),
         };
         Observation {
             kind: self.kind,
@@ -275,9 +292,11 @@ fn names(connection: &mut Connection, deadline: Instant) -> Result<BTreeSet<Stri
     Err(Failure("inventory_bound"))
 }
 
-fn read(connection: &mut Connection, key: &str, now: i64) -> Result<Record> {
-    let kind = Kind::of(key)?;
-    let (value, expiry_ms) = if kind.sorted_set() {
+fn read(connection: &mut Connection, key: &str, now: i64, profile: Profile) -> Result<Record> {
+    let kind = Kind::of(key, profile)?;
+    let (value, expiry_ms) = if kind == Kind::Workflow(workflows::Kind::Events) {
+        workflows::stream(connection, key)?
+    } else if kind.sorted_set() {
         let members: Vec<(String, String)> = redis::cmd("ZRANGE")
             .arg(key)
             .arg(0)
@@ -310,9 +329,12 @@ fn read(connection: &mut Connection, key: &str, now: i64) -> Result<Record> {
         kind,
         Kind::Ready | Kind::ReadyTenants | Kind::ReadyTurn | Kind::ReadyCursor
     );
-    if expected_persistent && expiry_ms != -1
-        || !expected_persistent && !(now + 1..=MAX_EPOCH_MS).contains(&expiry_ms)
-    {
+    let expiry_valid = match kind {
+        Kind::Workflow(kind) => kind.expiry_valid(expiry_ms, now),
+        _ if expected_persistent => expiry_ms == -1,
+        _ => (now + 1..=MAX_EPOCH_MS).contains(&expiry_ms),
+    };
+    if !expiry_valid {
         return Err(Failure("record_expiry_mismatch"));
     }
     Ok(Record {
@@ -340,13 +362,16 @@ impl Job {
 }
 
 pub struct Census {
+    pub profile: Profile,
+    now_ms: i64,
+    workflow: Option<workflows::Summary>,
     records: BTreeMap<String, Record>,
     jobs: BTreeMap<String, Job>,
     snapshots: BTreeMap<String, String>,
 }
 
 impl Census {
-    pub fn capture(connection: &mut Connection) -> Result<Self> {
+    pub fn capture(connection: &mut Connection, profile: Profile) -> Result<Self> {
         let deadline = Instant::now() + CENSUS_BUDGET;
         let now = wall_ms(connection)?;
         let mut records = BTreeMap::new();
@@ -357,13 +382,22 @@ impl Census {
             if Instant::now() >= deadline {
                 return Err(Failure("inventory_deadline"));
             }
-            let record = read(connection, &key, now)?;
+            let record = read(connection, &key, now, profile)?;
             let size = match &record.value {
                 Value::String(bytes) => bytes.len(),
                 Value::SortedSet(members) => members
                     .iter()
                     .map(|(member, score)| member.len() + score.len())
                     .sum(),
+                Value::Stream { dump, entries } => {
+                    dump.len()
+                        + entries
+                            .iter()
+                            .map(|(id, fields)| {
+                                id.len() + fields.iter().map(Vec::len).sum::<usize>()
+                            })
+                            .sum::<usize>()
+                }
             };
             retained_bytes += key.len() + size;
             if retained_bytes > MAX_RETAINED_BYTES {
@@ -427,19 +461,25 @@ impl Census {
             }
             records.insert(key, record);
         }
-        if jobs.is_empty()
+        if (profile == Profile::Research && jobs.is_empty())
             || names(connection, deadline)?
                 .into_iter()
                 .ne(records.keys().cloned())
         {
             return Err(Failure("inventory_empty_or_changed"));
         }
-        let census = Self {
+        let mut census = Self {
+            profile,
+            now_ms: now,
+            workflow: None,
             records,
             jobs,
             snapshots,
         };
         census.validate_links()?;
+        if profile == Profile::Workflows {
+            census.workflow = Some(workflows::validate(&census, deadline)?);
+        }
         Ok(census)
     }
 
@@ -621,10 +661,16 @@ impl Census {
                 .filter(|expiry| *expiry > 0)
                 .max(),
             inventory_sha256: hash(&serde_json::to_vec(&observations).unwrap()),
+            workflows: self.workflow.clone(),
         }
     }
 
-    pub fn migration(&self, direction: Direction) -> Migration<'_> {
+    pub fn migration(&self, direction: Direction) -> Result<Migration<'_>> {
+        let acknowledgements = if self.profile == Profile::Workflows {
+            workflows::acknowledgements(self, direction)?
+        } else {
+            Vec::new()
+        };
         let rows = self
             .jobs
             .iter()
@@ -656,10 +702,11 @@ impl Census {
                 })
             })
             .collect();
-        Migration {
+        Ok(Migration {
             original: self,
             rows,
-        }
+            acknowledgements,
+        })
     }
 }
 
@@ -685,6 +732,7 @@ struct Projection<'a> {
 pub struct Migration<'a> {
     original: &'a Census,
     rows: Vec<Projection<'a>>,
+    acknowledgements: Vec<workflows::Acknowledgement>,
 }
 
 impl Migration<'_> {
@@ -692,7 +740,16 @@ impl Migration<'_> {
         self.rows.len()
     }
 
+    pub fn acknowledgement_count(&self) -> usize {
+        self.acknowledgements.len()
+    }
+
     pub fn apply(&self, connection: &mut Connection) -> Result<()> {
+        self.apply_research(connection)?;
+        workflows::apply_acknowledgements(connection, &self.acknowledgements)
+    }
+
+    fn apply_research(&self, connection: &mut Connection) -> Result<()> {
         if self.rows.is_empty() {
             return Ok(());
         }
@@ -723,12 +780,28 @@ impl Migration<'_> {
     }
 
     pub fn reconcile(&self, candidate: &Census) -> Result<()> {
-        if candidate.records.len() != self.original.records.len() + self.rows.len()
-            || self
-                .original
-                .records
+        let acknowledgements = self
+            .acknowledgements
+            .iter()
+            .map(|row| (row.destination.as_str(), &row.expected))
+            .collect::<BTreeMap<_, _>>();
+        let new_acknowledgements = acknowledgements
+            .keys()
+            .filter(|key| !self.original.records.contains_key(**key))
+            .count();
+        if self.original.profile != candidate.profile
+            || candidate.records.len()
+                != self.original.records.len() + self.rows.len() + new_acknowledgements
+            || self.original.records.iter().any(|(key, record)| {
+                let expected = acknowledgements
+                    .get(key.as_str())
+                    .copied()
+                    .unwrap_or(record);
+                candidate.records.get(key) != Some(expected)
+            })
+            || acknowledgements
                 .iter()
-                .any(|(key, record)| candidate.records.get(key) != Some(record))
+                .any(|(key, expected)| candidate.records.get(*key) != Some(*expected))
         {
             return Err(Failure("retained_inventory_differs"));
         }

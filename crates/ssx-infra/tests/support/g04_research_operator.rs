@@ -1,6 +1,8 @@
 //! Process-level qualification of the installed-command shape, using only private state.
 #[path = "g04_persistent_valkey.rs"]
 mod persistent;
+#[path = "g04_workflow_operator.rs"]
+mod workflows;
 
 use super::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -58,11 +60,15 @@ impl Workspace {
     }
 
     fn cmd(&self, action: &str, input: &str, rest: &[&str]) -> Process {
+        let (profile, action) = action
+            .split_once(':')
+            .map_or((None, action), |(profile, action)| (Some(profile), action));
         let mut process = Process::new(env!("CARGO_BIN_EXE_ssx-state-migrate"));
         process
             .env_clear()
             // Prove the native command ignores ambient application endpoint defaults.
             .env("VALKEY_URL", "redis://127.0.0.1:1")
+            .args(profile)
             .arg(action)
             .arg(&self.0)
             .arg(std::env::var_os("SLOPSEARX_TEST_VALKEY_SERVER").unwrap())
@@ -157,7 +163,7 @@ fn legacy(connection: &mut redis::Connection, job: &ResearchJob, read_only: bool
 
 // The child reaches its only stdout write after atomic publication and after
 // joining the private Valkey. A full pipe keeps it alive there until interrupted.
-fn interrupt_after_publish(workspace: &Workspace) {
+fn interrupt_after_publish(workspace: &Workspace, action: &str) {
     let (reader, writer) = pipe().unwrap();
     fcntl(&writer, FcntlArg::F_SETFL(OFlag::O_NONBLOCK)).unwrap();
     let mut writer = File::from(writer);
@@ -179,7 +185,7 @@ fn interrupt_after_publish(workspace: &Workspace) {
     }
     fcntl(&writer, FcntlArg::F_SETFL(OFlag::empty())).unwrap();
     let mut child = workspace
-        .cmd("migrate", SOURCE_CAPSULE, &["rollback", ROLLBACK])
+        .cmd(action, SOURCE_CAPSULE, &["rollback", ROLLBACK])
         .stdout(Stdio::from(writer))
         .stderr(Stdio::null())
         .spawn()
@@ -412,7 +418,7 @@ async fn research_checkpoint_operator_keeps_latest_writes() {
     );
     assert!(!workspace.0.join("unfinished.capsule").exists());
 
-    interrupt_after_publish(&workspace);
+    interrupt_after_publish(&workspace, "migrate");
     let candidate = workspace.sha(ROLLBACK);
     let retry = workspace.run("migrate", SOURCE_CAPSULE, &["rollback", ROLLBACK]);
     assert_eq!(retry["status"], "already_reconciled");
