@@ -14,6 +14,7 @@ mod custodian;
 mod evaluation;
 mod evidence;
 mod live_profiles;
+mod native_evaluation;
 mod verify;
 
 const BINARY: &str = env!("CARGO_BIN_EXE_ssx-coverage-replay");
@@ -228,6 +229,7 @@ fn shipped_operator_executes_complete_registered_stage_with_synthetic_peers() {
         Some(evidence),
     );
     verify::complete(&issuer, &stdout, &scenarios);
+    native_evaluation::check(&issuer);
 }
 
 #[test]

@@ -78,6 +78,9 @@ pub(crate) async fn replay_retained(
     let expected_slots = operations.iter().map(|op| op.id.as_str()).collect();
     response_archive::verify_stage_slots(retained.archive_root, stage, &expected_slots)?;
     let mut orders = BTreeMap::new();
+    let mut stability = BTreeMap::<String, BTreeMap<&str, BTreeMap<&str, Vec<String>>>>::new();
+    let mut navigation = BTreeMap::new();
+    let mut usage_rows = Vec::with_capacity(operations.len());
     let (mut total_input, mut total_output) = (0, 0);
     for (index, (op, observation)) in operations.iter().zip(observations).enumerate() {
         private_directory(&retained.archive_root.join(stage).join(&op.id))?;
@@ -133,6 +136,45 @@ pub(crate) async fn replay_retained(
         if !record_order(op, &replay, &mut orders)? {
             return Err("retained selector replay did not succeed".into());
         }
+        if let Some(row) = op.acquisition {
+            match row["kind"].as_str() {
+                Some("research") => {
+                    let incumbent = row["selector_input"]["incumbent_order"]
+                        .as_array()
+                        .ok_or("missing research incumbent order")?;
+                    let order = full_order(incumbent, &replay.selection.ordered_ids, op.arm)?;
+                    let arm = match op.arm {
+                        Arm::W0 => "w0",
+                        Arm::Coverage => "candidate",
+                    };
+                    let variants = stability
+                        .entry(key.to_owned())
+                        .or_default()
+                        .entry(arm)
+                        .or_default();
+                    if variants.insert(op.variant, order).is_some() {
+                        return Err("duplicate retained selector variant".into());
+                    }
+                }
+                Some("navigation") => {
+                    let first = replay
+                        .selection
+                        .ordered_ids
+                        .first()
+                        .ok_or("retained navigation selector returned an empty order")?;
+                    if navigation.insert(key.to_owned(), first.clone()).is_some() {
+                        return Err("duplicate retained selector navigation operation".into());
+                    }
+                }
+                _ => return Err("retained selector operation kind invalid".into()),
+            }
+        }
+        usage_rows.push(json!({
+            "operation_id": op.id,
+            "input_tokens": input,
+            "output_tokens": output,
+            "archive_receipt_sha256": archive_pin,
+        }));
         total_input += input;
         total_output += output;
     }
@@ -143,7 +185,25 @@ pub(crate) async fn replay_retained(
     {
         return Err("retained selector terminal usage mismatch".into());
     }
-    Ok(json!({"research_orders": orders}))
+    // A base-only case is not a stability case.
+    stability.retain(|_, arms| arms.values().any(|variants| variants.len() > 1));
+    if stability.len() != STABILITY_CASES.len()
+        || stability.values().any(|arms| {
+            arms.len() != 2
+                || arms
+                    .values()
+                    .any(|variants| variants.keys().copied().ne(["base", "repeat", "rotate"]))
+        })
+    {
+        return Err("retained selector stability case inventory mismatch".into());
+    }
+    Ok(json!({
+        "research_orders": orders,
+        "stability_orders": stability,
+        "navigation_top_card": navigation,
+        "operation_rows": expected_rows,
+        "usage_rows": usage_rows,
+    }))
 }
 
 fn validate_result(

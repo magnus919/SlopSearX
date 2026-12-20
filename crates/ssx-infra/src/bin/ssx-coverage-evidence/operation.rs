@@ -220,21 +220,32 @@ impl Image {
         spec: &Plan,
         budget: Option<u64>,
     ) -> Result<(Vec<u8>, Observation)> {
+        self.run_retained(&spec.checkout, &spec.config, &spec.retained_input, budget)
+            .await
+    }
+
+    pub(super) async fn run_retained(
+        &self,
+        checkout: &std::path::Path,
+        config: &crate::linux::Pin,
+        retained_input: &crate::linux::Pin,
+        budget: Option<u64>,
+    ) -> Result<(Vec<u8>, Observation)> {
         self.verify_named_path()?;
         // PATH is needed only by the native checkout verifier's Git subprocesses.
         let mut command = Command::new(&self.path);
         command
             .arg(super::OPERATION)
             .arg("--checkout")
-            .arg(&spec.checkout)
+            .arg(checkout)
             .arg("--config")
-            .arg(&spec.config.path)
+            .arg(&config.path)
             .arg("--config-sha256")
-            .arg(&spec.config.sha256)
+            .arg(&config.sha256)
             .arg("--retained-input")
-            .arg(&spec.retained_input.path)
+            .arg(&retained_input.path)
             .arg("--retained-input-sha256")
-            .arg(&spec.retained_input.sha256)
+            .arg(&retained_input.sha256)
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("LANG", "C.UTF-8")
@@ -243,7 +254,7 @@ impl Image {
             .env("GIT_NO_LAZY_FETCH", "1")
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_ALLOW_PROTOCOL", "")
-            .current_dir(&spec.checkout)
+            .current_dir(checkout)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

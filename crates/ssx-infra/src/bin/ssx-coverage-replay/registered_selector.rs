@@ -139,7 +139,7 @@ fn options(args: &[OsString]) -> Result<BTreeMap<&str, &Path>, String> {
     Ok(options)
 }
 
-pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
+pub(super) async fn cli(args: &[OsString]) -> Result<(), String> {
     let options = options(args)?;
     let pin = |flag: &str| options[flag].to_str().ok_or(REGISTERED_SELECTOR_USAGE);
     let verified = operator_inputs::verify(options["--config"], pin("--config-sha256")?)?;
@@ -164,6 +164,16 @@ pub(super) fn cli(args: &[OsString]) -> Result<(), String> {
     let input_pin = pin("--retained-input-sha256")?;
     let raw = read_pinned_file(input, input_pin, RECEIPT_LIMIT, true)?;
     capture_schedule::validate_unique_json_keys(&raw)?;
+    if serde_json::from_slice::<Value>(&raw)
+        .is_ok_and(|document| document["schema"] == super::retained_evaluation::INPUT_SCHEMA)
+    {
+        let projection = super::retained_evaluation::derive(&verified, &raw, input_pin).await?;
+        use std::io::Write as _;
+        return std::io::stdout()
+            .lock()
+            .write_all(&frozen_pipeline::canonical_line(&projection)?)
+            .map_err(|_| "retained evaluation projection output failed".into());
+    }
     let retained: RetainedInput =
         serde_json::from_slice(&raw).map_err(|_| "invalid retained selector input")?;
     if retained.schema != "slopsearx-coverage-retained-selector-input/1"
