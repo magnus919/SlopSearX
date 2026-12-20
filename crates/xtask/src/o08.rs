@@ -17,6 +17,7 @@ const REQUIRED_TESTS: &[&str] = &[
     "evaluation::oracle::original_v2_finalization_is_byte_bound_and_exact_deadline_is_refused",
     "evaluation::invocation::tests::native_preassessment_placeholder_cannot_promote_closed_outputs",
     "evaluation::scores::tests::intermediate_ndcg_matches_original_nonideal_orders",
+    "linux::stage_controller::settlement::tests::confirmed_failure_and_missing_acknowledgment_keep_distinct_accounting",
 ];
 const PROTECTED_TEST: &str =
     "positive::evaluation::signed_evaluation_and_finalization_match_original_oracle_in_isolation";
@@ -324,8 +325,104 @@ fn protected(
             "O08 retained profile-2 proof incomplete or inconsistent with the exact run".into(),
         );
     }
+    let frozen_dir = directory.join("O08-frozen-settlement");
+    let frozen = read_json(&frozen_dir.join("proof.json"), 64 * 1024)?;
+    let verification_raw = read_file(&frozen_dir.join("verified.json"), 2 * 1024 * 1024)?;
+    let verification: Value = serde_json::from_slice(&verification_raw)
+        .map_err(|_| "O08 frozen-stage settlement verification JSON invalid")?;
+    let requests = &verification["requests"];
+    let dispatched = requests["dispatched"]
+        .as_u64()
+        .ok_or("O08 frozen-stage dispatch accounting missing")?;
+    let reserved = requests["reserved"]
+        .as_u64()
+        .ok_or("O08 frozen-stage reservation count missing")?;
+    let released = requests["released"]
+        .as_u64()
+        .ok_or("O08 frozen-stage release accounting missing")?;
+    if frozen["schema"] != "slopsearx-o08-frozen-settlement-proof/1"
+        || frozen["status"] != "passed"
+        || frozen["source_revision"] != source
+        || frozen["binary_sha256"] != selection["binary_sha256"]
+        || !sha256_value(&frozen["wire_before_sha256"])
+        || frozen["wire_before_sha256"] != frozen["wire_after_sha256"]
+        || frozen["verified_sha256"] != super::o07::sha256_hex(&verification_raw)
+        || frozen["authority_created"] != false
+        || frozen["production_authority"] != false
+        || [
+            "one_shot_replay_refused",
+            "substituted_request_refused",
+            "unknown_wire_refused",
+            "reordered_wire_refused",
+            "missing_terminal_refused",
+        ]
+        .iter()
+        .any(|name| frozen[*name] != true)
+        || verification["schema"] != "slopsearx-o08-frozen-stage-verification/1"
+        || verification["source_revision"] != source
+        || verification["stage_uuid"] != profile2["stage_uuid"]
+        || verification["executed_image_sha256"] != selection["binary_sha256"]
+        || verification["outcome"] != "accepted"
+        || verification["runtime"]["outcome"] != "accepted"
+        || verification["qualification"]["outcome"] != "accepted"
+        || verification["production_authority"] != false
+        || verification["actual_cost"] != json!({"status":"known","microusd":0})
+        || reserved != 751
+        || dispatched == 0
+        || frozen["request_count"] != dispatched
+        || dispatched.checked_add(released) != Some(reserved)
+        || requests["settled"] != dispatched
+        || requests["unresolved"] != 0
+    {
+        return Err("O08 measured frozen-stage settlement proof incomplete or inconsistent".into());
+    }
+    let mut frozen_failure_cases = Vec::new();
+    for (case, outcome, unresolved) in [
+        ("health-failure", "failure", 0_u64),
+        ("health-no-ack", "outcome_unknown", 1_u64),
+    ] {
+        let case_dir = frozen_dir.join(case);
+        let bytes = read_file(&case_dir.join("verified.json"), 2 * 1024 * 1024)?;
+        let receipt: Value = serde_json::from_slice(&bytes)
+            .map_err(|_| "O08 frozen health-stop verification JSON invalid")?;
+        let requests = &receipt["requests"];
+        let dispatched = requests["dispatched"]
+            .as_u64()
+            .ok_or("O08 health-stop dispatch accounting absent")?;
+        let released = requests["released"]
+            .as_u64()
+            .ok_or("O08 health-stop released accounting absent")?;
+        let settled = requests["settled"]
+            .as_u64()
+            .ok_or("O08 health-stop settlement accounting absent")?;
+        if receipt["source_revision"] != source
+            || receipt["executed_image_sha256"] != selection["binary_sha256"]
+            || receipt["production_authority"] != false
+            || receipt["qualification"]["outcome"] != outcome
+            || receipt["runtime"]["outcome"] != outcome
+            || receipt["runtime_outcome"] != outcome
+            || requests["reserved"] != reserved
+            || requests["unresolved"] != unresolved
+            || dispatched >= 751
+            || dispatched < 1
+            || settled.checked_add(unresolved) != Some(dispatched)
+            || released.checked_add(dispatched) != Some(reserved)
+            || (unresolved == 0
+                && (receipt["failures"][0]["http_status"] != 503
+                    || receipt["actual_cost"]["status"] != "known"))
+            || (unresolved != 0
+                && (receipt["actual_cost"]["status"] != "unknown"
+                    || receipt["failures"] != json!([])))
+        {
+            return Err(format!(
+                "O08 known-failure and unresolved frozen health-stop proof differs: {case}"
+            ));
+        }
+        frozen_failure_cases.push(json!({"case":case,"outcome":outcome,"requests":requests,"sha256":super::o07::sha256_hex(&bytes)}));
+    }
     Ok(
         json!({"evaluation":evaluation,"native_profile2":profile2,"acquisition_cases":accounting,
+        "frozen_stage_settlement":frozen,"frozen_stage_failure_cases":frozen_failure_cases,
         "o07_target_counts":observed,"selector_binary_sha256":selection["binary_sha256"]}),
     )
 }
@@ -413,7 +510,7 @@ pub(super) fn cli(args: &[String]) -> Result<()> {
     let report = json!({"schema_version":1,"plan_id":"O08",
         "status":if result.is_ok() {if subset {"evaluation-passed"}else{"passed"}} else {"failed"},
         "acceptance_complete":result.is_ok()&&!subset&&unresolved.is_empty(),
-        "scope":"frozen native evaluation, historical closeout readback, independent synthetic O08 profile 1 and selector evidence",
+        "scope":"frozen native evaluation, historical closeout readback, and independent synthetic acquisition, selector and frozen-stage settlement evidence",
         "source":{"head":head.trim(),"working_tree":porcelain,"files":files},"identity_commands":identity,
         "commands":records,"unresolved_dispositions":unresolved,"error":result.as_ref().err()});
     if let Some(output) = values.get("--output") {
