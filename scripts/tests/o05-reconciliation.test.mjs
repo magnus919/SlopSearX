@@ -100,6 +100,13 @@ test('all reviewed coverage rows preserve the exact A06 assertion spans', () => 
     .filter((row) => row.owner === 'O05');
   assert.equal(original.length, 201);
   assert.equal(map.reviews.length, 44);
+  const o07 = fixture('o07/o07-command-evidence-ledger.json');
+  const registered = read('crates/xtask/src/o07.rs').toString('utf8');
+  for (const selector of Object.values(map.selectors).filter(({ plan }) => plan === 'O07')) {
+    assert.ok(o07.entries.some((entry) => entry.required_o07_tests.some(({ name, source, target }) =>
+      name === selector.name && source === selector.path && target === selector.target)), selector.name);
+    assert.equal(registered.split('"' + selector.name + '"').length, 2, selector.name);
+  }
   assert.equal(new Set(map.reviews.map((row) => row.source)).size, map.reviews.length);
   const sha = (raw) => createHash('sha256').update(raw).digest('hex');
   const gitBlob = (raw) => createHash('sha1').update('blob ' + raw.length + '\0').update(raw).digest('hex');
