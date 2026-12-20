@@ -11,6 +11,7 @@ use std::{
 
 mod acquisition_evidence;
 mod custodian;
+mod evaluation;
 mod evidence;
 mod live_profiles;
 mod verify;

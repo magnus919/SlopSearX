@@ -1,5 +1,5 @@
 #[path = "acquisition.rs"]
-mod acquisition;
+pub(crate) mod acquisition;
 
 use super::{
     custody::{self, Mode},
@@ -26,7 +26,7 @@ const RESERVATION_SCHEMA: &str = "slopsearx-o08-selector-reservation/1";
 const BUNDLE_SCHEMA: &str = "slopsearx-o08-selector-receipt-bundle/1";
 const METADATA_LIMIT: usize = 64 * 1024;
 const RECEIPT_LIMIT: usize = 4 * 1024 * 1024;
-const USAGE: &str = "Usage: ssx-coverage-evidence issue --reservation PATH --reservation-sha256 SHA --bundle NEW_DIR\n       ssx-coverage-evidence verify --reservation PATH --reservation-sha256 SHA --bundle DIR --observation-sha256 SHA\n       ssx-coverage-evidence run-acquisition --reservation PATH --reservation-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA --bundle NEW_DIR\n       ssx-coverage-evidence verify-acquisition --reservation PATH --reservation-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA --bundle DIR --observation-sha256 SHA --settlement PATH --settlement-sha256 SHA";
+const USAGE: &str = "Usage: ssx-coverage-evidence audit-method-locks --checkout PATH\n       ssx-coverage-evidence evaluate-stage --manifest PATH --manifest-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA\n       ssx-coverage-evidence finalize-evaluation --manifest PATH --manifest-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA\n       ssx-coverage-evidence read-historical-finalization --manifest PATH --manifest-sha256 SHA\n       ssx-coverage-evidence issue --reservation PATH --reservation-sha256 SHA --bundle NEW_DIR\n       ssx-coverage-evidence verify --reservation PATH --reservation-sha256 SHA --bundle DIR --observation-sha256 SHA\n       ssx-coverage-evidence run-acquisition --reservation PATH --reservation-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA --bundle NEW_DIR\n       ssx-coverage-evidence verify-acquisition --reservation PATH --reservation-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA --bundle DIR --observation-sha256 SHA --settlement PATH --settlement-sha256 SHA";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,7 +36,7 @@ pub(super) struct Pin {
 }
 
 impl Pin {
-    fn read(&self, limit: usize) -> Result<Vec<u8>> {
+    pub(crate) fn read(&self, limit: usize) -> Result<Vec<u8>> {
         custody::pinned(&self.path, &self.sha256, Mode::Private, limit)
     }
 }
@@ -102,7 +102,7 @@ impl Plan {
     }
 }
 
-fn read_json<T: DeserializeOwned>(raw: &[u8]) -> Result<T> {
+pub(crate) fn read_json<T: DeserializeOwned>(raw: &[u8]) -> Result<T> {
     serde_json::from_value(receipt_value(raw)?).map_err(|error| error.to_string())
 }
 
@@ -384,6 +384,19 @@ pub(super) fn main() -> Result<()> {
         if flags.insert(flag.as_os_str(), value.as_os_str()).is_some() {
             return Err(USAGE.into());
         }
+    }
+    if let Some(
+        command @ ("audit-method-locks"
+        | "evaluate-stage"
+        | "finalize-evaluation"
+        | "read-historical-finalization"),
+    ) = verb.to_str()
+    {
+        let result = super::evaluation::dispatch(command, &flags)?;
+        return std::io::stdout()
+            .lock()
+            .write_all(&json_line(&result)?)
+            .map_err(|error| error.to_string());
     }
     let get = |flag| flags.get(OsStr::new(flag)).copied().ok_or(USAGE);
     let reservation = get("--reservation")?;

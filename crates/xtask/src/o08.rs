@@ -1,0 +1,373 @@
+//! Source-bound native evaluation subset and fail-closed O08 acceptance entrypoint.
+use crate::{Result, command, load_json, source_snapshot, write_evidence};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::{self, File},
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+const LEDGER: &str = "docs/rust-rewrite/o08/tool-dispositions.json";
+const ORIGINAL: &str = "docs/rust-rewrite/inventory/o03-active-tooling.json";
+const REQUIRED_TESTS: &[&str] = &[
+    "evaluation::bootstrap::tests::exp077_sampling_and_quantiles_match_the_original_choices_recipe",
+    "evaluation::materials::tests::all_eight_method_locks_and_documented_differences_are_exact",
+    "evaluation::oracle::native_calculator_matches_original_independent_gates_and_missing_failure_controls",
+    "evaluation::oracle::original_v2_finalization_is_byte_bound_and_exact_deadline_is_refused",
+    "evaluation::invocation::tests::native_preassessment_placeholder_cannot_promote_closed_outputs",
+    "evaluation::scores::tests::intermediate_ndcg_matches_original_nonideal_orders",
+];
+const PROTECTED_TEST: &str =
+    "positive::evaluation::signed_evaluation_and_finalization_match_original_oracle_in_isolation";
+
+fn dispositions(root: &Path) -> Result<Vec<Value>> {
+    let original = load_json(&root.join(ORIGINAL))?;
+    let expected = original["scripts"]
+        .as_array()
+        .ok_or("original O03 inventory invalid")?
+        .iter()
+        .filter(|row| row["owner"] == "O08")
+        .map(|row| {
+            Ok((
+                row["path"].as_str().ok_or("original O08 path missing")?,
+                row["source_blob"]
+                    .as_str()
+                    .ok_or("original O08 blob missing")?,
+            ))
+        })
+        .collect::<Result<BTreeMap<_, _>>>()?;
+    let ledger = load_json(&root.join(LEDGER))?;
+    let rows = ledger["rows"].as_array().ok_or("O08 dispositions absent")?;
+    if expected.len() != 21
+        || rows.len() != expected.len()
+        || ledger["schema"] != "slopsearx-o08-tool-disposition/1"
+        || ledger["original_inventory"] != ORIGINAL
+        || ledger["original_inventory_active_rows"] != 21
+        || ledger["retirement_authorized"] != false
+    {
+        return Err("O08 tooling inventory or retirement boundary mismatch".into());
+    }
+    let mut seen = BTreeSet::new();
+    let mut unresolved = Vec::new();
+    for row in rows {
+        let path = row["legacy_path"]
+            .as_str()
+            .ok_or("O08 legacy path missing")?;
+        if !seen.insert(path)
+            || !expected
+                .get(path)
+                .is_some_and(|pin| row["original_blob"] == *pin)
+        {
+            return Err("O08 disposition duplicates or omits a pinned original script".into());
+        }
+        match row["status"].as_str() {
+            Some("qualified")
+                if row["native_evidence"]
+                    .as_str()
+                    .is_some_and(|evidence| !evidence.is_empty())
+                    && row["remaining"] == "" => {}
+            Some("partial" | "unresolved")
+                if row["remaining"].as_str().is_some_and(|gap| !gap.is_empty()) =>
+            {
+                unresolved.push(row.clone())
+            }
+            _ => return Err("O08 disposition lacks explicit evidence or remaining work".into()),
+        }
+    }
+    Ok(unresolved)
+}
+
+fn read_file(path: &Path, limit: u64) -> Result<Vec<u8>> {
+    let before = fs::symlink_metadata(path)
+        .map_err(|_| format!("missing O08 protected evidence {}", path.display()))?;
+    if !before.is_file() || before.len() == 0 || before.len() > limit {
+        return Err("O08 protected evidence is not a bounded regular file".into());
+    }
+    let mut raw = Vec::new();
+    File::open(path)
+        .map_err(|error| error.to_string())?
+        .take(limit + 1)
+        .read_to_end(&mut raw)
+        .map_err(|error| error.to_string())?;
+    if raw.len() as u64 != before.len() {
+        return Err("O08 protected evidence changed while reading".into());
+    }
+    Ok(raw)
+}
+
+fn read_json(path: &Path, limit: u64) -> Result<Value> {
+    serde_json::from_slice(&read_file(path, limit)?)
+        .map_err(|error| format!("{}: {error}", path.display()))
+}
+
+fn exact_pass(output: &str, name: &str) -> Result<()> {
+    let expected = format!("test {name} ... ok");
+    if output.lines().filter(|line| *line == expected).count() != 1 {
+        return Err(format!("missing or duplicate O08 execution: {name}"));
+    }
+    Ok(())
+}
+
+fn sha256_value(value: &Value) -> bool {
+    value.as_str().is_some_and(|pin| {
+        pin.len() == 64
+            && pin
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+    })
+}
+
+fn protected(
+    root: &Path,
+    directory: &Path,
+    o07_path: &Path,
+    source: &str,
+    files: &[Value],
+) -> Result<Value> {
+    let o07 = read_json(o07_path, 16_000_000)?;
+    if o07["schema_version"] != 1
+        || o07["plan_id"] != "O07"
+        || o07["status"] != "passed"
+        || o07["source"]["head"] != source
+        || o07["source"]["working_tree"] != ""
+        || o07["source"]["files"] != json!(files)
+    {
+        return Err("O08 requires exact same-source O07 executable evidence".into());
+    }
+    let observed = super::o07::verify_linux_receipt_targets(root, &o07)?;
+    let selection = read_json(
+        &directory.join("O08-selector-evidence/summary.json"),
+        64 * 1024,
+    )?;
+    if selection["schema"] != "slopsearx-o08-selector-proof/1"
+        || selection["source_revision"] != source
+        || !sha256_value(&selection["wire_before_sha256"])
+        || !sha256_value(&selection["binary_sha256"])
+        || selection["wire_before_sha256"] != selection["wire_after_sha256"]
+        || selection["issuer_authenticated"] != false
+        || selection["production_authority"] != false
+        || [
+            "accepted",
+            "rejected",
+            "inconclusive",
+            "corrupt_pin_refused",
+            "substituted_output_refused_after_rehash",
+            "private_network_verified",
+            "writable_operator_mount_refused",
+            "substituted_operator_digest_refused",
+        ]
+        .iter()
+        .any(|field| selection[*field] != true)
+    {
+        return Err("O08 selector dispositions or source join are incomplete".into());
+    }
+    let mut accounting = Vec::new();
+    for (directory_name, outcome) in [
+        ("complete", "accepted"),
+        ("o08-known-failure", "failure"),
+        ("o08-unresolved", "outcome_unknown"),
+    ] {
+        let prefix = directory.join(format!("live-profile-1-{directory_name}/O08-acquisition"));
+        let verification = read_json(&prefix.join("verification.json"), 12_000_000)?;
+        let controls = read_json(&prefix.join("controls.json"), 64 * 1024)?;
+        let counters = &verification["runtime"]["accounting"];
+        let read = |name: &str| {
+            counters[name]
+                .as_u64()
+                .ok_or("O08 acquisition counter unavailable")
+        };
+        let (reserved, dispatched, released, settled, unresolved) = (
+            read("requests_reserved")?,
+            read("requests_dispatched")?,
+            read("requests_released")?,
+            read("requests_settled")?,
+            read("requests_unresolved")?,
+        );
+        let mode = &controls["permission_readback"];
+        if verification["schema"] != "slopsearx-o08-native-acquisition-verification/1"
+            || verification["runtime"]["source"]["git_commit"] != source
+            || verification["runtime"]["binary"]["sha256"] != selection["binary_sha256"]
+            || verification["runtime"]["outcome"] != outcome
+            || verification["qualification"]["outcome"] != outcome
+            || verification["issuer_authenticated"] != true
+            || verification["production_authority"] != false
+            || reserved != 53
+            || dispatched.checked_add(released) != Some(reserved)
+            || settled.checked_add(unresolved) != Some(dispatched)
+            || (outcome == "outcome_unknown"
+                && (unresolved == 0 || counters["actual_cost"]["status"] != "unknown"))
+            || (outcome != "outcome_unknown"
+                && (unresolved != 0
+                    || counters["actual_cost"] != json!({"status":"known","microusd":0})))
+            || mode["requested"] != 0o4600
+            || mode["path_mode"] != 0o4600
+            || mode["fd_mode"] != 0o4600
+            || mode["result"] != "rejected"
+            || [
+                "invalid_signature_refused",
+                "expired_reservation_refused",
+                "unenforceable_cap_refused",
+                "substituted_permit_refused",
+                "single_use_refusal",
+                "same_stage_new_reservation_refused",
+                "missing_archive_refused",
+                "resigned_substituted_peer_request_refused",
+            ]
+            .iter()
+            .any(|name| controls[*name] != true)
+            || (outcome == "accepted"
+                && [
+                    "rehashed_native_request_refused",
+                    "normalized_equivalent_raw_target_refused",
+                    "empty_trace_with_dispatch_refused",
+                    "missing_trace_refused",
+                ]
+                .iter()
+                .any(|name| controls[*name] != true))
+        {
+            return Err(format!(
+                "O08 protected acquisition case is incomplete or substituted: {outcome}"
+            ));
+        }
+        accounting.push(json!({"outcome":outcome,"counters":counters,"permission_control":mode}));
+    }
+    let protected_log = String::from_utf8(read_file(&directory.join("test.log"), 2_000_000)?)
+        .map_err(|_| "protected test log is not UTF-8")?;
+    exact_pass(&protected_log, PROTECTED_TEST)?;
+    let sealed_zero =
+        String::from_utf8(read_file(&directory.join("O08-sealed-zero.log"), 256_000)?)
+            .map_err(|_| "sealed zero log is not UTF-8")?;
+    exact_pass(
+        &sealed_zero,
+        "linux::acquisition::accounting::tests::sealed_zero_dispatch_distinguishes_empty_from_missing_private_payload",
+    )?;
+    let evaluation = read_json(&directory.join("O08-evaluation-cases.json"), 64 * 1024)?;
+    if evaluation["schema"] != "slopsearx-o08-synthetic-evaluation-proof/1"
+        || evaluation["source_revision"] != source
+        || evaluation["binary_sha256"] != selection["binary_sha256"]
+        || evaluation["status"] != "passed"
+        || evaluation["production_authority"] != false
+        || [
+            "all_nine_gates_recomputed",
+            "known_failure",
+            "unknown_observation",
+            "independent_closeout",
+            "exact_deadline_refused",
+            "substituted_origin_refused",
+            "placeholder_refused",
+            "shortened_facets_refused",
+            "retained_native_refused",
+            "substituted_native_projection_refused",
+            "non_loopback_ipv4_denied",
+            "non_loopback_ipv6_denied",
+        ]
+        .iter()
+        .any(|name| evaluation[*name] != true)
+    {
+        return Err(
+            "O08 independent native evaluation and closeout proof missing exact case evidence"
+                .into(),
+        );
+    }
+    Ok(
+        json!({"evaluation":evaluation,"acquisition_cases":accounting,
+        "o07_target_counts":observed,"selector_binary_sha256":selection["binary_sha256"]}),
+    )
+}
+
+pub(super) fn cli(args: &[String]) -> Result<()> {
+    let mut args = args.iter();
+    let mut subset = false;
+    let mut values = BTreeMap::new();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--evaluation-only" if !subset=>subset=true,
+            "--output"|"--evidence"|"--o07-receipt"=>{
+                let value=args.next().ok_or("missing O08 option value")?;
+                if values.insert(arg.as_str(),Path::new(value)).is_some() { return Err("duplicate O08 option".into()) }
+            }
+            _=>return Err("usage: cargo xtask check O08 [--evaluation-only --evidence DIRECTORY --o07-receipt PATH] [--output PATH]".into()),
+        }
+    }
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let mut records = Vec::new();
+    let mut identity = Vec::new();
+    let head = command(&root, "git", &["rev-parse", "HEAD"], &mut identity)?;
+    let porcelain = command(
+        &root,
+        "git",
+        &["status", "--porcelain=v1", "--untracked-files=all"],
+        &mut identity,
+    )?;
+    let files = source_snapshot(&root, &mut identity)?;
+    let mut unresolved = Vec::new();
+    let result = (|| {
+        if !porcelain.is_empty() {
+            return Err("O08 requires a clean tracked source checkout".into());
+        }
+        unresolved = dispositions(&root)?;
+        let toolchain = command(&root, "rustc", &["--version", "--verbose"], &mut identity)?;
+        crate::check_toolchain(&root, &toolchain)?;
+        let proof = values
+            .get("--evidence")
+            .ok_or("O08 protected execution evidence is missing")?;
+        let o07 = values
+            .get("--o07-receipt")
+            .ok_or("O08 exact O07 evidence receipt is missing")?;
+        let output = command(
+            &root,
+            "cargo",
+            &[
+                "test",
+                "--locked",
+                "--offline",
+                "-p",
+                "ssx-infra",
+                "--bin",
+                "ssx-coverage-evidence",
+            ],
+            &mut records,
+        )?;
+        for name in REQUIRED_TESTS {
+            exact_pass(&output, name)?;
+        }
+        records.push(protected(&root, proof, o07, head.trim(), &files)?);
+        if command(&root, "git", &["rev-parse", "HEAD"], &mut identity)? != head
+            || !command(
+                &root,
+                "git",
+                &["status", "--porcelain=v1", "--untracked-files=all"],
+                &mut identity,
+            )?
+            .is_empty()
+            || source_snapshot(&root, &mut identity)? != files
+        {
+            return Err("O08 source changed during native qualification".into());
+        }
+        if !subset && !unresolved.is_empty() {
+            return Err(format!(
+                "full O08 acceptance remains incomplete: {} tooling dispositions are unresolved",
+                unresolved.len()
+            ));
+        }
+        Ok::<_, String>(())
+    })();
+    let report = json!({"schema_version":1,"plan_id":"O08",
+        "status":if result.is_ok() {if subset {"evaluation-passed"}else{"passed"}} else {"failed"},
+        "acceptance_complete":result.is_ok()&&!subset&&unresolved.is_empty(),
+        "scope":"frozen native evaluation, historical closeout readback, independent synthetic O08 profile 1 and selector evidence",
+        "source":{"head":head.trim(),"working_tree":porcelain,"files":files},"identity_commands":identity,
+        "commands":records,"unresolved_dispositions":unresolved,"error":result.as_ref().err()});
+    if let Some(output) = values.get("--output") {
+        write_evidence(&root, output, &report)?;
+    }
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?
+    );
+    result
+}

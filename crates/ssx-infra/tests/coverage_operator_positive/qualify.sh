@@ -15,6 +15,7 @@ refusal_cases=(
 composed_cases=(
   positive::shipped_operator_composes_both_live_profiles_through_answer_execution
   positive::shipped_operator_imports_saved_development_and_executes_fresh_selector_and_answers
+  positive::evaluation::signed_evaluation_and_finalization_match_original_oracle_in_isolation
 )
 live_cases=(
   positive::live_profiles::profile_one_acquires_complete_inputs_and_stops_on_an_ordinary_failure
@@ -148,6 +149,11 @@ if test "$(grep -Fxc "test $test_name ... ok" "$evidence/test.log")" = 1; then
   ' "$o08/summary.json" > /dev/null
   cp -R "$o08" "$evidence/"
 fi
+for file in O08-evaluation-cases.json O08-synthetic-finalization.json O08-evaluation-case-files; do
+  if test -e "$test_root/retained/$file"; then
+    cp -R "$test_root/retained/$file" "$evidence/"
+  fi
+done
 if (( fixture_status )); then
   exit "$fixture_status"
 fi
@@ -391,6 +397,7 @@ timeout --kill-after=10s 25m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
     host_netns=$2
     runner_uid=$3
     receipt=$4
+    protected_evidence=$5
     test "$(id -u)" = "$runner_uid"
     test "$runner_uid" -ne 0
     test "$(readlink /proc/self/ns/net)" != "$host_netns"
@@ -435,7 +442,14 @@ timeout --kill-after=10s 25m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
     '"'"' "$receipt" > /dev/null
     test "$(git rev-parse HEAD)" = "$expected_source"
     test -z "$(git status --porcelain=v1 --untracked-files=all)"
-  ' bash "$GITHUB_SHA" "$host_netns" "$uid" "$gate_root/O07.json" \
+    o08_status=0
+    cargo xtask check O08 --evaluation-only --evidence "$protected_evidence" --o07-receipt "$receipt" \
+      --output "$output_dir/O08-evaluation.json" > "$output_dir/O08-evaluation.log" 2>&1 || o08_status=$?
+    printf "%s\n" "$o08_status" > "$output_dir/O08-evaluation.exit"
+    test "$(git rev-parse HEAD)" = "$expected_source"
+    test -z "$(git status --porcelain=v1 --untracked-files=all)"
+    test "$o08_status" = 0
+  ' bash "$GITHUB_SHA" "$host_netns" "$uid" "$gate_root/O07.json" "$PWD/$evidence" \
   > "$evidence/O07-full.log" 2>&1 || gate_status=$?
 gate_finished=1
 test "$(stat -c '%d:%i' "$target_debug/incremental")" = "$shared_incremental_id"
@@ -449,8 +463,21 @@ if test -s "$gate_root/O07.json"; then
   cp "$gate_root/O07.json" "$evidence/O07.json"
   (cd "$evidence" && sha256sum O07.json > O07.json.sha256)
 fi
+for file in O08-evaluation.json O08-evaluation.log O08-evaluation.exit; do
+  if test -s "$gate_root/$file"; then
+    cp "$gate_root/$file" "$evidence/$file"
+  fi
+done
 cat "$evidence/O07-full.log"
+if test -s "$evidence/O08-evaluation.log"; then
+  cat "$evidence/O08-evaluation.log"
+fi
 test "$gate_status" = 0
+jq -e --arg source "$GITHUB_SHA" '
+  .plan_id == "O08" and .source.head == $source and .status == "evaluation-passed"
+  and .acceptance_complete == false
+' "$evidence/O08-evaluation.json" >/dev/null
+(cd "$evidence" && sha256sum O08-evaluation.json > O08-evaluation.json.sha256)
 jq -e --arg source "$GITHUB_SHA" \
   --arg config "$(sha256sum "$evidence/O07-full-cargo.toml" | cut -d ' ' -f 1)" '
   .source_revision == $source and .cargo_config_sha256 == $config
