@@ -11,43 +11,75 @@ struct TestTarget {
     ledger_name: &'static str,
     cargo_flag: &'static str,
     cargo_name: &'static str,
+    linux_pass_count: usize,
+    linux_pass_sha256: &'static str,
 }
 
+impl TestTarget {
+    fn cargo_args(&self) -> [&'static str; 7] {
+        [
+            "test",
+            "--locked",
+            "--offline",
+            "-p",
+            "ssx-infra",
+            self.cargo_flag,
+            self.cargo_name,
+        ]
+    }
+}
+
+// Sorted exact "test ... ok" lines, with one final newline, from the
+// independently audited Linux O07 receipt at #1476, artifact 17332995588.
 const TEST_TARGETS: &[TestTarget] = &[
     TestTarget {
         ledger_name: "integration:coverage_study_preflight",
         cargo_flag: "--test",
         cargo_name: "coverage_study_preflight",
+        linux_pass_count: 2,
+        linux_pass_sha256: "f9f6322110d6f04bf39b824fdbf0bc3b2840a1ffddf1461a258b0c5eaefd4af7",
     },
     TestTarget {
         ledger_name: "integration:o07_migration_ledger",
         cargo_flag: "--test",
         cargo_name: "o07_migration_ledger",
+        linux_pass_count: 8,
+        linux_pass_sha256: "179330f50ca121a2a209addc0fe3bb88917d89d28f94bffe721c688ac0e6b6d1",
     },
     TestTarget {
         ledger_name: "bin:ssx-coverage-replay",
         cargo_flag: "--bin",
         cargo_name: "ssx-coverage-replay",
+        linux_pass_count: 147,
+        linux_pass_sha256: "41ba2369cc5d13c7e1bb1d3fee78a24c23641821b1ac3f14a5ce3f5f16373a0b",
     },
     TestTarget {
         ledger_name: "integration:coverage_engine_replay",
         cargo_flag: "--test",
         cargo_name: "coverage_engine_replay",
+        linux_pass_count: 2,
+        linux_pass_sha256: "e3529bb49d9206cba2f5b35eb5985e67120aaae6c3d42cf87571d07e2847d919",
     },
     TestTarget {
         ledger_name: "integration:coverage_acquisition_schedule",
         cargo_flag: "--test",
         cargo_name: "coverage_acquisition_schedule",
+        linux_pass_count: 27,
+        linux_pass_sha256: "847c5157f8a0dff79414bf8a4aa9e43eb9aabc0a7021ef97565962b96edfb716",
     },
     TestTarget {
         ledger_name: "integration:coverage_operator_inputs",
         cargo_flag: "--test",
         cargo_name: "coverage_operator_inputs",
+        linux_pass_count: 41,
+        linux_pass_sha256: "28cb5d55c35fb38ae29ff842742bb9904888c750d702eedaaa927cd8bef3d971",
     },
     TestTarget {
         ledger_name: "integration:coverage_operator_checkout",
         cargo_flag: "--test",
         cargo_name: "coverage_operator_checkout",
+        linux_pass_count: 24,
+        linux_pass_sha256: "90c9124f15c909aaa443e320a7b12d00d0b0ea09081b102153c4740f06eb94d6",
     },
 ];
 
@@ -376,20 +408,7 @@ fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     let ledger: Value = serde_json::from_str(LEDGER).map_err(|error| error.to_string())?;
     let mut outputs = BTreeMap::new();
     for target in TEST_TARGETS {
-        let stdout = command(
-            root,
-            "cargo",
-            &[
-                "test",
-                "--locked",
-                "--offline",
-                "-p",
-                "ssx-infra",
-                target.cargo_flag,
-                target.cargo_name,
-            ],
-            records,
-        )?;
+        let stdout = command(root, "cargo", &target.cargo_args(), records)?;
         verify_target_linked_tests(&ledger, target.ledger_name, &stdout)?;
         records.push(target_evidence(root, &ledger, target.ledger_name, &stdout)?);
         outputs.insert(target.ledger_name, stdout);
@@ -446,6 +465,164 @@ fn target_evidence(root: &Path, ledger: &Value, target: &str, stdout: &str) -> R
             "linked_source_sha256": source_files,
         }
     }))
+}
+
+fn verify_linux_target(
+    root: &Path,
+    ledger: &Value,
+    target: &TestTarget,
+    command_row: &Value,
+    declaration: &Value,
+) -> Result<()> {
+    let stdout = command_row["stdout"]
+        .as_str()
+        .ok_or("O07 Cargo stdout absent")?;
+    if command_row["program"] != "cargo"
+        || command_row["args"] != json!(target.cargo_args())
+        || command_row["exit_code"].as_i64() != Some(0)
+        || declaration["O07_selected_test_target"]["active_platform"] != "linux"
+    {
+        return Err(format!(
+            "O07 successful Linux invocation does not match {}",
+            target.ledger_name
+        ));
+    }
+    let expected_summary = format!(
+        "test result: ok. {} passed; 0 failed; ",
+        target.linux_pass_count
+    );
+    let mut summaries = stdout
+        .lines()
+        .filter(|line| line.starts_with("test result:"));
+    if !summaries
+        .next()
+        .is_some_and(|summary| summary.starts_with(expected_summary.as_str()))
+        || summaries.next().is_some()
+        || stdout
+            .lines()
+            .filter(|line| line.starts_with("test ") && !line.starts_with("test result:"))
+            .any(|line| {
+                line.split_once(" ... ").is_none_or(|(_, result)| {
+                    result != "ok" && result != "ignored" && !result.starts_with("ignored, ")
+                })
+            })
+    {
+        return Err(format!(
+            "O07 unsuccessful or malformed test output for {}",
+            target.ledger_name
+        ));
+    }
+    let passed = test_pass_lines(stdout)?;
+    let mut roster = passed
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join("\n");
+    roster.push('\n');
+    if passed.len() != target.linux_pass_count
+        || sha256_hex(roster.as_bytes()) != target.linux_pass_sha256
+    {
+        return Err(format!(
+            "O07 Linux pass roster changed for {}",
+            target.ledger_name
+        ));
+    }
+    verify_target_linked_tests(ledger, target.ledger_name, stdout)?;
+    if target_evidence(root, ledger, target.ledger_name, stdout)? != *declaration {
+        return Err(format!(
+            "O07 completion lines, stdout digest or linked sources do not match {}",
+            target.ledger_name
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn verify_linux_receipt_targets(
+    root: &Path,
+    receipt: &Value,
+) -> Result<BTreeMap<&'static str, usize>> {
+    let ledger: Value = serde_json::from_str(LEDGER).map_err(|error| error.to_string())?;
+    let rows = receipt["commands"]
+        .as_array()
+        .ok_or("O07 commands missing")?;
+    let prefix_len = TEST_TARGETS.len() * 2;
+    if rows.len() != prefix_len + 2
+        || rows[prefix_len].get("O07_replay").is_none()
+        || rows[prefix_len + 1]
+            .get("O07_guarded_driver_no_call_handoff")
+            .is_none()
+    {
+        return Err(
+            "O07 command and completion inventory does not match the seven selected targets".into(),
+        );
+    }
+    let (pairs, []) = rows[..prefix_len].as_chunks::<2>() else {
+        return Err("O07 command and completion pairs have an incomplete remainder".into());
+    };
+    TEST_TARGETS
+        .iter()
+        .zip(pairs)
+        .map(|(target, [command, declaration])| {
+            verify_linux_target(root, &ledger, target, command, declaration)?;
+            Ok((target.ledger_name, target.linux_pass_count))
+        })
+        .collect()
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod receipt_tests {
+    use super::*;
+
+    #[test]
+    fn linux_receipt_refuses_same_count_substitution_duplicate_and_failed_results() {
+        let target = &TEST_TARGETS[0];
+        let ledger = json!({"entries":[],"regression_tests":[]});
+        let root = Path::new(".");
+        let stdout = concat!(
+            "running 2 tests\n",
+            "test native_study_preflight_checks_pinned_python_fixture_and_resealed_mutations ... ok\n",
+            "test test_temp_root::configured_root_requires_an_explicit_existing_non_symlink_directory ... ok\n",
+            "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.70s\n",
+        );
+        let command = |text: &str| json!({"program":"cargo","args":target.cargo_args(),"exit_code":0,"stdout":text});
+        let declaration = target_evidence(root, &ledger, target.ledger_name, stdout).unwrap();
+        verify_linux_target(root, &ledger, target, &command(stdout), &declaration).unwrap();
+        for replacement in [
+            "test resealed_substitution ... ok",
+            "test native_study_preflight_checks_pinned_python_fixture_and_resealed_mutations ... ok",
+            "test test_temp_root::configured_root_requires_an_explicit_existing_non_symlink_directory ... FAILED",
+        ] {
+            let mut changed_declaration = declaration.clone();
+            changed_declaration["O07_selected_test_target"]["completed_test_lines"][1] =
+                json!(replacement);
+            assert!(
+                verify_linux_target(
+                    root,
+                    &ledger,
+                    target,
+                    &command(stdout),
+                    &changed_declaration
+                )
+                .is_err()
+            );
+            let changed_stdout = stdout.replace(
+                "test test_temp_root::configured_root_requires_an_explicit_existing_non_symlink_directory ... ok",
+                replacement,
+            );
+            changed_declaration["O07_selected_test_target"]["test_output_sha256"] =
+                json!(sha256_hex(changed_stdout.as_bytes()));
+            assert!(
+                verify_linux_target(
+                    root,
+                    &ledger,
+                    target,
+                    &command(&changed_stdout),
+                    &changed_declaration
+                )
+                .is_err()
+            );
+        }
+    }
 }
 
 fn ledger_test_links(ledger: &Value) -> Result<Vec<&Value>> {

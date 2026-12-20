@@ -53,7 +53,7 @@ struct SignedDocument {
     signature: String,
 }
 
-fn signed<T: DeserializeOwned>(pin: &Pin, issuer_key: &[u8]) -> Result<T> {
+pub(crate) fn signed<T: DeserializeOwned>(pin: &Pin, issuer_key: &[u8]) -> Result<T> {
     let envelope: SignedDocument = read_json(&pin.read(METADATA_LIMIT)?)?;
     if envelope.schema != SIGNED_SCHEMA {
         return Err("O08 signed document schema invalid".into());

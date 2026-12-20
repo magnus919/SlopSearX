@@ -405,12 +405,21 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
 
 #[path = "o07.rs"]
 mod o07;
+#[path = "o08.rs"]
+mod o08;
 
 /// Standalone native comparator: the candidate is an observation emitted by a backend.
 pub fn cli() -> bool {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.get(..2).is_some_and(|pair| pair == ["check", "O07"]) {
         if let Err(error) = o07::cli(&args[2..]) {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return true;
+    }
+    if args.get(..2).is_some_and(|pair| pair == ["check", "O08"]) {
+        if let Err(error) = o08::cli(&args[2..]) {
             eprintln!("{error}");
             std::process::exit(1);
         }
