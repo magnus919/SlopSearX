@@ -223,9 +223,54 @@ async fn tenants_identity_idempotency_and_malformed_records() {
         JobRead::Malformed
     ));
 }
+
+async fn verify_research_coverage_roundtrip(server: &Server) {
+    let mut record = job();
+    record.job_id = "job-coverage".into();
+    record.idempotency_key = None;
+    let query = &mut record.queries[0];
+    query.engines = vec!["wikipedia".into(), "arxiv".into()];
+    query.state = "done".into();
+    query.result_count = 2;
+    query.engine_coverage = vec![
+        classify_coverage("wikipedia".into(), true, Some("ok"), 2, false),
+        classify_coverage("arxiv".into(), true, Some("timeout"), 0, false),
+    ];
+    assert!(scoped(server).create(&record).await.unwrap().1);
+    let id = JobId::new(record.job_id.clone()).unwrap();
+    let JobRead::Found(restored) = scoped(server).load(&id).await else {
+        panic!("new Valkey client did not restore research coverage");
+    };
+    let observed = &restored.queries[0].engine_coverage;
+    let entries = observed
+        .iter()
+        .map(|row| {
+            (
+                row.engine.as_str(),
+                row.bucket.as_str(),
+                row.failure_class.as_deref(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        entries,
+        [
+            ("wikipedia", "successful", Some("ok")),
+            ("arxiv", "failed", Some("timeout")),
+        ]
+    );
+    assert_eq!(observed[0].result_count, 2);
+    assert_eq!(observed, &record.queries[0].engine_coverage);
+    println!(
+        "W03_O05_RESEARCH {}",
+        ssx_json::json!({"case":"store-roundtrip","observed":observed})
+    );
+}
+
 #[tokio::test]
 async fn reservation_crash_reclaim_and_completed_evidence() {
     let server = Server::start();
+    verify_research_coverage_roundtrip(&server).await;
     let a = scoped(&server);
     let b = scoped(&server);
     a.create(&job()).await.unwrap();

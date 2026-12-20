@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   compareCase, completeTest, coverageExecution, coverageObservations, coverageProducer, expectedIdentity,
-  joinPartitionReports, originalHandoffDigest,
+  joinPartitionReports, originalHandoffDigest, researchExecution,
 } from '../o05-reconciliation.mjs';
 
 const expected = { sourceRevision: 'a'.repeat(40), target: 'x86_64-unknown-linux-gnu', runId: '42', runAttempt: 3 };
@@ -216,4 +216,59 @@ test('protected coverage files must belong to the successful exact producer and 
   }
   assert.throws(() => coverageObservations(witness, { 'cases.missing': null }, 'unknown is distinct from absent'));
   assert.throws(() => coverageObservations(witness, { 'finalization.independent_finalization.admission_created': true }, 'changed side effect'));
+});
+
+test('research review accounts for the 17 exact source nodes and current native test bytes', () => {
+  const read = (path) => readFileSync(new URL('../../' + path, import.meta.url));
+  const doc = (path) => JSON.parse(read('docs/rust-rewrite/' + path));
+  const map = doc('o05/research-handoff-review.json');
+  const rows = doc('a06/source-regression-inventory.json').cross_surface_handoffs
+    .filter((row) => row.path === 'tests/test_research_coverage.py' && row.owner === 'O05');
+  const original = read('tests/test_research_coverage.py');
+  const gitBlob = createHash('sha1').update('blob ' + original.length + '\0').update(original).digest('hex');
+  assert.equal(rows.length, 17);
+  assert.deepEqual(map.reviews.map((row) => row.source).sort(), rows.map((row) => row.source_identity).sort());
+  const native = doc('w03/native-tests.json');
+  for (const selector of Object.values(map.selectors)) {
+    const suite = native.suites.find((entry) => entry.target === selector.target && entry.package === selector.package);
+    assert.ok(suite.tests.includes(selector.name));
+    assert.equal(suite.tests.length, selector.count);
+    assert.equal(suite.path, selector.path);
+    assert.equal(createHash('sha256').update(read(selector.path)).digest('hex'), selector.sha256);
+  }
+  for (const originalCase of rows) {
+    const review = map.reviews.find((row) => row.source === originalCase.source_identity);
+    assert.equal(review.source_git_blob, gitBlob);
+    assert.equal(originalHandoffDigest(original, originalCase.line, originalCase.end_line), originalCase.function_sha256);
+  }
+});
+
+test('research evidence rejects missing, changed, duplicated, misplaced and partial observations', () => {
+  const sha = 'd'.repeat(64);
+  const file = { sha256: sha, git_blob: 'a'.repeat(40) };
+  const selector = { name: 'case', count: 2, package: 'ssx-mcp', target: 'w03', path: 'crates/fixture.rs', sha256: sha };
+  const args = ['TZ=America/New_York', 'cargo', 'test', '--locked', '-p', 'ssx-mcp', '--test',
+    'w03', '--', '--test-threads=1', '--show-output'];
+  const marker = 'W03_O05_RESEARCH {"case":"coverage-results","observed":{"bucket":"empty","result_count":0}}';
+  const stdout = [
+    'test case ... ok', 'test other ... ok', 'successes:', '---- case stdout ----', marker,
+    'successes:', 'test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.1s', '',
+  ].join('\n');
+  const command = { program: 'env', args, exit_code: 0, stdout };
+  const expected = new Map([['coverage-results', { bucket: 'empty', result_count: 0 }]]);
+  const execute = (entry, source = file) => researchExecution({ commands: [entry] }, selector, source, expected);
+  assert.equal(execute(command).observations.get('coverage-results').observed.bucket, 'empty');
+  for (const changed of [
+    { ...command, program: 'cargo' },
+    { ...command, args: [...args.slice(0, -1), '--list'] },
+    { ...command, exit_code: 1 },
+    { ...command, stdout: stdout.replace(marker, '') },
+    { ...command, stdout: stdout.replace('"empty"', '"failed"') },
+    { ...command, stdout: stdout.replace('"result_count":0', '"result_count":false') },
+    { ...command, stdout: stdout.replace(marker, marker + '\n' + marker) },
+    { ...command, stdout: stdout.replace('---- case stdout ----', '---- other stdout ----') },
+    { ...command, stdout: stdout.replace('0 ignored', '1 ignored') },
+    { ...command, stdout: stdout + marker },
+  ]) assert.throws(() => execute(changed));
+  assert.throws(() => execute(command, { ...file, sha256: 'f'.repeat(64) }), /source drift/);
 });

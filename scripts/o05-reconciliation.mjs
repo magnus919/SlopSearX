@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { validateFoundationEvidence } from './foundation-aggregation.mjs';
 
 const X64 = 'x86_64-unknown-linux-gnu';
-const RUN_PLANS = { runtime: ['F11', 'O05', 'W00'], adapters: ['A02', 'A03'] };
+const RUN_PLANS = { runtime: ['F11', 'O05', 'W00', 'W03'], adapters: ['A02', 'A03'] };
 const SOURCE_DIR = 'docs/rust-rewrite';
 const REVIEW_PATH = 'o05/native-behavior-review.json';
 const REVIEW_SHA256 = '5d85002a675ba4f40c167b4d66cd6b157479bab009ca4a8c63ba05245693b222';
@@ -16,6 +16,10 @@ const A06_PATH = 'a06/source-regression-inventory.json';
 const HTTP_PATH = 'o05/http-successors.json';
 const COVERAGE_REVIEW_PATH = 'o05/coverage-handoff-review.json';
 const COVERAGE_REVIEW_SHA256 = 'e525e6ae2fc96f50f335a8e7d6be288a87a5f1f8cffcc0331174889c30522f33';
+const RESEARCH_REVIEW_PATH = 'o05/research-handoff-review.json';
+const RESEARCH_REVIEW_SHA256 = '4f5d8eafebd7a16349d984ea3792e65b44b91491c9fd19a90fa16e714c08d5f4';
+const RESEARCH_SOURCE = 'tests/test_research_coverage.py';
+const RESEARCH_MARKER = 'W03_O05_RESEARCH ';
 const COVERAGE_REPORT_FILES = {
   O07: 'O07.json',
   O08: 'O08-evaluation.json',
@@ -57,7 +61,7 @@ const COVERAGE_GAPS = {
   'test_coverage_study_acquire.py': 'provider selection, actual acquisition and resource boundaries need exact O07/O08 request witnesses',
   'test_coverage_study_core.py': 'frozen and saved study authority, retained pairs and source checks need individual O07/O08 predicate witnesses',
   'test_coverage_v2_snapshot_consumers.py': 'the V2 retained snapshot acceptance and refusal need an exact O07 consumer witness',
-  'test_research_coverage.py': 'join, status bucket and persisted/public coverage tests need exact W01/W09/G04 witnesses',
+  'test_research_coverage.py': 'needs protected source-bound observations from the native research classifier, store and MCP runner',
 };
 
 function requireValue(condition, message) {
@@ -293,8 +297,8 @@ function exactNativeSpans(raw, spans, name) {
   }
 }
 
-function exactCoverageTest(commands, args, name) {
-  const run = single(commands, (entry) => entry.program === 'cargo' && isDeepStrictEqual(entry.args, args),
+function exactCoverageTest(commands, args, name, program = 'cargo') {
+  const run = single(commands, (entry) => entry.program === program && isDeepStrictEqual(entry.args, args),
     'coverage cargo command ' + name);
   requireValue(run.exit_code === 0 && typeof run.stdout === 'string', 'coverage cargo command failed for ' + name);
   const lines = run.stdout.split('\n');
@@ -306,7 +310,7 @@ function exactCoverageTest(commands, args, name) {
   requireValue(terminal && passed.length === Number(terminal[1]) && ignored.length === Number(terminal[2])
     && new Set(passed).size === passed.length && passed.includes('test ' + name + ' ... ok')
     && !ignored.some((line) => line.startsWith('test ' + name + ' ... ignored')), 'missing or partial exact execution ' + name);
-  return { passed, stdout_sha256: sha256(run.stdout) };
+  return { passed, ignored, lines, stdout_sha256: sha256(run.stdout) };
 }
 
 export function coverageExecution(receipts, selector, file) {
@@ -424,6 +428,75 @@ function reconcileCoverageHandoffs(checkout, identity, receipts, frozen, gaps) {
   }
   requireValue(reviews.size === 0, 'coverage review has a node outside the frozen A06/O05 inventory');
   return { completed, remaining, review_sha256: review.sha256 };
+}
+
+export function researchExecution(report, selector, file, expected) {
+  requireValue(file.sha256 === selector.sha256, 'O05 research native source drift: ' + selector.path);
+  const argv = ['TZ=America/New_York', 'cargo', 'test', '--locked', '-p', selector.package, '--test',
+    selector.target, '--', '--test-threads=1', '--show-output'];
+  const { passed, ignored, lines, stdout_sha256 } = exactCoverageTest(report.commands, argv, selector.name, 'env');
+  requireValue(passed.length === selector.count && ignored.length === 0, 'partial W03 research suite: ' + selector.name);
+  const header = single(lines.map((line, index) => ({ line, index })),
+    (entry) => entry.line === '---- ' + selector.name + ' stdout ----', 'W03 research output block');
+  const after = lines.findIndex((line, index) => index > header.index && (line.startsWith('---- ') || line === 'successes:'));
+  requireValue(after > header.index, 'unclosed W03 research output block');
+  const markers = lines.map((line, index) => ({ line, index })).filter(({ line }) => line.startsWith(RESEARCH_MARKER));
+  const observations = unique(markers.map(({ line, index }) => {
+    requireValue(index > header.index && index < after && line.length <= 2048, 'misplaced or oversized research observation');
+    return JSON.parse(line.slice(RESEARCH_MARKER.length));
+  }), (row) => row.case, 'W03 research observation');
+  requireValue(observations.size === expected.size, 'incomplete W03 research observations');
+  for (const [id, observed] of observations) {
+    requireValue(expected.has(id), 'unexpected research observation: ' + id);
+    same(observed, { case: id, observed: expected.get(id) }, 'W03 research observed ' + id);
+  }
+  return { plan: 'W03', program: 'env', argv, test: selector.name, source: selector.path,
+    source_git_blob: file.git_blob, source_sha256: file.sha256, stdout_sha256, observations };
+}
+
+function reconcileResearchHandoffs(checkout, identity, receipt, frozen, gaps) {
+  const review = identity('W03', SOURCE_DIR + '/' + RESEARCH_REVIEW_PATH);
+  requireValue(review.sha256 === RESEARCH_REVIEW_SHA256, 'research handoff review differs');
+  const map = JSON.parse(review.raw);
+  requireValue(map.schema === 'slopsearx-o05-research-handoff-review/1', 'unknown research handoff review');
+  same(Object.keys(map.selectors).sort(), ['domain', 'mcp', 'store'], 'research native producer inventory');
+  const linked = map.linked_sources.map((path) => {
+    const file = identity('W03', path);
+    return { path, git_blob: file.git_blob, sha256: file.sha256 };
+  });
+  const reviews = unique(map.reviews, (row) => row.source, 'reviewed research handoff');
+  const witnesses = new Map(Object.entries(map.selectors).map(([id, selector]) => {
+    const cases = unique([...map.reviews, ...map.controls].filter((row) => row.selector === id),
+      (row) => row.case, 'reviewed research predicate');
+    const expected = new Map([...cases].map(([name, row]) => [name, row.expected]));
+    return [id, researchExecution(receipt.data, selector, identity('W03', selector.path), expected)];
+  }));
+  const original = checkout.read(RESEARCH_SOURCE);
+  const completed = [];
+  const remaining = [];
+  for (const handoff of gaps) {
+    const row = reviews.get(handoff.source);
+    if (handoff.path !== RESEARCH_SOURCE || !row) {
+      remaining.push(handoff);
+      continue;
+    }
+    reviews.delete(handoff.source);
+    const frozenRow = frozen.get(handoff.source);
+    requireValue(original.git_blob === row.source_git_blob
+      && originalHandoffDigest(original.raw, frozenRow.line, frozenRow.end_line) === handoff.source_function_sha256,
+    'A06 research source or assertion span drifted: ' + handoff.source);
+    const { observations, ...execution } = witnesses.get(row.selector);
+    const caseResult = observations.get(row.case);
+    requireValue(caseResult && Array.isArray(row.predicates) && row.predicates.length > 0
+      && row.predicates.every((predicate) => typeof predicate === 'string' && predicate.length > 20),
+    'missing research predicates: ' + handoff.source);
+    completed.push({ ...handoff, status: 'reviewed-equivalent', reason: 'native research and same-runtime receipt verified',
+      source_git_blob: original.git_blob, source_span: { start: frozenRow.line, end: frozenRow.end_line },
+      execution, predicates: row.predicates, observation: caseResult });
+  }
+  requireValue(reviews.size === 0, 'research review has an unowned or unfrozen original node');
+  const controls = map.controls.map(({ selector, case: name }) => witnesses.get(selector).observations.get(name));
+  return { completed, remaining, review_sha256: review.sha256, receipt_sha256: receipt.sha256, linked_sources: linked, controls };
 }
 
 function normalizePaths(rows) {
@@ -554,14 +627,15 @@ export function reviewedSources(checkout, receipts) {
   }
   requireValue(reviewed.size === 0, 'behavior review contains a source case outside the frozen maps');
   const coverage = reconcileCoverageHandoffs(checkout, identity, receipts, frozenResiduals, a06Gaps);
-  completed.push(...coverage.completed);
+  const research = reconcileResearchHandoffs(checkout, identity, receipts.W03, frozenResiduals, coverage.remaining);
+  completed.push(...coverage.completed, ...research.completed);
   const F11_MODULES = new Set(['tests/test_rank_fusion.py', 'tests/test_retrieval_handoff.py',
     'tests/test_scholarly.py', 'tests/test_scholarly_arxiv_html_identity.py']);
   const moduleRows = [...modules.entries()].map(([path, row]) => {
     const inPath = (proof) => proof.source.startsWith(path + '::');
     const executed = completed.filter(inPath).map((proof) => proof.source);
     const partial = deferred.filter(inPath).map((proof) => proof.source);
-    const residual = coverage.remaining.filter(inPath).map((proof) => proof.source);
+    const residual = research.remaining.filter(inPath).map((proof) => proof.source);
     const replacement = ['tests/test_server.py', 'tests/test_searxng_api_contract.py'].includes(path) ? 'separate native HTTP case receipts'
       : ['tests/test_native_html_theme_browser.py', 'tests/test_portal_browser.py'].includes(path) ? 'separate hosted T03 browser receipts'
         : path === 'tests/test_workflow_recent_indexes.py' ? 'separate existing W10 saved-index proof' : null;
@@ -580,9 +654,12 @@ export function reviewedSources(checkout, receipts) {
   });
   return {
     review_sha256: review.sha256, modules: moduleRows, proved: completed, partial: deferred,
-    remaining_handoffs: coverage.remaining,
-    coverage_handoffs: { review_sha256: coverage.review_sha256, proved: coverage.completed.length,
-      inventory: frozenResiduals.size, unresolved: coverage.remaining.length },
+    remaining_handoffs: research.remaining,
+    coverage_handoffs: { review_sha256: coverage.review_sha256, proved: coverage.completed.length + research.completed.length,
+      inventory: frozenResiduals.size, unresolved: research.remaining.length },
+    research_handoffs: { review_sha256: research.review_sha256, receipt_sha256: research.receipt_sha256,
+      proved: research.completed.length, unresolved: research.remaining.filter((row) => row.path === RESEARCH_SOURCE).length,
+      linked_sources: research.linked_sources, controls: research.controls },
     separately_qualified: { http_map_sha256: httpMap.sha256, http_cases: http.case_scope.completed,
       saved_case: resolvedSave.source_case, portal_browser: 'independently retained protected T03 execution',
       f11: { corpus_sha256: f11.corpus_sha256, reason: 'no reviewed legacy source-node evidence join for the protected corpus' } },

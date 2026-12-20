@@ -1,0 +1,436 @@
+{
+  "schema": "slopsearx-o05-research-handoff-review/1",
+  "selectors": {
+    "domain": {
+      "package": "ssx-domain",
+      "target": "w01",
+      "count": 4,
+      "name": "coverage_classification_source_matrix",
+      "path": "crates/ssx-domain/tests/w01.rs",
+      "sha256": "f71127c5e3e21d625601e18b99a81a8acbe13a720ded4ad25ed117fa399037eb"
+    },
+    "store": {
+      "package": "ssx-infra",
+      "target": "w01",
+      "count": 28,
+      "name": "reservation_crash_reclaim_and_completed_evidence",
+      "path": "crates/ssx-infra/tests/w01.rs",
+      "sha256": "dcd951060f05e71c0305dafa8837e0398f3d767c2f8e6012abd5877ab357cd07"
+    },
+    "mcp": {
+      "package": "ssx-mcp",
+      "target": "w03",
+      "count": 7,
+      "name": "actual_authenticated_http_preview_execute_followup_replay_and_completion",
+      "path": "crates/ssx-mcp/tests/w03.rs",
+      "sha256": "6c8cc82ae81557a5c7ce36ff73863f6b7c250a66f4b17a6e095f3c3af324f9c4"
+    }
+  },
+  "linked_sources": [
+    "crates/ssx-domain/src/records.rs",
+    "crates/ssx-domain/src/research.rs",
+    "crates/ssx-infra/src/research_runner.rs",
+    "crates/ssx-infra/src/research_planning.rs",
+    "crates/ssx-infra/src/search.rs",
+    "crates/ssx-infra/src/valkey/research.rs",
+    "crates/ssx-application/src/policy.rs",
+    "crates/ssx-application/src/snapshot.rs",
+    "crates/ssx-mcp/src/research_planning.rs",
+    "crates/ssx-mcp/src/search_surface/entities.rs",
+    "crates/ssx-mcp/src/search_surface/mod.rs",
+    "crates/ssx-mcp/src/search_surface/results.rs",
+    "crates/ssx-mcp/tests/t06_support/fixture.rs",
+    "crates/ssx-mcp/tests/w03_support/mod.rs",
+    "crates/ssx-infra/tests/support/packaged_loopback.rs",
+    "crates/xtask/src/w03.rs",
+    "docs/rust-rewrite/w03/native-tests.json"
+  ],
+  "controls": [
+    {
+      "selector": "mcp",
+      "case": "inactive-keyless-admission",
+      "expected": {
+        "error": "invalid_scope",
+        "credential_configured": false,
+        "active": false,
+        "durable_keys_created": 0,
+        "dispatches": 0
+      }
+    }
+  ],
+  "reviews": [
+    {
+      "source": "tests/test_research_coverage.py::TestFailureClassTokens::test_status_derived_tokens_are_stable",
+      "source_git_blob": "9579ee1b6805c5f2bed7f66fa59c39ae5284c263",
+      "selector": "domain",
+      "case": "status-tokens",
+      "expected": [
+        "ok",
+        "rate_limited",
+        "blocked",
+        "error",
+        "timeout"
+      ],
+      "predicates": [
+        "All five enum values serialize to exactly the original machine-readable tokens."
+      ]
+    },
+    {
+      "source": "tests/test_research_coverage.py::TestFailureClassTokens::test_token_strings_pass_through",
+      "source_git_blob": "9579ee1b6805c5f2bed7f66fa59c39ae5284c263",
+      "selector": "domain",
+      "case": "retained-tokens",
+      "expected": [
+        "ok",
+        "timeout",
+        null
+      ],
+      "predicates": [
+        "The typed retained record keeps original OK and timeout strings and null without reclassifying them, including after wire roundtrip."
+      ]
+    },
+    {
+      "source": "tests/test_research_coverage.py::TestPinnedOutcomeJoin::test_pinned_mapping",
+      "source_git_blob": "9579ee1b6805c5f2bed7f66fa59c39ae5284c263",
+      "selector": "domain",
+      "case": "outcome-join",
+      "expected": [
+        [
+          "successful",
+          "ok"
+        ],
+        [
+          "empty",
+          "ok"
+        ],
+        [
+          "failed",
+          "rate_limited"
+        ],
+        [
+          "failed",
+          "blocked"
+        ],
+        [
+          "failed",
+          "error"
+        ],
+        [
+          "failed",
+          "timeout"
+        ],
+        [
+          "unavailable",
+          "auth_required"
+        ],
+        [
+          "not-selected",
+          null
+        ]
+      ],
+      "predicates": [
+        "Every original parameter tuple reaches the production classifier and matches both its bucket and token."
+      ]
+    },
+    {
+      "source": "tests/test_research_coverage.py::TestPinnedOutcomeJoin::test_auth_required_derived_not_from_status",
+      "source_git_blob": "9579ee1b6805c5f2bed7f66fa59c39ae5284c263",
+      "selector": "domain",
+      "case": "credential-precedence",
+      "expected": {
+        "engine": "hibp",
+        "status": "ok",
+        "bucket": "unavailable",
+        "failure_class": "auth_required",
+        "result_count": 5
+      },
+      "predicates": [
+        "Missing credentials classify as unavailable and auth_required even with an otherwise successful status and five results."
+      ]
+    },
+    {
+      "source": "tests/test_research_coverage.py::TestPinnedOutcomeJoin::test_join_is_deterministic",
+      "source_git_blob": "9579ee1b6805c5f2bed7f66fa59c39ae5284c263",
+      "selector": "domain",
+      "case": "deterministic-join",
+      "expected": [
+        {
+          "engine": "e",
+          "status": "error",
+          "bucket": "failed",
+          "failure_class": "error",
+          "result_count": 0
+        },
+        {
+          "engine": "e",
+          "status": "error",
+          "bucket": "failed",
+          "failure_class": "error",
+          "result_count": 0
+        }
+      ],
+      "predicates": [
+        "Two independent calls with the same observed ERROR outcome return identical failed/error coverage."
+      ]
+    },
+    {
+      "source": "tests/test_research_coverage.py::TestCoverageSummary::test_buckets_disjoint_and_attempted_aggregate",
+      "source_git_blob": "9579ee1b6805c5f2bed7f66fa59c39ae5284c263",
+      "selector": "domain",
+      "case": "summary-attempts",
+      "expected": {
+        "attempted": 5,
+        "successful": 1,
+        "empty": 1,
+        "failed": 2,
+        "unavailable": 1,
+        "not_selected": 1
+      },
+      "predicates": [
+        "A mixed set has precisely one successful, one empty, two failed, one unavailable and one not-selected row, with five attempted."
+      ]
+    },
+    {
+      "source": "tests/test_research_coverage.py::TestCoverageSummary::test_each_engine_in_exactly_one_bucket",
+      "source_git_blob": "9579ee1b6805c5f2bed7f66fa59c39ae5284c263",
+      "selector": "domain",
+      "case": "summary-disjoint",
+      "expected": {
+        "attempted": 5,
+        "successful": 0,
+        "empty": 1,
+        "failed": 4,
+        "unavailable": 0,
+        "not_selected": 1
+      },
+      "predicates": [
+        "Four distinct error outcomes, one clean empty, and one excluded engine produce six total bucket assignments without overlap."
+      ]
+    },
+    {
+      "source": "tests/test_research_coverage.py::TestCoverageSummary::test_empty_coverage_summary",
+      "source_git_blob": "9579ee1b6805c5f2bed7f66fa59c39ae5284c263",
+      "selector": "domain",
+      "case": "summary-empty",
+      "expected": {
+        "attempted": 0,
+        "successful": 0,
+        "empty": 0,
+        "failed": 0,
+        "unavailable": 0,
+        "not_selected": 0
+      },
+      "predicates": [
+        "The accepted empty coverage summary reports zero for each bucket and the attempted aggregate."
+      ]
+    },
+    {
+      "source": "tests/test_research_coverage.py::TestGetJobCoverage::test_get_job_exposes_per_query_state_and_per_engine_coverage",
+      "source_git_blob": "9579ee1b6805c5f2bed7f66fa59c39ae5284c263",
+      "selector": "mcp",
+      "case": "get-job-query",
+      "expected": {
+        "completed": 1,
+        "index": 0,
+        "state": "done",
+        "query_id_prefix": "ssx-",
+        "has_cursor": true,
+        "attempt_matches": true,
+        "raw_query_id_preserved": true,
+        "coverage": [
+          {
+            "engine": "wikipedia",
+            "status": "ok",
+            "bucket": "successful",
+            "failure_class": "ok",
+            "result_count": 3
+          }
+        ]
+      },
+      "predicates": [
+        "Actual get_job returns one completed query at index zero in done state, with a prefixed query ID, cursor and exact Wikipedia coverage fields."
+      ]
+    },
+    {
+      "source": "tests/test_research_coverage.py::TestGetJobCoverage::test_get_job_coverage_summary_present",
+      "source_git_blob": "9579ee1b6805c5f2bed7f66fa59c39ae5284c263",
+      "selector": "mcp",
+      "case": "get-job-summary",
+      "expected": {
+        "attempted": 2,
+        "successful": 1,
+        "empty": 1,
+        "failed": 0,
+        "unavailable": 0,
+        "not_selected": 0
+      },
+      "predicates": [
+        "Actual get_job reports two attempted engines and the attempted sum equals successful plus empty plus failed plus unavailable."
+      ]
+    },
+    {
+      "source": "tests/test_research_coverage.py::TestSubqueryState::test_successful_subquery",
+      "source_git_blob": "9579ee1b6805c5f2bed7f66fa59c39ae5284c263",
+      "selector": "mcp",
+      "case": "query-success",
+      "expected": {
+        "state": "done",
+        "result_count": 3,
+        "has_error": false,
+        "coverage": [
+          {
+            "engine": "wikipedia",
+            "status": "ok",
+            "bucket": "successful",
+            "failure_class": "ok",
+            "result_count": 3
+          }
+        ]
+      },
+      "predicates": [
+        "An actual successful worker query has results, done state, and no recorded error."
+      ]
+    },
+    {
+      "source": "tests/test_research_coverage.py::TestSubqueryState::test_empty_subquery_distinct_from_failed",
+      "source_git_blob": "9579ee1b6805c5f2bed7f66fa59c39ae5284c263",
+      "selector": "mcp",
+      "case": "query-empty",
+      "expected": {
+        "state": "done",
+        "result_count": 0,
+        "has_error": false,
+        "coverage": [
+          {
+            "engine": "arxiv",
+            "status": "ok",
+            "bucket": "empty",
+            "failure_class": "ok",
+            "result_count": 0
+          }
+        ]
+      },
+      "predicates": [
+        "A worker query with a clean empty response is done, has zero results and no error, and records an empty bucket."
+      ]
+    },
+    {
+      "source": "tests/test_research_coverage.py::TestSubqueryState::test_failed_subquery",
+      "source_git_blob": "9579ee1b6805c5f2bed7f66fa59c39ae5284c263",
+      "selector": "mcp",
+      "case": "query-failure",
+      "expected": {
+        "state": "failed",
+        "result_count": 0,
+        "has_error": true,
+        "coverage": [
+          {
+            "engine": "stackexchange",
+            "status": "error",
+            "bucket": "failed",
+            "failure_class": "error",
+            "result_count": 0
+          }
+        ]
+      },
+      "predicates": [
+        "An actual adapter error makes a worker query fail with a recorded error, failed coverage and the original error token."
+      ]
+    },
+    {
+      "source": "tests/test_research_coverage.py::TestSubqueryState::test_mixed_empty_and_failed_is_never_clean_empty",
+      "source_git_blob": "9579ee1b6805c5f2bed7f66fa59c39ae5284c263",
+      "selector": "mcp",
+      "case": "query-mixed",
+      "expected": {
+        "state": "failed",
+        "result_count": 0,
+        "has_error": true,
+        "coverage": [
+          {
+            "engine": "arxiv",
+            "status": "ok",
+            "bucket": "empty",
+            "failure_class": "ok",
+            "result_count": 0
+          },
+          {
+            "engine": "duckduckgo",
+            "status": "timeout",
+            "bucket": "failed",
+            "failure_class": "timeout",
+            "result_count": 0
+          }
+        ]
+      },
+      "predicates": [
+        "A clean empty and a timeout in one worker query retain both buckets; the worker marks it failed and reports an error."
+      ]
+    },
+    {
+      "source": "tests/test_research_coverage.py::TestSubqueryState::test_unavailable_engine_reported_via_auth_required",
+      "source_git_blob": "9579ee1b6805c5f2bed7f66fa59c39ae5284c263",
+      "selector": "mcp",
+      "case": "query-active-keyless",
+      "expected": {
+        "coverage": [
+          {
+            "engine": "brave",
+            "status": "ok",
+            "bucket": "unavailable",
+            "failure_class": "auth_required",
+            "result_count": 1
+          }
+        ],
+        "key_configured": false,
+        "mock_dispatches": 1
+      },
+      "predicates": [
+        "As in the original, a deliberately mounted fake Brave with no configured credential remains classed unavailable/auth_required even after it returns OK.",
+        "The separate no-factory admission control observes atomic refusal of the explicit mixed scope, zero adapter calls, and zero durable key writes."
+      ]
+    },
+    {
+      "source": "tests/test_research_coverage.py::TestJobStorePersistence::test_engine_coverage_round_trips_through_store",
+      "source_git_blob": "9579ee1b6805c5f2bed7f66fa59c39ae5284c263",
+      "selector": "store",
+      "case": "store-roundtrip",
+      "expected": [
+        {
+          "engine": "wikipedia",
+          "status": "ok",
+          "bucket": "successful",
+          "failure_class": "ok",
+          "result_count": 2
+        },
+        {
+          "engine": "arxiv",
+          "status": "timeout",
+          "bucket": "failed",
+          "failure_class": "timeout",
+          "result_count": 0
+        }
+      ],
+      "predicates": [
+        "A new native store handle reloads ordered Wikipedia success and arXiv timeout coverage from private Valkey and retains the success count of two."
+      ]
+    },
+    {
+      "source": "tests/test_research_coverage.py::TestResearchToExpansion::test_subquery_snapshot_and_expansion",
+      "source_git_blob": "9579ee1b6805c5f2bed7f66fa59c39ae5284c263",
+      "selector": "mcp",
+      "case": "snapshot-expansion",
+      "expected": {
+        "query": "subquery text",
+        "ids_match": true,
+        "result_matches": true,
+        "cursor_matches": true,
+        "results": 3,
+        "mock_dispatches": 8
+      },
+      "predicates": [
+        "Actual get_job, cursor pagination, and result expansion preserve the subquery text, prefixed query identity, result identity and originating snapshot cursor."
+      ]
+    }
+  ]
+}

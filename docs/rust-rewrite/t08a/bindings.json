@@ -816,8 +816,8 @@
     },
     {
       "path": "docs/rust-rewrite/t03/source-successor-v1.rs",
-      "bytes": 57500,
-      "sha256": "a918266caf5c8fcfd6f3f07cccd2d82a84b1e8bfcb1efcd8505d2fa5a8b8eb20",
+      "bytes": 58167,
+      "sha256": "5074bfc013ead29d7a983cb6c10dd5435d8a46d75af1390755450e38cd02b327",
       "mode": 420,
       "unix_modes": [
         420
@@ -1347,8 +1347,8 @@
     },
     {
       "path": "docs/rust-rewrite/t08a/issue903-config-edge-successor.rs",
-      "bytes": 32331,
-      "sha256": "28ccfe7e18c0b14958711f52c28e1debe0374ea6eabaadf0f35c62efe81e2175",
+      "bytes": 32788,
+      "sha256": "719d3b909458d618d8bf1eece5db05645fc3993f8cde86f6c9934b0c932b2224",
       "mode": 420,
       "unix_modes": [
         420
