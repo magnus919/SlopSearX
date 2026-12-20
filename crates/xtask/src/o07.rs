@@ -30,7 +30,8 @@ impl TestTarget {
 }
 
 // Sorted exact "test ... ok" lines, with one final newline, from the
-// independently audited Linux O07 receipt at #1476, artifact 17332995588.
+// independently audited Linux O07 receipt at #1476, artifact 17332995588,
+// plus the frozen projection and registered input-mode test completions.
 const TEST_TARGETS: &[TestTarget] = &[
     TestTarget {
         ledger_name: "integration:coverage_study_preflight",
@@ -50,8 +51,8 @@ const TEST_TARGETS: &[TestTarget] = &[
         ledger_name: "bin:ssx-coverage-replay",
         cargo_flag: "--bin",
         cargo_name: "ssx-coverage-replay",
-        linux_pass_count: 147,
-        linux_pass_sha256: "41ba2369cc5d13c7e1bb1d3fee78a24c23641821b1ac3f14a5ce3f5f16373a0b",
+        linux_pass_count: 149,
+        linux_pass_sha256: "8154d78174106b4955c39e90e8c63dd5487b3b8b6d125c23024640736b041e73",
     },
     TestTarget {
         ledger_name: "integration:coverage_engine_replay",

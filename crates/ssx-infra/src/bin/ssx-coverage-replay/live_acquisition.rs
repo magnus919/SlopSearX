@@ -1103,8 +1103,22 @@ mod tests {
                 "acquisition_plan_sha256":"a".repeat(64),"manifest_sha256":"b".repeat(64),
             });
             validate_profile(&protocol,&schedule).unwrap();
-            protocol["acquisition"]["timeout_seconds"] = json!(99);
-            assert!(validate_profile(&protocol,&schedule).is_err());
+            let mut wrong_timeout = protocol.clone();
+            wrong_timeout["acquisition"]["timeout_seconds"] = json!(if version == 1 { 11 } else { 31 });
+            assert!(validate_profile(&wrong_timeout, &schedule).is_err());
+            if version == 2 {
+                for (name, value) in [
+                    ("logical_query_timeout_seconds", json!(70)),
+                    ("retries", json!(1)),
+                    ("timeout_retry", json!(1)),
+                ] {
+                    let mut invalid = protocol.clone();
+                    invalid["acquisition"][name] = value;
+                    assert!(validate_profile(&invalid, &schedule).is_err(), "{name}");
+                }
+                protocol["acquisition"].as_object_mut().unwrap().remove("pool_failure").unwrap();
+                assert!(validate_profile(&protocol, &schedule).is_err());
+            }
             let manifest = json!({
                 "stage_uuid":"d5c89379-512c-4dd4-9dbf-af89a82cc866",
                 "source_revision":"e".repeat(40),"source_closure_sha256":"f".repeat(64),
