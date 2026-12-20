@@ -170,7 +170,7 @@ if [[ "$suffix" == research-operator ]]; then
         and (.generation_roles | keys) == ["native","native_after_restart","old","reverse","reverse_after_restart"]
         and (.generation_roles | [.[]] | unique | length) == 5
         and (.retrieval_score_projections | map(.direction)) == ["down","up"]
-        and (.controls | length) == 15)
+        and (.controls | length) == 16)
       | {source:$source,test_sha256:$test_sha256,valkey_sha256:$valkey_sha256,
          network_namespace:"loopback-interface-only",scope:.scope,result:.}
     ' > "$evidence/G04-mixed-operator.json"

@@ -82,7 +82,13 @@ impl Workspace {
     }
 
     fn run(&self, action: &str, input: &str, rest: &[&str]) -> serde_json::Value {
-        success(self.cmd(action, input, rest).output().unwrap())
+        let output = self.cmd(action, input, rest).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{action} on {input}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        success(output)
     }
 
     fn refused(&self, action: &str, input: &str, rest: &[&str], reason: &str) {

@@ -179,7 +179,8 @@ fn validate(result: &Value, operator_sha256: &Value) -> Result<()> {
                 "mixed_tombstone_blocks_legacy_writer",
                 "receipt_cjson_rounds_down",
                 "receipt_cjson_rounds_up",
-                "unexpected_receipt_score_refused"
+                "unexpected_receipt_score_refused",
+                "missing_mixed_saved_source_refused"
             ])
     {
         return Err(

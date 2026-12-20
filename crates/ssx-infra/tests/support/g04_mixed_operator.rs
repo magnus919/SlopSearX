@@ -16,11 +16,12 @@ use ssx_application::{
     saved::{SavedLimits, SavedPolicy},
 };
 use ssx_domain::{
-    ResultId, StagedSearchId,
+    ArtifactKind, ArtifactRef, ResultId, StagedSearchId,
     browser_identity::{
         BrowserAdmission, BrowserContext, BrowserError, BrowserMembership, BrowserPrincipal,
         BrowserSecret,
     },
+    canonical::composite_artifact_id,
     rate::{EngineKey, QuotaConfig, SharedCooldown},
 };
 use ssx_infra::{
@@ -511,6 +512,20 @@ async fn mixed_checkpoint_operator_preserves_dispositions() {
     let (report, first) = workflows::publish(&saved, &saved_policy, SAVED).await;
     let stage_epoch = saved.now().await.unwrap().floor() - 2.0 + 0.123_456_7;
     let stage = workflows::staged_record(&report, &policy, stage_epoch, STAGED);
+    assert_eq!(report["search_id"].as_str(), Some(SAVED));
+    let source_run = report["run_id"].as_str().unwrap();
+    let source_key = keys::saved(
+        "report",
+        &saved_tenant,
+        Some(&format!("{SAVED}:{source_run}")),
+    )
+    .unwrap();
+    let source_image = workflows::payload_and_deadline(&old, &source_key);
+    assert_eq!(source_image.0, ssx_json::to_vec(&report).unwrap());
+    assert_eq!(
+        stage.value()["composition"]["source"]["details"]["search_id"].as_str(),
+        Some(SAVED)
+    );
     let staged_key = workflows::legacy_stage(&old, &stage, stage_epoch, STAGE_IDEM);
     let stream = keys::saved("events", &saved_tenant, None).unwrap();
     let legacy_ack = keys::saved("event-ack", &saved_tenant, Some(CONSUMER)).unwrap();
@@ -842,6 +857,10 @@ async fn mixed_checkpoint_operator_preserves_dispositions() {
         }
     }
     assert_eq!(
+        workflows::payload_and_deadline(&reverse, &source_key),
+        source_image
+    );
+    assert_eq!(
         workflows::payload_and_deadline(&reverse, &staged_key),
         native_stage
     );
@@ -886,6 +905,34 @@ async fn mixed_checkpoint_operator_preserves_dispositions() {
     assert_eq!(source_names.map(|key| image(&reverse, key)), source_side);
     verify_clock(&reverse, &result, &receipt).await;
     reverse.stop();
+    // Keep the valid report and indexes, but make both staged references
+    // point to the same missing run. The census must resolve the exact link.
+    let missing = workspace.reopen(&binary, ROLLBACK);
+    let mut orphan = completion.value().clone();
+    let absent_run = "g04-mixed-absent-run";
+    let absent = ArtifactRef::new(
+        ArtifactKind::SavedReport,
+        composite_artifact_id(&[SAVED, absent_run]).unwrap(),
+    )
+    .unwrap()
+    .to_value();
+    orphan["composition"]["source"]["artifact"] = absent.clone();
+    orphan["composition"]["source"]["details"]["run_id"] = ssx_json::json!(absent_run);
+    orphan["lineage"].as_array_mut().unwrap()[0]["to"] = absent;
+    let _: String = redis::cmd("SET")
+        .arg(&staged_key)
+        .arg(ssx_json::to_vec(&orphan).unwrap())
+        .arg("KEEPTTL")
+        .query(&mut missing.connection())
+        .unwrap();
+    refused_image(
+        &workspace,
+        &missing,
+        "missing-saved-source.rdb",
+        "linked_saved_report_missing",
+    );
+    drop(missing);
+
     // A malformed cross-tenant receipt and rewritten expiry are independent controls.
     // Reopen neither image for a writer.
     let bad = workspace.reopen(&binary, ROLLBACK);
@@ -1014,7 +1061,8 @@ async fn mixed_checkpoint_operator_preserves_dispositions() {
                 "stale_lineage_refused","lost_response_retry","wrong_retrieval_tenant_refused",
                 "shortened_retrieval_deadline_refused","missing_retrieval_alias_refused",
             "logical_clock_forward_and_back","mixed_tombstone_blocks_legacy_writer",
-            "receipt_cjson_rounds_down","receipt_cjson_rounds_up","unexpected_receipt_score_refused"],
+            "receipt_cjson_rounds_down","receipt_cjson_rounds_up","unexpected_receipt_score_refused",
+            "missing_mixed_saved_source_refused"],
             "reader_dispositions":["durable_exact","derived_preserved","live_quota_drained",
                 "retired_credentials_not_restored","charged_unknown_preserved","same_lineage_only"]
         })

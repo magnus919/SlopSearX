@@ -156,6 +156,7 @@ pub(super) fn staged_record(
     epoch: f64,
     id: &str,
 ) -> Record {
+    let search_id = report["search_id"].as_str().unwrap();
     let query = report["observation"]["window"]["query"].as_str().unwrap();
     let stage = Plan::build(
         policy,
@@ -176,13 +177,13 @@ pub(super) fn staged_record(
     let id = StagedSearchId::new(id).unwrap();
     let source = ArtifactRef::new(
         ArtifactKind::SavedReport,
-        composite_artifact_id(&[SAVED, report["run_id"].as_str().unwrap()]).unwrap(),
+        composite_artifact_id(&[search_id, report["run_id"].as_str().unwrap()]).unwrap(),
     )
     .unwrap()
     .to_value();
     let mut raw = stage.record(&tenant(), &id, epoch).unwrap().value().clone();
     raw["composition"] = json!({"source":{"artifact":source,"status":"live","result_ids":[],"query":query,
-        "details":{"search_id":SAVED,"run_id":report["run_id"],
+        "details":{"search_id":search_id,"run_id":report["run_id"],
         "revision":report["revision"],"report_status":report["status"]}}});
     raw["lineage"] = json!([{"from": ArtifactRef::new(ArtifactKind::StagedSearch, id.as_str()).unwrap().to_value(),
         "relation":"derived_from","to":source}]);
