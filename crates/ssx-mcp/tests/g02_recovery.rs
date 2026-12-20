@@ -233,10 +233,11 @@ async fn seed_schedule(
     store: &SavedStore,
     id: &str,
 ) -> (String, i64, f64) {
-    // Resolve the same grants/catalog as MCP startup to prepare a valid due
-    // definition. Only the packaged processes run scheduled acquisition.
+    // Resolve the packaged policy using a separate connection to the same
+    // private Valkey. The temporary runtime owns this connection's shutdown.
+    let policy_store = Arc::new(Valkey::new(&fixture.valkey_url, Duration::from_secs(2)).unwrap());
     let (_, runtime, _) = ssx_mcp::workflow_runtime::assemble(
-        fixture.valkey.clone(),
+        policy_store.clone(),
         [tenant()].into(),
         Arc::new(AtomicBool::new(true)),
         environment,
@@ -259,6 +260,11 @@ async fn seed_schedule(
     assert!(store.create(&definition).await.unwrap());
     let slot = definition.definition().slot(now).unwrap();
     runtime.shutdown().await.unwrap();
+    assert_eq!(
+        policy_store.ping().await,
+        Err(ssx_infra::valkey::Failure::Closed)
+    );
+    fixture.valkey.ping().await.unwrap();
     (slot.run_id, slot.slot, slot.following_due.get())
 }
 
