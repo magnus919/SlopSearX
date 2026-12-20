@@ -34,6 +34,16 @@ target="$architecture-unknown-linux-gnu"
 sha256() {
   sha256sum -- "$1" | cut -d ' ' -f 1
 }
+executable_identity() {
+  local file=$1 digest=$2 before after
+  [[ -f "$file" && -x "$file" && -O "$file" && ! -L "$file" ]] || return 1
+  test "$(realpath -e -- "$file")" = "$file" || return 1
+  before=$(stat -c '%d:%i:%s' -- "$file") || return 1
+  test "$(sha256 "$file")" = "$digest" || return 1
+  after=$(stat -c '%d:%i:%s' -- "$file") || return 1
+  test "$before" = "$after" || return 1
+  printf '%s\n' "$after"
+}
 o04_digest=$(sha256 "$o04")
 build_digest=$(sha256 "$build")
 images="$(dirname -- "$build")/compiler-images.json"
@@ -61,56 +71,58 @@ test_bin=$(jq -ser --arg manifest "$repo/crates/ssx-mcp/Cargo.toml" '
   | if length == 1 then .[0] else error("expected exactly one G02 integration executable") end
 ' "$build")
 [[ "$test_bin" =~ ^"$repo"/target/debug/deps/g02_recovery-[a-f0-9]+$ ]]
-test "$(realpath -e -- "$test_bin")" = "$test_bin"
-test -x "$test_bin"
-test_digest=$(sha256 "$test_bin")
-jq -e --arg path "$test_bin" --arg digest "$test_digest" --argjson bytes "$(stat -c %s -- "$test_bin")" '
+harness_witness=$(jq -ce --arg path "$test_bin" '
   [.[] | select(.artifact.executable == $path and .artifact.target.name == "g02_recovery"
-    and (.artifact.target.kind | index("test") != null))] as $matches
-  | ($matches | length) == 1 and $matches[0].sha256 == $digest and $matches[0].bytes == $bytes
-' "$images" >/dev/null
+    and (.artifact.target.kind | index("test") != null))]
+  | select(length == 1) | .[0]
+  | select((.sha256 | type == "string" and test("^[0-9a-f]{64}$"))
+    and (.bytes | type == "number" and . > 0 and floor == .))
+  | {sha256, bytes}
+' "$images")
+test_digest=$(jq -r .sha256 <<< "$harness_witness")
+test_identity=$(executable_identity "$test_bin" "$test_digest")
+test "${test_identity##*:}" = "$(jq -r .bytes <<< "$harness_witness")"
 worker="$repo/target/debug/ssx-worker"
 mcp="$repo/target/debug/ssx-mcp"
 valkey=$(realpath -e -- "$SLOPSEARX_TEST_VALKEY_SERVER")
-test -x "$worker" && test -x "$mcp" && test -x "$valkey"
-test "$(sha256 "$worker")" = "$worker_digest"
-test "$(sha256 "$mcp")" = "$mcp_digest"
-test "$(sha256 "$valkey")" = "$valkey_digest"
+worker_identity=$(executable_identity "$worker" "$worker_digest")
+mcp_identity=$(executable_identity "$mcp" "$mcp_digest")
+valkey_identity=$(executable_identity "$valkey" "$valkey_digest")
+verify_executables() {
+  test "$(executable_identity "$worker" "$worker_digest")" = "$worker_identity" &&
+    test "$(executable_identity "$mcp" "$mcp_digest")" = "$mcp_identity" &&
+    test "$(executable_identity "$valkey" "$valkey_digest")" = "$valkey_identity" &&
+    test "$(executable_identity "$test_bin" "$test_digest")" = "$test_identity"
+}
 
 private=$(mktemp -d "$(realpath -e -- "$RUNNER_TEMP")/ssx-g02.XXXXXXXX")
 trap 'rm -rf -- "$private"' EXIT
 mkdir -m 0700 -- "$output" "$private/work"
-cp --reflink=auto -- "$worker" "$private/ssx-worker"
-cp --reflink=auto -- "$mcp" "$private/ssx-mcp"
-cp --reflink=auto -- "$valkey" "$private/valkey-server"
-cp --reflink=auto -- "$test_bin" "$private/g02-recovery"
-chmod 0555 -- "$private/ssx-worker" "$private/ssx-mcp" "$private/valkey-server" "$private/g02-recovery"
-verify_copies() {
-  test "$(sha256 "$private/ssx-worker")" = "$worker_digest"
-  test "$(sha256 "$private/ssx-mcp")" = "$mcp_digest"
-  test "$(sha256 "$private/valkey-server")" = "$valkey_digest"
-  test "$(sha256 "$private/g02-recovery")" = "$test_digest"
-}
-verify_copies
 
 run_case() {
-  local name=$1 proof=$2 log="$output/$1.log" remaining
-  # Mount only the runtime dependencies and fixture. The candidate gets no
-  # checkout, home, runner credentials, host network, or capabilities.
+  local name=$1 proof=$2 log="$output/$1.log" remaining status=0
+  # Bind only the four prebuilt files into /fixture, with no writable
+  # directory or sibling build outputs from the host checkout exposed.
+  verify_executables
   /usr/bin/env -i PATH=/usr/bin:/bin \
     /usr/bin/timeout --kill-after=3s 100s \
     /usr/bin/bwrap --unshare-user --unshare-net --unshare-pid --unshare-ipc \
       --disable-userns --cap-drop ALL --new-session --die-with-parent \
       --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 \
       --ro-bind /etc/ld.so.cache /etc/ld.so.cache --ro-bind /etc/passwd /etc/passwd \
-      --proc /proc --dev /dev --ro-bind "$private" /fixture --bind "$private/work" /tmp --chdir /tmp \
+      --proc /proc --dev /dev --dir /fixture \
+      --ro-bind "$worker" /fixture/ssx-worker --ro-bind "$mcp" /fixture/ssx-mcp \
+      --ro-bind "$valkey" /fixture/valkey-server --ro-bind "$test_bin" /fixture/g02-recovery \
+      --bind "$private/work" /tmp --chdir /tmp \
       --setenv PATH /usr/bin:/bin --setenv HOME /tmp --setenv TMPDIR /tmp \
       --setenv SLOPSEARX_TEST_TEMP_ROOT /tmp \
       --setenv SLOPSEARX_TEST_VALKEY_SERVER /fixture/valkey-server \
       --setenv SLOPSEARX_G02_WORKER /fixture/ssx-worker \
       --setenv SLOPSEARX_G02_MCP /fixture/ssx-mcp \
       -- /fixture/g02-recovery --ignored --exact "$name" --test-threads=1 --show-output \
-      2>&1 | tee "$log"
+      2>&1 | tee "$log" || status=$?
+  verify_executables || return 1
+  if (( status != 0 )); then return "$status"; fi
   test "$(grep -Fxc "test $name ... ok" "$log")" = 1
   test "$(grep -Fxc "running 1 test" "$log")" = 1
   test "$(grep -Ec '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log")" = 1
@@ -123,11 +135,9 @@ mcp_case=packaged_mcp_scheduler_deduplicates_committed_lost_reply
 run_case "$worker_case" 'G02_RESEARCH_RECOVERY_OK exhausted_attempts=1 retry_attempts=2 accepted_requests=3 snapshots=1 stale_owner=denied'
 run_case "$mcp_case" 'G02_SCHEDULER_RECOVERY_OK lost_commit_reply=1 preserved_reports=1 preserved_events=1 fresh_schedule=passed accepted_requests=2 wire_reread=passed'
 
-verify_copies
 test "$(sha256 "$o04")" = "$o04_digest"
 test "$(sha256 "$build")" = "$build_digest"
 test "$(sha256 "$images")" = "$image_inventory_digest"
-test "$(sha256 "$test_bin")" = "$test_digest"
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 test -z "$(git status --porcelain=v1 --untracked-files=all)"
 jq -n --arg revision "$GITHUB_SHA" --arg tree "$tree" --arg run "$GITHUB_RUN_ID" \
