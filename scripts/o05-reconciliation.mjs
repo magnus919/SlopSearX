@@ -1,0 +1,461 @@
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { closeSync, constants, fstatSync, openSync, readSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
+import { validateFoundationEvidence } from './foundation-aggregation.mjs';
+
+const X64 = 'x86_64-unknown-linux-gnu';
+const RUN_PLANS = { runtime: ['F11', 'O05', 'W00'], adapters: ['A02', 'A03'] };
+const SOURCE_DIR = 'docs/rust-rewrite';
+const REVIEW_PATH = 'o05/native-behavior-review.json';
+const REVIEW_SHA256 = '5d85002a675ba4f40c167b4d66cd6b157479bab009ca4a8c63ba05245693b222';
+const F01_PATH = 'inventory/python-disposition.json';
+const A06_PATH = 'a06/source-regression-inventory.json';
+const HTTP_PATH = 'o05/http-successors.json';
+const PLAN_REVIEW = {
+  A02: { mapping: 'a02/coverage.json', rows: 'source_tests', id: 'source_test',
+    testSource: 'crates/ssx-infra/tests/a02_packages.rs', target: 'a02_packages',
+    corpus: 'a02/corpus.json', caseKey: 'id', caseList: 'corpus_cases',
+    replay: 'source_bound_package_corpus_replays_through_registry_and_real_http' },
+  A03: { mapping: 'a03/coverage.json', rows: 'source_regressions', id: 'source',
+    testSource: 'crates/ssx-infra/tests/a03_community.rs', target: 'a03_community',
+    corpus: 'a03/cases.json', caseKey: 'case', caseList: 'source_cases',
+    replay: 'source_232_observations_replay_over_actual_f08_requests' },
+  W00: { mapping: 'w00/coverage.json', rows: 'source_test_mappings', id: 'source_test',
+    testSource: 'crates/ssx-infra/tests/w00.rs', target: 'w00' },
+};
+
+const COVERAGE_GAPS = {
+  'test_coverage_band_companion.py': 'independent band ledger, pin and legacy-shape predicates need the native O08 grading/composition witnesses',
+  'test_coverage_engine_replay.py': 'guarded parser replay, request matching and credential/header refusals need exact O07 case bindings',
+  'test_coverage_frozen_pool_collect.py': 'sealed partial collection, lease, pacing and pool eligibility need each exact O07 collection witness',
+  'test_coverage_frozen_resource_evidence.py': 'retained collector observations, resource counts and replacement controls need exact O07/O08 ledger witnesses',
+  'test_coverage_gate_calculation.py': 'native independent assessor gate, thresholds, navigation and outcome precedence need exact O08 grading witnesses',
+  'test_coverage_live_acquire.py': 'live-acquisition profiles, lease/deadline, retained failures and zero-dispatch controls need exact O07/O08 case joins',
+  'test_coverage_pipeline_inputs.py': 'compiled native cards, pool identity and freshness/provenance refusals need exact O07 pipeline witnesses',
+  'test_coverage_resource_evidence.py': 'capture/selector/answer/grade ledgers and unknown resources need phase-specific O07/O08 witnesses',
+  'test_coverage_saved_corpus.py': 'saved corpus import, origin preservation and altered identity refusal need exact O07 import witnesses',
+  'test_coverage_saved_method_materials.py': 'saved method binding and protocol allowlist decisions need matching O07/O08 authorization/context witnesses',
+  'test_coverage_saved_resource_accounting.py': 'saved resource receipts and independently computed totals need exact O08 conservation witnesses',
+  'test_coverage_stage_finalization.py': 'terminal stage closure, publication redaction and failed predecessor cases need O08 finalization witnesses',
+  'test_coverage_stage_orchestration.py': 'registered stage dispatch and reuse ordering need exact O07/O08 orchestration witnesses',
+  'test_coverage_study_acquire.py': 'provider selection, actual acquisition and resource boundaries need exact O07/O08 request witnesses',
+  'test_coverage_study_core.py': 'frozen and saved study authority, retained pairs and source checks need individual O07/O08 predicate witnesses',
+  'test_coverage_v2_snapshot_consumers.py': 'the V2 retained snapshot acceptance and refusal need an exact O07 consumer witness',
+  'test_research_coverage.py': 'join, status bucket and persisted/public coverage tests need exact W01/W09/G04 witnesses',
+};
+
+function requireValue(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+function single(records, predicate, label) {
+  const matches = records.filter(predicate);
+  requireValue(matches.length === 1, 'expected exactly one ' + label);
+  return matches[0];
+}
+
+function unique(rows, key, label) {
+  const result = new Map();
+  for (const row of rows) {
+    const name = key(row);
+    requireValue(typeof name === 'string' && name.length > 0 && !result.has(name), 'invalid or duplicate ' + label);
+    result.set(name, row);
+  }
+  return result;
+}
+
+function same(actual, expected, label) {
+  requireValue(isDeepStrictEqual(actual, expected), label + ' differs');
+}
+
+const sha256 = (raw) => createHash('sha256').update(raw).digest('hex');
+const gitBlob = (raw) => createHash('sha1').update('blob ' + raw.length + '\0').update(raw).digest('hex');
+
+function readBounded(file, maximum = 32 * 1024 * 1024) {
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = fstatSync(fd);
+    requireValue(info.isFile() && info.size > 0 && info.size <= maximum, 'file size or kind invalid: ' + file);
+    const storage = Buffer.alloc(info.size + 1);
+    let offset = 0;
+    while (offset < storage.length) {
+      const count = readSync(fd, storage, offset, storage.length - offset);
+      if (count === 0) break;
+      offset += count;
+    }
+    const after = fstatSync(fd);
+    requireValue(offset === info.size && after.size === info.size && after.mtimeMs === info.mtimeMs
+      && after.ctimeMs === info.ctimeMs, 'file changed during read: ' + file);
+    return storage.subarray(0, offset);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function document(file) {
+  const raw = readBounded(file);
+  return { data: JSON.parse(raw), sha256: sha256(raw), bytes: raw.length };
+}
+
+function sameGitState(expected) {
+  const git = (...args) => execFileSync('git', args, {
+    encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, env: { ...process.env, GIT_NO_LAZY_FETCH: '1' },
+  });
+  requireValue(git('rev-parse', 'HEAD').trim() === expected.sourceRevision, 'O05 source revision changed');
+  requireValue(git('status', '--porcelain') === '', 'O05 checkout must be clean');
+  const tree = git('rev-parse', 'HEAD^{tree}').trim();
+  const records = (text, pattern) => {
+    const rows = text.split('\0').filter(Boolean).map((line) => {
+      const match = pattern.exec(line);
+      requireValue(match, 'invalid O05 Git source identity');
+      return { mode: match[1], git_blob: match[2], path: match[3] };
+    });
+    return unique(rows, (row) => row.path, 'Git source path');
+  };
+  const committed = records(git('ls-tree', '-rz', expected.sourceRevision), /^(\d+) blob ([a-f0-9]{40})\t(.+)$/s);
+  const index = records(git('ls-files', '--stage', '-z'), /^(\d+) ([a-f0-9]{40}) 0\t(.+)$/s);
+  const read = (file) => {
+    const id = committed.get(file);
+    requireValue(id && id.mode === '100644', 'expected committed O05 input: ' + file);
+    same(index.get(file), id, 'stage-zero input ' + file);
+    const raw = readBounded(file);
+    requireValue(gitBlob(raw) === id.git_blob, 'O05 worktree bytes differ for ' + file);
+    return { ...id, raw, sha256: sha256(raw) };
+  };
+  return { tree, read };
+}
+
+function envelope(report, plan, expected) {
+  requireValue(report?.schema_version === 1 && report.plan_id === plan
+    && report.source?.head === expected.sourceRevision
+    && report.source.diff === '' && report.source.working_tree === ''
+    && Array.isArray(report.source.files) && Array.isArray(report.commands)
+    && typeof report.toolchain === 'string' && report.toolchain.split('\n').includes('host: ' + expected.target)
+    && Number.isSafeInteger(report.started_unix_ms) && Number.isSafeInteger(report.finished_unix_ms)
+    && report.started_unix_ms <= report.finished_unix_ms, 'stale/incomplete ' + plan + ' report');
+  if (plan === 'O05') {
+    requireValue(report.status === 'failed'
+      && report.error === 'O05 remains incomplete. The scoped native replacement passed and unresolved rows remain.',
+    'O05 scoped run is missing or did not reach its accepted incomplete terminal');
+  } else {
+    requireValue(report.status === 'passed' && report.error === null, plan + ' did not pass');
+  }
+}
+
+export function expectedIdentity(identity, partition, expected, exactAttempt) {
+  requireValue(identity.partition === partition && identity.source_revision === expected.sourceRevision
+    && identity.target === X64 && identity.runner_arch === 'X64' && identity.run_id === expected.runId
+    && typeof identity.run_attempt === 'string' && /^[1-9]\d*$/.test(identity.run_attempt) && Number.isSafeInteger(Number(identity.run_attempt))
+    && (exactAttempt ? Number(identity.run_attempt) === expected.runAttempt : Number(identity.run_attempt) <= expected.runAttempt),
+  'stale O05 ' + partition + ' partition identity');
+}
+
+function readPartition(root, partition, expected, exactAttempt) {
+  const directory = join(root, 'partitions', partition);
+  const identity = document(join(directory, 'identity.json'));
+  expectedIdentity(identity.data, partition, expected, exactAttempt);
+  const matches = (before, after) => {
+    const first = readBounded(join(directory, before));
+    const second = readBounded(join(directory, after));
+    requireValue(first.equals(second), 'changed O05 ' + partition + ' source/index custody');
+    return sha256(first);
+  };
+  return {
+    directory, identity: identity.data, identity_sha256: identity.sha256,
+    source_sha256z: matches('source-before.sha256z', 'source-after.sha256z'),
+    index_sha256z: matches('stage-before.z', 'stage-after.z'),
+  };
+}
+
+function partitionIdentity({ identity, identity_sha256, source_sha256z, index_sha256z }) {
+  return { identity, identity_sha256, source_sha256z, index_sha256z };
+}
+
+export function joinPartitionReports(partition, reports, seal) {
+  const source = partitionIdentity(partition);
+  const expected = Object.fromEntries(Object.entries(reports).map(([plan, entry]) =>
+    [plan, { sha256: entry.sha256, bytes: entry.bytes }]));
+  same(seal, { schema: 'slopsearx-o05-partition/1', ...source, receipts: expected }, 'O05 partition receipt seal');
+}
+
+function runReports(root, partition, expected) {
+  return Object.fromEntries(RUN_PLANS[partition].map((plan) => {
+    const receipt = document(join(root, plan + '.json'));
+    envelope(receipt.data, plan, expected);
+    return [plan, receipt];
+  }));
+}
+
+function seal(root, partitionName, expected) {
+  requireValue(Object.hasOwn(RUN_PLANS, partitionName), 'unexpected O05 producer partition');
+  const partition = readPartition(root, partitionName, expected, true);
+  const source = partitionIdentity(partition);
+  const reports = runReports(root, partitionName, expected);
+  const receipts = Object.fromEntries(Object.entries(reports).map(([plan, report]) =>
+    [plan, { sha256: report.sha256, bytes: report.bytes }]));
+  writeFileSync(join(partition.directory, 'o05-reconciliation-seal.json'),
+    JSON.stringify({ schema: 'slopsearx-o05-partition/1', ...source, receipts }) + '\n', { flag: 'wx' });
+}
+
+export function completeTest(commands, args, name) {
+  const run = single(commands, (record) => record.program === 'cargo' && isDeepStrictEqual(record.args, args), 'native run ' + name);
+  requireValue(run.exit_code === 0 && typeof run.stdout === 'string', 'failed native run ' + name);
+  const lines = run.stdout.split('\n');
+  requireValue(lines.filter((line) => line === 'test ' + name + ' ... ok').length === 1
+    && lines.filter((line) => /^test result: ok\. [1-9]\d* passed; 0 failed; 0 ignored;/.test(line)).length === 1
+    && lines.filter((line) => line.startsWith('test result:')).length === 1,
+  'native completion missing, partial, or duplicate: ' + name);
+  return sha256(Buffer.from(run.stdout));
+}
+
+function argsFor(plan, name) {
+  return name.startsWith('adapters::dockerhub::')
+    ? ['test', '--locked', '-p', 'ssx-infra', '--lib', 'adapters::dockerhub::']
+    : ['test', '--locked', '-p', 'ssx-infra', '--test', PLAN_REVIEW[plan].target];
+}
+
+function fixtureObservation(plan, row) {
+  const response = plan === 'A02' ? row.expected : row.response;
+  if (plan === 'A03') {
+    requireValue(row.native_disposition === 'source_response' && row.source_exception === null,
+      'A03 fixture did not execute the approved source-response branch');
+  }
+  return { ...response, params: row.params, result_titles: response.results.map((r) => r.title),
+    result_positions: response.results.map((r) => r.position), result_urls: response.results.map((r) => r.url),
+    requests: row.requests.map((request) => {
+      const url = new URL(request.url);
+      const query = Object.fromEntries(url.searchParams);
+      requireValue(Object.keys(query).length === [...url.searchParams].length, 'fixture query has duplicate parameters');
+      return { path: url.pathname, query, headers: request.headers };
+    }) };
+}
+
+export function compareCase(plan, fixture, review) {
+  const observed = fixtureObservation(plan, fixture);
+  requireValue(Object.keys(review.properties).length > 0, 'fixture needs concrete assertions');
+  for (const [property, expected] of Object.entries(review.properties)) {
+    const actual = property.split('.').reduce((node, part) => (
+      node != null && Object.hasOwn(node, part) ? node[part] : undefined), observed);
+    if (isDeepStrictEqual(expected, { absent: true })) {
+      requireValue(actual === undefined, 'fixture asserted field is present: ' + review.id + ':' + property);
+    } else {
+      same(actual, expected, 'fixture assertion ' + review.id + ':' + property);
+    }
+  }
+}
+
+function normalizePaths(rows) {
+  return rows.map((row) => row.path).sort();
+}
+
+export function reviewedSources(checkout, receipts) {
+  const get = (relative) => checkout.read(SOURCE_DIR + '/' + relative);
+  const identity = (plan, relative) => {
+    const file = checkout.read(relative);
+    const row = single(receipts[plan].data.source.files, (r) => r.path === relative, plan + ' source identity for ' + relative);
+    requireValue(row.git_blob === file.git_blob, plan + ' used different bytes for ' + relative);
+    return file;
+  };
+  const review = get(REVIEW_PATH);
+  requireValue(review.sha256 === REVIEW_SHA256, 'reviewed source-to-behavior map differs');
+  const assignment = JSON.parse(review.raw);
+  requireValue(assignment.schema === 'slopsearx-o05-behavior-review/1', 'unknown O05 behavior review');
+  const f01 = JSON.parse(identity('O05', SOURCE_DIR + '/' + F01_PATH).raw);
+  const a06 = JSON.parse(identity('O05', SOURCE_DIR + '/' + A06_PATH).raw);
+  const modules = unique(f01.files.filter((row) => row.path.startsWith('tests/') && row.path.endsWith('.py')),
+    (row) => row.path, 'F01 test module');
+  const prior = receipts.O05.data.commands;
+  const baseline = single(prior, (row) => row.role === 'o05-coverage-reconciliation', 'O05 residual report');
+  same(normalizePaths(baseline.python_tests.modules), [...modules.keys()].sort(), 'F01/O05 module inventory');
+  same(baseline.python_tests.wire_clients.slice().sort(), f01.client_only_files.slice().sort(), 'F01 optional client lanes');
+  requireValue(f01.client_only_files.includes('tests/test_native_html_theme_browser.py'), 'F01 theme reference missing');
+  const residualRows = a06.cross_surface_handoffs.filter((row) => row.owner === 'O05').map((row) => ({
+    source: row.source_identity, path: row.path, source_function_sha256: row.function_sha256,
+  }));
+  const frozenResiduals = unique(residualRows, (row) => row.source, 'A06 handoff');
+  const recorded = unique(baseline.source_handoffs.a06_residuals, (row) => row.source, 'existing O05 handoff');
+  same([...recorded.keys()].sort(), [...frozenResiduals.keys()].sort(), 'A06/O05 residual inventory');
+  const a06Gaps = [...frozenResiduals.values()].map((row) => {
+    const old = recorded.get(row.source);
+    requireValue(old.source_function_sha256 === row.source_function_sha256 && old.path === row.path,
+      'A06/O05 frozen node identity differs');
+    const reason = COVERAGE_GAPS[row.path.split('/').at(-1)];
+    requireValue(reason && modules.has(row.path), 'unreviewed A06/O05 evidence category: ' + row.path);
+    return { ...row, status: 'unresolved', reason };
+  });
+  const http = single(prior, (row) => row.role === 'o05-executed-native-http-replacements', 'separate O05 HTTP proof');
+  const httpMap = identity('O05', SOURCE_DIR + '/' + HTTP_PATH);
+  requireValue(http.assignment_map.sha256 === httpMap.sha256 && http.assignment_map.git_blob === httpMap.git_blob
+    && http.assignment_map.index_stage === 0 && http.case_scope.deferred.length === 0, 'separate HTTP assignments changed');
+  same(http.case_scope.completed.map((row) => row.source_node).sort(),
+    JSON.parse(httpMap.raw).cases.map((row) => row.source_node).sort(), 'separate HTTP source case identities');
+  const resolvedSave = single(prior, (row) => row.role === 'o05-executed-native-replacement', 'separate saved-index proof');
+  single(prior, (row) => row.role === 'o05-python-free-path', 'Python-free O05 runtime receipt');
+  const f11 = single(receipts.F11.data.commands, (row) => row.plan_id === 'F11' && row.corpus_sha256, 'F11 corpus replay receipt');
+  const f11Manifest = JSON.parse(identity('F11', SOURCE_DIR + '/f11/manifest.json').raw);
+  requireValue(f11.status === 'passed' && f11.runtime === 'native only' && f11.corpus_sha256 === f11Manifest.goldens_sha256,
+    'F11 retained replay diverges from its exact corpus');
+
+  const reviewed = unique(assignment.reviews, (row) => row.source, 'reviewed original source node');
+  const files = new Map();
+  const completed = [];
+  const deferred = [];
+  for (const [plan, config] of Object.entries(PLAN_REVIEW)) {
+    const mappingFile = identity(plan, SOURCE_DIR + '/' + config.mapping);
+    const mappings = JSON.parse(mappingFile.raw)[config.rows].filter((row) => plan !== 'W00' || row.scope === 'W00');
+    const sourceTests = unique(mappings, (row) => row[config.id], plan + ' reviewed source mapping');
+    const nativeSource = identity(plan, config.testSource);
+    const corpus = config.corpus ? identity(plan, SOURCE_DIR + '/' + config.corpus) : null;
+    const cases = corpus ? unique(JSON.parse(corpus.raw).cases, (row) => row[config.caseKey], plan + ' captured case') : new Map();
+    const report = receipts[plan].data.commands;
+    const runtime = plan === 'W00' ? single(report, (row) => row.native_saved_acceptance, 'W00 native Valkey proof').native_saved_acceptance : null;
+    if (runtime) {
+      requireValue(runtime.backend === 'private disposable Valkey8.1.10' && runtime.provider_calls === 0,
+        'W00 did not use the accepted isolated Valkey');
+    }
+    if (plan === 'A02') {
+      const status = single(report, (row) => row.contract === 'A02', 'A02 corpus proof');
+      requireValue(status.status === 'passed' && status.corpus_sha256 === corpus.sha256
+        && status.coverage_sha256 === mappingFile.sha256, 'A02 corpus identity differs');
+      same([...status.cases].sort(), [...cases.keys()].sort(), 'A02 actual replay case inventory');
+    }
+    const nativeTests = plan === 'A03'
+      ? single(report, (row) => row.A03_native_sources, 'A03 native source proof').A03_native_sources
+      : plan === 'A02' ? single(report, (row) => row.contract === 'A02', 'A02 native source record').native_identity
+      : runtime.native_identity_sources;
+    requireValue(single(nativeTests, (r) => r.path === config.testSource, plan + ' native test path').git_blob === nativeSource.git_blob,
+      'native test binary source identity changed');
+    for (const [name, mapping] of sourceTests) {
+      const row = reviewed.get(name);
+      requireValue(row && row.plan === plan && typeof row.reason === 'string' && row.reason.length > 30,
+        'missing behavior review for ' + name);
+      reviewed.delete(name);
+      const [sourcePath] = name.split('::');
+      requireValue(modules.has(sourcePath), 'unclassified original source: ' + sourcePath);
+      if (!files.has(sourcePath)) files.set(sourcePath, checkout.read(sourcePath));
+      const old = files.get(sourcePath);
+      const { start, end, sha256: spanDigest } = row.source_span;
+      const lines = old.raw.toString('utf8').split('\n');
+      requireValue(Number.isInteger(start) && Number.isInteger(end) && start > 0 && end >= start && end < lines.length
+        && sha256(Buffer.from(lines.slice(start - 1, end).join('\n') + '\n')) === spanDigest,
+      'reviewed original assertion span changed: ' + name);
+      const result = { source: name, source_blob: old.git_blob, source_span: row.source_span, plan, reason: row.reason };
+      if (row.status === 'partial') {
+        requireValue(!row.native_tests && !row.cases, 'partial review must not claim executable credit');
+        deferred.push({ ...result, status: 'partial' });
+        continue;
+      }
+      requireValue(row.status === 'reviewed' && ['equivalent', 'reviewed-split'].includes(row.scope),
+        'unknown behavior review disposition');
+      if (plan === 'W00') {
+        requireValue(row.native_tests.length > 0 && row.native_tests.every((test) => mapping.native_tests.includes(test)),
+          'Valkey proof substituted for ' + name);
+      } else {
+        same(row.native_tests, [mapping.native_test, mapping.supplemental_native_test].filter(Boolean), 'native selector for ' + name);
+        same(row.cases.map((c) => c.id), mapping[config.caseList], 'captured cases for ' + name);
+        requireValue((mapping.native_test === config.replay) === (row.cases.length > 0), 'corpus witness required for ' + name);
+      }
+      const caseProof = row.cases.map((item) => {
+        const fixture = cases.get(item.id);
+        requireValue(fixture, 'missing witness ' + item.id);
+        compareCase(plan, fixture, item);
+        return { case_id: item.id, assertion_properties: Object.keys(item.properties), fixture_sha256: sha256(Buffer.from(JSON.stringify(fixture))) };
+      });
+      const executions = row.native_tests.map((test) => ({
+        test, stdout_sha256: completeTest(report, argsFor(plan, test), test),
+        source_git_blob: test.startsWith('adapters::dockerhub::')
+          ? identity('A02', 'crates/ssx-infra/src/adapters/dockerhub.rs').git_blob : nativeSource.git_blob,
+      }));
+      completed.push({ ...result, status: row.scope, execution: executions, cases: caseProof, source_map_sha256: mappingFile.sha256 });
+    }
+  }
+  requireValue(reviewed.size === 0, 'behavior review contains a source case outside the frozen maps');
+  const F11_MODULES = new Set(['tests/test_rank_fusion.py', 'tests/test_retrieval_handoff.py',
+    'tests/test_scholarly.py', 'tests/test_scholarly_arxiv_html_identity.py']);
+  const moduleRows = [...modules.entries()].map(([path, row]) => {
+    const inPath = (proof) => proof.source.startsWith(path + '::');
+    const executed = completed.filter(inPath).map((proof) => proof.source);
+    const partial = deferred.filter(inPath).map((proof) => proof.source);
+    const residual = a06Gaps.filter(inPath).map((proof) => proof.source);
+    const replacement = ['tests/test_server.py', 'tests/test_searxng_api_contract.py'].includes(path) ? 'separate native HTTP case receipts'
+      : ['tests/test_native_html_theme_browser.py', 'tests/test_portal_browser.py'].includes(path) ? 'separate hosted T03 browser receipts'
+        : path === 'tests/test_workflow_recent_indexes.py' ? 'separate existing W10 saved-index proof' : null;
+    const status = f01.client_only_files.includes(path) ? 'retained-wire-client'
+      : executed.length > 0 || partial.length > 0 ? 'partially-reconciled'
+        : replacement ? 'separate-coverage' : 'unresolved';
+    return { path, classification: row.classification, disposition: row.disposition, status, owner: row.migration_owner,
+      verified_cases: executed,
+      partially_joined_cases: partial, a06_handoffs: residual, accepted_separate_scope: replacement,
+      reason: executed.length > 0 ? 'the approved source-node subset is proved; remaining module assertions have no closure here'
+        : partial.length > 0 ? 'the listed native witnesses lack at least one original predicate'
+          : replacement ? 'the separate gate keeps case-level custody; this join grants no new credit'
+            : residual.length > 0 ? COVERAGE_GAPS[path.split('/').at(-1)]
+              : F11_MODULES.has(path) ? 'F11 corpus passed, but the original callable and served fixture IDs lack reviewed joins'
+                : 'requires original predicates and qualifying current native evidence from ' + row.migration_owner };
+  });
+  return {
+    review_sha256: review.sha256, modules: moduleRows, proved: completed, partial: deferred,
+    remaining_handoffs: a06Gaps,
+    separately_qualified: { http_map_sha256: httpMap.sha256, http_cases: http.case_scope.completed,
+      saved_case: resolvedSave.source_case, portal_browser: 'independently retained protected T03 execution',
+      f11: { corpus_sha256: f11.corpus_sha256, reason: 'no reviewed legacy source-node evidence join for the protected corpus' } },
+    future_receipt_contract: {
+      source: 'exact original source identity and digest plus current native revision and tree', execution: 'qualified current partition/run and case terminal',
+      predicates: 'behavior observations joined to original predicates with explicit partial outcomes; plans and command labels alone carry no credit',
+      o07: 'partitions/runtime/O07-operator/O07.json', o08: 'phase-specific verification receipts in the matching O07-operator artifact',
+    },
+  };
+}
+
+function verify(root, expected) {
+  const attempts = validateFoundationEvidence(root, expected);
+  const checkout = sameGitState(expected);
+  const receipts = {};
+  const proofs = {};
+  for (const name of Object.keys(RUN_PLANS)) {
+    const partition = readPartition(root, name, expected, false);
+    requireValue(Number(partition.identity.run_attempt) === attempts.get(name), 'O05 partition attempt mismatch');
+    const reports = runReports(root, name, expected);
+    const sealDocument = document(join(partition.directory, 'o05-reconciliation-seal.json'));
+    joinPartitionReports(partition, reports, sealDocument.data);
+    Object.assign(receipts, reports);
+    proofs[name] = { ...sealDocument.data, seal_sha256: sealDocument.sha256 };
+  }
+  same(proofs.runtime.source_sha256z, proofs.adapters.source_sha256z, 'O05 producer source bytes');
+  same(proofs.runtime.index_sha256z, proofs.adapters.index_sha256z, 'O05 producer index bytes');
+  const reconciliation = reviewedSources(checkout, receipts);
+  const current = sameGitState(expected);
+  same(current.tree, checkout.tree, 'O05 tree after comparison');
+  const result = {
+    schema: 'slopsearx-o05-reconciliation/1', completion: 'incomplete',
+    source: expected.sourceRevision, tree: checkout.tree, target: expected.target,
+    run_id: expected.runId, assembly_attempt: expected.runAttempt, partitions: proofs, ...reconciliation,
+  };
+  writeFileSync(join(root, 'O05-reconciliation.json'), JSON.stringify(result, null, 2) + '\n', { flag: 'wx' });
+  console.log('O05 joined ' + result.proved.length + ' reviewed cases; ' + result.partial.length
+    + ' candidate cases and ' + result.remaining_handoffs.length + ' exact A06 handoffs remain open.');
+}
+
+function main([operation, root, target, partition, ...extra]) {
+  requireValue(extra.length === 0 && target === X64 && typeof root === 'string'
+    && (operation === 'seal' || (operation === 'verify' && partition === undefined)), 'invalid O05 reconciliation command');
+  const { GITHUB_SHA: sourceRevision, GITHUB_RUN_ID: runId, GITHUB_RUN_ATTEMPT: attempt, RUNNER_ARCH: runnerArch } = process.env;
+  requireValue(/^[a-f0-9]{40}$/.test(sourceRevision) && /^[1-9]\d*$/.test(runId)
+    && /^[1-9]\d*$/.test(attempt) && Number.isSafeInteger(Number(attempt)) && runnerArch === 'X64',
+  'O05 requires protected x64 run identity');
+  const expected = { sourceRevision, target, runId, runAttempt: Number(attempt), runnerArch };
+  if (operation === 'seal') seal(root, partition, expected);
+  else verify(root, expected);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try {
+    main(process.argv.slice(2));
+  } catch (error) {
+    console.error('O05 evidence rejected: ' + error.message);
+    process.exitCode = 1;
+  }
+}
