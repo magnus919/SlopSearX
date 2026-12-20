@@ -504,7 +504,7 @@ impl Census {
             census.workflow = Some(workflows::validate(connection, &census, deadline)?);
         }
         if profile == Profile::Mixed {
-            census.mixed = Some(mixed::validate(&census, deadline)?);
+            census.mixed = Some(mixed::validate(connection, &census, deadline)?);
         }
         Ok(census)
     }

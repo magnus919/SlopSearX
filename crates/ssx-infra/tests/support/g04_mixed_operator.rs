@@ -52,6 +52,7 @@ const STAGE_IDEM: &str = "g04-mixed-stage-request";
 const CONSUMER: &str = "g04-rollback-reader";
 const RECEIPT_IDEM: &str = "g04-mixed-receipt";
 const RECEIPT_DIGEST: &str = "g04-mixed-receipt-digest";
+const RECEIPT_SECOND_IDEM: &str = "g04-mixed-receipt-fractional";
 const FORWARD: &str = "forward.capsule";
 const FORBIDDEN: &str = "forbidden.capsule";
 const MUTATION: &str = "workflow.saved.ack";
@@ -326,8 +327,26 @@ async fn wait_for_windows(store: &Store<'_>, keys: &[&str]) {
     }
 }
 
-async fn seed_receipt(store: &Store<'_>) -> (String, ssx_json::Value) {
-    let now = at((persistence::server_ms(&mut store.connection()) / 1000) as f64);
+fn receipt_index(result: &str) -> String {
+    format!(
+        "mcp:retrieval-receipt:v1:index:{}:{}",
+        tenant(),
+        hash(result.as_bytes())
+    )
+}
+
+fn receipt_score(store: &Store<'_>, result: &str, id: &str) -> String {
+    redis::cmd("ZSCORE")
+        .arg(receipt_index(result))
+        .arg(id)
+        .query(&mut store.connection())
+        .unwrap()
+}
+
+async fn seed_receipt(store: &Store<'_>) -> (String, ssx_json::Value, Vec<Value>) {
+    // Both samples come from an earlier whole second to avoid racing TIME.
+    let epoch = (persistence::server_ms(&mut store.connection()) / 1000 - 2) as f64;
+    let now = at(epoch);
     let target = SnapshotId::new(SNAP).unwrap();
     let snapshot = SearchSnapshot::new(
         target.clone(),
@@ -364,22 +383,50 @@ async fn seed_receipt(store: &Store<'_>) -> (String, ssx_json::Value) {
         "observations_verified":false
     });
     let repository = ValkeyReceipts::new(store.native(), Arc::new(RandomReceiptIds));
-    let Submission::Created(receipt) = repository
-        .submit(Insert {
-            tenant: &tenant(),
-            result_id: &result,
-            idempotency_key: RECEIPT_IDEM,
-            digest: RECEIPT_DIGEST,
-            receipt: &observation,
-            now,
-            cancellation: &Cancellation::default(),
-        })
-        .await
-        .unwrap()
-    else {
-        panic!("mixed saved receipt not created");
-    };
-    (result, receipt)
+    let mut written = Vec::new();
+    let mut projections = Vec::new();
+    for (idem, fraction, direction) in [
+        (RECEIPT_IDEM, 0.123_443_3, "down"),
+        (RECEIPT_SECOND_IDEM, 0.123_456_7, "up"),
+    ] {
+        let submitted = epoch + fraction;
+        let Submission::Created(row) = repository
+            .submit(Insert {
+                tenant: &tenant(),
+                result_id: &result,
+                idempotency_key: idem,
+                digest: RECEIPT_DIGEST,
+                receipt: &observation,
+                now: at(submitted),
+                cancellation: &Cancellation::default(),
+            })
+            .await
+            .unwrap()
+        else {
+            panic!("mixed retrieval observation was not created");
+        };
+        let id = row["receipt_id"].as_str().unwrap();
+        let exact = receipt_score(store, &result, id);
+        let encoded: String = redis::cmd("EVAL_RO")
+            .arg("return cjson.encode(tonumber(ARGV[1]))")
+            .arg(0)
+            .arg(&exact)
+            .query(&mut store.connection())
+            .unwrap();
+        let stored = row["submitted_at"].as_f64().unwrap();
+        assert_eq!(exact.parse::<f64>().unwrap(), submitted);
+        assert_eq!(encoded.parse::<f64>().unwrap(), stored);
+        assert!(if direction == "down" {
+            stored < submitted
+        } else {
+            stored > submitted
+        });
+        projections
+            .push(json!({"direction": direction,"exact_score":exact,"stored_submitted_at":stored}));
+        written.push(row);
+    }
+    let [receipt, _]: [ssx_json::Value; 2] = written.try_into().unwrap();
+    (result, receipt, projections)
 }
 
 async fn verify_clock(store: &Store<'_>, result: &str, receipt: &ssx_json::Value) {
@@ -469,7 +516,7 @@ async fn mixed_checkpoint_operator_preserves_dispositions() {
     let legacy_ack = keys::saved("event-ack", &saved_tenant, Some(CONSUMER)).unwrap();
     workflows::legacy_ack(&old, &first, &legacy_ack, &stream);
     let original_ack = workflows::payload_and_deadline(&old, &legacy_ack);
-    let (result, receipt) = seed_receipt(&old).await;
+    let (result, receipt, receipt_projections) = seed_receipt(&old).await;
     let receipt_key = format!(
         "mcp:retrieval-receipt:v1:receipt:{}:{}:{}",
         tenant(),
@@ -522,7 +569,9 @@ async fn mixed_checkpoint_operator_preserves_dispositions() {
             "claim_id":"g04-mixed-claim","result":(state=="done").then(|| json!({"status":"acknowledged"}))});
         set_for(&old, guard, &value.to_string(), 600);
     }
-    let source_names: [&str; 10] = [
+    let stored_receipt_index = receipt_index(&result);
+    let source_names: [&str; 11] = [
+        &stored_receipt_index,
         &receipt_key,
         &search_key,
         &answer_key,
@@ -570,7 +619,7 @@ async fn mixed_checkpoint_operator_preserves_dispositions() {
     assert_eq!(
         source["observations"]["mixed"]["kinds"],
         json!({
-            "retrieval_horizon":1,"retrieval_index":1,"retrieval_receipt":1,"retrieval_idempotency":1,
+            "retrieval_horizon":1,"retrieval_index":1,"retrieval_receipt":2,"retrieval_idempotency":2,
             "canonical_cache":1,"answer_cache":1,"suggestion_cache":1,"cooldown":1,
             "portal_mutation":2,"portal_audit":1,"query_audit":1,"engine_stats":1
         })
@@ -887,6 +936,22 @@ async fn mixed_checkpoint_operator_preserves_dispositions() {
         "mixed_retrieval_alias_missing",
     );
     drop(bad);
+    let bad = workspace.reopen(&binary, ROLLBACK);
+    let id = receipt["receipt_id"].as_str().unwrap();
+    let captured = receipt_score(&bad, &result, id).parse::<f64>().unwrap();
+    let _: usize = redis::cmd("ZADD")
+        .arg(&stored_receipt_index)
+        .arg((captured + 0.005).to_string())
+        .arg(id)
+        .query(&mut bad.connection())
+        .unwrap();
+    refused_image(
+        &workspace,
+        &bad,
+        "wrong-receipt-score.rdb",
+        "mixed_retrieval_binding_mismatch",
+    );
+    drop(bad);
     let tombstoned = workspace.reopen(&binary, ROLLBACK);
     let tombstone = keys::saved("deleted", &saved_tenant, Some("g04-mixed-retired")).unwrap();
     let _: String = redis::cmd("SET")
@@ -936,6 +1001,7 @@ async fn mixed_checkpoint_operator_preserves_dispositions() {
             "fresh_generation_count":generation_ids.len(),"stale_channels_refused":disconnections.values().filter(|denied| **denied).count(),
         "generation_roles":generations,"disconnections":disconnections,"writer_contest":writer_contest,
         "rollback_native_mutation_replay":true,
+        "retrieval_score_projections":receipt_projections,
         "original_observation":retained_observations,
         "native_observation":later,
         "retrieval_reader_input":{
@@ -947,7 +1013,8 @@ async fn mixed_checkpoint_operator_preserves_dispositions() {
                 "live_quota_refused","active_research_refused","active_staged_refused",
                 "stale_lineage_refused","lost_response_retry","wrong_retrieval_tenant_refused",
                 "shortened_retrieval_deadline_refused","missing_retrieval_alias_refused",
-            "logical_clock_forward_and_back","mixed_tombstone_blocks_legacy_writer"],
+            "logical_clock_forward_and_back","mixed_tombstone_blocks_legacy_writer",
+            "receipt_cjson_rounds_down","receipt_cjson_rounds_up","unexpected_receipt_score_refused"],
             "reader_dispositions":["durable_exact","derived_preserved","live_quota_drained",
                 "retired_credentials_not_restored","charged_unknown_preserved","same_lineage_only"]
         })

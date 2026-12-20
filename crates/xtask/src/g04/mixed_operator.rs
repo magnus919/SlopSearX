@@ -71,6 +71,29 @@ fn generation_roster(result: &Value) -> bool {
         })
 }
 
+fn receipt_projections(result: &Value) -> bool {
+    let Some(rows) = result["retrieval_score_projections"].as_array() else {
+        return false;
+    };
+    rows.len() == 2
+        && rows.iter().zip(["down", "up"]).all(|(row, direction)| {
+            let exact = row["exact_score"]
+                .as_str()
+                .and_then(|score| score.parse::<f64>().ok());
+            let reported = row["stored_submitted_at"].as_f64();
+            row["direction"] == direction
+                && exact.zip(reported).is_some_and(|(exact, reported)| {
+                    exact.is_finite()
+                        && reported.is_finite()
+                        && if direction == "down" {
+                            reported < exact
+                        } else {
+                            reported > exact
+                        }
+                })
+        })
+}
+
 fn validate(result: &Value, operator_sha256: &Value) -> Result<()> {
     let reader = &result["legacy_reader_input"];
     let checkpoint = json!({
@@ -102,6 +125,7 @@ fn validate(result: &Value, operator_sha256: &Value) -> Result<()> {
         || result["writer_contest"]["live_lease_absolute_expiry_ms"]
             .as_i64()
             .is_none_or(|ms| ms <= 0)
+        || !receipt_projections(result)
         || result["rollback_native_mutation_replay"] != true
         || !valid_checkpoint(&checkpoint)
         || !stages
@@ -124,13 +148,13 @@ fn validate(result: &Value, operator_sha256: &Value) -> Result<()> {
         || latest_side["pending_mutations"] != 2
         || source_side["kinds"]
             != json!({
-                "retrieval_horizon":1,"retrieval_index":1,"retrieval_receipt":1,"retrieval_idempotency":1,
+                "retrieval_horizon":1,"retrieval_index":1,"retrieval_receipt":2,"retrieval_idempotency":2,
                 "canonical_cache":1,"answer_cache":1,"suggestion_cache":1,"cooldown":1,
                 "portal_mutation":2,"portal_audit":1,"query_audit":1,"engine_stats":1
             })
         || latest_side["kinds"]
             != json!({
-                "retrieval_horizon":1,"retrieval_index":1,"retrieval_receipt":1,"retrieval_idempotency":1,
+                "retrieval_horizon":1,"retrieval_index":1,"retrieval_receipt":2,"retrieval_idempotency":2,
                 "canonical_cache":1,"answer_cache":1,"suggestion_cache":1,"cooldown":1,
                 "portal_mutation":2,"native_portal_mutation":2,"portal_audit":1,"query_audit":2,"engine_stats":2
             })
@@ -152,7 +176,10 @@ fn validate(result: &Value, operator_sha256: &Value) -> Result<()> {
                 "shortened_retrieval_deadline_refused",
                 "missing_retrieval_alias_refused",
                 "logical_clock_forward_and_back",
-                "mixed_tombstone_blocks_legacy_writer"
+                "mixed_tombstone_blocks_legacy_writer",
+                "receipt_cjson_rounds_down",
+                "receipt_cjson_rounds_up",
+                "unexpected_receipt_score_refused"
             ])
     {
         return Err(

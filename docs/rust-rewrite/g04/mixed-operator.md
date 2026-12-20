@@ -67,6 +67,13 @@ legacy-reader replay use the synthetic reverse checkpoint and recorded reader
 fields, capture original-reader source digests, and log expired or missing
 keys as observed. Do not renew an old expiry to obtain a live replay.
 
+The retrieval producers can round `submitted_at` when writing receipt JSON
+with Valkey cjson while retaining the unrounded sorted-set score. The census
+compares the JSON timestamp with the exact score or the pinned producer's
+encoding of that score. It rejects a score outside that encoding and never
+rewrites the captured score or expiry. The mixed fixture uses real writes in
+both rounding directions and a separately corrupted score.
+
 G04 remains incomplete. The production authority inventory, source cutoff,
 writer teardown, exact release checkpoint and original-reader outcomes, and
 cutover and recovery timing still need a release-scoped rehearsal. Resolve

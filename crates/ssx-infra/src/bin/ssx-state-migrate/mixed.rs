@@ -223,7 +223,15 @@ fn receipt_horizon(record: &Record, value: &Json) -> Result<f64> {
         .ok_or(Failure("mixed_retrieval_horizon_invalid"))
 }
 
-fn retrieval(census: &Census, prefix: &str, scope: &str, token: &str, keys: &[&str]) -> Result<()> {
+fn retrieval(
+    connection: &mut Connection,
+    census: &Census,
+    prefix: &str,
+    scope: &str,
+    token: &str,
+    keys: &[&str],
+    deadline: Instant,
+) -> Result<()> {
     let find = |kind| {
         census
             .records
@@ -240,6 +248,9 @@ fn retrieval(census: &Census, prefix: &str, scope: &str, token: &str, keys: &[&s
     let mut seen_receipts = BTreeMap::new();
     let bound = tenant(scope)?;
     for (id, score) in members {
+        if Instant::now() >= deadline {
+            return Err(Failure("inventory_deadline"));
+        }
         let key = format!("{RECEIPTS}receipt:{prefix}:{id}");
         let record = census
             .records
@@ -269,6 +280,13 @@ fn retrieval(census: &Census, prefix: &str, scope: &str, token: &str, keys: &[&s
                     .get(&ssx_infra::valkey::keys::snapshot(&bound, snapshot))
                     .is_some_and(|(_, count)| usize::try_from(id.index()).is_ok_and(|i| i < *count))
         });
+        let submitted = value["submitted_at"]
+            .as_f64()
+            .filter(|submitted| {
+                submitted.is_finite() && *submitted > 0.0 && *submitted < horizon_time
+            })
+            .ok_or(Failure("mixed_retrieval_binding_mismatch"))?;
+        let captured_score = finite_score(score)?;
         if !result_bound
             || hash(result.as_bytes()) != token
             || value["contract"] != CONTRACT
@@ -276,7 +294,12 @@ fn retrieval(census: &Census, prefix: &str, scope: &str, token: &str, keys: &[&s
             || value["receipt_id"].as_str() != Some(id.as_str())
             || value["attribution"]["authenticated_tenant"].as_str() != Some(scope)
             || value["discovery"]["result_id"].as_str() != Some(result)
-            || value["submitted_at"].as_f64() != Some(finite_score(score)?)
+            || captured_score <= 0.0
+            || captured_score >= horizon_time
+            // Both original and native insert scripts cjson-encode the
+            // receipt body and supply the unrounded timestamp to ZADD.
+            || !workflows::producer_score_matches(connection, score, submitted, true)
+                .map_err(|_| Failure("mixed_retrieval_score_encoding_failed"))?
             || receipt_horizon(record, &value)? != horizon_time
         {
             return Err(Failure("mixed_retrieval_binding_mismatch"));
@@ -353,7 +376,11 @@ fn audit(value: &Value, kind: Kind) -> bool {
         })
 }
 
-pub(super) fn validate(census: &Census, deadline: Instant) -> Result<Summary> {
+pub(super) fn validate(
+    connection: &mut Connection,
+    census: &Census,
+    deadline: Instant,
+) -> Result<Summary> {
     let mut kinds = BTreeMap::new();
     let mut observations = Vec::new();
     let mut pending_mutations = 0;
@@ -430,7 +457,15 @@ pub(super) fn validate(census: &Census, deadline: Instant) -> Result<Summary> {
         if Instant::now() >= deadline {
             return Err(Failure("inventory_deadline"));
         }
-        retrieval(census, &format!("{scope}:{token}"), scope, token, &keys)?;
+        retrieval(
+            connection,
+            census,
+            &format!("{scope}:{token}"),
+            scope,
+            token,
+            &keys,
+            deadline,
+        )?;
     }
     let bytes =
         serde_json::to_vec(&observations).map_err(|_| Failure("inventory_digest_failed"))?;
