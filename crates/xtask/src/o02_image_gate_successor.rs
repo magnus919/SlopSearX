@@ -117,6 +117,19 @@ const CONSTRAINED_CI_WORKFLOW_SHA: &str =
 const PYTHON_CONSTRAINT_EDIT: &[(usize, usize)] = &[(157, 86)];
 const CI_WORKFLOW_EDITS: &[(usize, usize)] = &[(80, 76), (21840, 1070)];
 
+// Reverse the x64 W10 storage guard before G04 research.
+const W10_STORAGE_CATALOG_BYTES: usize = 304625;
+const W10_STORAGE_CATALOG_SHA: &str =
+    "41b1c62be5aaea0ea5ee8f96d817ce4ff0c3d31fd4237dfa6f073f4747d9fec6";
+const W10_STORAGE_CATALOG_INSERTIONS: &[(usize, usize)] =
+    &[(217377, 102), (241376, 296), (243364, 312), (245558, 195)];
+
+// Reverse the G04 research checkpoint operator before the O05 browser evidence.
+const G04_OPERATOR_CATALOG_BYTES: usize = 303720;
+const G04_OPERATOR_CATALOG_SHA: &str =
+    "365115cc0b2fe18b7653ad4cb53a2683633c342e46a11acd8d3ea48973020846";
+const G04_OPERATOR_CATALOG_INSERTIONS: &[(usize, usize)] = &[(237273, 315), (244763, 85)];
+
 // Reverse the G04 retained mutation and observation rehearsal before O05 HTTP.
 const G04_FINAL_CATALOG_BYTES: usize = 301760;
 const G04_FINAL_CATALOG_SHA: &str =
@@ -658,19 +671,36 @@ fn reverse_integration_edits(
     Ok(raw)
 }
 
-const G02_RECOVERY_CATALOG_BYTES: usize = 303826;
+const G02_RECOVERY_CATALOG_BYTES: usize = 306038;
 const G02_RECOVERY_CATALOG_SHA: &str =
-    "64a8e04504db4172dde651108126e1fcec88a537ad7db045b319d11f1c8767a3";
-const G02_RECOVERY_CATALOG_EDITS: &[(usize, usize)] = &[(238401, 428), (244876, 78)];
+    "47042e84320ee3a36ee06b36d94a4f18b52970467ea0ed0b278010e167ec6e22";
+const G02_RECOVERY_CATALOG_EDITS: &[(usize, usize)] = &[(239185, 428), (246817, 78)];
 
 fn g02_recovery_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
     reverse_integration_edits(
         raw,
         G02_RECOVERY_CATALOG_BYTES,
         G02_RECOVERY_CATALOG_SHA,
-        O05_BROWSER_CATALOG_BYTES,
-        O05_BROWSER_CATALOG_SHA,
+        O05_RECONCILIATION_CATALOG_BYTES,
+        O05_RECONCILIATION_CATALOG_SHA,
         G02_RECOVERY_CATALOG_EDITS,
+    )
+}
+
+const O05_RECONCILIATION_CATALOG_BYTES: usize = 305532;
+const O05_RECONCILIATION_CATALOG_SHA: &str =
+    "48f94cda6b887f059ace5c0f0fda3a4457559fa94f55077416d89987fb3bb57d";
+const O05_RECONCILIATION_CATALOG_EDITS: &[(usize, usize)] =
+    &[(77016, 321), (78455, 46), (244680, 269), (260500, 271)];
+
+fn o05_reconciliation_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
+    reverse_integration_edits(
+        raw,
+        O05_RECONCILIATION_CATALOG_BYTES,
+        O05_RECONCILIATION_CATALOG_SHA,
+        W10_STORAGE_CATALOG_BYTES,
+        W10_STORAGE_CATALOG_SHA,
+        O05_RECONCILIATION_CATALOG_EDITS,
     )
 }
 
@@ -682,6 +712,28 @@ const O05_BROWSER_CATALOG_EDITS: &[(usize, usize)] = &[(283471, 1560)];
 const O05_BROWSER_CI_BYTES: usize = 24664;
 const O05_BROWSER_CI_SHA: &str = "7f1e573e149769682a143c181d70f6ac06b42f4eabb4cc762d546437606eb02d";
 const O05_BROWSER_CI_EDITS: &[(usize, usize)] = &[(18307, 1668)];
+
+fn w10_storage_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
+    reverse_integration_edits(
+        raw,
+        W10_STORAGE_CATALOG_BYTES,
+        W10_STORAGE_CATALOG_SHA,
+        G04_OPERATOR_CATALOG_BYTES,
+        G04_OPERATOR_CATALOG_SHA,
+        W10_STORAGE_CATALOG_INSERTIONS,
+    )
+}
+
+fn g04_operator_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
+    reverse_integration_edits(
+        raw,
+        G04_OPERATOR_CATALOG_BYTES,
+        G04_OPERATOR_CATALOG_SHA,
+        O05_BROWSER_CATALOG_BYTES,
+        O05_BROWSER_CATALOG_SHA,
+        G04_OPERATOR_CATALOG_INSERTIONS,
+    )
+}
 
 fn o05_browser_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
     reverse_integration_edits(
@@ -1257,7 +1309,9 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
         return Ok(raw);
     }
     let raw = g02_recovery_catalog_prior(raw)?;
-    let raw = o05_browser_catalog_prior(raw)?;
+    let raw = o05_reconciliation_catalog_prior(raw)?;
+    let raw = w10_storage_catalog_prior(raw)?;
+    let raw = o05_browser_catalog_prior(g04_operator_catalog_prior(raw)?)?;
     let raw = g04_final_catalog_prior(raw)?;
     let raw = g04_identity_catalog_prior(o05_http_catalog_prior(raw)?)?;
     let raw = o04_archive_upgrade_catalog_prior(raw)?;
@@ -1405,7 +1459,7 @@ pub(super) fn controls(root: &std::path::Path) {
     assert_eq!(hash(&prior), PRIOR_SHA);
     let current_width = raw.len();
     let before_recovery = g02_recovery_catalog_prior(raw.clone()).unwrap();
-    assert_eq!(hash(&before_recovery), O05_BROWSER_CATALOG_SHA);
+    assert_eq!(hash(&before_recovery), O05_RECONCILIATION_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_recovery.clone()).is_err());
     for position in std::iter::once(0).chain(G02_RECOVERY_CATALOG_EDITS.iter().map(|edit| edit.0)) {
         let mut drift = raw.clone();
@@ -1413,6 +1467,39 @@ pub(super) fn controls(root: &std::path::Path) {
         assert!(g02_recovery_catalog_prior(drift).is_err());
     }
     let raw = before_recovery;
+    let before_reconciliation = o05_reconciliation_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_reconciliation), W10_STORAGE_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_reconciliation.clone()).is_err());
+    for position in
+        std::iter::once(0).chain(O05_RECONCILIATION_CATALOG_EDITS.iter().map(|edit| edit.0))
+    {
+        let mut drift = raw.clone();
+        drift[position] ^= 1;
+        assert!(o05_reconciliation_catalog_prior(drift).is_err());
+    }
+    let raw = before_reconciliation;
+    let before_storage = w10_storage_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_storage), G04_OPERATOR_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_storage.clone()).is_err());
+    for position in
+        std::iter::once(0).chain(W10_STORAGE_CATALOG_INSERTIONS.iter().map(|edit| edit.0))
+    {
+        let mut drift = raw.clone();
+        drift[position] ^= 1;
+        assert!(w10_storage_catalog_prior(drift).is_err());
+    }
+    let raw = before_storage;
+    let before_operator = g04_operator_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_operator), O05_BROWSER_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_operator.clone()).is_err());
+    for position in
+        std::iter::once(0).chain(G04_OPERATOR_CATALOG_INSERTIONS.iter().map(|edit| edit.0))
+    {
+        let mut drift = raw.clone();
+        drift[position] ^= 1;
+        assert!(g04_operator_catalog_prior(drift).is_err());
+    }
+    let raw = before_operator;
     let before_browser = o05_browser_catalog_prior(raw.clone()).unwrap();
     assert_eq!(hash(&before_browser), G04_FINAL_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_browser.clone()).is_err());

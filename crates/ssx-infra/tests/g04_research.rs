@@ -1,6 +1,8 @@
 //! G04 research rollback qualification using only processes and state it owns.
 #![cfg(unix)]
 
+#[path = "support/g04_research_operator.rs"]
+mod operator_case;
 #[path = "w07_support/valkey.rs"]
 mod private_valkey;
 #[path = "support/g04_research_rollback.rs"]

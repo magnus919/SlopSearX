@@ -1,0 +1,1360 @@
+{
+  "schema": "slopsearx-o05-behavior-review/1",
+  "reviews": [
+    {
+      "plan": "A02",
+      "source": "tests/test_new_engines.py::TestPyPIAdapter::test_search_exact_package",
+      "source_span": {
+        "start": 62,
+        "end": 69,
+        "sha256": "59da3212fbfe3a4c519cc296f183016e9abdc5f7ee2fc0c98dcc6df330b9f55d"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "Exact requests package response, count, title, and summary.",
+      "native_tests": [
+        "source_bound_package_corpus_replays_through_registry_and_real_http"
+      ],
+      "cases": [
+        {
+          "id": "pypi_exact",
+          "properties": {
+            "status": "ok",
+            "results.length": 1,
+            "results.0.title": "requests 2.34.2",
+            "results.0.content": "Python HTTP for Humans."
+          }
+        }
+      ]
+    },
+    {
+      "plan": "A02",
+      "source": "tests/test_new_engines.py::TestPyPIAdapter::test_non_mapping_project_urls_are_ignored",
+      "source_span": {
+        "start": 71,
+        "end": 76,
+        "sha256": "7ee8199ebdc305bc37bc79f0729dbeec0d4fffe4da4c1984770a25697b52cdde"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "Non-mapping project URLs produce a successful result with repository_url absent.",
+      "native_tests": [
+        "source_bound_package_corpus_replays_through_registry_and_real_http"
+      ],
+      "cases": [
+        {
+          "id": "pypi_nonmapping_urls",
+          "properties": {
+            "status": "ok",
+            "results.0.payload.data.repository_url": {
+              "absent": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "plan": "A02",
+      "source": "tests/test_new_engines.py::TestPyPIAdapter::test_search_not_found_falls_back",
+      "source_span": {
+        "start": 78,
+        "end": 93,
+        "sha256": "a3432992ecb6d325127146cae3d4f447a574b0f648834bfc9ea75980be00fc47"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "A 404 takes the exact lookup, simple-index fallback and detail request, preserving successful empty status.",
+      "native_tests": [
+        "source_bound_package_corpus_replays_through_registry_and_real_http"
+      ],
+      "cases": [
+        {
+          "id": "pypi_fallback_404",
+          "properties": {
+            "status": "ok",
+            "requests.length": 3,
+            "requests.1.path": "/simple/"
+          }
+        }
+      ]
+    },
+    {
+      "plan": "A02",
+      "source": "tests/test_new_engines.py::TestPyPIAdapter::test_adapter_registered",
+      "source_span": {
+        "start": 95,
+        "end": 98,
+        "sha256": "fcdd718a6153c8d99d1a37c9a6e8a311d2c5ae58e18cf7f1f38e9b5beb110b26"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "The package factory installs and instantiates PyPI in the real registry.",
+      "native_tests": [
+        "package_factories_complete_catalog_without_changing_metadata"
+      ],
+      "cases": []
+    },
+    {
+      "plan": "A02",
+      "source": "tests/test_new_engines.py::TestPyPIAdapter::test_adapter_categories",
+      "source_span": {
+        "start": 100,
+        "end": 104,
+        "sha256": "8fe266d06d51574f02560eafc3e495c869af40293ff12bf2d70f432843313316"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "The instantiated PyPI descriptor declares packages.",
+      "native_tests": [
+        "package_factories_complete_catalog_without_changing_metadata"
+      ],
+      "cases": []
+    },
+    {
+      "plan": "A02",
+      "source": "tests/test_new_engines.py::TestRubyGemsAdapter::test_search_returns_results",
+      "source_span": {
+        "start": 660,
+        "end": 666,
+        "sha256": "32fe4a3bfb26927d97450ac398377e2006885780bfa3badba7bda5f5a6bbaa1e"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "RubyGems success, both results, exact first title and URL.",
+      "native_tests": [
+        "source_bound_package_corpus_replays_through_registry_and_real_http"
+      ],
+      "cases": [
+        {
+          "id": "rubygems_legacy",
+          "properties": {
+            "status": "ok",
+            "results.length": 2,
+            "results.0.title": "rails 8.1.3",
+            "results.0.url": "https://rubygems.org/gems/rails"
+          }
+        }
+      ]
+    },
+    {
+      "plan": "A02",
+      "source": "tests/test_new_engines.py::TestRubyGemsAdapter::test_adapter_registered",
+      "source_span": {
+        "start": 668,
+        "end": 671,
+        "sha256": "9c65e3dd5d671f012c121cbcc479798214f5eb12c8ea0d6b2cf3606790b80e2b"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "The package factory installs and instantiates RubyGems in the real registry.",
+      "native_tests": [
+        "package_factories_complete_catalog_without_changing_metadata"
+      ],
+      "cases": []
+    },
+    {
+      "plan": "A02",
+      "source": "tests/test_new_engines.py::TestDockerHubAdapter::test_search_returns_results",
+      "source_span": {
+        "start": 250,
+        "end": 255,
+        "sha256": "f72b44b87ffdccdad46a55a6ed813e98520a29719924d72b34f8735f2ddfb0cc"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "Docker Hub success, both results and Hub-owned first URL.",
+      "native_tests": [
+        "source_bound_package_corpus_replays_through_registry_and_real_http"
+      ],
+      "cases": [
+        {
+          "id": "dockerhub_legacy",
+          "properties": {
+            "status": "ok",
+            "results.length": 2,
+            "results.0.url": "https://hub.docker.com/_/nginx"
+          }
+        }
+      ]
+    },
+    {
+      "plan": "A02",
+      "source": "tests/test_new_engines.py::TestDockerHubAdapter::test_adapter_registered",
+      "source_span": {
+        "start": 257,
+        "end": 260,
+        "sha256": "7a0e2e893d50afd7f590821483b7f4b96b0e1771e864abad9f641ae79b3082fc"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "The package factory installs and instantiates Docker Hub in the real registry.",
+      "native_tests": [
+        "package_factories_complete_catalog_without_changing_metadata"
+      ],
+      "cases": []
+    },
+    {
+      "plan": "A02",
+      "source": "tests/test_payload.py::TestPackagesPayload::test_pypi_payload",
+      "source_span": {
+        "start": 970,
+        "end": 998,
+        "sha256": "cdade320807cd1ab9cdb2bdcb90aa7b55ce89e2f63df3c588cdac49ee81720db"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "Exact PyPI package payload domain, type, engine and complete data map.",
+      "native_tests": [
+        "source_bound_package_corpus_replays_through_registry_and_real_http"
+      ],
+      "cases": [
+        {
+          "id": "pypi_payload_full",
+          "properties": {
+            "results.0.payload.domain": "packages",
+            "results.0.payload.type": "package",
+            "results.0.payload.provenance.engine": "pypi",
+            "results.0.payload.data": {
+              "name": "requests",
+              "version": "2.31.0",
+              "summary": "Python HTTP for Humans.",
+              "license": "Apache-2.0",
+              "homepage": "https://requests.readthedocs.io"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "plan": "A02",
+      "source": "tests/test_payload.py::TestPackagesPayload::test_pypi_missing_license_and_homepage_stay_absent",
+      "source_span": {
+        "start": 1000,
+        "end": 1012,
+        "sha256": "c134b04807b1af273eee166d278cc797d4530a0fb03a7e79c23f4b65b9a232fc"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "Package payload exists with both source-absent fields omitted.",
+      "native_tests": [
+        "source_bound_package_corpus_replays_through_registry_and_real_http"
+      ],
+      "cases": [
+        {
+          "id": "pypi_payload_absent",
+          "properties": {
+            "results.0.payload.data.license": {
+              "absent": true
+            },
+            "results.0.payload.data.homepage": {
+              "absent": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "plan": "A02",
+      "source": "tests/test_dockerhub.py::test_search_uses_documented_namespace_route_and_name_filter",
+      "source_span": {
+        "start": 30,
+        "end": 40,
+        "sha256": "058cf611149c13653cdbf74ff161ce1c2f26ff7ab6a298a88c768c5dc16e4b3c"
+      },
+      "status": "reviewed",
+      "scope": "reviewed-split",
+      "reason": "The pinned unit test proves the documented library route; real HTTP on the custom fixture base proves one request with name and page_size.",
+      "native_tests": [
+        "source_bound_package_corpus_replays_through_registry_and_real_http",
+        "adapters::dockerhub::tests::default_route_scope_and_percent_encoding_match_source"
+      ],
+      "cases": [
+        {
+          "id": "dockerhub_scope_python",
+          "properties": {
+            "status": "ok",
+            "requests.length": 1,
+            "requests.0.query": {
+              "name": "python",
+              "page_size": "30"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "plan": "A02",
+      "source": "tests/test_dockerhub.py::test_exact_official_name_is_promoted_without_dropping_alternatives",
+      "source_span": {
+        "start": 43,
+        "end": 64,
+        "sha256": "edc971c1a85ec208b4aa8efe6302e5cd949b9242433800bda44d9c2b0d97d86d"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "Exact official promotion, all three URLs and consecutive ranking positions for each source query spelling.",
+      "native_tests": [
+        "source_bound_package_corpus_replays_through_registry_and_real_http"
+      ],
+      "cases": [
+        {
+          "id": "dockerhub_scope_python",
+          "properties": {
+            "status": "ok",
+            "result_titles": [
+              "python",
+              "python-tools",
+              "python-dev"
+            ],
+            "result_positions": [
+              1,
+              2,
+              3
+            ],
+            "result_urls": [
+              "https://hub.docker.com/_/python",
+              "https://hub.docker.com/_/python-tools",
+              "https://hub.docker.com/_/python-dev"
+            ]
+          }
+        },
+        {
+          "id": "dockerhub_scope_library/python",
+          "properties": {
+            "status": "ok",
+            "result_titles": [
+              "python",
+              "python-tools",
+              "python-dev"
+            ],
+            "result_positions": [
+              1,
+              2,
+              3
+            ],
+            "result_urls": [
+              "https://hub.docker.com/_/python",
+              "https://hub.docker.com/_/python-tools",
+              "https://hub.docker.com/_/python-dev"
+            ]
+          }
+        },
+        {
+          "id": "dockerhub_scope_docker.io/library/python:3.13",
+          "properties": {
+            "status": "ok",
+            "result_titles": [
+              "python",
+              "python-tools",
+              "python-dev"
+            ],
+            "result_positions": [
+              1,
+              2,
+              3
+            ],
+            "result_urls": [
+              "https://hub.docker.com/_/python",
+              "https://hub.docker.com/_/python-tools",
+              "https://hub.docker.com/_/python-dev"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "plan": "A02",
+      "source": "tests/test_dockerhub.py::test_namespace_qualified_query_preserves_namespace_and_identity",
+      "source_span": {
+        "start": 67,
+        "end": 87,
+        "sha256": "bea939a7cbb76a47e4b8340f3b7e8d373586079a645859055020326db1cf0956"
+      },
+      "status": "partial",
+      "reason": "The HTTP replay preserves qualified titles and URLs but uses a custom upstream base, so it does not show the requested acme route on that same call."
+    },
+    {
+      "plan": "A02",
+      "source": "tests/test_dockerhub.py::test_no_exact_match_preserves_upstream_order",
+      "source_span": {
+        "start": 90,
+        "end": 102,
+        "sha256": "ca69533cca95bde466a1accf8c790adf3761e615e49e991fdc6f1ea7de8da451"
+      },
+      "status": "partial",
+      "reason": "The frozen candidate corpus observes python-tools/python/python-dev; the original asserts python-tools/pyroscope."
+    },
+    {
+      "plan": "A02",
+      "source": "tests/test_dockerhub.py::test_exact_match_after_original_window_is_promoted_with_bounded_overfetch",
+      "source_span": {
+        "start": 105,
+        "end": 122,
+        "sha256": "ca3e9e1c9af9c54cb38a4cfd2ee05fc09f9aae6ef3f287953b00b508fc6ace75"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "Exact two ordered titles, positions, and six-candidate outbound window.",
+      "native_tests": [
+        "source_bound_package_corpus_replays_through_registry_and_real_http"
+      ],
+      "cases": [
+        {
+          "id": "dockerhub_cap_2",
+          "properties": {
+            "status": "ok",
+            "result_titles": [
+              "python",
+              "python-tools"
+            ],
+            "result_positions": [
+              1,
+              2
+            ],
+            "requests.0.query": {
+              "name": "python",
+              "page_size": "6"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "plan": "A02",
+      "source": "tests/test_dockerhub.py::test_candidate_overfetch_respects_docker_hub_page_size_cap",
+      "source_span": {
+        "start": 125,
+        "end": 134,
+        "sha256": "68efefac5a261621363ff1432d4a1928083cb91e07aa9ca8bbee7ecabfd18926"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "The successful request clamps the Docker Hub page_size at 100.",
+      "native_tests": [
+        "source_bound_package_corpus_replays_through_registry_and_real_http"
+      ],
+      "cases": [
+        {
+          "id": "dockerhub_cap_80",
+          "properties": {
+            "status": "ok",
+            "requests.0.query": {
+              "name": "python",
+              "page_size": "100"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "plan": "A02",
+      "source": "tests/test_dockerhub.py::test_empty_or_malformed_query_remains_non_raising",
+      "source_span": {
+        "start": 137,
+        "end": 144,
+        "sha256": "6cab0b1bea68b4e999832580af3af28ec4943d3dff0b1f611524cc7f5a279e92"
+      },
+      "status": "partial",
+      "reason": "Existing cases provide non-raising results but do not return the source's empty array and default route against the same empty fixture."
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_github.py::TestGitHubAdapter.test_adapter_registered",
+      "source_span": {
+        "start": 24,
+        "end": 25,
+        "sha256": "b7bfaf895090868885fd77c1b57acfabd65e7ddb25356b89466bb37ecc90fc56"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "The exact GitHub descriptor exists in the real native registry.",
+      "native_tests": [
+        "four_native_factories_keep_source_f06_capabilities_and_jev_cards"
+      ],
+      "cases": []
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_github.py::TestGitHubAdapter.test_public_search_does_not_require_token",
+      "source_span": {
+        "start": 27,
+        "end": 57,
+        "sha256": "de2a4fd1af1e8b6fc664041d70e333621abd94c2364fe30843333be754d6090b"
+      },
+      "status": "partial",
+      "reason": "Anonymous repository and issue dispatch is exercised with different titles from the original; the exact public result predicates remain unjoined."
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_github.py::TestGitHubAdapter.test_code_search_requires_token",
+      "source_span": {
+        "start": 59,
+        "end": 64,
+        "sha256": "9f532be3d38bf9bc122b409b830d4be54c9045be1bf3824e6eba98351e9d4119"
+      },
+      "status": "partial",
+      "reason": "Both missing-token paths refuse without outbound requests, but the original exact diagnostic and declared failure class are not jointly asserted by this replay."
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_github.py::TestGitHubAdapter.test_authenticated_search_uses_expected_endpoint",
+      "source_span": {
+        "start": 66,
+        "end": 88,
+        "sha256": "1dae20f9f97b6b470c831071622d9ab4ce2a560a89cf9c23dd9140c1b58c8f71"
+      },
+      "status": "partial",
+      "reason": "The exact authenticated header is captured for code search; the mapped public issue, pull request and repository scenarios do not carry that header."
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_github.py::TestGitHubAdapter.test_unauthorized_upstream_response_is_unavailable",
+      "source_span": {
+        "start": 90,
+        "end": 95,
+        "sha256": "fd8920c288068f3471b1ee715a725eba9e759c315ff5d03d1fb95df26218975c"
+      },
+      "status": "partial",
+      "reason": "HTTP 401 returns unavailable, but the replay does not compare the original exact GitHub diagnostic."
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_github.py::TestGitHubAdapter.test_invalid_search_query_is_error",
+      "source_span": {
+        "start": 97,
+        "end": 102,
+        "sha256": "3dbb8e1ae9e0eec81aab3115d0729f54c6a28cb5919b43b49da9dafd8eca1f7f"
+      },
+      "status": "partial",
+      "reason": "HTTP 422 returns error, but the replay does not compare the original exact GitHub diagnostic."
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_github.py::TestGitHubAdapter.test_missing_token_is_ready_for_public_health",
+      "source_span": {
+        "start": 104,
+        "end": 105,
+        "sha256": "9e23517f4562b19c78c281bd91c18aa5ff521c7591e08e1a7fdee4a6565bc66a"
+      },
+      "status": "partial",
+      "reason": "The port has no adapter health probe, and the public anonymous search case does not establish the original explicit health OK."
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_stackexchange_adapter.py::TestStackExchangeAdapterRegistration.test_adapter_registered",
+      "source_span": {
+        "start": 37,
+        "end": 38,
+        "sha256": "33d13c0353e64212342a3f41c3c5ed48c21ddb13e5b3a49d0f5592c0e882e3a9"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "The exact Stack Exchange descriptor exists in the real native registry.",
+      "native_tests": [
+        "four_native_factories_keep_source_f06_capabilities_and_jev_cards"
+      ],
+      "cases": []
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_stackexchange_adapter.py::TestStackExchangeAdapterRegistration.test_adapter_categories",
+      "source_span": {
+        "start": 40,
+        "end": 42,
+        "sha256": "ee901091c56baba557eab6fb0e7bf2cce933dcd25225b8bfff67801d8bbe435b"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "The preserved Stack Exchange descriptor contains stackexchange:code.",
+      "native_tests": [
+        "four_native_factories_keep_source_f06_capabilities_and_jev_cards"
+      ],
+      "cases": []
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_stackexchange_adapter.py::TestStackExchangeAdapterSearch.test_search_returns_results",
+      "source_span": {
+        "start": 46,
+        "end": 56,
+        "sha256": "251abbcd8ea572a3dac630f184c3fa4dea2214836d69c76f1b2e6bdd07171f35"
+      },
+      "status": "partial",
+      "reason": "The original expects two results and a literal first title; the cited sliced fixture expects one result and a different title."
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_stackexchange_adapter.py::TestStackExchangeAdapterSearch.test_search_defaults_to_stackoverflow",
+      "source_span": {
+        "start": 58,
+        "end": 68,
+        "sha256": "dcdd9a28126b231f974b4bf27f8ef3c97097922de7a8596a34ff922f228453e7"
+      },
+      "status": "partial",
+      "reason": "The native request has no category while the original specifically sends a nonempty general category."
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_stackexchange_adapter.py::TestStackExchangeAdapterSearch.test_search_serverfault_site",
+      "source_span": {
+        "start": 70,
+        "end": 80,
+        "sha256": "bae8d91aa7f6396c78d963d48eabc06898be7de8b1c47b8f986d9664aad54d18"
+      },
+      "status": "partial",
+      "reason": "The native case orders Server Fault before a second code category; it does not isolate the original single category."
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_stackexchange_adapter.py::TestStackExchangeAdapterSearch.test_search_code_site",
+      "source_span": {
+        "start": 82,
+        "end": 92,
+        "sha256": "357e873ca5ec37d21660856e162caf4c4a100663d5093b0a93fed7ba98d11d81"
+      },
+      "status": "partial",
+      "reason": "The native case orders code before a second Server Fault category; it does not isolate the original single category."
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_stackexchange_adapter.py::TestStackExchangeAdapterSearch.test_search_empty_results",
+      "source_span": {
+        "start": 94,
+        "end": 102,
+        "sha256": "cd926b730ae42002ceb8c2b631a66a7fb794f58bed70aac918d26a865c6315a2"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "A successful empty upstream collection yields no results.",
+      "native_tests": [
+        "source_232_observations_replay_over_actual_f08_requests"
+      ],
+      "cases": [
+        {
+          "id": "stackexchange:collection-empty",
+          "properties": {
+            "status": "ok",
+            "results.length": 0
+          }
+        }
+      ]
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_stackexchange_adapter.py::TestStackExchangeAdapterSearch.test_search_rate_limited",
+      "source_span": {
+        "start": 104,
+        "end": 113,
+        "sha256": "a964c773d6f80f94fdb706d97ef915605abf2df1cbd4512e90597cd7a378b875"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "Provider HTTP 400 produces the source rate-limited classification.",
+      "native_tests": [
+        "source_232_observations_replay_over_actual_f08_requests"
+      ],
+      "cases": [
+        {
+          "id": "stackexchange:http-400",
+          "properties": {
+            "status": "rate_limited",
+            "results.length": 0
+          }
+        }
+      ]
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_stackexchange_adapter.py::TestStackExchangeAdapterSearch.test_search_error",
+      "source_span": {
+        "start": 115,
+        "end": 122,
+        "sha256": "20d3f32afdd30c42e206f10f4c6da0d9e9bdb0c1535e571ab4955f965eca977d"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "Provider HTTP 500 produces the source error classification.",
+      "native_tests": [
+        "source_232_observations_replay_over_actual_f08_requests"
+      ],
+      "cases": [
+        {
+          "id": "stackexchange:http-500",
+          "properties": {
+            "status": "error",
+            "results.length": 0
+          }
+        }
+      ]
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_stackexchange_adapter.py::TestStackExchangeAdapterSearch.test_search_timeout",
+      "source_span": {
+        "start": 124,
+        "end": 131,
+        "sha256": "a444d94562f1765cace5a9c35da5ea600a502a2c2f0cb474e0a56b1258175712"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "The bounded unanswered upstream request produces the source error classification.",
+      "native_tests": [
+        "source_232_observations_replay_over_actual_f08_requests"
+      ],
+      "cases": [
+        {
+          "id": "stackexchange:timeout",
+          "properties": {
+            "status": "error",
+            "results.length": 0
+          }
+        }
+      ]
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_stackexchange_adapter.py::TestStackExchangeAdapterSearch.test_search_http_status_error_sanitized",
+      "source_span": {
+        "start": 133,
+        "end": 145,
+        "sha256": "37ed0cd412fa28db3e279da148be339c5313ca2af8ccad64e286a04f2cb16599"
+      },
+      "status": "partial",
+      "reason": "The HTTP 500 replay checks error and redacts any present diagnostic, but does not require a present diagnostic."
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_stackexchange_adapter.py::TestStackExchangeAdapterSearch.test_search_broad_exception_sanitized",
+      "source_span": {
+        "start": 147,
+        "end": 162,
+        "sha256": "8710aa82cc28077adfacb6fafb1a3c45b182b801414dcdbe712eef3ccdd149c5"
+      },
+      "status": "partial",
+      "reason": "The disconnect replay checks error and redacts any present diagnostic, but does not require a present diagnostic."
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_stackexchange_adapter.py::TestStackExchangeAdapterSearch.test_uses_x_api_key_header",
+      "source_span": {
+        "start": 164,
+        "end": 181,
+        "sha256": "b00a4134ab5c92970b8796c2b969e5cc0bcd2195648919ee89e7ccc90f3f1937"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "The configured synthetic key is sent as x-api-key and omitted from the exact URL query, including the trimmed-input scenario.",
+      "native_tests": [
+        "source_232_observations_replay_over_actual_f08_requests"
+      ],
+      "cases": [
+        {
+          "id": "stackexchange:header-key",
+          "properties": {
+            "requests.0.headers.x-api-key": "fixture-se-key",
+            "requests.0.query.key": {
+              "absent": true
+            }
+          }
+        },
+        {
+          "id": "stackexchange:strip-key",
+          "properties": {
+            "requests.0.headers.x-api-key": "fixture-se-key",
+            "requests.0.query.key": {
+              "absent": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_stackexchange_adapter.py::TestStackExchangeAdapterSearch.test_empty_key_still_works_free_tier",
+      "source_span": {
+        "start": 183,
+        "end": 195,
+        "sha256": "680ddb4a07d5c0e4cab16d25a8261a1cf2b9809188efdb37eccbf676344edd8b"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "A keyless Stack Exchange call succeeds without the x-api-key header.",
+      "native_tests": [
+        "source_232_observations_replay_over_actual_f08_requests"
+      ],
+      "cases": [
+        {
+          "id": "stackexchange:default-site",
+          "properties": {
+            "status": "ok",
+            "requests.0.headers.x-api-key": {
+              "absent": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_stackexchange_adapter.py::TestStackExchangeAdapterSearch.test_whitespace_key_treated_as_no_key",
+      "source_span": {
+        "start": 197,
+        "end": 209,
+        "sha256": "97f76f13ab69f1dbab7a92c76ff1668db481644b2f04771097ce16d0fcc42b4a"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "A whitespace-only key still permits success without the x-api-key header.",
+      "native_tests": [
+        "source_232_observations_replay_over_actual_f08_requests"
+      ],
+      "cases": [
+        {
+          "id": "stackexchange:whitespace-key",
+          "properties": {
+            "status": "ok",
+            "requests.0.headers.x-api-key": {
+              "absent": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_adapters.py::TestGitHubAdapter.test_search_repos",
+      "source_span": {
+        "start": 628,
+        "end": 636,
+        "sha256": "211e5b4ab1a780e7b0c9b2f2b25e378a16193291c0830454225d5e6d192abf82"
+      },
+      "status": "partial",
+      "reason": "The capture checks score, star text and repository payload for a different canonical repository URL."
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_adapters.py::TestGitHubAdapter.test_search_missing_token",
+      "source_span": {
+        "start": 638,
+        "end": 644,
+        "sha256": "587023bb9048370222bf51bfe4572f3ae9fac92687fd5c50bd90d1616593bc24"
+      },
+      "status": "partial",
+      "reason": "The legacy generic no-token case expects OK with no results. The cited code-only cases return unavailable."
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_adapters.py::TestGitHubAdapter.test_search_rate_limited",
+      "source_span": {
+        "start": 646,
+        "end": 650,
+        "sha256": "d5d16610af2e8b43285c72256f0b9cc11f490d992e67b726451546d3d0da2f07"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "The GitHub rate-limit response is classified and returns zero results.",
+      "native_tests": [
+        "source_232_observations_replay_over_actual_f08_requests"
+      ],
+      "cases": [
+        {
+          "id": "github:rate-limit-text",
+          "properties": {
+            "status": "rate_limited",
+            "results.length": 0
+          }
+        }
+      ]
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_adapters.py::TestGitHubAdapter.test_search_422_graceful",
+      "source_span": {
+        "start": 652,
+        "end": 657,
+        "sha256": "1fdb7300aeedd91f531c1ce1d6c646c3d805a719bba84f28a8b934350aab054e"
+      },
+      "status": "partial",
+      "reason": "The 422 case proves error with empty results, but does not compare the exact original diagnostic."
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_adapters.py::TestHackerNewsAdapter.test_search_returns_results",
+      "source_span": {
+        "start": 696,
+        "end": 704,
+        "sha256": "0ad6ef33d8913019bc4cd00a5460b1e624b09e576800a727caad6012302af602"
+      },
+      "status": "partial",
+      "reason": "The captured Hacker News case checks an equivalent score/comments projection but a different literal first title."
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_adapters.py::TestHackerNewsAdapter.test_search_story_without_url_uses_hn_link",
+      "source_span": {
+        "start": 706,
+        "end": 711,
+        "sha256": "3e49ac99c133da87f96ad2609b781d3f2601a347cc9f193f54f8ffd6a51a98af"
+      },
+      "status": "partial",
+      "reason": "The actual fallback URL is checked, but the cited capture uses story ID 456; the original literal is 67890."
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_adapters.py::TestHackerNewsAdapter.test_search_empty_results",
+      "source_span": {
+        "start": 713,
+        "end": 717,
+        "sha256": "4ef1ef716a8daa18474d458f4496ae9ccaca4c8da9042cf8fa5ce90e2e22d7aa"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "Empty successful Hacker News collection produces no results.",
+      "native_tests": [
+        "source_232_observations_replay_over_actual_f08_requests"
+      ],
+      "cases": [
+        {
+          "id": "hackernews:collection-empty",
+          "properties": {
+            "status": "ok",
+            "results.length": 0
+          }
+        }
+      ]
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_adapters.py::TestHackerNewsAdapter.test_search_timeout",
+      "source_span": {
+        "start": 719,
+        "end": 722,
+        "sha256": "08538744bd6874bb9cd9373b19e2ed2ea776a1813b0f1bcbe9e79e88c547aab2"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "An unanswered Hacker News request is classified as timeout with no results.",
+      "native_tests": [
+        "source_232_observations_replay_over_actual_f08_requests"
+      ],
+      "cases": [
+        {
+          "id": "hackernews:timeout",
+          "properties": {
+            "status": "timeout",
+            "results.length": 0
+          }
+        }
+      ]
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_adapters.py::TestHuggingFaceAdapter.test_search_returns_models",
+      "source_span": {
+        "start": 848,
+        "end": 856,
+        "sha256": "380b087fff8be1caa29f3ed8f07b8fc33988c24bfd01db71b947c09f19715946"
+      },
+      "status": "partial",
+      "reason": "The two-result model capture checks URL, score and likes for org/model rather than the original model literal."
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_adapters.py::TestHuggingFaceAdapter.test_search_empty",
+      "source_span": {
+        "start": 858,
+        "end": 862,
+        "sha256": "3fb8bdc8f212f1bea304b578e5bdc002ef792b7936a01ee1fd65644dba642b8f"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "An empty Hugging Face collection is a successful query with no results.",
+      "native_tests": [
+        "source_232_observations_replay_over_actual_f08_requests"
+      ],
+      "cases": [
+        {
+          "id": "huggingface:collection-empty",
+          "properties": {
+            "status": "ok",
+            "results.length": 0
+          }
+        }
+      ]
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_adapters.py::TestHuggingFaceAdapter.test_search_rate_limited",
+      "source_span": {
+        "start": 864,
+        "end": 867,
+        "sha256": "75e758fdeaeea89c9f87f7253cfe7845eca875bb51cc447391003ad6e044b0ef"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "HTTP 429 is classified as rate_limited.",
+      "native_tests": [
+        "source_232_observations_replay_over_actual_f08_requests"
+      ],
+      "cases": [
+        {
+          "id": "huggingface:http-429",
+          "properties": {
+            "status": "rate_limited",
+            "results.length": 0
+          }
+        }
+      ]
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_adapters.py::TestHuggingFaceAdapter.test_search_sends_token_when_configured",
+      "source_span": {
+        "start": 869,
+        "end": 881,
+        "sha256": "b00d093462fd54402be78e8dacacaa84a8f960f030b1ba913a54fd42dc5febf1"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "The exact authorization header contains the configured synthetic token.",
+      "native_tests": [
+        "source_232_observations_replay_over_actual_f08_requests"
+      ],
+      "cases": [
+        {
+          "id": "huggingface:optional-token",
+          "properties": {
+            "requests.0.headers.authorization": "Bearer hf-fixture"
+          }
+        },
+        {
+          "id": "huggingface:whitespace-token-not-stripped",
+          "properties": {
+            "requests.0.headers.authorization": "Bearer    "
+          }
+        }
+      ]
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_tier1_adapters.py::TestStackExchangeAdapter.test_site_from_categories_defaults_to_stackoverflow",
+      "source_span": {
+        "start": 13,
+        "end": 18,
+        "sha256": "9d85da0b4fc64492e8f9710efb6cc881881f7e3ff4ab60e2dc3d0daec8ba49e4"
+      },
+      "status": "partial",
+      "reason": "The empty-category request is covered; the original also specifically checks a nonempty general category."
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_tier1_adapters.py::TestStackExchangeAdapter.test_site_from_categories_serverfault",
+      "source_span": {
+        "start": 20,
+        "end": 24,
+        "sha256": "cec4dec8757a55a316be9d290087fbb0ad3239f51cdc86c2176abe9b8d1c19ce"
+      },
+      "status": "partial",
+      "reason": "The original single category is not the cited native two-category selection."
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_tier1_adapters.py::TestStackExchangeAdapter.test_site_from_categories_code",
+      "source_span": {
+        "start": 26,
+        "end": 30,
+        "sha256": "54bbc17f4a2fb48739ec5c0b749bac1f1ea726909c9e23973f459fe35c25bb8a"
+      },
+      "status": "partial",
+      "reason": "The cited native two-category selection does not separately assert code-only input."
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_tier1_adapters.py::TestStackExchangeAdapter.test_site_code_wins_over_serverfault_in_order",
+      "source_span": {
+        "start": 32,
+        "end": 37,
+        "sha256": "43698a9cd5d5951435ffc2c94c9261306c53557fc8aea49b3daf4a93fa7a639c"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "Code precedes Server Fault in the original case and preserves the same request site.",
+      "native_tests": [
+        "source_232_observations_replay_over_actual_f08_requests"
+      ],
+      "cases": [
+        {
+          "id": "stackexchange:code-first",
+          "properties": {
+            "params.categories": [
+              "stackexchange:code",
+              "stackexchange:serverfault"
+            ],
+            "requests.0.query.site": "stackoverflow"
+          }
+        }
+      ]
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_tier1_adapters.py::TestStackExchangeAdapter.test_adapter_registered",
+      "source_span": {
+        "start": 39,
+        "end": 43,
+        "sha256": "ca6ce2ae0b57da5fc50f85d10f42439ca4f1b181bafe3614bacf92986afab8a2"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "The exact Stack Exchange descriptor exists in the real native registry.",
+      "native_tests": [
+        "four_native_factories_keep_source_f06_capabilities_and_jev_cards"
+      ],
+      "cases": []
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_tier1_adapters.py::TestStackExchangeAdapter.test_adapter_categories",
+      "source_span": {
+        "start": 45,
+        "end": 53,
+        "sha256": "cd4a4ebac6945ff509373e55efa6dd41afbb403cac73277e5d8029948a749c41"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "The preserved Stack Exchange descriptor contains general, stackexchange:code and stackexchange:serverfault.",
+      "native_tests": [
+        "four_native_factories_keep_source_f06_capabilities_and_jev_cards"
+      ],
+      "cases": []
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_config.py::TestLoadConfig.test_huggingface_token_alias_from_env",
+      "source_span": {
+        "start": 171,
+        "end": 178,
+        "sha256": "38d8f5054a88155c4edbde66a58bf87fecfe437614732fc50ba780a96662d371"
+      },
+      "status": "partial",
+      "reason": "The accepted native alias case checks synthetic alias precedence and redaction; the original lookup and fixture value have no reviewed exact projection here."
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_capabilities.py::TestCatalogBasics.test_subcategories",
+      "source_span": {
+        "start": 75,
+        "end": 79,
+        "sha256": "f194dfc85a9a3083d352359127444a1df6b358bf3bebe891253edf73aba96d7c"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "The preserved GitHub descriptor includes github:code.",
+      "native_tests": [
+        "four_native_factories_keep_source_f06_capabilities_and_jev_cards"
+      ],
+      "cases": []
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_capabilities.py::TestCatalogBasics.test_caveats",
+      "source_span": {
+        "start": 81,
+        "end": 85,
+        "sha256": "abeb710a6f6200bb5d9be753cd9b599a0e02d782bc1aa4e6e51040ba8144a18e"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "The preserved GitHub descriptor includes the page 1 capability caveat.",
+      "native_tests": [
+        "four_native_factories_keep_source_f06_capabilities_and_jev_cards"
+      ],
+      "cases": []
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_capabilities.py::TestCatalogFeatureMatrix.test_declared_failure_classes_match_adapter_behavior",
+      "source_span": {
+        "start": 205,
+        "end": 221,
+        "sha256": "36e9656c094b2929689ba83347a53796b709a78512aa52ebef00b30136708af3"
+      },
+      "status": "partial",
+      "reason": "The original checks seven failure-class sets across multiple adapter families; A03 only checks its four descriptors."
+    },
+    {
+      "plan": "A03",
+      "source": "tests/test_capabilities.py::TestIntentProfiles.test_code_profile_known_engines",
+      "source_span": {
+        "start": 296,
+        "end": 303,
+        "sha256": "a4c303b9580e8423c3f1c1dd8cd661a45d34ae3b123175f0385ee35bc8eb08ab"
+      },
+      "status": "partial",
+      "reason": "The original intent policy checks the code profile and membership of GitHub and PyPI across families, outside A03's catalog assertions."
+    },
+    {
+      "plan": "W00",
+      "source": "tests/test_saved_valkey.py::test_atomic_quota_and_revision_conflict",
+      "source_span": {
+        "start": 48,
+        "end": 63,
+        "sha256": "671ed7297b9e582c97a7fef0afbbbe22f220c4afb155dff522c4414060788756"
+      },
+      "status": "partial",
+      "reason": "Real Valkey proves one quota winner and one update winner, but this treatment does not prove the original conflict payload current_revision and exact first-update retention together."
+    },
+    {
+      "plan": "W00",
+      "source": "tests/test_saved_valkey.py::test_atomic_quota_uses_authoritative_records_when_index_is_missing",
+      "source_span": {
+        "start": 66,
+        "end": 70,
+        "sha256": "4bef224a0bf3ed3f427def21448023789d8b922636ac9f395a41859ef1b2cbbe"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "Real Valkey creates one definition, deletes its definition index, and refuses a second definition at the exact quota.",
+      "native_tests": [
+        "quota_repair_tenant_binding_and_full_preflight"
+      ],
+      "cases": []
+    },
+    {
+      "plan": "W00",
+      "source": "tests/test_saved_valkey.py::test_authoritative_quota_scan_treats_tenant_glob_characters_literally",
+      "source_span": {
+        "start": 73,
+        "end": 82,
+        "sha256": "1f6e30278df7405b7f138970f63c842f3ecdd3d8656939ef81f51475319c00bb"
+      },
+      "status": "partial",
+      "reason": "Real Valkey missing-index quota covers brackets and star, but the original tenant also contains a question mark."
+    },
+    {
+      "plan": "W00",
+      "source": "tests/test_saved_valkey.py::test_quota_reconciliation_fails_closed_when_one_bounded_scan_cannot_finish",
+      "source_span": {
+        "start": 85,
+        "end": 91,
+        "sha256": "f56a6518ecd8a518b7b88e1272ce2d07e2c5ffa21149f2d6271ce2e205a5e257"
+      },
+      "status": "partial",
+      "reason": "Native key-budget exhaustion proves atomic repair, but the original exhaustion uses unrelated keys and a different scan boundary."
+    },
+    {
+      "plan": "W00",
+      "source": "tests/test_saved_valkey.py::test_delete_never_reconstructs_authoritative_count_from_missing_index",
+      "source_span": {
+        "start": 94,
+        "end": 102,
+        "sha256": "4ae6f46bb4058be3b62002b56b85ba70bc1ba093268197caa233cc6edd9f06aa"
+      },
+      "status": "reviewed",
+      "scope": "equivalent",
+      "reason": "Real Valkey deletes the definition with its index missing, leaves the authoritative count absent, and then refuses create at the lowered quota.",
+      "native_tests": [
+        "deletion_with_missing_index_forces_authoritative_quota_repair"
+      ],
+      "cases": []
+    },
+    {
+      "plan": "W00",
+      "source": "tests/test_saved_valkey.py::test_quota_reconciliation_fails_closed_on_malformed_authoritative_record",
+      "source_span": {
+        "start": 105,
+        "end": 108,
+        "sha256": "47e060fbc4546be50015446ca06e98dfce93e09420efd2f377935ddb0e981fa1"
+      },
+      "status": "partial",
+      "reason": "The cited tests reject tenant mismatch or invalid index type, distinct from the original malformed JSON definition on create."
+    },
+    {
+      "plan": "W00",
+      "source": "tests/test_saved_valkey.py::test_index_repair_and_physical_ttl_do_not_extend_lifetime",
+      "source_span": {
+        "start": 195,
+        "end": 206,
+        "sha256": "67cb28a4e46364acbc04c05ac6a080123764c8a4939dea519e29bd2e3bb01de4"
+      },
+      "status": "partial",
+      "reason": "Native verifies certain index/expiry boundaries, but the full source 899–900 second physical definition TTL and subsequent repairs are not joined."
+    },
+    {
+      "plan": "W00",
+      "source": "tests/test_saved_valkey.py::test_reclaim_keeps_persisted_schedule_identity",
+      "source_span": {
+        "start": 237,
+        "end": 246,
+        "sha256": "d09ea380bce6e468feb5740580578eef9350f71644e2eb2b1cd6ee35672f49b0"
+      },
+      "status": "partial",
+      "reason": "Real Valkey lease expiry preserves derived scheduled run identity; the exact original revision/next_due tuple is not asserted across both leases."
+    },
+    {
+      "plan": "W00",
+      "source": "tests/test_saved_valkey.py::test_authoritative_tenant_scan_repairs_missing_hint_with_continuation",
+      "source_span": {
+        "start": 261,
+        "end": 275,
+        "sha256": "e061ffb154ba462044b0f1f759f7199d865c3bbf7e644fd85e7f44f1edccd09a"
+      },
+      "status": "partial",
+      "reason": "Native enumerates authoritative keys across bounded pages, but the same test does not verify recovery of the tenant hint cardinality to 140."
+    },
+    {
+      "plan": "W00",
+      "source": "tests/test_saved_searches.py::test_tenant_isolation_and_grant",
+      "source_span": {
+        "start": 104,
+        "end": 113,
+        "sha256": "c9094ac168d9ad9df0d6c6880ee9eafab544bd530e9509165a93d19eff621b95"
+      },
+      "status": "partial",
+      "reason": "Real storage rejects cross-tenant collisions; original MCP grant-disabled and hidden read/report error envelopes need W09/T06 proofs."
+    },
+    {
+      "plan": "W00",
+      "source": "tests/test_saved_searches.py::test_strict_bounded_inputs_are_atomic",
+      "source_span": {
+        "start": 116,
+        "end": 132,
+        "sha256": "9aa784e1114ec9f99dd17574d31c767f258dea247730dd7274381e0d67bb7c6a"
+      },
+      "status": "partial",
+      "reason": "W00 admission checks strict inputs; original complete tool response and cache map preservation need W09/T06 proof."
+    },
+    {
+      "plan": "W00",
+      "source": "tests/test_saved_searches.py::test_mixed_sensitive_scope_is_atomic",
+      "source_span": {
+        "start": 135,
+        "end": 141,
+        "sha256": "ccb24bc0011520b3232dcd09b3e8467d20ac59e96762cf1e9dbfe52fbbaec6fd"
+      },
+      "status": "partial",
+      "reason": "W00 refuses mixed scope before preparation; original tool_disabled envelope and unchanged cache need W09/T06 proof."
+    },
+    {
+      "plan": "W00",
+      "source": "tests/test_workflow_recent_indexes.py::test_saved_recent_index_pages_past_fifty_and_retains_definition_horizon",
+      "source_span": {
+        "start": 53,
+        "end": 77,
+        "sha256": "4c11d33f0a20f1d52fdfbc4b5bdda19db658da87e0c85d7cec09acdf7ed7d503"
+      },
+      "status": "partial",
+      "reason": "Native paginates 50+50 across 210 definitions; original uses 50+40 and directly inspects storage TTL >90000 in the same scenario."
+    },
+    {
+      "plan": "W00",
+      "source": "tests/test_workflow_recent_indexes.py::test_saved_recent_fallback_does_not_shorten_existing_index_horizon",
+      "source_span": {
+        "start": 80,
+        "end": 89,
+        "sha256": "2966781d1e5102335ada9fd0ba98c3ee22cca6d1914559b1aef104c0824eaffe"
+      },
+      "status": "partial",
+      "reason": "Native checks preserved TTL of repaired definition/due/count indexes, which does not prove the original recent-index fallback TTL >90000."
+    }
+  ]
+}

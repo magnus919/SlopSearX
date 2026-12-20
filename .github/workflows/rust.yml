@@ -608,6 +608,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes bubblewrap apparmor
+          if [ "$RUNNER_ARCH" = X64 ] && [ ! -x /usr/bin/lsof ]; then
+            sudo apt-get install --yes lsof
+          fi
           /usr/bin/bwrap --version
           # Same namespace/capability flags as the native runner; no candidate runs here.
           replay_setup_probe() {
@@ -962,6 +965,12 @@ jobs:
         shell: bash
         run: bash crates/ssx-infra/tests/support/g04_identity_qualify.sh final-state
 
+      - name: G04 private research checkpoint operator
+        if: ${{ runner.arch == 'X64' }}
+        timeout-minutes: 12
+        shell: bash
+        run: bash crates/ssx-infra/tests/support/g04_identity_qualify.sh research-operator
+
       - name: Saved definitions revisions and schedule claim evidence
         run: cargo xtask check W00 --output target/rust-evidence/W00.json
 
@@ -1020,6 +1029,11 @@ jobs:
 
       - name: Browser OIDC sessions and tenant authority evidence
         run: cargo xtask check T09 --output target/rust-evidence/T09.json
+      - name: Retire completed x64 workspace build outputs for W10
+        id: w10_storage
+        if: runner.arch == 'X64'
+        shell: bash
+        run: bash scripts/tests/retire-w10-workspace-build.sh retire
       - name: Set up pinned Node major for protected browser evidence
         if: matrix.runner == 'ubuntu-24.04'
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -1049,6 +1063,10 @@ jobs:
             .plan_id == "W10" and .status == "passed" and .source.head == $head
             and any(.commands[]; .role == "w10-protected-workflow-acceptance")
           ' target/rust-evidence/W10.json
+      - name: Measure x64 workspace storage after W10
+        if: ${{ always() && runner.arch == 'X64' && steps.w10_storage.outcome == 'success' }}
+        shell: bash
+        run: bash scripts/tests/retire-w10-workspace-build.sh after-w10
       - name: Verify runtime source and index unchanged
         if: always()
         shell: bash
@@ -1061,6 +1079,10 @@ jobs:
           cmp "$evidence/stage-before.z" "$evidence/stage-after.z"
           [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]
           [ -z "$(git status --porcelain)" ]
+
+      - name: Seal runtime inputs to O05 reconciliation
+        if: matrix.runner == 'ubuntu-24.04'
+        run: node scripts/o05-reconciliation.mjs seal target/rust-evidence x86_64-unknown-linux-gnu runtime
 
       - name: Retain runtime foundation partition evidence
         if: always()
@@ -1333,6 +1355,10 @@ jobs:
           [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]
           [ -z "$(git status --porcelain)" ]
 
+      - name: Seal adapters inputs to O05 reconciliation
+        if: matrix.runner == 'ubuntu-24.04'
+        run: node scripts/o05-reconciliation.mjs seal target/rust-evidence x86_64-unknown-linux-gnu adapters
+
       - name: Retain adapters foundation partition evidence
         if: always()
         uses: actions/upload-artifact@v7
@@ -1423,6 +1449,12 @@ jobs:
           done
           printf 'source_revision=%s\ntarget=%s\nprerequisites=%s\ncore=%s\nruntime=%s\nadapters=%s\n' "$GITHUB_SHA" "${{ matrix.target }}" "${{ needs.foundation-prerequisites.result }}" "${{ needs.foundation-core.result }}" "${{ needs.foundation-runtime.result }}" "${{ needs.foundation-adapters.result }}" > target/rust-evidence/foundation-partitions.txt
 
+      - name: Verify native O05 successor reconciliation
+        if: matrix.runner == 'ubuntu-24.04'
+        run: |
+          node --test scripts/tests/o05-reconciliation.test.mjs
+          node scripts/o05-reconciliation.mjs verify target/rust-evidence x86_64-unknown-linux-gnu
+
       - name: Retain source-bound foundation evidence
         if: always()
         uses: actions/upload-artifact@v7
@@ -1453,6 +1485,7 @@ jobs:
             target/rust-evidence/W09.json
             target/rust-evidence/O03.json
             target/rust-evidence/O04.json
+            target/rust-evidence/O05-reconciliation.json
             target/rust-evidence/O01.json
             target/rust-evidence/F08.json
             target/rust-evidence/F10.json
