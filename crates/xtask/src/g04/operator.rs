@@ -291,7 +291,15 @@ fn validate_workflow(receipt: &Value, research: &Value) -> Result<()> {
                 "malformed_lineage_refused",
                 "null_source_status_refused",
                 "missing_source_query_refused",
-                "null_source_revision_refused"
+                "null_source_revision_refused",
+                "saved_fractional_producer_projection",
+                "staged_fractional_producer_projection",
+                "irreversible_adjacent_claim_precision",
+                "strict_adjacent_due_refused",
+                "strict_adjacent_report_refused",
+                "wrong_saved_projection_refused",
+                "wrong_staged_projection_refused",
+                "down_rounded_alias_outlives_target_refused"
             ])
     {
         return Err("G04 workflow operator receipt differs from the required offline cases".into());

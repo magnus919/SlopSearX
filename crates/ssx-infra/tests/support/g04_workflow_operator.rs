@@ -254,7 +254,7 @@ fn payload_and_deadline(store: &Store<'_>, key: &str) -> (Vec<u8>, i64) {
         .unwrap()
 }
 
-fn completed_stage(owned: &OwnedStage, epoch: f64) -> Record {
+fn completed_stage(owned: &OwnedStage) -> Record {
     let mut complete = owned.record().value().clone();
     complete["state"] = json!("completed");
     complete["owner_token"] = Value::Null;
@@ -267,7 +267,7 @@ fn completed_stage(owned: &OwnedStage, epoch: f64) -> Record {
         .last_mut()
         .unwrap();
     attempt["state"] = json!("done");
-    attempt["finished_at"] = json!(epoch);
+    attempt["finished_at"] = attempt["started_at"].clone();
     attempt["observed_engine_calls"] = json!(0);
     Record::from_value(complete).unwrap()
 }
@@ -451,7 +451,7 @@ async fn workflow_checkpoint_operator_keeps_latest_writes() {
     );
     assert!(!workspace.0.join("forbidden.capsule").exists());
 
-    let complete = completed_stage(&owned, epoch);
+    let complete = completed_stage(&owned);
     assert!(
         staged
             .save_owned(&owned, &complete, read_time)
@@ -748,7 +748,7 @@ async fn workflow_checkpoint_operator_keeps_latest_writes() {
         .await
         .unwrap()
         .unwrap();
-    let completed = completed_stage(&owned, down_epoch);
+    let completed = completed_stage(&owned);
     assert!(completed.expires_at() < down_stage.expires_at());
     assert_eq!(
         cjson_score(&down, &score(&down, &staged_index, down_id)),
