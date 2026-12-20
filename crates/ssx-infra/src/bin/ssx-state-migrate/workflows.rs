@@ -224,18 +224,18 @@ fn staged_hash(raw: &str, width: usize) -> bool {
             .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
 }
 
-// Saved and staged claim scripts encode their record with cjson but retain
-// existing index scores. Compare only in that producer's direction.
-fn producer_score_matches(
+// A producer can encode its record with cjson while retaining an exact index
+// score. Compare the encoding of that actual score in the producer's direction.
+pub(super) fn producer_score_matches(
     connection: &mut Connection,
     score: &str,
     stored: f64,
-    was_claimed: bool,
+    reencoded: bool,
 ) -> Result<bool> {
     if finite_score(score)? == stored {
         return Ok(true);
     }
-    if !was_claimed {
+    if !reencoded {
         return Ok(false);
     }
     let encoded: String = redis::cmd("EVAL_RO")

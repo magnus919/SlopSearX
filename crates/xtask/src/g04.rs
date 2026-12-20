@@ -209,17 +209,13 @@ fn scope(root: &Path) -> Result<Value> {
         "completion":"incomplete",
         "state_records":rows.into_values().collect::<Vec<_>>(),
         "remaining":[
-            "full representative authority, expiry and cross-index reconciliation",
-            "operator coverage beyond the research and linked-snapshot profile, and full deployment restore rehearsal",
-            "approved handling for legacy alias collisions and unresolved authority",
-            "exclusive saved-workflow writer drain and same-ID admission safety with retained tombstones",
-            "exact rollback image and exclusive writer recovery for retrieval receipts",
-            "staged exclusive writer drain and reconciliation of unresolved external outcomes",
-            "saved-event reverse readers from the exact rollback image and unsupported cursor projections",
-            "approved OAuth reauthorization and browser relogin with exact rollback images and writer shutdown proof",
-            "browser workflow pending outcome reconciliation and mixed-version admission fencing",
-            "operator drain for legacy quota writers, unresolved bucket provenance and remaining quota evidence",
-            "production observation reconciliation and exact cutover-time rollback image"
+            "representative authoritative formats and authority outcomes outside the bounded mixed profile",
+            "operator decisions for ambiguous legacy aliases, saved tombstones and orphaned or inconsistent authority",
+            "production writer shutdown, handoff and rollback against the actual release checkpoint",
+            "production OAuth reauthorization, browser relogin and quota drain tied to deployment identities and traffic policy",
+            "mixed-version browser mutation admission fencing and reconciliation of pending external outcomes",
+            "fresh original-reader acceptance for retained families and changed production inputs",
+            "release restore-time objective and deployment rehearsal; G05, G06 and G07 own promotion and live evidence"
         ]
     }))
 }
@@ -371,7 +367,8 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     let search = search_state::execute(root, records)?;
     let identity = identity::execute(root, records)?;
     let final_state = final_state::execute(root, records)?;
-    let [operator, workflow_operator] = operator::execute(root, &operator_pins, records)?;
+    let [operator, workflow_operator, mixed_operator] =
+        operator::execute(root, &operator_pins, records)?;
     let legacy = fs::read(root.join(LEGACY_SOURCE)).map_err(|error| error.to_string())?;
     if digest(&legacy) != legacy_sha {
         return Err("G04 legacy research source changed during the rehearsal".into());
@@ -395,6 +392,7 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
             final_state,
             operator,
             workflow_operator,
+            mixed_operator,
         ],
         records,
     );
