@@ -635,7 +635,7 @@ impl SearchSurface {
             .map(|(i, r)| results::card(r, Some(&format!("{cursor}:{i}")), false))
             .collect();
         Ok(
-            json!({"query":snapshot.query(),"cursor":cursor,"artifact":artifact("snapshot",cursor),"page":page,"results":cards,"meta":{"total":snapshot.total(),"ranking":snapshot.ranking_explanation(),"has_more":start.saturating_add(size)<snapshot.total(),"query_id":snapshot.query_id().as_str()}}),
+            json!({"query":snapshot.query(),"cursor":cursor,"artifact":artifact("snapshot",cursor),"page":page,"results":cards,"meta":{"total":snapshot.total(),"ranking":snapshot.ranking_explanation(),"has_more":start.saturating_add(size)<snapshot.total(),"query_id":results::snapshot_query_id(&snapshot)}}),
         )
     }
 }

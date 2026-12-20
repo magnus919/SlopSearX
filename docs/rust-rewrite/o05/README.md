@@ -92,14 +92,24 @@ and the O08 case, closeout and exact protected test records. The O05
 verification checks the native test source and exact completion before
 granting credit. It runs no new process that can reach a provider.
 
-The 172 other coverage-study handoffs and 17 research coverage nodes remain
-open. The independent fixture does not reproduce the original baseline's
-three added tasks per assessor, live acquisition, or the original full
-assessment packet closure. It does not grant O08 full acceptance or authorize
-Python retirement. F11 remains in its own gate pending reviewed
-callable-to-case links. T02's 162 executed HTTP cases, the W10 saved-index
-case and T03 browser evidence keep their existing proof boundaries. Overall
-O05 remains incomplete.
+[The research handoff review](research-handoff-review.json) maps 17
+original cases to W01 domain and private Valkey tests and to the W03 native
+MCP HTTP and worker fixture. O05 checks each original function digest, the
+current test and application sources, and the matching passing test output
+from the protected W03 runtime partition. The real worker, admission, storage
+and snapshot paths use deterministic in-process adapters. One case reproduces
+the original explicitly mounted mock Brave without a credential. A separate
+control leaves that factory absent and checks atomic admission refusal with
+zero dispatches and zero durable writes. The public MCP research job,
+snapshot page and expansion use the same prefixed query identity while
+the private store and search cache retain the raw native ID.
+
+The 172 remaining coverage-study handoffs stay open. The independent fixture
+does not reproduce the original baseline's three added tasks per assessor,
+live acquisition, or the original full assessment packet closure. F11 remains
+in its own gate pending reviewed callable-to-case links. T02's 162 executed
+HTTP cases, the W10 saved-index case and T03 browser evidence keep their
+existing proof boundaries. Overall O05 remains incomplete.
 
 For a source-only verifier check, run
 `node --test scripts/tests/o05-reconciliation.test.mjs`. The protected Foundation

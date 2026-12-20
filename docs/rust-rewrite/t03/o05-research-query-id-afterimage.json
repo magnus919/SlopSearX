@@ -1,0 +1,14 @@
+{
+  "path": "crates/ssx-mcp/src/search_surface/mod.rs",
+  "current_bytes": 46541,
+  "current_sha256": "62579b45d6792a4a8072ee24abd34419e90edc7863b802a72585681347b929c5",
+  "prior_bytes": 46532,
+  "prior_sha256": "8e6fa66c8affa33ffcca162e6afd3e6ae114c4f99c0b48d75aef3de363aedb3d",
+  "spans": [
+    {
+      "at": 25360,
+      "current": "results::snapshot_query_id(&snapshot)",
+      "prior": "snapshot.query_id().as_str()"
+    }
+  ]
+}
