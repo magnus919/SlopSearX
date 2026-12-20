@@ -21,6 +21,7 @@ const REQUIRED_TESTS: &[&str] = &[
 ];
 const PROTECTED_TEST: &str =
     "positive::evaluation::signed_evaluation_and_finalization_match_original_oracle_in_isolation";
+const FROZEN_VERIFICATION_LIMIT: u64 = 12_000_000;
 
 fn dispositions(root: &Path) -> Result<Vec<Value>> {
     let original = load_json(&root.join(ORIGINAL))?;
@@ -327,7 +328,7 @@ fn protected(
     }
     let frozen_dir = directory.join("O08-frozen-settlement");
     let frozen = read_json(&frozen_dir.join("proof.json"), 64 * 1024)?;
-    let verification_raw = read_file(&frozen_dir.join("verified.json"), 2 * 1024 * 1024)?;
+    let verification_raw = read_file(&frozen_dir.join("verified.json"), FROZEN_VERIFICATION_LIMIT)?;
     let verification: Value = serde_json::from_slice(&verification_raw)
         .map_err(|_| "O08 frozen-stage settlement verification JSON invalid")?;
     let requests = &verification["requests"];
@@ -382,7 +383,7 @@ fn protected(
         ("health-no-ack", "outcome_unknown", 1_u64),
     ] {
         let case_dir = frozen_dir.join(case);
-        let bytes = read_file(&case_dir.join("verified.json"), 2 * 1024 * 1024)?;
+        let bytes = read_file(&case_dir.join("verified.json"), FROZEN_VERIFICATION_LIMIT)?;
         let receipt: Value = serde_json::from_slice(&bytes)
             .map_err(|_| "O08 frozen health-stop verification JSON invalid")?;
         let requests = &receipt["requests"];
