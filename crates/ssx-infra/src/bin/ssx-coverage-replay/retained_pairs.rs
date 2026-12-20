@@ -486,6 +486,10 @@ pub(super) struct PairArtifacts {
     pub(super) material: Vec<u8>,
     pub(super) source_reference: Vec<u8>,
     pub(super) receipt: Vec<u8>,
+    #[cfg(target_os = "linux")]
+    pub(super) selector: Value,
+    #[cfg(target_os = "linux")]
+    pub(super) acquired: Vec<Value>,
 }
 
 pub(super) async fn prepare(
@@ -633,6 +637,22 @@ pub(super) async fn assemble(
         material,
         source_reference,
         receipt: frozen_pipeline::canonical_line(&receipt)?,
+        #[cfg(target_os = "linux")]
+        selector,
+        #[cfg(target_os = "linux")]
+        acquired: projected["operations"]
+            .as_array()
+            .ok_or("paired acquisition inventory missing")?
+            .iter()
+            .map(|row| {
+                json!({
+                    "operation_id": row["operation_id"],
+                    "kind": row["kind"],
+                    "snapshot_sha256": row["snapshot_sha256"],
+                    "facets": row["selector_input"]["facets"],
+                })
+            })
+            .collect(),
     })
 }
 
@@ -643,6 +663,7 @@ impl PairArtifacts {
             material,
             source_reference,
             receipt,
+            ..
         } = self;
         fs::DirBuilder::new()
             .mode(0o700)

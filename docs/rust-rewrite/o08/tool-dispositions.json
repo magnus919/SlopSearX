@@ -63,7 +63,7 @@
       "legacy_path": "scripts/coverage_grade_closure.py",
       "native_evidence": "ssx-coverage-evidence evaluate-stage; pinned complete reference and answer outputs with original receipt linkage",
       "original_blob": "e5220971c7001d21aeaa31e88feeae1ad5867c33",
-      "remaining": "Reclosing independently delivered raw assessor submissions and binding exact packets remains uncovered.",
+      "remaining": "The retained profile-2 evaluator verifies separately signed complete A/B and R1/R2 closures against native archives. Historical blinded packet preparation, submission format parity and resumable closeout remain uncovered.",
       "status": "partial"
     },
     {
@@ -112,7 +112,7 @@
       "legacy_path": "scripts/coverage_resource_evidence.py",
       "native_evidence": "ssx-coverage-evidence verify-acquisition and evaluate-stage; witnessed profile 1 conservation and complete resource budget evaluation",
       "original_blob": "0ec65f35cb2fae6e7fedfb9898a71b7d677f4806",
-      "remaining": "Observation derivation and signed settlement from all raw capture, selector, answer and grader archives remain uncovered.",
+      "remaining": "Retained selector usage and measured zero-dispatch evaluation are derived from native archives. Independent observation and settlement across capture, answers and grading remain uncovered.",
       "status": "partial"
     },
     {

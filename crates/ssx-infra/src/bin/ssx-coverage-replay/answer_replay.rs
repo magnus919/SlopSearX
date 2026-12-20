@@ -308,10 +308,24 @@ pub(super) fn replay_registered(
     task: Option<&Value>,
     arm: Option<&Value>,
 ) -> Result<Value, String> {
+    replay_registered_archive(root, pin, bindings, operation, request_pin, task, arm)
+        .map(|(result, _)| result)
+}
+
+#[cfg(all(unix, any(target_os = "linux", test)))]
+pub(super) fn replay_registered_archive(
+    root: &Path,
+    pin: &str,
+    bindings: &super::answer_wire::Bindings,
+    operation: &str,
+    request_pin: &str,
+    task: Option<&Value>,
+    arm: Option<&Value>,
+) -> Result<(Value, super::response_archive::Receipt), String> {
     use base64::{Engine, engine::general_purpose::STANDARD};
     let request = json!({"stage_uuid":bindings.stage_uuid,"operation_id":operation,
         "source_revision":bindings.source_revision,"request_sha256":request_pin});
-    let (_, body) = read_archive(root, pin, &request)?;
+    let (receipt, body) = read_archive(root, pin, &request)?;
     let assignment = match (task, arm) {
         (Some(task), Some(arm)) => {
             let catalog = STANDARD
@@ -353,7 +367,7 @@ pub(super) fn replay_registered(
         (None, None) => None,
         _ => return Err("answer assignment mismatch".into()),
     };
-    Ok(observe(&body, assignment.as_ref()))
+    Ok((observe(&body, assignment.as_ref()), receipt))
 }
 
 pub(super) fn cli(input: &Path, pin: &str, archive: &Path) -> Result<(), String> {
