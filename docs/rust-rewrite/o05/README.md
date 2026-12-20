@@ -75,21 +75,31 @@ absent case and a successful command with an ignored or incomplete result
 cannot supply evidence.
 
 The report accounts for 194 backend-coupled Python modules and the single
-wire-only theme test, retaining each module's F01 disposition and distinguishing
-newly proved cases, partial rows and separate coverage. It also accounts for
-all 201 exact A06 handoff nodes, including 184 coverage-study cases that need
-O07/O08 phase-specific joins and 17 research coverage nodes. This additional
-artifact leaves F11's current corpus evidence in its own gate because its
-goldens do not yet carry a reviewed callable-to-case map. T02's 162 executed
-HTTP cases, the W10 saved-index case and T03 browser evidence keep their
-existing proof boundaries.
+wire-only theme test. It retains each module's F01 disposition and records
+executed, partial and separately qualified cases. All 201 exact A06 handoff
+nodes remain accounted for.
 
-Future O07 and O08 joins can use the same partition identity and receipt
-validation. A row needs an exact original source identity and digest and a
-same-revision native case with matching behavior. The O07 archive's named
-completion records and the O08 phase receipts can locate candidate evidence.
-They need a checked mapping for each original predicate before a row receives
-credit. The artifact and overall O05 remain incomplete.
+[The coverage handoff review](coverage-handoff-review.json) adds 12 source
+cases from the 184 coverage-study handoffs. One O07 case covers all five
+classified failures through the four actual native adapters using recorded
+synthetic responses. Eleven O08 cases cover independent calculator outcomes,
+the original EXP077 bootstrap, and historical and current synthetic
+finalization predicates. Native fixture and source spans are pinned to each
+original source function, including the parameterized replay's input file.
+The original source rows remain untouched. The same-run x64 runtime seal
+commits to the existing protected O07 and O08 receipts, successful exits,
+and the O08 case, closeout and exact protected test records. The O05
+verification checks the native test source and exact completion before
+granting credit. It runs no new process that can reach a provider.
+
+The 172 other coverage-study handoffs and 17 research coverage nodes remain
+open. The independent fixture does not reproduce the original baseline's
+three added tasks per assessor, live acquisition, or the original full
+assessment packet closure. It does not grant O08 full acceptance or authorize
+Python retirement. F11 remains in its own gate pending reviewed
+callable-to-case links. T02's 162 executed HTTP cases, the W10 saved-index
+case and T03 browser evidence keep their existing proof boundaries. Overall
+O05 remains incomplete.
 
 For a source-only verifier check, run
 `node --test scripts/tests/o05-reconciliation.test.mjs`. The protected Foundation

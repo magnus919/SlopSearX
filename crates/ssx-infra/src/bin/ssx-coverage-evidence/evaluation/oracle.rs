@@ -14,11 +14,15 @@ fn fixture() -> Value {
     super::decode(raw).unwrap()
 }
 
-fn evaluate(data: &Value, method: &str, expected: &Value) -> calculator::Report {
+fn calculate(data: &Value, method: &str) -> calculator::Report {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let material = materials::load(&root, method).unwrap();
     let input: Inputs = serde_json::from_value(data.clone()).unwrap();
-    let report = calculator::calculate(&input, &material, &"b".repeat(64), true).unwrap();
+    calculator::calculate(&input, &material, &"b".repeat(64), true).unwrap()
+}
+
+fn evaluate(data: &Value, method: &str, expected: &Value) -> calculator::Report {
+    let report = calculate(data, method);
     assert_eq!(report.receipt["status"], expected["status"]);
     assert_eq!(report.receipt["gates"], expected["gates"]);
     assert_eq!(
@@ -56,6 +60,10 @@ fn native_calculator_matches_original_independent_gates_and_missing_failure_cont
     let input = &fixture["input"];
     let base = evaluate(input, name, &fixture["expected"]);
     assert_eq!(base.receipt["status"], "pass");
+    assert_eq!(
+        input["resource_evidence"]["acquisition_engine_calls"]["brave"],
+        0
+    );
     assert_eq!(base.receipt["band_companion_status"], "pass");
     let cases = &fixture["cases"];
     let mut changed = input.clone();
@@ -74,8 +82,71 @@ fn native_calculator_matches_original_independent_gates_and_missing_failure_cont
     evaluate(&changed, name, &cases["navigation_missing"]);
     changed = input.clone();
     changed["navigation_observations"]["D27-N01"]["candidate_top1_url"] =
-        json!("https://example.test/wrong");
-    evaluate(&changed, name, &cases["navigation_wrong_rank"]);
+        json!("https://example.org/other");
+    let wrong_rank = evaluate(&changed, name, &cases["navigation_wrong_rank"]);
+    assert_eq!(wrong_rank.metrics["navigation"]["D27-N01"], false);
+
+    changed = input.clone();
+    changed["navigation_observations"]["D27-N01"]
+        .as_object_mut()
+        .unwrap()
+        .remove("candidate_top1_url");
+    let missing_rank = calculate(&changed, name);
+    assert_eq!(missing_rank.receipt["status"], "inconclusive");
+    assert_eq!(
+        missing_rank.receipt["gates"]["exact_navigation_top1"],
+        Value::Null
+    );
+
+    changed = input.clone();
+    changed["selector"]["research_orders"]["D27-R01"]["candidate"] = json!(["missing"]);
+    changed["navigation_observations"]["D27-N01"]["acquired_urls"] = json!([]);
+    let failed_permutation_and_missing_rank = calculate(&changed, name);
+    assert_eq!(
+        failed_permutation_and_missing_rank.receipt["status"],
+        "inconclusive"
+    );
+    assert_eq!(
+        failed_permutation_and_missing_rank.receipt["gates"]["candidate_complete_pool_permutation"],
+        false
+    );
+    assert_eq!(
+        failed_permutation_and_missing_rank.receipt["gates"]["exact_navigation_top1"],
+        Value::Null
+    );
+
+    for (field, value, reason) in [
+        (
+            "terminal_inventory_complete",
+            json!(false),
+            "terminal-inventory-incomplete",
+        ),
+        (
+            "selector_usage",
+            json!([{"operation_id":"unknown","status":"unavailable"}]),
+            "selector-usage-unknown",
+        ),
+    ] {
+        let mut unknown = input.clone();
+        unknown["resource_evidence"][field] = value;
+        let result = calculate(&unknown, name);
+        assert_eq!(result.receipt["status"], "inconclusive");
+        assert_eq!(
+            result.receipt["gates"]["resource_and_terminal_guards"],
+            Value::Null
+        );
+        assert_eq!(result.metrics["resources"]["reason"], reason);
+    }
+
+    changed = input.clone();
+    changed["resource_evidence"]["w0_source_revision"] = json!("f".repeat(40));
+    let wrong_control = calculate(&changed, name);
+    assert_eq!(wrong_control.receipt["status"], "fail");
+    assert_eq!(
+        wrong_control.receipt["gates"]["resource_and_terminal_guards"],
+        false
+    );
+
     changed = input.clone();
     changed["resource_evidence"]["acquisition_engine_calls"]
         .as_object_mut()
@@ -85,7 +156,7 @@ fn native_calculator_matches_original_independent_gates_and_missing_failure_cont
 
     changed = input.clone();
     changed["answer_outputs"]["answers"]["D27-R01"]["candidate"]["R1"]["tasks"][0]["arms"][0]["facet_assessments"]
-        [0]["unsupported_material_claims"] = json!(["fixture hazard"]);
+        [0]["unsupported_material_claims"] = json!(["unsupported synthetic assertion"]);
     let independent = evaluate(&changed, name, &cases["independent_r1_hazard"]);
     assert_eq!(independent.receipt["gates"]["answer_R1_task_use"], false);
     assert_eq!(independent.receipt["gates"]["answer_R2_task_use"], true);
