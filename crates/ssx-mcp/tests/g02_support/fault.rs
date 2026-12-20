@@ -6,7 +6,7 @@ use std::{
     io,
     path::Path,
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
@@ -26,8 +26,15 @@ const FRAME_LIMIT: usize = 1024 * 1024;
 const MAX_NESTING: u8 = 16;
 type Observation = Arc<Mutex<Option<oneshot::Sender<String>>>>;
 
+pub struct CommitTarget {
+    pub report_key: String,
+    pub raw: Vec<u8>,
+    pub lease: Vec<u8>,
+}
+
 pub struct CommitReplyLoss {
     pub url: String,
+    target: Arc<OnceLock<CommitTarget>>,
     observed: Option<oneshot::Receiver<String>>,
     attempted_commits: Arc<AtomicUsize>,
     stop: CancellationToken,
@@ -35,7 +42,7 @@ pub struct CommitReplyLoss {
 }
 
 impl CommitReplyLoss {
-    pub async fn start(socket: &Path, report_key: String) -> Self {
+    pub async fn start(socket: &Path) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("redis://{}", listener.local_addr().unwrap());
         let (send, observed) = oneshot::channel();
@@ -43,7 +50,8 @@ impl CommitReplyLoss {
         let stop = CancellationToken::new();
         let cancel = stop.clone();
         let socket = Arc::new(socket.to_owned());
-        let report_key = Arc::new(report_key);
+        let target = Arc::new(OnceLock::new());
+        let target_for_task = target.clone();
         let attempted_commits = Arc::new(AtomicUsize::new(0));
         let commit_count = attempted_commits.clone();
         let task = tokio::spawn(async move {
@@ -55,7 +63,7 @@ impl CommitReplyLoss {
                         let (client, _) = accepted.unwrap();
                         assert!(connections.len() < 32, "unexpected private Valkey connection fanout");
                         connections.spawn(forward(
-                            client, socket.clone(), report_key.clone(), signal.clone(), commit_count.clone(),
+                            client, socket.clone(), target_for_task.clone(), signal.clone(), commit_count.clone(),
                         ));
                     }
                     completed = connections.join_next(), if !connections.is_empty() => {
@@ -69,11 +77,19 @@ impl CommitReplyLoss {
         });
         Self {
             url,
+            target,
             observed: Some(observed),
             attempted_commits,
             stop,
             task: Some(task),
         }
+    }
+
+    pub fn arm(&self, target: CommitTarget) {
+        assert!(
+            self.target.set(target).is_ok(),
+            "saved commit barrier already armed"
+        );
     }
 
     pub async fn lost_acknowledgement(&mut self) -> String {
@@ -109,7 +125,7 @@ impl Drop for CommitReplyLoss {
 async fn forward(
     mut client: TcpStream,
     socket: Arc<std::path::PathBuf>,
-    report_key: Arc<String>,
+    selected: Arc<OnceLock<CommitTarget>>,
     signal: Observation,
     commit_count: Arc<AtomicUsize>,
 ) -> io::Result<()> {
@@ -117,7 +133,7 @@ async fn forward(
     let mut commands = Vec::new();
     let mut replies = Vec::new();
     while let Some(request) = frame(&mut client, &mut commands).await? {
-        let target = is_commit(&request, &report_key);
+        let target = is_commit(&request, &selected);
         if target {
             commit_count.fetch_add(1, Ordering::SeqCst);
         }
@@ -125,11 +141,14 @@ async fn forward(
         let reply = frame(&mut upstream, &mut replies)
             .await?
             .ok_or(io::ErrorKind::UnexpectedEof)?;
-        if target
-            && let Some((1, cursor)) = redis::parse_redis_value(&reply)
+        if target {
+            let Some((1, cursor)) = redis::parse_redis_value(&reply)
                 .ok()
                 .and_then(|reply| redis::from_redis_value::<(i64, String)>(reply).ok())
-        {
+            else {
+                client.write_all(&reply).await?;
+                return Err(io::Error::other("held saved publication did not commit"));
+            };
             let observer = signal
                 .lock()
                 .await
@@ -150,7 +169,7 @@ async fn forward(
     Ok(())
 }
 
-fn is_commit(request: &[u8], report_key: &str) -> bool {
+fn is_commit(request: &[u8], selected: &OnceLock<CommitTarget>) -> bool {
     let Ok(redis::Value::Array(args)) = redis::parse_redis_value(request) else {
         return false;
     };
@@ -158,7 +177,22 @@ fn is_commit(request: &[u8], report_key: &str) -> bool {
         Some(redis::Value::BulkString(value)) => value.as_slice(),
         _ => &[],
     };
-    arg(0) == b"EVAL" && arg(1) == COMMIT && arg(2) == b"7" && arg(5) == report_key.as_bytes()
+    if arg(0) != b"EVAL" || arg(1) != COMMIT {
+        return false;
+    }
+    let target = selected
+        .get()
+        .expect("saved publication arrived before the held claim was verified");
+    // EVAL, script and key count are followed by seven keys, then the CAS
+    // bytes and the lease token as the first two script arguments.
+    assert!(
+        arg(2) == b"7"
+            && arg(5) == target.report_key.as_bytes()
+            && arg(10) == target.raw.as_slice()
+            && arg(11) == target.lease.as_slice(),
+        "saved publication did not use the verified held claim"
+    );
+    true
 }
 
 fn invalid_frame() -> io::Error {

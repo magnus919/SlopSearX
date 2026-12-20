@@ -23,6 +23,7 @@ use ssx_domain::{
     FiniteF64, JobId, LeaseToken, SavedSearchId, TenantId,
     oauth::{ClientRegistration, CodeGrant, OAuthSettings, OAuthTtls, Secret},
     research::{ResearchJob, ResearchQuery},
+    saved::{SavedDefinition, SavedSlot},
 };
 use ssx_infra::valkey::{
     Valkey, keys,
@@ -43,6 +44,7 @@ const SCHEDULE: &str = "g02-schedule";
 const NEXT_SCHEDULE: &str = "g02-next-schedule";
 const AUTHORITY: &str = "g02-scheduler";
 const ISSUER: &str = "http://127.0.0.1";
+const CJSON_ROUND_TRIP: &str = "return cjson.encode(cjson.decode(ARGV[1]))";
 
 fn tenant() -> TenantId {
     TenantId::new(OWNER).unwrap()
@@ -232,7 +234,7 @@ async fn seed_schedule(
     environment: &BTreeMap<String, String>,
     store: &SavedStore,
     id: &str,
-) -> (String, i64, f64) {
+) -> SavedDefinition {
     // Resolve the packaged policy using a separate connection to the same
     // private Valkey. The temporary runtime owns this connection's shutdown.
     let policy_store = Arc::new(Valkey::new(&fixture.valkey_url, Duration::from_secs(2)).unwrap());
@@ -251,21 +253,141 @@ async fn seed_schedule(
         auth_configured: &auth,
         limits: &Default::default(),
     };
-    let now = store.now().await.unwrap();
+    // Use an actual fractional Valkey clock sample whose due time changes
+    // when the claim's cjson encoding rounds it.
+    let now = until(
+        "private Valkey clock sample with cjson rounding",
+        async || {
+            let now = store.now().await.unwrap();
+            let due = (now - 61.0) + 60.0;
+            let rounded: Vec<u8> = fixture
+                .redis(
+                    redis::cmd("EVAL")
+                        .arg(CJSON_ROUND_TRIP)
+                        .arg(0)
+                        .arg(ssx_json::to_vec(&due).unwrap()),
+                )
+                .await;
+            let rounded: f64 = ssx_json::from_slice(&rounded).unwrap();
+            (rounded != due).then_some(now)
+        },
+    )
+    .await;
     let definition = prepare_create(
         &policy, OWNER, id,
         &ssx_json::json!({"query":id,"engines":["openlibrary"],"interval_seconds":60,"expires_in_seconds":600}),
         now - 61.0,
     ).unwrap();
     assert!(store.create(&definition).await.unwrap());
-    let slot = definition.definition().slot(now).unwrap();
+    let key = keys::saved("definition", &tenant(), Some(id)).unwrap();
+    let original: Vec<u8> = fixture.redis(redis::cmd("GET").arg(key)).await;
+    let original_value = ssx_json::from_slice(&original).unwrap();
+    assert_eq!(
+        &SavedDefinition::from_payload(&original_value).unwrap(),
+        definition.definition()
+    );
+    let normalized: Vec<u8> = fixture
+        .redis(
+            redis::cmd("EVAL")
+                .arg(CJSON_ROUND_TRIP)
+                .arg(0)
+                .arg(original),
+        )
+        .await;
+    let normalized =
+        SavedDefinition::from_payload(&ssx_json::from_slice(&normalized).unwrap()).unwrap();
+    assert_ne!(
+        normalized.next_due.get(),
+        definition.definition().next_due.get(),
+        "fixture did not exercise the claim's fractional due-time transformation"
+    );
+    normalized.validate_binding(OWNER, id).unwrap();
+    assert_ne!(
+        normalized.slot(now).unwrap().run_id,
+        definition.definition().slot(now).unwrap().run_id,
+        "provisional and durable slot identities must differ in this fixture"
+    );
     runtime.shutdown().await.unwrap();
     assert_eq!(
         policy_store.ping().await,
         Err(ssx_infra::valkey::Failure::Closed)
     );
     fixture.valkey.ping().await.unwrap();
-    (slot.run_id, slot.slot, slot.following_due.get())
+    normalized
+}
+
+struct HeldSchedule {
+    slot: SavedSlot,
+    target: fault::CommitTarget,
+}
+
+async fn held_schedule(
+    fixture: &Fixture,
+    store: &SavedStore,
+    expected: SavedDefinition,
+    previous_events: i64,
+) -> HeldSchedule {
+    let search_id = expected.search_id.as_str();
+    let tenant = tenant();
+    let definition_key = keys::saved("definition", &tenant, Some(search_id)).unwrap();
+    let lease_key = keys::saved("lease", &tenant, Some(search_id)).unwrap();
+    let (raw, lease): (Vec<u8>, Vec<u8>) = fixture
+        .redis(redis::cmd("MGET").arg(&definition_key).arg(&lease_key))
+        .await;
+    let mut claimed = SavedDefinition::from_payload(&ssx_json::from_slice(&raw).unwrap()).unwrap();
+    claimed.validate_binding(OWNER, search_id).unwrap();
+    let token = claimed
+        .lease_token
+        .take()
+        .expect("scheduler did not hold a lease");
+    assert!(
+        !lease.is_empty() && token.as_bytes() == lease.as_slice(),
+        "claimed definition and live lease disagree"
+    );
+    let now = store.now().await.unwrap();
+    let ttl: i64 = fixture.redis(redis::cmd("PTTL").arg(&lease_key)).await;
+    assert!((1..=60_000).contains(&ttl) && claimed.lease_expires_at.get() > now);
+    claimed.lease_expires_at = expected.lease_expires_at.clone();
+    assert_eq!(claimed.next_due.get(), expected.next_due.get());
+    assert_eq!(
+        claimed, expected,
+        "durable claim drifted beyond lease fields"
+    );
+    assert!(claimed.latest_run_id.is_none());
+    assert_eq!(claimed.last_slot, -1);
+    let slot = claimed.slot(now).unwrap();
+    assert_eq!(slot.slot, 1);
+    assert_eq!(slot.scheduled_at.get(), expected.next_due.get());
+
+    let report_key = keys::saved(
+        "report",
+        &tenant,
+        Some(&format!("{search_id}:{}", slot.run_id)),
+    )
+    .unwrap();
+    let reports = keys::saved("reports", &tenant, Some(search_id)).unwrap();
+    let baseline = keys::saved("baseline", &tenant, Some(search_id)).unwrap();
+    let published: i64 = fixture
+        .redis(
+            redis::cmd("EXISTS")
+                .arg(&report_key)
+                .arg(reports)
+                .arg(baseline),
+        )
+        .await;
+    assert_eq!(published, 0, "held schedule already published results");
+    let events_key = keys::saved("events", &tenant, None).unwrap();
+    let events: i64 = fixture.redis(redis::cmd("XLEN").arg(events_key)).await;
+    assert_eq!(events, previous_events);
+    println!("G02 verified held claim for {search_id}, prior events={previous_events}");
+    HeldSchedule {
+        slot,
+        target: fault::CommitTarget {
+            report_key,
+            raw,
+            lease,
+        },
+    }
 }
 
 async fn bearer(store: Arc<Valkey>) -> Secret {
@@ -360,22 +482,20 @@ async fn packaged_mcp_scheduler_deduplicates_committed_lost_reply() {
     ]);
 
     let store = SavedStore::new(fixture.valkey.clone(), tenant());
-    let (first_run, first_slot, first_due) =
-        seed_schedule(&fixture, &environment, &store, SCHEDULE).await;
+    let first_seed = seed_schedule(&fixture, &environment, &store, SCHEDULE).await;
     let token = bearer(fixture.valkey.clone()).await;
     let event_key = keys::saved("events", &tenant(), None).unwrap();
-    let report_key = keys::saved(
-        "report",
-        &tenant(),
-        Some(&format!("{SCHEDULE}:{first_run}")),
-    )
-    .unwrap();
-    let mut relay = fault::CommitReplyLoss::start(&fixture.socket, report_key).await;
+    let mut relay = fault::CommitReplyLoss::start(&fixture.socket).await;
     let (mut first, _) = fixture
         .mcp(&environment, provider.address, &relay.url)
         .await;
     let request = provider.next().await;
     assert_eq!(request.query, SCHEDULE);
+    let held = held_schedule(&fixture, &store, first_seed, 0).await;
+    relay.arm(held.target);
+    let first_run = held.slot.run_id;
+    let first_slot = held.slot.slot;
+    let first_due = held.slot.following_due.get();
     request.success().await;
     let cursor = relay.lost_acknowledgement().await;
     let committed = assert_publication(&fixture, SCHEDULE, &first_run, first_slot, first_due).await;
@@ -388,8 +508,7 @@ async fn packaged_mcp_scheduler_deduplicates_committed_lost_reply() {
     first.crash().await;
     relay.finish().await;
 
-    let (next_run, next_slot, next_due) =
-        seed_schedule(&fixture, &environment, &store, NEXT_SCHEDULE).await;
+    let next_seed = seed_schedule(&fixture, &environment, &store, NEXT_SCHEDULE).await;
     let (mut replacement, address) = fixture
         .mcp(&environment, provider.address, &fixture.valkey_url)
         .await;
@@ -398,6 +517,10 @@ async fn packaged_mcp_scheduler_deduplicates_committed_lost_reply() {
         request.query, NEXT_SCHEDULE,
         "restart dispatched the already published slot"
     );
+    let held = held_schedule(&fixture, &store, next_seed, 1).await;
+    let next_run = held.slot.run_id;
+    let next_slot = held.slot.slot;
+    let next_due = held.slot.following_due.get();
     request.success().await;
     until(
         "replacement scheduler publishes a new due definition",
