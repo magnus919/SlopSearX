@@ -23,7 +23,7 @@ use ssx_infra::{
             SavedStore,
             events::{EventLimits, Publication, acknowledgement_key},
         },
-        scripts::{Script, Staged},
+        scripts::Script,
         staged::{RecordRead, StagedStore},
     },
 };
@@ -195,7 +195,7 @@ fn legacy_stage(store: &Store<'_>, record: &Record, time: f64) -> String {
     let (status, body): (String, Vec<u8>) = redis::cmd("EVAL")
         .arg(Script::StagedAdmit.source())
         .arg(5)
-        .arg([
+        .arg(&[
             key.as_str(),
             idem.as_str(),
             index.as_str(),
@@ -227,7 +227,7 @@ fn legacy_ack(store: &Store<'_>, cursor: &Cursor, legacy: &str, stream: &str) {
             "../../../../docs/rust-rewrite/g04/saved-legacy-ack.lua"
         ))
         .arg(3)
-        .arg([legacy, &consumers, stream])
+        .arg(&[legacy, &consumers, stream])
         .arg(when)
         .arg(cursor.as_str())
         .arg(limits + 300)
@@ -493,9 +493,9 @@ async fn workflow_checkpoint_operator_keeps_latest_writes() {
     .to_value();
     missing["composition"]["source"]["artifact"] = wrong.clone();
     missing["composition"]["source"]["details"]["run_id"] = json!("absent-run");
-    missing["lineage"][0]["to"] = wrong;
+    missing["lineage"].as_array_mut().unwrap()[0]["to"] = wrong;
     let mut malformed = complete.value().clone();
-    malformed["lineage"][0]["relation"] = json!("observed");
+    malformed["lineage"].as_array_mut().unwrap()[0]["relation"] = json!("observed");
     assert_eq!(
         payload_and_deadline(&reverse, &staged_key),
         native_stage_image
@@ -555,11 +555,11 @@ async fn workflow_checkpoint_operator_keeps_latest_writes() {
             report["observation"]["window"]
                 .as_object_mut()
                 .unwrap()
-                .remove(field);
+                .shift_remove(field);
             operation["composition"]["source"]
                 .as_object_mut()
                 .unwrap()
-                .remove(store_field);
+                .shift_remove(store_field);
         } else {
             report[field] = Value::Null;
             operation["composition"]["source"]["details"][store_field] = Value::Null;
