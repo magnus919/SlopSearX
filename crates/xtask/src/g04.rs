@@ -371,7 +371,7 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     let search = search_state::execute(root, records)?;
     let identity = identity::execute(root, records)?;
     let final_state = final_state::execute(root, records)?;
-    let operator = operator::execute(root, &operator_pins, records)?;
+    let [operator, workflow_operator] = operator::execute(root, &operator_pins, records)?;
     let legacy = fs::read(root.join(LEGACY_SOURCE)).map_err(|error| error.to_string())?;
     if digest(&legacy) != legacy_sha {
         return Err("G04 legacy research source changed during the rehearsal".into());
@@ -394,6 +394,7 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
             identity,
             final_state,
             operator,
+            workflow_operator,
         ],
         records,
     );
