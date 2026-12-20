@@ -1,4 +1,6 @@
 //! Process-level qualification of the installed-command shape, using only private state.
+#[path = "g04_mixed_operator.rs"]
+mod mixed;
 #[path = "g04_persistent_valkey.rs"]
 mod persistent;
 #[path = "g04_workflow_operator.rs"]
@@ -60,6 +62,23 @@ impl Workspace {
     }
 
     fn cmd(&self, action: &str, input: &str, rest: &[&str]) -> Process {
+        self.cmd_with_valkey(
+            action,
+            input,
+            rest,
+            Path::new(&std::env::var_os("SLOPSEARX_TEST_VALKEY_SERVER").unwrap()),
+            &std::env::var("SLOPSEARX_TEST_VALKEY_SERVER_SHA256").unwrap(),
+        )
+    }
+
+    fn cmd_with_valkey(
+        &self,
+        action: &str,
+        input: &str,
+        rest: &[&str],
+        valkey: &Path,
+        digest: &str,
+    ) -> Process {
         let (profile, action) = action
             .split_once(':')
             .map_or((None, action), |(profile, action)| (Some(profile), action));
@@ -71,8 +90,8 @@ impl Workspace {
             .args(profile)
             .arg(action)
             .arg(&self.0)
-            .arg(std::env::var_os("SLOPSEARX_TEST_VALKEY_SERVER").unwrap())
-            .arg(std::env::var_os("SLOPSEARX_TEST_VALKEY_SERVER_SHA256").unwrap())
+            .arg(valkey)
+            .arg(digest)
             .arg(input)
             .arg(self.sha(input))
             .args(rest);
@@ -80,7 +99,13 @@ impl Workspace {
     }
 
     fn run(&self, action: &str, input: &str, rest: &[&str]) -> serde_json::Value {
-        success(self.cmd(action, input, rest).output().unwrap())
+        let output = self.cmd(action, input, rest).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{action} on {input}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        success(output)
     }
 
     fn refused(&self, action: &str, input: &str, rest: &[&str], reason: &str) {
