@@ -1,4 +1,5 @@
 use super::artifact;
+pub(super) use crate::research_planning::snapshot_query_id;
 use ssx_domain::{SearchResult, SearchSnapshot};
 use ssx_json::{Value, json};
 
@@ -32,8 +33,9 @@ pub(super) fn record(r: &SearchResult, s: &SearchSnapshot, id: &str) -> Value {
         .filter(valid_payload)
         .unwrap_or(Value::Null);
     let classified = ssx_application::retrieval::classify_retrieval_url(&r.url);
-    let handoff = json!({"contract":"slopsearx.retrieval_handoff","version":1,"result_id":id,"url":classified.url,"url_status":classified.status,"url_reason":classified.reason,"scheme":classified.scheme,"eligible":classified.status=="ok","snippet_only":!available,"verified":false,"verification_note":NOTE,"provenance":{"snapshot_cursor":s.id().as_str(),"query_id":s.query_id().as_str(),"query":s.query(),"source_engines":source}});
-    let mut out = json!({"result_id":id,"artifact":artifact("result",id),"title":r.title,"url":r.url,"content":r.content,"content_available":available,"thumbnail":r.thumbnail,"img_src":r.img_src,"media":media,"payload":payload,"source_engines":source,"source_count":source.len(),"primary_engine":r.engine,"category":r.category,"published_at":r.published_date,"tier":r.tier,"position":r.position,"score":r.score,"citation":{"label":r.title,"url":r.url},"provenance":{"query":s.query(),"query_id":s.query_id().as_str(),"rank_explanation":s.ranking_explanation(),"source_engines":source},"snapshot":{"cursor":s.id().as_str(),"query":s.query(),"query_id":s.query_id().as_str(),"total":s.total()},"note":NOTE,"retrieval":handoff});
+    let query_id = snapshot_query_id(s);
+    let handoff = json!({"contract":"slopsearx.retrieval_handoff","version":1,"result_id":id,"url":classified.url,"url_status":classified.status,"url_reason":classified.reason,"scheme":classified.scheme,"eligible":classified.status=="ok","snippet_only":!available,"verified":false,"verification_note":NOTE,"provenance":{"snapshot_cursor":s.id().as_str(),"query_id":query_id,"query":s.query(),"source_engines":source}});
+    let mut out = json!({"result_id":id,"artifact":artifact("result",id),"title":r.title,"url":r.url,"content":r.content,"content_available":available,"thumbnail":r.thumbnail,"img_src":r.img_src,"media":media,"payload":payload,"source_engines":source,"source_count":source.len(),"primary_engine":r.engine,"category":r.category,"published_at":r.published_date,"tier":r.tier,"position":r.position,"score":r.score,"citation":{"label":r.title,"url":r.url},"provenance":{"query":s.query(),"query_id":query_id,"rank_explanation":s.ranking_explanation(),"source_engines":source},"snapshot":{"cursor":s.id().as_str(),"query":s.query(),"query_id":query_id,"total":s.total()},"note":NOTE,"retrieval":handoff});
     if !available {
         out["content_unavailable_note"] =
             json!("full content unavailable (adapter returned snippet only)");

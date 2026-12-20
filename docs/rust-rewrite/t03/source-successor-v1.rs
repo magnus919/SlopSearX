@@ -115,6 +115,10 @@ const W07_MAIN_SOURCES: [&str; 2] = [
     "crates/ssx-mcp/src/search_surface/mod.rs",
     "docs/rust-rewrite/a06/source-amendments/native-search-reader.rs",
 ];
+const O05_RESEARCH_SNAPSHOT_SOURCE: &str = include_str!("o05-research-query-id-afterimage.json");
+const O05_RESEARCH_SNAPSHOT_SHA: &str =
+    "56ddcdc2b7a63abbf8c8bc9552d2464ddfff19997d4401d45cce00717dd824f6";
+const O05_RESEARCH_SNAPSHOT_PATH: &str = "crates/ssx-mcp/src/search_surface/mod.rs";
 const LIMIT: u64 = 1_048_576;
 struct Pin<'a> {
     path: &'a str,
@@ -1007,6 +1011,16 @@ fn w07_main_current_frame(root: &Path, path: &str) -> Result<(Vec<u8>, Vec<u8>, 
     let (physical, logical) = if path == ISSUE903_NATIVE_SOURCE {
         let (physical, mode) = bounded_source_reader::bounded_read(root, path, LIMIT)?;
         let logical = issue903_config_successor::prior(root, path, &physical, mode)?;
+        (physical, logical)
+    } else if path == O05_RESEARCH_SNAPSHOT_PATH {
+        let (physical, mode) = bounded_source_reader::bounded_read(root, path, LIMIT)?;
+        let logical = rmcp_source_afterimage::prior(
+            O05_RESEARCH_SNAPSHOT_SOURCE,
+            O05_RESEARCH_SNAPSHOT_SHA,
+            path,
+            &physical,
+            mode,
+        )?;
         (physical, logical)
     } else {
         let physical = regular(root, path, source.current_bytes)?;

@@ -127,6 +127,307 @@ async fn settled<S: rmcp::Service<rmcp::RoleClient>>(
     .await
     .unwrap()
 }
+
+fn research_case(case: &str, observed: Value) {
+    println!(
+        "W03_O05_RESEARCH {}",
+        json!({"case":case,"observed":observed})
+    );
+}
+
+async fn verify_source_research_coverage() -> Result<()> {
+    use ssx_domain::EngineStatus;
+    use std::sync::atomic::Ordering;
+
+    let server = private_valkey::Server::start();
+    let (inactive_registry, inactive) = w03_support::setup(server.url()).await;
+    let inactive_cancel = CancellationToken::new();
+    let inactive_host = Host::start(
+        http_router_for(
+            inactive_registry.clone(),
+            PlanningRegistry::catalogs(),
+            inactive_cancel.clone(),
+        ),
+        inactive_cancel,
+    )
+    .await?;
+    let (cap, descriptor) = (
+        inactive.policy.catalog.get("brave").unwrap(),
+        inactive.registry.descriptor("brave").unwrap(),
+    );
+    assert_eq!(descriptor.auth_class, ssx_registry::AuthClass::Required);
+    assert!(!cap.auth_ready && !cap.active);
+    let inactive_client = ()
+        .serve(StreamableHttpClientTransport::with_client(
+            reqwest::Client::builder().no_proxy().build()?,
+            StreamableHttpClientTransportConfig::with_uri(format!(
+                "http://{}/mcp",
+                inactive_host.address
+            )),
+        ))
+        .await?;
+    let keys_before: u64 = redis::cmd("DBSIZE").query(&mut server.connection())?;
+    let denied = call(
+        &inactive_client,
+        "slopsearx_start_research",
+        json!({
+            "question":"keyless production admission",
+            "initial_plan":[{"query":"refusal","engines":["wikipedia","brave"]}],
+        }),
+    )
+    .await;
+    assert_eq!(denied["error"]["code"], "invalid_scope");
+    assert_eq!(
+        denied["error"]["message"],
+        "unknown or inactive engines: brave (inactive)"
+    );
+    assert!(denied.get("job_id").is_none());
+    let keys_after: u64 = redis::cmd("DBSIZE").query(&mut server.connection())?;
+    assert_eq!(keys_after, keys_before);
+    assert_eq!(inactive.calls(), 0);
+    research_case(
+        "inactive-keyless-admission",
+        json!({
+            "error":denied["error"]["code"], "credential_configured":cap.auth_ready, "active":cap.active,
+            "durable_keys_created":keys_after - keys_before,"dispatches":inactive.calls()
+        }),
+    );
+    inactive_client.cancel().await?;
+    inactive_registry.close().await;
+    inactive_host.shutdown().await?;
+    inactive.service.shutdown().await;
+
+    let engines = [
+        ("wikipedia", EngineStatus::Ok, 3),
+        ("arxiv", EngineStatus::Ok, 0),
+        ("stackexchange", EngineStatus::Error, 0),
+        ("duckduckgo", EngineStatus::Timeout, 0),
+        // The original test injects an active adapter even though no key is
+        // configured. Only the deterministic fixture may occupy this slot.
+        ("brave", EngineStatus::Ok, 1),
+    ]
+    .map(|(name, status, count)| w03_support::fixture::FakeEngine {
+        name: name.into(),
+        calls: Default::default(),
+        dispatch_receipt: None,
+        count,
+        status,
+        delay: Duration::ZERO,
+        results: None,
+    });
+    let fixture = w03_support::fixture::Fixture::with_policy(
+        server.url(),
+        ssx_application::policy::SearchPolicy {
+            grants: ["research"].into_iter().map(str::to_owned).collect(),
+            ..Default::default()
+        },
+        engines.into(),
+        &[],
+    )
+    .await;
+    let cap = fixture.policy.catalog.get("brave").unwrap();
+    assert!(!cap.auth_ready && cap.active);
+    let registry = PlanningRegistry::new(w03_support::planning(&fixture), fixture.surface.clone());
+    let cancel = CancellationToken::new();
+    let host = Host::start(
+        http_router_for(
+            registry.clone(),
+            PlanningRegistry::catalogs(),
+            cancel.clone(),
+        ),
+        cancel,
+    )
+    .await?;
+    let client = ()
+        .serve(StreamableHttpClientTransport::with_client(
+            reqwest::Client::builder().no_proxy().build()?,
+            StreamableHttpClientTransportConfig::with_uri(format!("http://{}/mcp", host.address)),
+        ))
+        .await?;
+    let scenarios: [(&str, &[&str], &str); 6] = [
+        ("subquery text", &["wikipedia"], "done"),
+        ("source empty", &["arxiv"], "done"),
+        ("source failure", &["stackexchange"], "failed"),
+        ("source mixed", &["arxiv", "duckduckgo"], "failed"),
+        ("source summary", &["wikipedia", "arxiv"], "done"),
+        ("source active keyless", &["brave"], "done"),
+    ];
+    let mut observations = Vec::new();
+    for (query, engines, state) in scenarios {
+        let job = call(
+            &client,
+            "slopsearx_start_research",
+            json!({
+                "question":query, "initial_plan":[{"query":query,"engines":engines}]
+            }),
+        )
+        .await;
+        let job = settled(&client, &fixture, job).await;
+        let got = call(
+            &client,
+            "slopsearx_get_job",
+            json!({"job_id":job["job_id"]}),
+        )
+        .await;
+        assert_eq!(got["job_id"], job["job_id"]);
+        assert_eq!(got["queries"], job["queries"]);
+        assert_eq!(got["progress"], json!({"completed":1,"total":1}));
+        assert_eq!(got["queries"][0]["index"], 0);
+        assert_eq!(got["queries"][0]["query"], query);
+        assert_eq!(got["queries"][0]["state"], state);
+        observations.push(got);
+    }
+    let [
+        success_job,
+        empty_job,
+        failed_job,
+        mixed_job,
+        summary_job,
+        keyless_job,
+    ]: [Value; 6] = observations
+        .try_into()
+        .expect("every source scenario executed");
+    let [success, empty, failed, mixed, summary, keyless] = [
+        &success_job,
+        &empty_job,
+        &failed_job,
+        &mixed_job,
+        &summary_job,
+        &keyless_job,
+    ]
+    .map(|job| &job["queries"][0]);
+    let entry = |engine, status, bucket, token, count| {
+        json!({
+            "engine":engine,"status":status,"bucket":bucket,"failure_class":token,"result_count":count
+        })
+    };
+    let wikipedia = entry("wikipedia", "ok", "successful", "ok", 3);
+    let arxiv = entry("arxiv", "ok", "empty", "ok", 0);
+    let stack = entry("stackexchange", "error", "failed", "error", 0);
+    let timeout = entry("duckduckgo", "timeout", "failed", "timeout", 0);
+    assert_eq!(success["engine_coverage"], json!([wikipedia]));
+    assert_eq!(empty["engine_coverage"], json!([arxiv]));
+    assert_eq!(failed["engine_coverage"], json!([stack]));
+    assert_eq!(mixed["engine_coverage"], json!([arxiv, timeout]));
+    assert_eq!(summary["engine_coverage"], json!([wikipedia, arxiv]));
+    assert_eq!(empty["result_count"], 0);
+    assert!(empty["error"].is_null());
+    assert_eq!(success["result_count"], 3);
+    assert!(success["error"].is_null());
+    assert!(failed["error"].as_str().is_some_and(|s| !s.is_empty()));
+    assert!(mixed["error"].as_str().is_some_and(|s| !s.is_empty()));
+    for (case, query) in [
+        ("query-success", success),
+        ("query-empty", empty),
+        ("query-failure", failed),
+        ("query-mixed", mixed),
+    ] {
+        research_case(
+            case,
+            json!({"state":query["state"],"result_count":query["result_count"],
+            "has_error":!query["error"].is_null(),"coverage":query["engine_coverage"]}),
+        );
+    }
+    let counts = &summary["coverage"];
+    assert_eq!(
+        counts,
+        &json!({"attempted":2,"successful":1,"empty":1,"failed":0,"unavailable":0,"not_selected":0})
+    );
+    let attempted = ["successful", "empty", "failed", "unavailable"]
+        .iter()
+        .map(|key| counts[*key].as_u64().unwrap())
+        .sum::<u64>();
+    assert_eq!(counts["attempted"], attempted);
+    research_case("get-job-summary", counts.clone());
+    let active_keyless = entry("brave", "ok", "unavailable", "auth_required", 1);
+    assert_eq!(keyless["engine_coverage"], json!([active_keyless]));
+    let brave_dispatches = fixture.engines["brave"].calls.load(Ordering::SeqCst);
+    assert_eq!(brave_dispatches, 1);
+    research_case(
+        "query-active-keyless",
+        json!({
+            "coverage":keyless["engine_coverage"],"key_configured":cap.auth_ready,"mock_dispatches":brave_dispatches
+        }),
+    );
+
+    let id = success["query_id"].as_str().unwrap();
+    assert!(
+        id.strip_prefix("ssx-")
+            .is_some_and(|raw| raw.len() == 12 && raw.as_bytes().iter().all(u8::is_ascii_hexdigit))
+    );
+    let cursor = success["cursor"].as_str().unwrap();
+    assert!(!cursor.is_empty());
+    let attempt = &success["attempts"][0];
+    assert_eq!(attempt["query_id"], id);
+    assert_eq!(attempt["cursor"], cursor);
+    let store = fixture
+        .surface
+        .state()
+        .snapshots
+        .for_tenant(w03_support::tenant());
+    let bare = id.strip_prefix("ssx-").unwrap();
+    let ssx_application::snapshot::SnapshotLookup::Found(retained) = store
+        .read(&ssx_domain::SnapshotId::new(cursor).unwrap())
+        .await
+    else {
+        panic!("missing authoritative research snapshot");
+    };
+    assert_eq!(retained.query_id().as_str(), bare);
+    let records = ssx_infra::valkey::research::ResearchStore::new(
+        fixture.store.clone(),
+        w03_support::tenant(),
+    );
+    let job_id = ssx_domain::JobId::new(success_job["job_id"].as_str().unwrap()).unwrap();
+    let ssx_infra::valkey::research::JobRead::Found(raw_job) = records.load(&job_id).await else {
+        panic!("missing authoritative research job");
+    };
+    assert_eq!(raw_job.queries[0].query_id.as_deref(), Some(bare));
+    assert_eq!(
+        raw_job.queries[0].attempts[0].query_id.as_deref(),
+        Some(bare)
+    );
+    research_case(
+        "get-job-query",
+        json!({
+            "completed":success_job["progress"]["completed"],"index":success["index"],"state":success["state"],"query_id_prefix":&id[..4],
+            "has_cursor":!cursor.is_empty(),"attempt_matches":attempt["query_id"] == id,
+            "raw_query_id_preserved":raw_job.queries[0].query_id.as_deref() == Some(bare) && retained.query_id().as_str() == bare,"coverage":success["engine_coverage"]
+        }),
+    );
+    let results = call(&client, "slopsearx_read_results", json!({"cursor":cursor})).await;
+    assert_eq!(results["query"], "subquery text");
+    assert_eq!(results["meta"]["query_id"], id);
+    let result_id = results["results"][0]["result_id"].as_str().unwrap();
+    let result = call(
+        &client,
+        "slopsearx_read_result",
+        json!({"result_id":result_id}),
+    )
+    .await;
+    assert_eq!(result["result_id"], result_id);
+    assert_eq!(result["provenance"]["query"], "subquery text");
+    assert_eq!(result["provenance"]["query_id"], id);
+    assert_eq!(result["snapshot"]["query_id"], id);
+    assert_eq!(result["snapshot"]["cursor"], cursor);
+    assert_eq!(result["retrieval"]["provenance"]["query_id"], id);
+    let entities = call(&client, "slopsearx_read_entities", json!({"cursor":cursor})).await;
+    assert_eq!(entities["meta"]["query_id"], id);
+    assert_eq!(fixture.calls(), 8);
+    research_case(
+        "snapshot-expansion",
+        json!({
+            "query":results["query"],"ids_match":result["provenance"]["query_id"] == id && results["meta"]["query_id"] == id,
+            "result_matches":result["result_id"] == result_id,"cursor_matches":result["snapshot"]["cursor"] == cursor,
+            "results":results["results"].as_array().unwrap().len(),"mock_dispatches":fixture.calls(),
+        }),
+    );
+    client.cancel().await?;
+    registry.close().await;
+    host.shutdown().await?;
+    fixture.service.shutdown().await;
+    Ok(())
+}
+
 #[tokio::test]
 async fn actual_authenticated_http_preview_execute_followup_replay_and_completion() -> Result<()> {
     #[cfg(unix)]
@@ -381,6 +682,7 @@ async fn actual_authenticated_http_preview_execute_followup_replay_and_completio
     #[cfg(unix)]
     saved_tenants::verify_installed(&fixture, server.url()).await?;
     fixture.service.shutdown().await;
+    tokio::time::timeout(Duration::from_secs(55), verify_source_research_coverage()).await??;
     Ok(())
 }
 #[tokio::test]
@@ -1586,14 +1888,28 @@ async fn terminal_budget_completion_waits_for_actual_lease_release_over_http() -
         "completion_response={}",
         bounded_body(&done)
     );
-    assert_eq!(
-        done["queries"],
-        serde_json::to_value(ssx_infra::research_planning::job_summary(&terminal))?["queries"]
+    let [query] = terminal.queries.as_slice() else {
+        panic!("expected exactly one retained query");
+    };
+    let [attempt] = query.attempts.as_slice() else {
+        panic!("expected exactly one retained attempt");
+    };
+    let query_id = query.query_id.as_deref().expect("retained raw query ID");
+    assert_eq!(attempt.query_id.as_deref(), Some(query_id));
+    assert_eq!(query_id.len(), 12);
+    assert!(
+        query_id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     );
-    assert_eq!(
-        done["budgets"],
-        serde_json::to_value(ssx_infra::research_planning::job_summary(&terminal))?["budgets"]
-    );
+    // Compare the entire retained query and attempt after independently applying
+    // the public ID spelling. The lease and durable-byte checks above stay raw.
+    let mut expected = serde_json::to_value(ssx_infra::research_planning::job_summary(&terminal))?;
+    let public_id = format!("ssx-{query_id}");
+    expected["queries"][0]["query_id"] = json!(public_id);
+    expected["queries"][0]["attempts"][0]["query_id"] = json!(public_id);
+    assert_eq!(done["queries"], expected["queries"]);
+    assert_eq!(done["budgets"], expected["budgets"]);
     assert_eq!(replay, done);
     assert_eq!(calls_after_complete, calls_before);
     println!(

@@ -1,4 +1,4 @@
-use ssx_domain::{AttemptId, WallClockTimestamp, research::*};
+use ssx_domain::{AttemptId, EngineStatus, WallClockTimestamp, research::*};
 use ssx_json::Value;
 fn time(v: f64) -> WallClockTimestamp {
     WallClockTimestamp::new(v).unwrap()
@@ -270,6 +270,173 @@ fn coverage_classification_source_matrix() {
             case["summary"]
         );
     }
+
+    replay_research_coverage_source_cases();
+}
+
+fn replay_research_coverage_source_cases() {
+    use ssx_json::json;
+
+    let tokens = [
+        EngineStatus::Ok,
+        EngineStatus::RateLimited,
+        EngineStatus::Blocked,
+        EngineStatus::Error,
+        EngineStatus::Timeout,
+    ]
+    .iter()
+    .map(|status| ssx_json::to_value(status).unwrap())
+    .collect::<Vec<_>>();
+    assert_eq!(
+        tokens,
+        ["ok", "rate_limited", "blocked", "error", "timeout"].map(|status| json!(status))
+    );
+    println!(
+        "W03_O05_RESEARCH {}",
+        json!({"case":"status-tokens","observed":tokens})
+    );
+
+    let retained = ResearchQuery {
+        engine_coverage: [Some("ok"), Some("timeout"), None]
+            .map(|status| EngineCoverage {
+                status: status.map(str::to_owned),
+                failure_class: status.map(str::to_owned),
+                ..Default::default()
+            })
+            .to_vec(),
+        ..Default::default()
+    };
+    let wire = ssx_json::to_value(&retained).unwrap();
+    let tokens = wire["engine_coverage"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["status"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(tokens, [json!("ok"), json!("timeout"), Value::Null]);
+    assert_eq!(
+        ssx_json::from_value::<ResearchQuery>(wire).unwrap(),
+        retained
+    );
+    println!(
+        "W03_O05_RESEARCH {}",
+        json!({"case":"retained-tokens","observed":tokens})
+    );
+
+    let fixtures = [
+        (Some("ok"), 3, false, true, "successful", Some("ok")),
+        (Some("ok"), 0, false, true, "empty", Some("ok")),
+        (
+            Some("rate_limited"),
+            0,
+            false,
+            true,
+            "failed",
+            Some("rate_limited"),
+        ),
+        (Some("blocked"), 0, false, true, "failed", Some("blocked")),
+        (Some("error"), 0, false, true, "failed", Some("error")),
+        (Some("timeout"), 0, false, true, "failed", Some("timeout")),
+        (
+            Some("ok"),
+            0,
+            true,
+            true,
+            "unavailable",
+            Some("auth_required"),
+        ),
+        (None, 0, false, false, "not-selected", None),
+    ];
+    let outcomes = fixtures.map(|(status, count, missing, dispatched, bucket, token)| {
+        let actual = classify_coverage("e".into(), dispatched, status, count, missing);
+        assert_eq!(actual.bucket, bucket);
+        assert_eq!(actual.failure_class.as_deref(), token);
+        json!([actual.bucket, actual.failure_class])
+    });
+    println!(
+        "W03_O05_RESEARCH {}",
+        json!({"case":"outcome-join","observed":outcomes})
+    );
+
+    let missing = classify_coverage("hibp".into(), true, Some("ok"), 5, true);
+    assert_eq!(missing.bucket, "unavailable");
+    assert_eq!(missing.status.as_deref(), Some("ok"));
+    assert_eq!(missing.failure_class.as_deref(), Some("auth_required"));
+    assert_eq!(missing.result_count, 5);
+    println!(
+        "W03_O05_RESEARCH {}",
+        json!({"case":"credential-precedence","observed":missing})
+    );
+
+    let first = classify_coverage("e".into(), true, Some("error"), 0, false);
+    let second = classify_coverage("e".into(), true, Some("error"), 0, false);
+    assert_eq!(first, second);
+    assert_eq!(first.bucket, "failed");
+    assert_eq!(first.failure_class.as_deref(), Some("error"));
+    println!(
+        "W03_O05_RESEARCH {}",
+        json!({"case":"deterministic-join","observed":[first,second]})
+    );
+
+    let summarize = |case, inputs: &[(Option<&str>, u64, bool, bool)], expected: [u64; 6]| {
+        let rows = inputs
+            .iter()
+            .enumerate()
+            .map(|(i, &(status, count, missing, dispatched))| {
+                classify_coverage(format!("e{i}"), dispatched, status, count, missing)
+            })
+            .collect::<Vec<_>>();
+        let summary = summarize_coverage(&rows).unwrap();
+        let buckets = [
+            summary.successful,
+            summary.empty,
+            summary.failed,
+            summary.unavailable,
+            summary.not_selected,
+        ];
+        assert_eq!(buckets.iter().sum::<u64>(), rows.len() as u64);
+        assert_eq!(buckets[..4].iter().sum::<u64>(), summary.attempted);
+        assert_eq!(
+            [
+                buckets[0],
+                buckets[1],
+                buckets[2],
+                buckets[3],
+                buckets[4],
+                summary.attempted
+            ],
+            expected
+        );
+        println!(
+            "W03_O05_RESEARCH {}",
+            json!({"case":case,"observed":summary})
+        );
+    };
+    summarize(
+        "summary-attempts",
+        &[
+            (Some("ok"), 3, false, true),
+            (Some("ok"), 0, false, true),
+            (Some("rate_limited"), 0, false, true),
+            (Some("ok"), 0, true, true),
+            (None, 0, false, false),
+            (Some("error"), 0, false, true),
+        ],
+        [1, 1, 2, 1, 1, 5],
+    );
+    summarize(
+        "summary-disjoint",
+        &[
+            (Some("ok"), 0, false, true),
+            (Some("rate_limited"), 0, false, true),
+            (Some("blocked"), 0, false, true),
+            (Some("error"), 0, false, true),
+            (Some("timeout"), 0, false, true),
+            (None, 0, false, false),
+        ],
+        [0, 1, 4, 0, 1, 5],
+    );
+    summarize("summary-empty", &[], [0; 6]);
 }
 
 #[test]

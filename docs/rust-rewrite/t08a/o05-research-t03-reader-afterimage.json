@@ -1,0 +1,19 @@
+{
+  "path": "docs/rust-rewrite/t03/source-successor-v1.rs",
+  "current_bytes": 58167,
+  "current_sha256": "5074bfc013ead29d7a983cb6c10dd5435d8a46d75af1390755450e38cd02b327",
+  "prior_bytes": 57500,
+  "prior_sha256": "a918266caf5c8fcfd6f3f07cccd2d82a84b1e8bfcb1efcd8505d2fa5a8b8eb20",
+  "spans": [
+    {
+      "at": 7109,
+      "current": "const O05_RESEARCH_SNAPSHOT_SOURCE: &str = include_str!(\"o05-research-query-id-afterimage.json\");\nconst O05_RESEARCH_SNAPSHOT_SHA: &str =\n    \"56ddcdc2b7a63abbf8c8bc9552d2464ddfff19997d4401d45cce00717dd824f6\";\nconst O05_RESEARCH_SNAPSHOT_PATH: &str = \"crates/ssx-mcp/src/search_surface/mod.rs\";\n",
+      "prior": ""
+    },
+    {
+      "at": 40241,
+      "current": "    } else if path == O05_RESEARCH_SNAPSHOT_PATH {\n        let (physical, mode) = bounded_source_reader::bounded_read(root, path, LIMIT)?;\n        let logical = rmcp_source_afterimage::prior(\n            O05_RESEARCH_SNAPSHOT_SOURCE,\n            O05_RESEARCH_SNAPSHOT_SHA,\n            path,\n            &physical,\n            mode,\n        )?;\n        (physical, logical)\n",
+      "prior": ""
+    }
+  ]
+}

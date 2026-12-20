@@ -6,7 +6,8 @@ Valkey image containing saved definitions, report and baseline state, event
 streams and acknowledgements, and staged records, indexes and admission
 mappings. It compares research and snapshot state when those keys also occur
 in the image. Both profiles use an owner-only workspace and a pinned disposable
-Valkey process with a private Unix socket.
+Valkey process with a private Unix socket. The [mixed-state profile](mixed-operator.md) adds
+co-located retained receipts, audit, caches and authority drain controls.
 
 Use the same command arguments and file modes as the research profile, with a
 `workflows` prefix for all five commands.

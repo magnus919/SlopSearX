@@ -28,6 +28,14 @@ enum Profile {
     Research,
     #[serde(rename = "saved-staged-workflows-v1")]
     Workflows,
+    #[serde(rename = "mixed-state-v1")]
+    Mixed,
+}
+#[cfg(unix)]
+impl Profile {
+    fn workflows(self) -> bool {
+        matches!(self, Self::Workflows | Self::Mixed)
+    }
 }
 #[cfg(unix)]
 const USAGE: &str = "\
@@ -40,7 +48,8 @@ Usage:
 
 Use owner-only WORKSPACE (0700) and owner-only input files (0600).
 Artifact arguments are file names in WORKSPACE. DIRECTION is forward or rollback.
-Prefix a command with 'workflows' to select the saved/staged workflow profile.
+Prefix a command with 'workflows' for saved/staged workflows or 'mixed' for
+the bounded mixed-state profile.
 Use the same profile throughout the checkpoint lifecycle.
 Inputs must be captured after all writers drain. These commands use private
 offline copies and never promote a checkpoint.
@@ -324,10 +333,10 @@ fn migrate(
 
 #[cfg(unix)]
 fn run(args: &[&OsStr]) -> Result<Qualified> {
-    let (profile, args) = if args.first().is_some_and(|name| *name == "workflows") {
-        (Profile::Workflows, &args[1..])
-    } else {
-        (Profile::Research, args)
+    let (profile, args) = match args.first().and_then(|name| name.to_str()) {
+        Some("workflows") => (Profile::Workflows, &args[1..]),
+        Some("mixed") => (Profile::Mixed, &args[1..]),
+        _ => (Profile::Research, args),
     };
     let [
         name,
@@ -441,7 +450,7 @@ fn main() -> ExitCode {
                 "observations": output.summary,
                 "aliases_added": output.aliases_added,
             });
-            if output.profile == Profile::Workflows {
+            if output.profile.workflows() {
                 receipt["acknowledgement_aliases_projected"] =
                     serde_json::json!(output.acknowledgement_aliases_projected);
             }

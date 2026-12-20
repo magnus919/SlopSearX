@@ -106,6 +106,8 @@ sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
     if [[ "$5" == research-operator ]]; then
       "$2" --exact operator_case::workflows::workflow_checkpoint_operator_keeps_latest_writes \
         --ignored --show-output --test-threads=1
+      "$2" --exact operator_case::mixed::mixed_checkpoint_operator_preserves_dispositions \
+        --ignored --show-output --test-threads=1
     fi
   ' bash "$host_net" "$test_bin" "$test_name" "$runner_uid" "$suffix" | tee "$evidence/G04-$suffix.log"
 test "$(grep -Fxc "test $test_name ... ok" "$evidence/G04-$suffix.log")" = 1
@@ -145,6 +147,50 @@ if [[ "$suffix" == research-operator ]]; then
       | {source:$source,test_sha256:$test_sha256,valkey_sha256:$valkey_sha256,
          network_namespace:"loopback-interface-only",scope:.scope,result:.}
     ' > "$evidence/G04-workflow-operator.json"
+  mixed_test=operator_case::mixed::mixed_checkpoint_operator_preserves_dispositions
+  test "$(grep -Fxc "test $mixed_test ... ok" "$evidence/G04-$suffix.log")" = 1
+  test "$(grep -c '^G04_MIXED_OPERATOR ' "$evidence/G04-$suffix.log")" = 1
+  sed -n 's/^G04_MIXED_OPERATOR //p' "$evidence/G04-$suffix.log" | jq -e \
+    --arg source "$GITHUB_SHA" --arg test_sha256 "$test_sha256" --arg operator_sha256 "$operator_sha256" \
+    --arg valkey_sha256 "$SLOPSEARX_TEST_VALKEY_SERVER_SHA256" '
+      select(.schema == "g04-mixed-operator/1" and .scope == "private-mixed-state-checkpoint"
+        and .operator_sha256 == $operator_sha256 and .external_provider_calls == 0
+        and .production_promotion == false and .unknown_charged_attempts == 1
+        and .forward.observations.mixed == .source.observations.mixed
+        and .reverse.observations.mixed == .latest.observations.mixed
+        and .forward.aliases_added == 1 and .reverse.aliases_added == 1
+        and .forward.acknowledgement_aliases_projected == 1
+        and .reverse.acknowledgement_aliases_projected == 1
+        and .rollback_native_mutation_replay == true
+        and .writer_contest.first_process_reserved == true
+        and .writer_contest.owner_terminated_by_signal == 9
+        and .writer_contest.competing_process_denied_before_kill == true
+        and .writer_contest.competing_process_denied_after_kill == true
+        and .disconnections == {old:true,native:true,reverse:true}
+        and (.generation_roles | keys) == ["native","native_after_restart","old","reverse","reverse_after_restart"]
+        and (.generation_roles | [.[]] | unique | length) == 5
+        and (.retrieval_score_projections | map(.direction)) == ["down","up"]
+        and .source.observations.mixed.retained_receipts_without_snapshot == 1
+        and .latest.observations.mixed.retained_receipts_without_snapshot == 1
+        and (.retained_after_physical_expiry_reader_input.physical_deadlines | length) == 4
+        and (.prepublication_interruption as $interrupted
+          | $interrupted.operator_signal == 9
+          and $interrupted.output_absent_before_kill and $interrupted.output_absent_after_kill
+          and $interrupted.input_capsule_sha256 == .latest.sha256
+          and $interrupted.input_capsule_after_sha256 == .latest.sha256
+          and ($interrupted.source_rdb_sha256 | test("^[0-9a-f]{64}$"))
+          and $interrupted.source_rdb_after_sha256 == $interrupted.source_rdb_sha256
+          and $interrupted.private_projection.status == "inspected"
+          and $interrupted.private_projection.authority == "offline_nonpromoting"
+          and $interrupted.private_projection.scope == "mixed-state-v1"
+          and ($interrupted.private_projection.sha256 | test("^[0-9a-f]{64}$"))
+          and $interrupted.private_projection.sha256 != $interrupted.source_rdb_sha256
+          and $interrupted.private_projection.observations == .reverse.observations)
+        and (.controls | length) == 21
+        and (.controls | index("prepublication_interruption_retry")) != null)
+      | {source:$source,test_sha256:$test_sha256,valkey_sha256:$valkey_sha256,
+         network_namespace:"loopback-interface-only",scope:.scope,result:.}
+    ' > "$evidence/G04-mixed-operator.json"
 else
   sed -n "s/^$marker //p" "$evidence/G04-$suffix.log" | jq -e \
     --arg schema "$schema" --arg scope "$scope" --arg source "$GITHUB_SHA" --arg test_sha256 "$test_sha256" \

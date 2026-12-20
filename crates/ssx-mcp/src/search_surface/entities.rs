@@ -29,7 +29,7 @@ pub(super) fn read(s: &SearchSnapshot, page: i64, start: usize, size: usize, ver
             v
         })
         .collect();
-    let mut out = json!({"contract":"slopsearx.entity_groups","version":version,"cursor":s.id().as_str(),"query":s.query(),"page":page,"entities":selected,"meta":{"total_entities":total,"total_results":s.total(),"unresolved_entities":unresolved,"has_more":start.saturating_add(size)<total,"query_id":s.query_id().as_str(),"note":"Entity identity is source-reported, not independent corroboration or verification."}});
+    let mut out = json!({"contract":"slopsearx.entity_groups","version":version,"cursor":s.id().as_str(),"query":s.query(),"page":page,"entities":selected,"meta":{"total_entities":total,"total_results":s.total(),"unresolved_entities":unresolved,"has_more":start.saturating_add(size)<total,"query_id":super::results::snapshot_query_id(s),"note":"Entity identity is source-reported, not independent corroboration or verification."}});
     if version == 2 {
         out["relationships"] = json!(edges.into_values().collect::<Vec<_>>());
     }
