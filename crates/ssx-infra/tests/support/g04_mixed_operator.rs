@@ -44,7 +44,7 @@ use ssx_infra::{
 };
 use std::{
     collections::BTreeMap,
-    os::unix::process::CommandExt as _,
+    os::unix::process::{CommandExt as _, ExitStatusExt as _},
     process::{Child, ExitStatus},
     time::Instant,
 };
@@ -221,7 +221,6 @@ async fn interrupt_writer(
     research: &ResearchStore,
     workspace: &Workspace,
 ) -> Value {
-    use std::os::unix::process::ExitStatusExt as _;
     let mut nonce = [0_u8; 24];
     aws_lc_rs::rand::fill(&mut nonce).unwrap();
     let nonce = hash(&nonce);
