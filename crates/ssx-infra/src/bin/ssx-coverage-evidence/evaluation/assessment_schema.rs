@@ -119,22 +119,21 @@ fn validate(value: &Value, schema: &Value, root: &Value, depth: usize) -> Result
         if !within(text.chars().count(), schema, "minLength", "maxLength") {
             return Err("assessment output text length mismatch".into());
         }
-        if let Some(pattern) = schema.get("pattern") {
-            if pattern != "^[0-9a-f]{64}$" || !super::host::is_sha256(text) {
-                return Err("assessment output digest pattern mismatch".into());
-            }
+        if let Some(pattern) = schema.get("pattern")
+            && (pattern != "^[0-9a-f]{64}$" || !super::host::is_sha256(text))
+        {
+            return Err("assessment output digest pattern mismatch".into());
         }
     }
-    if let Some(number) = value.as_f64() {
-        if schema
+    if let Some(number) = value.as_f64()
+        && (schema
             .get("minimum")
             .is_some_and(|min| min.as_f64().is_none_or(|min| number < min))
             || schema
                 .get("maximum")
-                .is_some_and(|max| max.as_f64().is_none_or(|max| number > max))
-        {
-            return Err("assessment output number is outside the allowed range".into());
-        }
+                .is_some_and(|max| max.as_f64().is_none_or(|max| number > max)))
+    {
+        return Err("assessment output number is outside the allowed range".into());
     }
     Ok(())
 }
