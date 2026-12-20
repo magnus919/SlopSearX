@@ -646,7 +646,7 @@ fn hash(raw: &[u8]) -> String {
 }
 pub(super) fn physical_bytes(path: &str, expected: usize) -> usize {
     match (path, expected) {
-        (PATH, PRIOR_BYTES) => W10_STORAGE_CATALOG_BYTES,
+        (PATH, PRIOR_BYTES) => O05_RECONCILIATION_CATALOG_BYTES,
         (CI_WORKFLOW_PATH, AUDITED_CI_WORKFLOW_BYTES) => O05_BROWSER_CI_BYTES,
         _ => expected,
     }
@@ -669,6 +669,23 @@ fn reverse_integration_edits(
         return Err("O02 CI successor: exact reconstructed predecessor required".into());
     }
     Ok(raw)
+}
+
+const O05_RECONCILIATION_CATALOG_BYTES: usize = 305532;
+const O05_RECONCILIATION_CATALOG_SHA: &str =
+    "48f94cda6b887f059ace5c0f0fda3a4457559fa94f55077416d89987fb3bb57d";
+const O05_RECONCILIATION_CATALOG_EDITS: &[(usize, usize)] =
+    &[(77016, 321), (78455, 46), (244680, 269), (260500, 271)];
+
+fn o05_reconciliation_catalog_prior(raw: Vec<u8>) -> Result<Vec<u8>> {
+    reverse_integration_edits(
+        raw,
+        O05_RECONCILIATION_CATALOG_BYTES,
+        O05_RECONCILIATION_CATALOG_SHA,
+        W10_STORAGE_CATALOG_BYTES,
+        W10_STORAGE_CATALOG_SHA,
+        O05_RECONCILIATION_CATALOG_EDITS,
+    )
 }
 
 const O05_BROWSER_CATALOG_BYTES: usize = 303320;
@@ -1275,6 +1292,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
+    let raw = o05_reconciliation_catalog_prior(raw)?;
     let raw = w10_storage_catalog_prior(raw)?;
     let raw = o05_browser_catalog_prior(g04_operator_catalog_prior(raw)?)?;
     let raw = g04_final_catalog_prior(raw)?;
@@ -1423,6 +1441,17 @@ pub(super) fn controls(root: &std::path::Path) {
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
     let current_width = raw.len();
+    let before_reconciliation = o05_reconciliation_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_reconciliation), W10_STORAGE_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_reconciliation.clone()).is_err());
+    for position in
+        std::iter::once(0).chain(O05_RECONCILIATION_CATALOG_EDITS.iter().map(|edit| edit.0))
+    {
+        let mut drift = raw.clone();
+        drift[position] ^= 1;
+        assert!(o05_reconciliation_catalog_prior(drift).is_err());
+    }
+    let raw = before_reconciliation;
     let before_storage = w10_storage_catalog_prior(raw.clone()).unwrap();
     assert_eq!(hash(&before_storage), G04_OPERATOR_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_storage.clone()).is_err());
