@@ -1,4 +1,4 @@
-//! Offline operator for one approved Valkey compatibility profile.
+//! Offline operator for bounded Valkey compatibility profiles.
 #[cfg(unix)]
 mod private;
 #[cfg(unix)]
@@ -22,7 +22,13 @@ use std::{
 };
 
 #[cfg(unix)]
-const PROFILE: &str = "research-snapshot-v1";
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
+enum Profile {
+    #[serde(rename = "research-snapshot-v1")]
+    Research,
+    #[serde(rename = "saved-staged-workflows-v1")]
+    Workflows,
+}
 #[cfg(unix)]
 const USAGE: &str = "\
 Usage:
@@ -34,6 +40,8 @@ Usage:
 
 Use owner-only WORKSPACE (0700) and owner-only input files (0600).
 Artifact arguments are file names in WORKSPACE. DIRECTION is forward or rollback.
+Prefix a command with 'workflows' to select the saved/staged workflow profile.
+Use the same profile throughout the checkpoint lifecycle.
 Inputs must be captured after all writers drain. These commands use private
 offline copies and never promote a checkpoint.
 ";
@@ -72,13 +80,20 @@ struct Lineage {
     input_capsule_sha256: String,
     direction: Direction,
     aliases_added: usize,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    acknowledgement_aliases_projected: usize,
+}
+
+#[cfg(unix)]
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 #[cfg(unix)]
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Capsule {
-    profile: String,
+    profile: Profile,
     checkpoint_sha256: String,
     checkpoint_base64: String,
     observations: Summary,
@@ -89,7 +104,7 @@ struct Capsule {
 impl Capsule {
     fn new(raw: &[u8], census: &Census, lineage: Option<Lineage>) -> Self {
         Self {
-            profile: PROFILE.to_owned(),
+            profile: census.profile,
             checkpoint_sha256: hash(raw),
             checkpoint_base64: STANDARD.encode(raw),
             observations: census.summary(),
@@ -97,10 +112,10 @@ impl Capsule {
         }
     }
 
-    fn decode(bytes: &[u8]) -> Result<(Self, Vec<u8>)> {
+    fn decode(bytes: &[u8], profile: Profile) -> Result<(Self, Vec<u8>)> {
         let capsule: Self =
             serde_json::from_slice(bytes).map_err(|_| Failure("invalid_capsule"))?;
-        if capsule.profile != PROFILE
+        if capsule.profile != profile
             || capsule.lineage.as_ref().is_some_and(|lineage| {
                 input_hash(OsStr::new(&lineage.input_capsule_sha256)).is_err()
             })
@@ -129,9 +144,10 @@ impl Capsule {
         workspace: &Workspace,
         binary: &ValkeyBinary,
         bytes: &[u8],
+        profile: Profile,
     ) -> Result<(Self, Census)> {
-        let (capsule, raw) = Self::decode(bytes)?;
-        let census = inspect(workspace, binary, &raw)?;
+        let (capsule, raw) = Self::decode(bytes, profile)?;
+        let census = inspect(workspace, binary, &raw, profile)?;
         if census.summary() != capsule.observations {
             return Err(Failure("capsule_inventory_differs"));
         }
@@ -140,9 +156,14 @@ impl Capsule {
 }
 
 #[cfg(unix)]
-fn inspect(workspace: &Workspace, binary: &ValkeyBinary, raw: &[u8]) -> Result<Census> {
+fn inspect(
+    workspace: &Workspace,
+    binary: &ValkeyBinary,
+    raw: &[u8],
+    profile: Profile,
+) -> Result<Census> {
     let store = Store::start(workspace, binary, raw)?;
-    let census = Census::capture(&mut store.connection()?)?;
+    let census = Census::capture(&mut store.connection()?, profile)?;
     store.stop()?;
     Ok(census)
 }
@@ -192,10 +213,12 @@ fn action<'a>(name: &OsStr, trailing: &[&'a OsStr]) -> Result<Action<'a>> {
 
 #[cfg(unix)]
 struct Qualified {
+    profile: Profile,
     status: &'static str,
     sha256: String,
     summary: Summary,
     aliases_added: usize,
+    acknowledgement_aliases_projected: usize,
 }
 
 #[cfg(unix)]
@@ -207,20 +230,24 @@ fn verify_projection(
     candidate: &[u8],
     status: &'static str,
 ) -> Result<Qualified> {
-    let (capsule, census) = Capsule::validate(workspace, binary, candidate)?;
+    let (capsule, census) = Capsule::validate(workspace, binary, candidate, source.profile)?;
     if capsule.lineage.as_ref() != Some(expected_lineage) {
         return Err(Failure("checkpoint_lineage_mismatch"));
     }
-    let migration = source.migration(expected_lineage.direction);
-    if migration.count() != expected_lineage.aliases_added {
+    let migration = source.migration(expected_lineage.direction)?;
+    if migration.count() != expected_lineage.aliases_added
+        || migration.acknowledgement_count() != expected_lineage.acknowledgement_aliases_projected
+    {
         return Err(Failure("checkpoint_lineage_mismatch"));
     }
     migration.reconcile(&census)?;
     Ok(Qualified {
+        profile: census.profile,
         status,
         sha256: hash(candidate),
         summary: census.summary(),
         aliases_added: migration.count(),
+        acknowledgement_aliases_projected: migration.acknowledgement_count(),
     })
 }
 
@@ -231,19 +258,21 @@ fn migrate(
     input: &[u8],
     direction: Direction,
     output: &OsStr,
+    profile: Profile,
 ) -> Result<Qualified> {
-    let (capsule, raw) = Capsule::decode(input)?;
+    let (capsule, raw) = Capsule::decode(input, profile)?;
     let isolated = Store::start(workspace, binary, &raw)?;
     let mut connection = isolated.connection()?;
-    let original = Census::capture(&mut connection)?;
+    let original = Census::capture(&mut connection, profile)?;
     if original.summary() != capsule.observations {
         return Err(Failure("capsule_inventory_differs"));
     }
-    let migration = original.migration(direction);
+    let migration = original.migration(direction)?;
     let lineage = Lineage {
         input_capsule_sha256: hash(input),
         direction,
         aliases_added: migration.count(),
+        acknowledgement_aliases_projected: migration.acknowledgement_count(),
     };
     let verify_existing = |bytes: &[u8]| {
         let output = verify_projection(
@@ -269,7 +298,7 @@ fn migrate(
     }
 
     migration.apply(&mut connection)?;
-    let changed = Census::capture(&mut connection)?;
+    let changed = Census::capture(&mut connection, profile)?;
     migration.reconcile(&changed)?;
     let checkpoint = isolated.checkpoint(&mut connection)?;
     isolated.stop()?;
@@ -295,6 +324,11 @@ fn migrate(
 
 #[cfg(unix)]
 fn run(args: &[&OsStr]) -> Result<Qualified> {
+    let (profile, args) = if args.first().is_some_and(|name| *name == "workflows") {
+        (Profile::Workflows, &args[1..])
+    } else {
+        (Profile::Research, args)
+    };
     let [
         name,
         root,
@@ -318,7 +352,7 @@ fn run(args: &[&OsStr]) -> Result<Qualified> {
     let bytes = verified_input(&workspace, input, input_hash(digest)?, limit)?;
     match command {
         Action::Inspect | Action::Export(_) => {
-            let census = inspect(&workspace, &binary, &bytes)?;
+            let census = inspect(&workspace, &binary, &bytes, profile)?;
             if let Action::Export(output) = command {
                 let data = Capsule::new(&bytes, &census, None).encode()?;
                 binary.verify()?;
@@ -326,31 +360,37 @@ fn run(args: &[&OsStr]) -> Result<Qualified> {
                     return Err(Failure("output_exists"));
                 }
                 Ok(Qualified {
+                    profile,
                     status: "exported",
                     sha256: hash(&data),
                     summary: census.summary(),
                     aliases_added: 0,
+                    acknowledgement_aliases_projected: 0,
                 })
             } else {
                 Ok(Qualified {
+                    profile,
                     status: "inspected",
                     sha256: hash(&bytes),
                     summary: census.summary(),
                     aliases_added: 0,
+                    acknowledgement_aliases_projected: 0,
                 })
             }
         }
         Action::Validate => {
-            let (_, census) = Capsule::validate(&workspace, &binary, &bytes)?;
+            let (_, census) = Capsule::validate(&workspace, &binary, &bytes, profile)?;
             Ok(Qualified {
+                profile,
                 status: "validated",
                 sha256: hash(&bytes),
                 summary: census.summary(),
                 aliases_added: 0,
+                acknowledgement_aliases_projected: 0,
             })
         }
         Action::Migrate(direction, output) => {
-            migrate(&workspace, &binary, &bytes, direction, output)
+            migrate(&workspace, &binary, &bytes, direction, output, profile)
         }
         Action::Reconcile(output, output_digest) => {
             let candidate = verified_input(
@@ -359,14 +399,14 @@ fn run(args: &[&OsStr]) -> Result<Qualified> {
                 input_hash(output_digest)?,
                 CAPSULE_LIMIT,
             )?;
-            let (capsule, _) = Capsule::decode(&candidate)?;
+            let (capsule, _) = Capsule::decode(&candidate, profile)?;
             let lineage = capsule
                 .lineage
                 .ok_or(Failure("checkpoint_lineage_missing"))?;
             if lineage.input_capsule_sha256 != hash(&bytes) {
                 return Err(Failure("checkpoint_lineage_mismatch"));
             }
-            let (_, source) = Capsule::validate(&workspace, &binary, &bytes)?;
+            let (_, source) = Capsule::validate(&workspace, &binary, &bytes, profile)?;
             verify_projection(
                 &workspace,
                 &binary,
@@ -393,17 +433,19 @@ fn main() -> ExitCode {
         .collect::<Vec<_>>();
     match run(&args) {
         Ok(output) => {
-            println!(
-                "{}",
-                serde_json::json!({
-                    "status": output.status,
-                    "scope": PROFILE,
-                    "authority": "offline_nonpromoting",
-                    "sha256": output.sha256,
-                    "observations": output.summary,
-                    "aliases_added": output.aliases_added,
-                })
-            );
+            let mut receipt = serde_json::json!({
+                "status": output.status,
+                "scope": output.profile,
+                "authority": "offline_nonpromoting",
+                "sha256": output.sha256,
+                "observations": output.summary,
+                "aliases_added": output.aliases_added,
+            });
+            if output.profile == Profile::Workflows {
+                receipt["acknowledgement_aliases_projected"] =
+                    serde_json::json!(output.acknowledgement_aliases_projected);
+            }
+            println!("{receipt}");
             ExitCode::SUCCESS
         }
         Err(Failure(reason)) => {

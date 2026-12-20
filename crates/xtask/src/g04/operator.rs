@@ -1,25 +1,39 @@
-//! Native command-level proof for the first offline G04 migration profile.
+//! Native command-level proof for the offline G04 migration profiles.
 use super::{digest, saved_events::valid_checkpoint};
 use crate::{Result, command};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, path::Path};
 
 const TEST: &str = "operator_case::research_checkpoint_operator_keeps_latest_writes";
+const WORKFLOW_TEST: &str =
+    "operator_case::workflows::workflow_checkpoint_operator_keeps_latest_writes";
 const PATHS: &[&str] = &[
     "crates/ssx-infra/src/bin/ssx-state-migrate/main.rs",
     "crates/ssx-infra/src/bin/ssx-state-migrate/private.rs",
     "crates/ssx-infra/src/bin/ssx-state-migrate/research.rs",
+    "crates/ssx-infra/src/bin/ssx-state-migrate/workflows.rs",
+    "crates/ssx-infra/src/bin/ssx-state-migrate/workflow_acknowledgements.rs",
     "crates/ssx-infra/tests/g04_research.rs",
     "crates/ssx-infra/tests/support/g04_research_operator.rs",
     "crates/ssx-infra/tests/support/g04_persistent_valkey.rs",
+    "crates/ssx-infra/tests/support/g04_workflow_operator.rs",
+    "crates/ssx-infra/tests/support/g04_identity_qualify.sh",
     "crates/ssx-infra/src/valkey/scripts/research_idempotent_create_script.lua",
     "crates/ssx-infra/src/valkey/research.rs",
     "crates/ssx-infra/src/valkey/snapshot.rs",
     "crates/ssx-infra/src/valkey/keys.rs",
     "crates/ssx-domain/src/research.rs",
+    "crates/ssx-domain/src/saved.rs",
+    "crates/ssx-domain/src/staged.rs",
+    "crates/ssx-infra/src/valkey/saved.rs",
+    "crates/ssx-infra/src/valkey/saved/events.rs",
+    "crates/ssx-infra/src/valkey/staged.rs",
+    "crates/ssx-infra/src/valkey/scripts/staged_admit_script.lua",
+    "docs/rust-rewrite/g04/saved-legacy-ack.lua",
     "crates/ssx-domain/src/storage/snapshot.rs",
     "crates/xtask/src/g04/operator.rs",
     "docs/rust-rewrite/g04/research-operator.md",
+    "docs/rust-rewrite/g04/workflow-operator.md",
 ];
 type Pins = BTreeMap<&'static str, String>;
 
@@ -47,7 +61,7 @@ pub(super) fn revalidate(root: &Path, expected: &Pins) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn execute(root: &Path, pins: &Pins, records: &mut Vec<Value>) -> Result<Value> {
+pub(super) fn execute(root: &Path, pins: &Pins, records: &mut Vec<Value>) -> Result<[Value; 2]> {
     let legacy_sha = &pins[super::LEGACY_SCRIPT];
     let stdout = command(
         root,
@@ -59,11 +73,10 @@ pub(super) fn execute(root: &Path, pins: &Pins, records: &mut Vec<Value>) -> Res
             "ssx-infra",
             "--test",
             "g04_research",
-            TEST,
+            "operator_case::",
             "--",
             "--show-output",
             "--include-ignored",
-            "--exact",
             "--test-threads=1",
         ],
         records,
@@ -93,7 +106,11 @@ pub(super) fn execute(root: &Path, pins: &Pins, records: &mut Vec<Value>) -> Res
     if validate(&reader_tamper, legacy_sha).is_ok() {
         return Err("G04 operator validator accepted changed legacy-reader bytes".into());
     }
-    Ok(json!({"role":"g04-executed-offline-research-operator","test":TEST,"receipt":receipt}))
+    let workflows = workflow_receipt(&stdout, &receipt)?;
+    Ok([
+        json!({"role":"g04-executed-offline-research-operator","test":TEST,"receipt":receipt}),
+        json!({"role":"g04-executed-offline-workflow-operator","test":WORKFLOW_TEST,"receipt":workflows}),
+    ])
 }
 
 fn validate(value: &Value, legacy_sha: &str) -> Result<()> {
@@ -172,6 +189,120 @@ fn validate(value: &Value, legacy_sha: &str) -> Result<()> {
         return Err(
             "G04 operator receipt differs from the required offline migration rehearsal".into(),
         );
+    }
+    Ok(())
+}
+
+fn workflow_receipt(stdout: &str, research: &Value) -> Result<Value> {
+    let mut lines = stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("G04_WORKFLOW_OPERATOR "));
+    let raw = lines
+        .next()
+        .ok_or("G04 workflow operator receipt missing")?;
+    if lines.next().is_some()
+        || stdout
+            .lines()
+            .filter(|line| *line == format!("test {WORKFLOW_TEST} ... ok"))
+            .count()
+            != 1
+    {
+        return Err("G04 workflow operator execution inventory differs".into());
+    }
+    let receipt: Value = serde_json::from_str(raw).map_err(|error| error.to_string())?;
+    validate_workflow(&receipt, research)?;
+    let mut stale = receipt.clone();
+    stale["legacy_reader_input"]["ack_absolute_expiry_ms"] = json!(1);
+    if validate_workflow(&stale, research).is_ok() {
+        return Err("G04 workflow operator accepted an invalid acknowledgement horizon".into());
+    }
+    Ok(receipt)
+}
+
+fn validate_workflow(receipt: &Value, research: &Value) -> Result<()> {
+    let reader = &receipt["legacy_reader_input"];
+    let checkpoint = json!({
+        "checkpoint_hex": reader["checkpoint_hex"],
+        "checkpoint_sha256": receipt["rollback_checkpoint_sha256"],
+    });
+    let observed = reader["observed_wall_seconds"]
+        .as_f64()
+        .filter(|time| time.is_finite() && *time > 0.0)
+        .ok_or("G04 workflow reader clock missing")?;
+    let deadlines = [
+        "ack_absolute_expiry_ms",
+        "staged_absolute_expiry_ms",
+        "report_absolute_expiry_ms",
+    ];
+    let times = [
+        "legacy_checkpoint_us",
+        "forward_restore_us",
+        "native_checkpoint_us",
+        "rollback_restore_us",
+        "restart_us",
+    ];
+    let pins = [
+        &reader["staged_payload_sha256"],
+        &reader["report_payload_sha256"],
+        &receipt["latest_inventory_sha256"],
+    ];
+    if receipt["schema"] != "g04-workflow-operator/1"
+        || receipt["scope"] != "private-saved-staged-workflows"
+        || receipt["operator_sha256"] != research["operator_sha256"]
+        || receipt["forward_acknowledgements"] != 1
+        || receipt["rollback_acknowledgements"] != 1
+        || receipt["external_provider_calls"] != 0
+        || receipt["production_promotion"] != false
+        || receipt["legacy_writer_started_on_rollback"] != false
+        || !valid_checkpoint(&checkpoint)
+        || !deadlines.into_iter().all(|key| {
+            reader[key]
+                .as_i64()
+                .is_some_and(|ms| ms as f64 > observed * 1000.0)
+        })
+        || !times.into_iter().all(|key| {
+            receipt[key]
+                .as_u64()
+                .is_some_and(|us| us > 0 && us <= 60_000_000)
+        })
+        || !pins.into_iter().all(|pin| {
+            pin.as_str().is_some_and(|value| {
+                value.len() == 64
+                    && value
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            })
+        })
+        || receipt["controls"]
+            != json!([
+                "exclusive_generation_reap",
+                "stale_disconnected_writer_denied",
+                "saved_report_to_staged_links",
+                "duplicate_saved_publish_denied",
+                "duplicate_staged_save_denied",
+                "active_staged_owner_refused",
+                "rollback_with_active_owner_refused",
+                "discard_older_checkpoint_refused",
+                "lost_response_retry",
+                "preserved_absolute_deadlines",
+                "persistent_tombstone_holds_legacy_writer",
+                "wrong_saved_report_revision_refused",
+                "missing_saved_report_refused",
+                "malformed_lineage_refused",
+                "null_source_status_refused",
+                "missing_source_query_refused",
+                "null_source_revision_refused",
+                "saved_fractional_producer_projection",
+                "staged_fractional_producer_projection",
+                "irreversible_adjacent_claim_precision",
+                "strict_adjacent_due_refused",
+                "strict_adjacent_report_refused",
+                "wrong_saved_projection_refused",
+                "wrong_staged_projection_refused",
+                "down_rounded_alias_outlives_target_refused"
+            ])
+    {
+        return Err("G04 workflow operator receipt differs from the required offline cases".into());
     }
     Ok(())
 }
