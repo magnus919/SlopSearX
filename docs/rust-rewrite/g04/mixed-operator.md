@@ -47,12 +47,20 @@ mutation is a retained receipt of an unresolved request. It is kept with its
 original deadline and causes command replay denial. Live research and staged
 ownership block an entire candidate export.
 
-The test interrupts the operator after durable publication and before a
-successful response. The retry must return the same candidate digest and
-reconcile against the latest export. It records elapsed forward and rollback
-microseconds through the candidate reopen and reconciliation. The
-rollback sample includes the interruption and retry. This measures fixture
-restore time without assigning a production recovery objective.
+The first rollback subprocess writes its projected RDB and reaches the
+start of independent readback. A test-only Valkey launcher pauses that
+readback, and the fixture kills the operator process group before publication.
+The selected output name stays absent, and both the source RDB and its
+exported capsule retain their exact digests. The fixture reads the surviving
+private RDB and compares its complete census with the independently verified
+result of retrying the same source and output name.
+
+That retry uses the pinned Valkey and commits the output before a second
+interruption blocks its successful response. One more invocation must return
+the same candidate digest and reconcile against the latest export. The test
+records elapsed forward and rollback microseconds through candidate reopen and
+reconciliation, including both rollback interruptions and retries. This
+measures fixture restore time without assigning a production recovery objective.
 
 ```sh
 cargo test --locked -p ssx-infra --test g04_research operator_case::mixed::mixed_checkpoint_operator_preserves_dispositions -- --show-output --include-ignored --exact --test-threads=1

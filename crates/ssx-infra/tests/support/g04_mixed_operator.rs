@@ -42,7 +42,12 @@ use ssx_infra::{
         staged::{RecordRead, StagedStore},
     },
 };
-use std::{collections::BTreeMap, time::Instant};
+use std::{
+    collections::BTreeMap,
+    os::unix::process::CommandExt as _,
+    process::{Child, ExitStatus},
+    time::Instant,
+};
 
 const OWNER: &str = "zz:g04:mixed:fixture-writer";
 const SNAP: &str = "snap-071625344352";
@@ -268,6 +273,121 @@ async fn interrupt_writer(
         "competing_process_denied_after_kill":after,
         "owner_terminated_by_signal":status.signal().unwrap(),
         "live_lease_absolute_expiry_ms":lease_expiry
+    })
+}
+
+struct OperatorGroup(Child);
+
+impl OperatorGroup {
+    fn kill(&mut self) -> std::io::Result<ExitStatus> {
+        // Negative PGID addresses only the group we created for this operator.
+        let killed = Process::new("/bin/bash")
+            .args(["-c", "kill -KILL -- \"-$1\"", "fixture-kill"])
+            .arg(self.0.id().to_string())
+            .status()?;
+        if !killed.success() {
+            return Err(std::io::Error::other(
+                "could not stop the fixture process group",
+            ));
+        }
+        self.0.wait()
+    }
+}
+
+impl Drop for OperatorGroup {
+    fn drop(&mut self) {
+        if matches!(self.0.try_wait(), Ok(None)) {
+            let _ = self.kill();
+        }
+    }
+}
+
+fn interrupt_before_publish(workspace: &Workspace) -> Value {
+    fn shell_path(path: &Path) -> String {
+        format!("'{}'", path.to_str().unwrap().replace('\'', "'\\''"))
+    }
+
+    let capsule = workspace.sha(SOURCE_CAPSULE);
+    let source = workspace.sha(LATEST);
+    let output = workspace.0.join(ROLLBACK);
+    let output_missing =
+        || fs::symlink_metadata(&output).is_err_and(|error| error.kind() == ErrorKind::NotFound);
+    let name = "validation-barrier";
+    let barrier = workspace.0.join(name);
+    let real_valkey = PathBuf::from(std::env::var_os("SLOPSEARX_TEST_VALKEY_SERVER").unwrap());
+    // The first launch is the pinned Valkey. The second receives the complete
+    // projected RDB. Pause its launch before the operator can publish the name.
+    let script = format!(
+        r#"#!/bin/sh
+set -eu
+fixture={}
+valkey={}
+if (set -C; : > "$fixture/first-launch"); then
+    exec "$valkey" "$@"
+fi
+while [ "$1" != --dir ]; do shift; done
+test -s "$2/state.rdb"
+printf '%s\n' "${{2##*/}}" > "$fixture/validation-stage.tmp"
+/bin/mv "$fixture/validation-stage.tmp" "$fixture/validation-stage"
+kill -STOP "$$"
+exit 1
+"#,
+        shell_path(&workspace.0),
+        shell_path(&real_valkey),
+    );
+    workspace.write(name, script.as_bytes());
+    fs::set_permissions(&barrier, fs::Permissions::from_mode(0o500)).unwrap();
+    let mut child = OperatorGroup(
+        workspace
+            .cmd_with_valkey(
+                "mixed:migrate",
+                SOURCE_CAPSULE,
+                &["rollback", ROLLBACK],
+                &barrier,
+                &hash(script.as_bytes()),
+            )
+            .process_group(0)
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap(),
+    );
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let stage = loop {
+        match fs::read_to_string(workspace.0.join("validation-stage")) {
+            Ok(name) => break name,
+            Err(error) if error.kind() == ErrorKind::NotFound => (),
+            Err(error) => panic!("read the candidate validation barrier: {error}"),
+        }
+        assert!(
+            child.0.try_wait().unwrap().is_none() && Instant::now() < deadline,
+            "operator did not reach candidate validation before publication"
+        );
+        thread::sleep(Duration::from_millis(15));
+    };
+    let stage = stage.trim_end_matches('\n');
+    assert!(stage.len() == 16 && stage.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    let before_kill = output_missing();
+    assert!(before_kill);
+    let signal = child.kill().unwrap().signal().unwrap();
+    assert_eq!(signal, nix::libc::SIGKILL);
+    let after_kill = output_missing();
+    assert!(after_kill);
+    let capsule_after = workspace.sha(SOURCE_CAPSULE);
+    let source_after = workspace.sha(LATEST);
+    assert_eq!(capsule, capsule_after);
+    assert_eq!(source, source_after);
+    let checkpoint = fs::read(workspace.0.join(stage).join("state.rdb")).unwrap();
+    assert_ne!(hash(&checkpoint), source);
+    let projected = "interrupted-projection.rdb";
+    workspace.write(projected, &checkpoint);
+    let inspected = workspace.run("mixed:inspect", projected, &[]);
+    assert_eq!(inspected["status"], "inspected");
+    json!({
+        "operator_signal":signal,"output_absent_before_kill":before_kill,
+        "output_absent_after_kill":after_kill,"input_capsule_sha256":capsule,
+        "input_capsule_after_sha256":capsule_after,"source_rdb_sha256":source,
+        "source_rdb_after_sha256":source_after,"private_projection":inspected
     })
 }
 
@@ -962,6 +1082,7 @@ async fn mixed_checkpoint_operator_preserves_dispositions() {
         "checkpoint_lineage_mismatch",
     );
     let start = Instant::now();
+    let prepublication = interrupt_before_publish(&workspace);
     interrupt_after_publish(&workspace, "mixed:migrate");
     let rollback_digest = workspace.sha(ROLLBACK);
     let rollback = workspace.run("mixed:migrate", SOURCE_CAPSULE, &["rollback", ROLLBACK]);
@@ -979,6 +1100,11 @@ async fn mixed_checkpoint_operator_preserves_dispositions() {
         &[ROLLBACK, &rollback_digest],
     );
     assert_eq!(rollback["observations"], reverse_receipt["observations"]);
+    assert_eq!(
+        prepublication["private_projection"]["observations"],
+        reverse_receipt["observations"]
+    );
+    assert_eq!(prepublication["input_capsule_sha256"], latest["sha256"]);
     let mut reverse = workspace.reopen(&binary, ROLLBACK);
     let rollback_us = elapsed(start);
     assert_ne!(reverse.run_id(), restarted_run);
@@ -1219,6 +1345,7 @@ async fn mixed_checkpoint_operator_preserves_dispositions() {
             "production_promotion":false,"external_provider_calls":0,
             "source":source,"forward":forward_reconciled,"latest":latest,"reverse":reverse_receipt,
             "forward_us":forward_us,"rollback_us":rollback_us,
+            "prepublication_interruption":prepublication,
             "rollback_checkpoint_sha256":hash(&reverse_checkpoint),
             "legacy_reader_input":{
                 "checkpoint_hex":persistence::checkpoint_hex(&reverse_checkpoint),
@@ -1247,7 +1374,8 @@ async fn mixed_checkpoint_operator_preserves_dispositions() {
         },
             "controls":["source_identity_refused","identity_drain_compare_failed_atomically",
                 "live_quota_refused","active_research_refused","active_staged_refused",
-                "stale_lineage_refused","lost_response_retry","wrong_retrieval_tenant_refused",
+                "stale_lineage_refused","prepublication_interruption_retry",
+                "lost_response_retry","wrong_retrieval_tenant_refused",
                 "shortened_retrieval_deadline_refused","missing_retrieval_alias_refused",
             "logical_clock_forward_and_back","mixed_tombstone_blocks_legacy_writer",
             "receipt_cjson_rounds_down","receipt_cjson_rounds_up","unexpected_receipt_score_refused",

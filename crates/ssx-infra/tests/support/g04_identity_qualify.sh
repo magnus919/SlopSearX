@@ -173,7 +173,21 @@ if [[ "$suffix" == research-operator ]]; then
         and .source.observations.mixed.retained_receipts_without_snapshot == 1
         and .latest.observations.mixed.retained_receipts_without_snapshot == 1
         and (.retained_after_physical_expiry_reader_input.physical_deadlines | length) == 4
-        and (.controls | length) == 20)
+        and (.prepublication_interruption as $interrupted
+          | $interrupted.operator_signal == 9
+          and $interrupted.output_absent_before_kill and $interrupted.output_absent_after_kill
+          and $interrupted.input_capsule_sha256 == .latest.sha256
+          and $interrupted.input_capsule_after_sha256 == .latest.sha256
+          and ($interrupted.source_rdb_sha256 | test("^[0-9a-f]{64}$"))
+          and $interrupted.source_rdb_after_sha256 == $interrupted.source_rdb_sha256
+          and $interrupted.private_projection.status == "inspected"
+          and $interrupted.private_projection.authority == "offline_nonpromoting"
+          and $interrupted.private_projection.scope == "mixed-state-v1"
+          and ($interrupted.private_projection.sha256 | test("^[0-9a-f]{64}$"))
+          and $interrupted.private_projection.sha256 != $interrupted.source_rdb_sha256
+          and $interrupted.private_projection.observations == .reverse.observations)
+        and (.controls | length) == 21
+        and (.controls | index("prepublication_interruption_retry")) != null)
       | {source:$source,test_sha256:$test_sha256,valkey_sha256:$valkey_sha256,
          network_namespace:"loopback-interface-only",scope:.scope,result:.}
     ' > "$evidence/G04-mixed-operator.json"

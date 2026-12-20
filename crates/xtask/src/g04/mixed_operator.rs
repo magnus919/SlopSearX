@@ -49,6 +49,19 @@ pub(super) fn receipt(stdout: &str, research: &Value) -> Result<Value> {
             "G04 mixed validator accepted a second writer while the old lease lived".into(),
         );
     }
+    for (field, value) in [
+        ("output_absent_after_kill", json!(false)),
+        ("source_rdb_after_sha256", json!("0".repeat(64))),
+        ("private_projection", json!(null)),
+    ] {
+        let mut tampered = result.clone();
+        tampered["prepublication_interruption"][field] = value;
+        if validate(&tampered, &research["operator_sha256"]).is_ok() {
+            return Err(
+                format!("G04 mixed validator accepted altered prepublication {field}").into(),
+            );
+        }
+    }
     Ok(json!({"role":"g04-executed-offline-mixed-operator","test":TEST,"receipt":result}))
 }
 
@@ -111,6 +124,8 @@ fn validate(result: &Value, operator_sha256: &Value) -> Result<()> {
     let source_side = side(source);
     let latest_side = side(latest);
     let historical = &result["retained_after_physical_expiry_reader_input"];
+    let interrupted = &result["prepublication_interruption"];
+    let projected = &interrupted["private_projection"];
     let stages = [source, forward, latest, reverse];
     if result["schema"] != "g04-mixed-operator/1"
         || result["scope"] != "private-mixed-state-checkpoint"
@@ -131,6 +146,19 @@ fn validate(result: &Value, operator_sha256: &Value) -> Result<()> {
         || result["writer_contest"]["live_lease_absolute_expiry_ms"]
             .as_i64()
             .is_none_or(|ms| ms <= 0)
+        || interrupted["operator_signal"] != 9
+        || interrupted["output_absent_before_kill"] != true
+        || interrupted["output_absent_after_kill"] != true
+        || interrupted["input_capsule_sha256"] != latest["sha256"]
+        || interrupted["input_capsule_after_sha256"] != latest["sha256"]
+        || !sha(&interrupted["source_rdb_sha256"])
+        || interrupted["source_rdb_sha256"] != interrupted["source_rdb_after_sha256"]
+        || projected["status"] != "inspected"
+        || projected["authority"] != "offline_nonpromoting"
+        || projected["scope"] != "mixed-state-v1"
+        || !sha(&projected["sha256"])
+        || projected["sha256"] == interrupted["source_rdb_sha256"]
+        || projected["observations"] != reverse["observations"]
         || !receipt_projections(result)
         || result["rollback_native_mutation_replay"] != true
         || !valid_checkpoint(&checkpoint)
@@ -193,6 +221,7 @@ fn validate(result: &Value, operator_sha256: &Value) -> Result<()> {
                 "active_research_refused",
                 "active_staged_refused",
                 "stale_lineage_refused",
+                "prepublication_interruption_retry",
                 "lost_response_retry",
                 "wrong_retrieval_tenant_refused",
                 "shortened_retrieval_deadline_refused",
