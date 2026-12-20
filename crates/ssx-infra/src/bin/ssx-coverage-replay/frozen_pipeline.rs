@@ -386,6 +386,7 @@ pub(super) fn consumer_cli(
 #[cfg(all(test, unix))]
 pub(super) mod tests {
     use super::*;
+    use crate::selector_inputs::project_cards;
     use std::collections::BTreeSet;
 
     fn consumer_fixture(pipeline: &Value) -> (Value, Value) {
@@ -542,12 +543,6 @@ pub(super) mod tests {
             }
         }
     }
-}
-
-#[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-    use crate::selector_inputs::project_cards;
 
     fn result(task: usize, index: usize) -> Value {
         json!({

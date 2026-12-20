@@ -70,7 +70,7 @@
       "target": "bin:ssx-coverage-replay",
       "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_pipeline.rs",
       "name": "frozen_pipeline::tests::frozen_projection_preserves_full_pools_hashes_and_canonical_uniqueness",
-      "sha256": "2c9c807b0e251632aac214be2938c906aad02ad37ddea2c867e359f385b17ff4"
+      "sha256": "8bb7c40e43397f7396d39a44e3574eaf75d6b34d85e46b4672e638869b2c61e7"
     },
     "arxiv-deadline": {
       "plan": "O07",
@@ -869,8 +869,8 @@
       "selector": "pipeline",
       "native_spans": [
         {
-          "start": 601,
-          "end": 608,
+          "start": 596,
+          "end": 603,
           "sha256": "bc9a56be61def387a97331b7f31fb33a86fac510ca60fa4c791f146ae97ca0df"
         }
       ],
@@ -885,8 +885,8 @@
       "selector": "pipeline",
       "native_spans": [
         {
-          "start": 611,
-          "end": 630,
+          "start": 606,
+          "end": 625,
           "sha256": "b3278235effa5d28059c7dcc2f15e7c1dcc390fd53312defff38d905fb0de365"
         }
       ],
@@ -901,8 +901,8 @@
       "selector": "pipeline",
       "native_spans": [
         {
-          "start": 633,
-          "end": 637,
+          "start": 628,
+          "end": 632,
           "sha256": "dc2dee9d8d77f53635f16ff32558c3079f80de4738185f8cd7661964d6a4be9e"
         }
       ],
