@@ -237,7 +237,7 @@ pub(super) const REVIEWED_TEST_LINKS: &[ReviewedTestLink] = &[
         target: "bin:ssx-coverage-replay",
         source: "crates/ssx-infra/src/bin/ssx-coverage-replay/answer_replay.rs",
         platform: "any",
-        source_sha256: "29973a1bdd33ae031bf25bd67b37d0fbd97023375b1f941c9b53c497fb644f53",
+        source_sha256: "b60209fd54f2ab16f7b3ec3f0461196e0d2dd818ce84f7cf30a665710fd0a25e",
     },
     ReviewedTestLink {
         name: "answer_wire::tests::answer_wire_binds_private_destination_and_spends_one_lease",
@@ -1014,6 +1014,6 @@ pub(super) const REVIEWED_TEST_LINKS: &[ReviewedTestLink] = &[
         target: "bin:ssx-coverage-replay",
         source: "crates/ssx-infra/src/bin/ssx-coverage-replay/retained_selector.rs",
         platform: "unix",
-        source_sha256: "d70e94ca4d4ca987a232572f57d6db61f885d75f183de0480ea4861cc0217bb2",
+        source_sha256: "a19dfd0741a31e20a7c8a8b774191162fc388a94833b2f8710b58c1191c31594",
     },
 ];
