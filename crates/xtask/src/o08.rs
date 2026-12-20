@@ -270,8 +270,62 @@ fn protected(
                 .into(),
         );
     }
+    exact_pass(
+        &protected_log,
+        "positive::shipped_operator_executes_complete_registered_stage_with_synthetic_peers",
+    )?;
+    let profile2_dir = directory.join("O08-native-profile2");
+    let profile2 = read_json(&profile2_dir.join("verification.json"), 64 * 1024)?;
+    let projection_raw = read_file(
+        &profile2_dir.join("retained-projection.json"),
+        2 * 1024 * 1024,
+    )?;
+    let execution_raw = read_file(&profile2_dir.join("evaluation.json"), 2 * 1024 * 1024)?;
+    let projection: Value = serde_json::from_slice(&projection_raw)
+        .map_err(|_| "profile-2 retained projection JSON invalid")?;
+    let execution: Value =
+        serde_json::from_slice(&execution_raw).map_err(|_| "profile-2 evaluation JSON invalid")?;
+    if profile2["schema"] != "slopsearx-o08-native-profile2-proof/1"
+        || profile2["source_revision"] != source
+        || profile2["binary_sha256"] != selection["binary_sha256"]
+        || !sha256_value(&profile2["wire_before_sha256"])
+        || profile2["wire_before_sha256"] != profile2["wire_after_sha256"]
+        || profile2["resource_settlement"] != "not-established"
+        || profile2["projection_sha256"] != super::o07::sha256_hex(&projection_raw)
+        || profile2["evaluation_sha256"] != super::o07::sha256_hex(&execution_raw)
+        || projection["source_revision"] != source
+        || projection["stage_uuid"] != profile2["stage_uuid"]
+        || projection["executable_sha256"] != selection["binary_sha256"]
+        || projection["provider_requests"].as_u64() != Some(0)
+        || projection["tasks"].as_array().map(Vec::len) != Some(8)
+        || projection["answers"].as_array().map(Vec::len) != Some(16)
+        || execution["source_revision"] != source
+        || execution["stage_uuid"] != profile2["stage_uuid"]
+        || execution["binary_sha256"] != selection["binary_sha256"]
+        || execution["issuer_authenticated"].as_bool() != Some(true)
+        || execution["production_authority"].as_bool() != Some(false)
+        || execution["retained_execution"]["provider_requests"].as_u64() != Some(0)
+        || execution["retained_execution"]["projection_sha256"] != profile2["projection_sha256"]
+        || execution["retained_execution"]["native_resource_settlement"] != "not-established"
+        || execution["gate_receipt"]["gates"].get("resource_and_terminal_guards")
+            != Some(&Value::Null)
+        || execution["gate_receipt"]["gates"]["reference_A_ranking"].as_bool() != Some(false)
+        || execution["gate_receipt"]["gates"]["reference_B_ranking"].as_bool() != Some(false)
+        || [
+            "changed_order_refused",
+            "shortened_scope_refused",
+            "switched_grader_authority_refused",
+            "resigned_swapped_answer_refused",
+        ]
+        .iter()
+        .any(|name| profile2[*name].as_bool() != Some(true))
+    {
+        return Err(
+            "O08 retained profile-2 proof incomplete or inconsistent with the exact run".into(),
+        );
+    }
     Ok(
-        json!({"evaluation":evaluation,"acquisition_cases":accounting,
+        json!({"evaluation":evaluation,"native_profile2":profile2,"acquisition_cases":accounting,
         "o07_target_counts":observed,"selector_binary_sha256":selection["binary_sha256"]}),
     )
 }

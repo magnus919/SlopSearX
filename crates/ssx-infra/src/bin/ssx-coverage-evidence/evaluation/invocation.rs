@@ -1,7 +1,7 @@
 use super::{
     Result,
     calculator::{self, Inputs},
-    canonical_document, closeout, materials,
+    canonical_document, closeout, materials, native,
 };
 use crate::{
     coverage_evidence_contract::{valid_git_commit, valid_sha256},
@@ -69,8 +69,18 @@ impl CloseoutPins {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Origin {
-    NativeOperator { selector_terminal: Pin },
-    SyntheticFixture { binding: Pin },
+    NativeOperator {
+        selector_terminal: Pin,
+    },
+    NativeRetainedProfile2 {
+        operator_config: Pin,
+        retained_input: Pin,
+        grade_keys_sha256: String,
+        operator_source_closure_sha256: String,
+    },
+    SyntheticFixture {
+        binding: Pin,
+    },
 }
 
 #[derive(Deserialize)]
@@ -195,6 +205,9 @@ fn verify_synthetic_scope(input: &Value) -> Result<()> {
 fn synthetic_origin(manifest: &Manifest) -> Result<&Pin> {
     match &manifest.origin {
         Origin::SyntheticFixture { binding } => Ok(binding),
+        Origin::NativeRetainedProfile2 { .. } => {
+            Err("expected an isolated synthetic evaluation origin".into())
+        }
         Origin::NativeOperator { selector_terminal } => {
             let terminal = canonical_document(&selector_terminal.read(4_000_000)?)?;
             let valid_rows = super::resources::operation_schedule()
@@ -232,9 +245,18 @@ fn verify_origin(manifest: &Manifest, binding: &Pin, binary_pin: &str) -> Result
     Ok(binding.sha256.clone())
 }
 
-fn evaluate(manifest: Manifest, manifest_pin: &str, finalizing: bool) -> Result<Value> {
+fn evaluate(
+    manifest: Manifest,
+    manifest_pin: &str,
+    finalizing: bool,
+    grader_keys: Option<&Pin>,
+    issuer: &[u8],
+) -> Result<Value> {
     if manifest.schema != "slopsearx-o08-evaluation-reservation/1"
-        || manifest.provider_class != "synthetic-evaluation"
+        || !matches!(
+            manifest.provider_class.as_str(),
+            "synthetic-evaluation" | "retained-profile2-evaluation"
+        )
         || !valid_stage(&manifest.packet_stage_uuid)
         || manifest.packet_stage_uuid == manifest.stage_uuid
         || !matches!(manifest.stage_kind.as_str(), "development" | "confirmation")
@@ -247,25 +269,53 @@ fn evaluate(manifest: Manifest, manifest_pin: &str, finalizing: bool) -> Result<
         &manifest.source_revision,
         Some(&manifest.source_closure_sha256),
     )?;
-    let synthetic_binding = synthetic_origin(&manifest)?;
+    let native_mode = matches!(manifest.origin, Origin::NativeRetainedProfile2 { .. });
+    if native_mode != grader_keys.is_some()
+        || (manifest.provider_class == "retained-profile2-evaluation") != native_mode
+        || (native_mode && finalizing)
+    {
+        return Err("native retained observations require independently pinned graders and cannot finalize pending stage settlement".into());
+    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|error| error.to_string())?;
-    let measured = runtime.block_on(source::measure(
-        &manifest.checkout,
-        &manifest.source_revision,
-    ))?;
-    runtime.shutdown_timeout(std::time::Duration::from_secs(3));
-    if measured["tree_sha256"] != manifest.source_closure_sha256 {
-        return Err(
-            "independent evaluation source closure does not match the current checkout".into(),
-        );
-    }
-    let build: Build = crate::linux::read_json(&manifest.locked_build.read(64 * 1024)?)?;
-    build.toolchain(&manifest.checkout, &manifest.source_revision)?;
-    let mut image = Image::open(&manifest.executable, &build)?;
-    image.verify_pinned()?;
+    let measured = runtime.block_on(async {
+        let source = source::measure(&manifest.checkout, &manifest.source_revision).await?;
+        if source["tree_sha256"] != manifest.source_closure_sha256 {
+            return Err("independent evaluation source closure does not match the current checkout".into());
+        }
+        let build: Build = crate::linux::read_json(&manifest.locked_build.read(64 * 1024)?)?;
+        build.toolchain(&manifest.checkout, &manifest.source_revision)?;
+        let mut image = Image::open(&manifest.executable, &build)?;
+        image.verify_pinned()?;
+        let projection = match &manifest.origin {
+            Origin::NativeRetainedProfile2 { operator_config, retained_input, .. } => {
+                if !native::valid_pin(operator_config) || !native::valid_pin(retained_input) {
+                    return Err("retained operator config or input pin invalid".into());
+                }
+                let (raw, mut observed) = image.run_retained(
+                    &manifest.checkout, operator_config, retained_input, None,
+                ).await?;
+                if observed.exit_code != 0
+                    || observed.executable_sha256 != build.binary_sha256
+                    || observed.finished_unix_ms < observed.started_unix_ms
+                    || observed.monotonic_elapsed_ms > crate::operation::MAX_PROCESS_MS
+                {
+                    return Err("measured retained operator did not complete within its observation boundary".into());
+                }
+                observed.reservation_sha256 = manifest_pin.to_owned();
+                Some((canonical_document(&raw)?, observed))
+            }
+            _ => {
+                synthetic_origin(&manifest)?;
+                None
+            }
+        };
+        Ok::<_, String>((build, image, projection))
+    });
+    runtime.shutdown_timeout(crate::operation::REAP_TIMEOUT);
+    let (build, image, derived) = measured?;
     let materials = materials::load(&manifest.checkout, &manifest.material_set)?;
     let configuration = canonical_document(&manifest.configuration.read(4_000_000)?)?;
     if configuration
@@ -278,7 +328,67 @@ fn evaluate(manifest: Manifest, manifest_pin: &str, finalizing: bool) -> Result<
         return Err("independent evaluation configuration or material lock mismatch".into());
     }
     let input_document = canonical_document(&manifest.evaluation_input.read(4_000_000)?)?;
-    verify_synthetic_scope(&input_document)?;
+    let (origin, execution) = match (&manifest.origin, derived, grader_keys) {
+        (
+            Origin::NativeRetainedProfile2 {
+                operator_config,
+                retained_input,
+                grade_keys_sha256,
+                operator_source_closure_sha256,
+            },
+            Some((projection, observed)),
+            Some(key_pin),
+        ) => {
+            if key_pin.sha256 != *grade_keys_sha256
+                || projection["schema"] != "slopsearx-coverage-retained-evaluation-derivation/1"
+                || projection["config_sha256"] != operator_config.sha256
+                || projection["retained_input_sha256"] != retained_input.sha256
+                || projection["source_revision"] != manifest.source_revision
+                || projection["source_closure_sha256"] != *operator_source_closure_sha256
+                || !valid_sha256(operator_source_closure_sha256)
+                || projection["stage_uuid"] != manifest.stage_uuid
+                || projection["packet_stage_uuid"] != manifest.packet_stage_uuid
+                || projection["executable_sha256"] != build.binary_sha256
+                || projection["protocol_sha256"] != materials.protocol_pin
+                || projection["cohorts_sha256"] != materials.cohorts_pin
+                || projection["reference_grade_receipt_sha256"] != manifest.reference_closure.sha256
+                || projection["pool_input_mode"] != "frozen-pool/1"
+                || projection["authority_created"].as_bool() != Some(false)
+                || projection["quality_credit"].as_bool() != Some(false)
+                || projection["provider_requests"].as_u64() != Some(0)
+            {
+                return Err(
+                    "retained origin projection does not bind the locked profile-2 study".into(),
+                );
+            }
+            let keys = native::GradeKeys::read(key_pin, issuer)?;
+            native::verify(
+                &projection,
+                &input_document,
+                &manifest.reference_closure,
+                &manifest.answer_closure,
+                &keys,
+            )?;
+            let projection_pin = super::digest(&super::canonical(&projection)?);
+            (
+                retained_input.sha256.clone(),
+                Some(json!({
+                    "projection_sha256":projection_pin, "observation":observed, "provider_requests":0,
+                    "reference_grade_receipt_sha256":manifest.reference_closure.sha256,
+                    "answer_grade_receipt_sha256":manifest.answer_closure.sha256,
+                    "independent_grader_keys_sha256":grade_keys_sha256,
+                    "native_resource_settlement":"not-established",
+                })),
+            )
+        }
+        (_, None, None) => {
+            verify_synthetic_scope(&input_document)?;
+            let binding = synthetic_origin(&manifest)?;
+            let origin = verify_origin(&manifest, binding, &build.binary_sha256)?;
+            (origin, None)
+        }
+        _ => return Err("invalid retained evaluation execution binding".into()),
+    };
     let input: Inputs = serde_json::from_value(input_document)
         .map_err(|_| "independent evaluation input shape invalid")?;
     if input.stage_kind != manifest.stage_kind
@@ -304,7 +414,9 @@ fn evaluate(manifest: Manifest, manifest_pin: &str, finalizing: bool) -> Result<
     if research.len() != input.tasks.len()
         || navigation.len() != input.navigation.len()
         || research.iter().zip(&input.tasks).any(|(registered, task)| {
-            registered["task_id"] != task["task_id"] || registered["intent"] != task["intent"]
+            registered["task_id"] != task["task_id"]
+                || registered["intent"] != task["intent"]
+                || (native_mode && registered["pool_plan"]["band"] != task["band"])
         })
         || navigation
             .iter()
@@ -316,19 +428,20 @@ fn evaluate(manifest: Manifest, manifest_pin: &str, finalizing: bool) -> Result<
     {
         return Err("evaluated tasks do not match the exact registered cohort and order".into());
     }
-    grade_closure(
-        &manifest.reference_closure,
-        "preassessment",
-        &manifest.packet_stage_uuid,
-        &input.reference_outputs,
-    )?;
-    grade_closure(
-        &manifest.answer_closure,
-        "answer",
-        &manifest.packet_stage_uuid,
-        &input.answer_outputs,
-    )?;
-    let origin = verify_origin(&manifest, synthetic_binding, &build.binary_sha256)?;
+    if !native_mode {
+        grade_closure(
+            &manifest.reference_closure,
+            "preassessment",
+            &manifest.packet_stage_uuid,
+            &input.reference_outputs,
+        )?;
+        grade_closure(
+            &manifest.answer_closure,
+            "answer",
+            &manifest.packet_stage_uuid,
+            &input.answer_outputs,
+        )?;
+    }
     let gate_input = canonical_document(&manifest.gate_input.read(1_000_000)?)?;
     if gate_input["stage_uuid"] != manifest.stage_uuid
         || gate_input["scope"] != "mixed-workload-only"
@@ -382,7 +495,8 @@ fn evaluate(manifest: Manifest, manifest_pin: &str, finalizing: bool) -> Result<
         "source_closure_sha256":manifest.source_closure_sha256,"binary_sha256":build.binary_sha256,
         "stage_uuid":manifest.stage_uuid,"origin_sha256":origin,"reservation_sha256":manifest_pin,
         "material_lock_sha256":materials.lock_pin,"gate_receipt":report.receipt,"metrics":report.metrics,
-        "independent_finalization":independent,"issuer_authenticated":true,"production_authority":false}),
+        "independent_finalization":independent,"retained_execution":execution,
+        "issuer_authenticated":true,"production_authority":false}),
     )
 }
 
@@ -432,17 +546,22 @@ pub(crate) fn dispatch(verb: &str, flags: &BTreeMap<&OsStr, &OsStr>) -> Result<V
                 "manifest_sha256":pin.sha256,"issuer_authenticated":false,"production_authority":false}),
             )
         }
-        ("evaluate-stage" | "finalize-evaluation", 4) => {
+        ("evaluate-stage", 4 | 6) | ("finalize-evaluation", 4) => {
             let manifest_pin = pin("--manifest", "--manifest-sha256")?;
             let key = pin("--issuer-key", "--issuer-key-sha256")?.read(32)?;
             if key.len() != 32 {
                 return Err("evaluation issuer public key must be 32 bytes".into());
             }
             let manifest: Manifest = signed(&manifest_pin, &key)?;
+            let grader_keys = (flags.len() == 6)
+                .then(|| pin("--grader-keys", "--grader-keys-sha256"))
+                .transpose()?;
             evaluate(
                 manifest,
                 &manifest_pin.sha256,
                 verb == "finalize-evaluation",
+                grader_keys.as_ref(),
+                &key,
             )
         }
         _ => Err("invalid native evaluation options".into()),

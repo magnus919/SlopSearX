@@ -149,7 +149,7 @@ if test "$(grep -Fxc "test $test_name ... ok" "$evidence/test.log")" = 1; then
   ' "$o08/summary.json" > /dev/null
   cp -R "$o08" "$evidence/"
 fi
-for file in O08-evaluation-cases.json O08-synthetic-finalization.json O08-evaluation-case-files; do
+for file in O08-evaluation-cases.json O08-synthetic-finalization.json O08-evaluation-case-files O08-native-profile2; do
   if test -e "$test_root/retained/$file"; then
     cp -R "$test_root/retained/$file" "$evidence/"
   fi

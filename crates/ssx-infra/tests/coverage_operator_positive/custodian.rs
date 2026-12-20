@@ -387,12 +387,16 @@ impl FixtureCustodian {
             .join(packet)
             .join("closed");
         private_tree(&grade_root);
-        let receipt = canonical(&json!({
+        let receipt = if self.o08_evidence.is_some() {
+            native_evaluation::reference(self)
+        } else {
+            canonical(&json!({
             "schema":"coverage-grade-closure-receipt/1","phase":"preassessment","stage_uuid":packet,
             "status":"complete","submissions":[],"semantic_grade":false,"quality_credit":false,
             "closed_outputs_sha256":sha256(b"O07 synthetic preassessment"),
             "closed_source_outputs_sha256":sha256(b"O07 synthetic source preassessment"),
-        }));
+            }))
+        };
         let pin = write_private(&grade_root.join("grade-closure-receipt.json"), &receipt);
         assert_eq!(
             write_private(&dir.join("grade-closure-receipt.json"), &receipt),
