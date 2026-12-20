@@ -13,6 +13,7 @@ mod acquisition_evidence;
 mod custodian;
 mod evaluation;
 mod evidence;
+mod frozen_settlement;
 mod live_profiles;
 mod native_evaluation;
 mod verify;
@@ -208,28 +209,43 @@ fn stage_clock() -> Vec<u8> {
 #[ignore = "requires the hosted disposable Linux network with verified no egress"]
 fn shipped_operator_executes_complete_registered_stage_with_synthetic_peers() {
     assert_private_network();
-    let scratch = Scratch::new();
-    fs::set_permissions(&scratch.0, fs::Permissions::from_mode(0o700)).unwrap();
-    let (config_path, _, artifacts) = registered_frozen_v4_config(&scratch, "development");
-    let (_, _, offline_fixture) = offline_inconclusive_fixture(&scratch, &config_path, &artifacts);
-    let manifest = offline_fixture.join("acquisition-manifest.json");
-    let plan = offline_fixture.join("acquisition-plan.json");
-    let mut config = json_at(&config_path);
-    config["native_frozen_collection"] =
-        json!({"executable":BINARY,"executable_sha256":sha256(&fs::read(BINARY).unwrap())});
-    let evidence =
-        PathBuf::from(std::env::var_os("SSX_O07_EVIDENCE").unwrap()).join("O08-selector-evidence");
-    let (issuer, stdout, scenarios) = run_fixture(
-        &scratch,
-        &config_path,
-        config,
-        artifacts,
-        manifest,
-        plan,
-        Some(evidence),
-    );
-    verify::complete(&issuer, &stdout, &scenarios);
-    native_evaluation::check(&issuer);
+    use frozen_settlement::Case;
+    for case in [Case::Complete, Case::HealthFailure, Case::HealthNoAck] {
+        let scratch = Scratch::new();
+        fs::set_permissions(&scratch.0, fs::Permissions::from_mode(0o700)).unwrap();
+        let (config_path, _, artifacts) = registered_frozen_v4_config(&scratch, "development");
+        let (_, _, offline_fixture) =
+            offline_inconclusive_fixture(&scratch, &config_path, &artifacts);
+        let manifest = offline_fixture.join("acquisition-manifest.json");
+        let plan = offline_fixture.join("acquisition-plan.json");
+        let mut config = json_at(&config_path);
+        config["native_frozen_collection"] =
+            json!({"executable":BINARY,"executable_sha256":sha256(&fs::read(BINARY).unwrap())});
+        let (issuer, stdout, scenarios) = run_fixture(
+            &scratch,
+            &config_path,
+            config,
+            artifacts,
+            manifest,
+            plan,
+            Some(case),
+        );
+        let controller = issuer
+            .controller
+            .as_ref()
+            .expect("measured controller was required");
+        if case == Case::Complete {
+            verify::complete(
+                &issuer,
+                &controller.bundle.join("operator-terminal.json"),
+                &scenarios,
+            );
+        }
+        controller.check(&issuer, &stdout, &scenarios);
+        if case == Case::Complete {
+            native_evaluation::check(&issuer);
+        }
+    }
 }
 
 #[test]
@@ -401,7 +417,7 @@ fn run_fixture(
     artifacts: BTreeMap<String, PathBuf>,
     manifest: PathBuf,
     plan: PathBuf,
-    o08_evidence: Option<PathBuf>,
+    frozen_case: Option<frozen_settlement::Case>,
 ) -> (custodian::FixtureCustodian, PathBuf, Vec<Value>) {
     let checkout = repository_root().canonicalize().unwrap();
     let schedule = accepted_process(
@@ -447,6 +463,12 @@ fn run_fixture(
     let wire = scratch.0.join("wire");
     private_tree(&wire);
     certificates(&wire);
+    if let Some(case) = frozen_case {
+        write_private(
+            &wire.join("frozen-health-control.json"),
+            &canonical(&json!(case.name())),
+        );
+    }
     write_private(
         &wire.join("acquisition-wire.json"),
         &canonical(&json!(scenarios)),
@@ -502,9 +524,10 @@ fn run_fixture(
     }
     let config_raw = canonical(&config);
     fs::write(config_path, &config_raw).unwrap();
+    set_private_file_mode(config_path);
     let config_pin = sha256(&config_raw);
     let root = scratch.0.join("custodian");
-    let output = scratch.0.join("operator");
+
     private_tree(&root);
     let clock = stage_clock();
     let clock_pin = write_private(&root.join("clock.json"), &clock);
@@ -517,8 +540,26 @@ fn run_fixture(
     let control_pin = write_private(&root.join("operator.json"), &control);
     let stderr = scratch.0.join("operator.stderr");
     let stdout = scratch.0.join("operator.stdout");
-    let mut operator = Process(
-        Command::new(BINARY)
+    let controller = frozen_case.map(|case| {
+        frozen_settlement::Controller::issue(
+            case,
+            &scratch.0,
+            &config,
+            config_path,
+            &checkout,
+            &root,
+            &wire,
+        )
+    });
+    let output = controller.as_ref().map_or_else(
+        || scratch.0.join("operator"),
+        |run| run.bundle.join("operator-output"),
+    );
+    let mut command = if let Some(run) = &controller {
+        run.command()
+    } else {
+        let mut command = Command::new(BINARY);
+        command
             .env_clear()
             .env("PATH", "/no-python-no-user-tools")
             .env("SSL_CERT_FILE", wire.join("ca.pem"))
@@ -529,12 +570,19 @@ fn run_fixture(
             .arg("--authority-directory")
             .arg(&root)
             .args(["--authority-sha256", &control_pin, "--output-directory"])
-            .arg(&output)
+            .arg(&output);
+        command
+    };
+    let mut operator = Process(
+        command
             .stdout(fs::File::create(&stdout).unwrap())
             .stderr(fs::File::create(&stderr).unwrap())
             .spawn()
             .unwrap(),
     );
+    let o08_evidence = (frozen_case == Some(frozen_settlement::Case::Complete)).then(|| {
+        PathBuf::from(std::env::var_os("SSX_O07_EVIDENCE").unwrap()).join("O08-selector-evidence")
+    });
     let mut issuer = custodian::FixtureCustodian {
         o08_evidence,
         config,
@@ -549,6 +597,7 @@ fn run_fixture(
         executable_pin,
         config_pin,
         active: None,
+        controller,
     };
     issuer.respond_to_all(&mut operator.0, &stderr);
     let deadline = Instant::now() + Duration::from_secs(120);

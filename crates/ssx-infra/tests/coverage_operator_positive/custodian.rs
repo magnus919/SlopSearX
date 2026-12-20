@@ -25,6 +25,7 @@ pub(super) struct FixtureCustodian {
     pub(super) executable_pin: String,
     pub(super) config_pin: String,
     pub(super) active: Option<Value>,
+    pub(super) controller: Option<frozen_settlement::Controller>,
 }
 
 impl FixtureCustodian {
@@ -74,7 +75,16 @@ impl FixtureCustodian {
 
     pub(super) fn respond_to_all(&mut self, child: &mut Child, stderr: &Path) {
         let directory = self.stage_root().join("authority-requests");
-        for scope in self.scopes() {
+        let approved = if self
+            .controller
+            .as_ref()
+            .is_some_and(|run| run.case != frozen_settlement::Case::Complete)
+        {
+            &SCOPES[..3]
+        } else {
+            self.scopes()
+        };
+        for scope in approved {
             let request_path = directory.join(format!("{scope}.request.json"));
             let deadline = Instant::now() + Duration::from_secs(300);
             let bytes = loop {
@@ -109,7 +119,11 @@ impl FixtureCustodian {
                 "answer-execution" => self.answer(&raw_dir, bindings),
                 _ => unreachable!(),
             };
-            self.reply(scope, &bytes, files);
+            self.reply(scope, &bytes, files.clone());
+            let stage = self.stage().to_owned();
+            if let Some(controller) = self.controller.as_mut() {
+                controller.approve(&raw_dir, scope, &stage, &bytes, files);
+            }
         }
     }
 

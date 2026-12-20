@@ -9,7 +9,7 @@ use std::process::Output;
 const EVIDENCE_BINARY: &str = env!("CARGO_BIN_EXE_ssx-coverage-evidence");
 const REQUEST_LIMIT: u64 = 53;
 
-fn native_headers(engine: &str) -> Vec<(&'static str, &'static str)> {
+pub(super) fn native_headers(engine: &str) -> Vec<(&'static str, &'static str)> {
     let mut headers = match engine {
         "github" => vec![
             ("user-agent", "SlopSearX/0.1.0"),
@@ -61,7 +61,7 @@ fn sign(key: &Ed25519KeyPair, document: &Value) -> Vec<u8> {
     }))
 }
 
-fn clock_ms(raw: &[u8], field: &str) -> u64 {
+pub(super) fn clock_ms(raw: &[u8], field: &str) -> u64 {
     use time::{OffsetDateTime, format_description::well_known::Rfc3339};
     let clock: Value = serde_json::from_slice(raw).unwrap();
     (OffsetDateTime::parse(clock[field].as_str().unwrap(), &Rfc3339)
