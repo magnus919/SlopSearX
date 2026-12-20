@@ -96,8 +96,22 @@ verify_executables() {
 }
 
 private=$(mktemp -d "$(realpath -e -- "$RUNNER_TEMP")/ssx-g02.XXXXXXXX")
-trap 'rm -rf -- "$private"' EXIT
+sample_disk() {
+  printf 'G02 storage %s execution (KiB)\n' "$1"
+  df -Pk -- "$repo/target" "$private/work" || return 1
+  du -sk -- "$private/work"
+}
+cleanup() {
+  local status=$?
+  if [[ -d "$private/work" ]]; then
+    sample_disk after || { (( status )) || status=1; }
+  fi
+  rm -rf -- "$private" || { (( status )) || status=1; }
+  exit "$status"
+}
+trap cleanup EXIT
 mkdir -m 0700 -- "$output" "$private/work"
+sample_disk before
 
 run_case() {
   local name=$1 proof=$2 log="$output/$1.log" remaining status=0
