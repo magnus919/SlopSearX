@@ -33,6 +33,11 @@ pub(super) fn receipt(stdout: &str, research: &Value) -> Result<Value> {
         return Err("G04 mixed validator accepted missing retained evidence".into());
     }
     let mut tampered = result.clone();
+    tampered["reverse"]["observations"]["mixed"]["retained_receipts_without_snapshot"] = json!(0);
+    if validate(&tampered, &research["operator_sha256"]).is_ok() {
+        return Err("G04 mixed validator accepted lost historical receipt accounting".into());
+    }
+    let mut tampered = result.clone();
     tampered["generation_roles"]["reverse"] = tampered["generation_roles"]["native"].clone();
     if validate(&tampered, &research["operator_sha256"]).is_ok() {
         return Err("G04 mixed validator accepted reuse of an earlier Valkey generation".into());
@@ -105,6 +110,7 @@ fn validate(result: &Value, operator_sha256: &Value) -> Result<()> {
     let side = |stage: &Value| stage["observations"]["mixed"].clone();
     let source_side = side(source);
     let latest_side = side(latest);
+    let historical = &result["retained_after_physical_expiry_reader_input"];
     let stages = [source, forward, latest, reverse];
     if result["schema"] != "g04-mixed-operator/1"
         || result["scope"] != "private-mixed-state-checkpoint"
@@ -146,15 +152,31 @@ fn validate(result: &Value, operator_sha256: &Value) -> Result<()> {
         || latest_side != side(reverse)
         || source_side["pending_mutations"] != 1
         || latest_side["pending_mutations"] != 2
+        || source_side["retained_receipts_without_snapshot"] != 1
+        || latest_side["retained_receipts_without_snapshot"] != 1
+        || historical["result_id"] == result["retrieval_reader_input"]["result_id"]
+        || historical["original_snapshot_absolute_expiry_ms"]
+            .as_i64()
+            .is_none_or(|expiry| {
+                expiry <= 0
+                    || historical["physical_deadlines"]
+                        .as_object()
+                        .is_none_or(|deadlines| {
+                            deadlines.len() != 4
+                                || deadlines.values().any(|deadline| {
+                                    deadline.as_i64().is_none_or(|deadline| deadline <= expiry)
+                                })
+                        })
+            })
         || source_side["kinds"]
             != json!({
-                "retrieval_horizon":1,"retrieval_index":1,"retrieval_receipt":2,"retrieval_idempotency":2,
+                "retrieval_horizon":2,"retrieval_index":2,"retrieval_receipt":3,"retrieval_idempotency":3,
                 "canonical_cache":1,"answer_cache":1,"suggestion_cache":1,"cooldown":1,
                 "portal_mutation":2,"portal_audit":1,"query_audit":1,"engine_stats":1
             })
         || latest_side["kinds"]
             != json!({
-                "retrieval_horizon":1,"retrieval_index":1,"retrieval_receipt":2,"retrieval_idempotency":2,
+                "retrieval_horizon":2,"retrieval_index":2,"retrieval_receipt":3,"retrieval_idempotency":3,
                 "canonical_cache":1,"answer_cache":1,"suggestion_cache":1,"cooldown":1,
                 "portal_mutation":2,"native_portal_mutation":2,"portal_audit":1,"query_audit":2,"engine_stats":2
             })
@@ -180,7 +202,11 @@ fn validate(result: &Value, operator_sha256: &Value) -> Result<()> {
                 "receipt_cjson_rounds_down",
                 "receipt_cjson_rounds_up",
                 "unexpected_receipt_score_refused",
-                "missing_mixed_saved_source_refused"
+                "missing_mixed_saved_source_refused",
+                "retained_receipt_after_physical_snapshot_expiry",
+                "malformed_retrieval_snapshot_refused",
+                "foreign_retrieval_snapshot_refused",
+                "invalid_retrieval_ordinal_refused"
             ])
     {
         return Err(

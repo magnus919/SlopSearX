@@ -209,7 +209,7 @@ fn scope(root: &Path) -> Result<Value> {
         "completion":"incomplete",
         "state_records":rows.into_values().collect::<Vec<_>>(),
         "remaining":[
-            "representative state outside the bounded mixed profile, including retained receipts after their snapshot is physically absent",
+            "representative authoritative formats and authority outcomes outside the bounded mixed profile",
             "operator decisions for ambiguous legacy aliases, saved tombstones and orphaned or inconsistent authority",
             "production writer shutdown, handoff and rollback against the actual release checkpoint",
             "production OAuth reauthorization, browser relogin and quota drain tied to deployment identities and traffic policy",

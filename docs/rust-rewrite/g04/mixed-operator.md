@@ -20,7 +20,7 @@ writer to be drained before capture.
 | Research jobs, indexes, idempotency and budget | Project only the other-version alias. Require owner drain, preserve the original deadline and exact records, and retain one interrupted charged attempt before the successful successor. Old admission finds the saved native job through the reverse alias. |
 | Research, saved, and staged scheduling authority | Refuse active research and staged owners on a private Valkey checkpoint. Reuse the workflow profile's checks for saved leases, indexes, and tombstones. A persistent saved tombstone allows inspection and export of the mixed image and blocks the rollback projection to an old writer that could re-admit the ID. |
 | Saved definition, report, baseline, event and staged records | Keep the same-tenant report link and staged admission. Commit a new saved result and staged completion in the native generation. Project the latest acknowledged cursor to the old reader. Reject a second staged completion and retain its exact report and operation bytes and absolute expiry. |
-| Snapshot and retrieval receipts | Match the retained tenant and result ordinal, receipt ID, digest-bound group, index, one-to-one idempotency link, and matching physical expiry. A forward and backward logical clock change exercises the retained receipt and snapshot expiry after each handoff. Physical deadlines remain exact. The bounded profile requires the referenced snapshot to remain physically present. |
+| Snapshot and retrieval receipts | Match the retained tenant and result ordinal, receipt ID, digest-bound group, index, one-to-one idempotency link, and matching physical expiry. A forward and backward logical clock change exercises the retained receipt and snapshot expiry after each handoff. Physical deadlines remain exact. A separate receipt retains all four Valkey records after its snapshot physically expires before export. The census records historical retention with the original deadlines. New result lookup remains missing. A malformed source, a foreign-only matching snapshot, or an ordinal outside a present snapshot refuses the candidate. |
 | Canonical, answer and suggestion cache | Carry validated representative derived values with their exact deadlines. The native cache reader verifies the restored negative search and answer slots. Cache recomputation and credential isolation remain covered by the separate [search-state rehearsal](search-state-rollback.md). |
 | Engine rate windows, portal rate window and upstream cooldown | Refuse a live quota bucket, then allow the private engine and portal windows to expire. Preserve the shared cooldown deadline and read its active state through the ordinary quota port. The operator never translates an old process-monotonic bucket into an authoritative new window. |
 | OAuth clients, codes, access and refresh, portal transactions and sessions | Refuse live old authority. In the fixture, compare every retiring key and deadline before explicit revocation after writer quiescence. A mismatched deadline preserves every key. Neither the forward nor reverse image contains the retired authority. Native reauthorization flows remain in the separate [identity rehearsal](identity-handoff.md). |
@@ -72,7 +72,10 @@ with Valkey cjson while retaining the unrounded sorted-set score. The census
 compares the JSON timestamp with the exact score or the pinned producer's
 encoding of that score. It rejects a score outside that encoding and never
 rewrites the captured score or expiry. The mixed fixture uses real writes in
-both rounding directions and a separately corrupted score.
+both rounding directions and a separately corrupted score. An independent
+original replay of the expired-source fixture can verify the same receipt
+and alias with the exact original physical deadlines and an absent snapshot.
+This disposition preserves evidence and grants no new discovery authority.
 
 G04 remains incomplete. The production authority inventory, source cutoff,
 writer teardown, exact release checkpoint and original-reader outcomes, and

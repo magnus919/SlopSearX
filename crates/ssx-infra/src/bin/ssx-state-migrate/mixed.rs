@@ -5,7 +5,7 @@ use super::{
 use redis::Connection;
 use serde::{Deserialize, Serialize};
 use ssx_application::receipts::{CONTRACT, MAX_RECEIPTS_PER_RESULT};
-use ssx_domain::{ResultId, SnapshotId};
+use ssx_domain::{ResultId, SnapshotId, TenantId};
 use ssx_json::Value as Json;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -194,6 +194,8 @@ pub(super) struct Summary {
     pub kinds: BTreeMap<Kind, usize>,
     pub observation_sha256: String,
     pub pending_mutations: usize,
+    #[serde(default)]
+    pub retained_receipts_without_snapshot: usize,
 }
 
 fn parse(record: &Record) -> Result<Json> {
@@ -223,6 +225,27 @@ fn receipt_horizon(record: &Record, value: &Json) -> Result<f64> {
         .ok_or(Failure("mixed_retrieval_horizon_invalid"))
 }
 
+fn retained_snapshot(census: &Census, owner: &TenantId, result: &ResultId) -> Result<bool> {
+    let snapshot = result.snapshot().as_str();
+    let key = ssx_infra::valkey::keys::snapshot(owner, snapshot);
+    if let Some((_, count)) = census.snapshots.get(&key) {
+        if usize::try_from(result.index()).is_ok_and(|index| index < *count) {
+            return Ok(true);
+        }
+        return Err(Failure("mixed_retrieval_snapshot_ordinal_invalid"));
+    }
+    if census.snapshots.keys().any(|key| {
+        key.strip_prefix("mcp:snapshot:")
+            .and_then(|suffix| suffix.split_once(':'))
+            .is_some_and(|(_, id)| id == snapshot)
+    }) {
+        return Err(Failure("mixed_retrieval_snapshot_foreign"));
+    }
+    // The original receipt horizon can outlast the physical snapshot.
+    // This records historical retention only. No source is reconstructed.
+    Ok(false)
+}
+
 fn retrieval(
     connection: &mut Connection,
     census: &Census,
@@ -231,7 +254,7 @@ fn retrieval(
     token: &str,
     keys: &[&str],
     deadline: Instant,
-) -> Result<()> {
+) -> Result<usize> {
     let find = |kind| {
         census
             .records
@@ -246,6 +269,7 @@ fn retrieval(
         return Err(Failure("mixed_retrieval_index_invalid"));
     }
     let mut seen_receipts = BTreeMap::new();
+    let mut retained_without_snapshot = 0;
     let bound = tenant(scope)?;
     for (id, score) in members {
         if Instant::now() >= deadline {
@@ -272,14 +296,9 @@ fn retrieval(
         let result_id = SnapshotId::new(snapshot)
             .ok()
             .zip(ordinal.parse::<u64>().ok())
-            .map(|(snapshot, ordinal)| ResultId::new(snapshot, ordinal));
-        let result_bound = result_id.as_ref().is_some_and(|id| {
-            id.to_string() == result
-                && census
-                    .snapshots
-                    .get(&ssx_infra::valkey::keys::snapshot(&bound, snapshot))
-                    .is_some_and(|(_, count)| usize::try_from(id.index()).is_ok_and(|i| i < *count))
-        });
+            .map(|(snapshot, ordinal)| ResultId::new(snapshot, ordinal))
+            .filter(|id| id.to_string() == result)
+            .ok_or(Failure("mixed_retrieval_result_invalid"))?;
         let submitted = value["submitted_at"]
             .as_f64()
             .filter(|submitted| {
@@ -287,8 +306,7 @@ fn retrieval(
             })
             .ok_or(Failure("mixed_retrieval_binding_mismatch"))?;
         let captured_score = finite_score(score)?;
-        if !result_bound
-            || hash(result.as_bytes()) != token
+        if hash(result.as_bytes()) != token
             || value["contract"] != CONTRACT
             || value["version"].as_u64() != Some(1)
             || value["receipt_id"].as_str() != Some(id.as_str())
@@ -304,6 +322,7 @@ fn retrieval(
         {
             return Err(Failure("mixed_retrieval_binding_mismatch"));
         }
+        retained_without_snapshot += usize::from(!retained_snapshot(census, &bound, &result_id)?);
     }
     let mut aliased = BTreeSet::new();
     for key in keys {
@@ -331,7 +350,7 @@ fn retrieval(
     if aliased.len() != seen_receipts.len() {
         return Err(Failure("mixed_retrieval_alias_missing"));
     }
-    Ok(())
+    Ok(retained_without_snapshot)
 }
 
 fn audit(value: &Value, kind: Kind) -> bool {
@@ -453,11 +472,12 @@ pub(super) fn validate(
             Kind::EngineStats => (),
         }
     }
+    let mut retained_receipts_without_snapshot = 0;
     for ((scope, token), keys) in receipts {
         if Instant::now() >= deadline {
             return Err(Failure("inventory_deadline"));
         }
-        retrieval(
+        retained_receipts_without_snapshot += retrieval(
             connection,
             census,
             &format!("{scope}:{token}"),
@@ -476,5 +496,6 @@ pub(super) fn validate(
         kinds,
         observation_sha256: hash(&bytes),
         pending_mutations,
+        retained_receipts_without_snapshot,
     })
 }

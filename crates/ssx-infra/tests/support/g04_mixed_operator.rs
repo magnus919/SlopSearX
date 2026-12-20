@@ -14,6 +14,7 @@ use ssx_application::{
     cache::{AnswerRepository, CacheEntry, CacheRepository},
     receipts::{CONTRACT, Cancellation, Insert, ReceiptRepository, Replay, Submission},
     saved::{SavedLimits, SavedPolicy},
+    snapshot::SnapshotResultLookup,
 };
 use ssx_domain::{
     ArtifactKind, ArtifactRef, ResultId, StagedSearchId,
@@ -45,6 +46,8 @@ use std::{collections::BTreeMap, time::Instant};
 
 const OWNER: &str = "zz:g04:mixed:fixture-writer";
 const SNAP: &str = "snap-071625344352";
+const RETIRED_SNAP: &str = "snap-194746353219";
+const RETIRED_RECEIPT_IDEM: &str = "g04-source-physically-expired";
 const SAVED: &str = "g04-mixed-source";
 const STAGED: &str = "staged-g04-mixed";
 const SAVED_LATEST: &str = "g04-mixed-native";
@@ -314,7 +317,7 @@ return redis.call('DEL',unpack(KEYS))";
     reader
 }
 
-async fn wait_for_windows(store: &Store<'_>, keys: &[&str]) {
+async fn wait_for_expired_keys(store: &Store<'_>, keys: &[&str]) {
     let bound = Instant::now() + Duration::from_secs(7);
     loop {
         if keys.iter().all(|key| deadline(store, key) == -2) {
@@ -322,7 +325,7 @@ async fn wait_for_windows(store: &Store<'_>, keys: &[&str]) {
         }
         assert!(
             Instant::now() < bound,
-            "private quota windows did not drain"
+            "private fixture deadlines did not elapse"
         );
         tokio::time::sleep(Duration::from_millis(40)).await;
     }
@@ -344,11 +347,14 @@ fn receipt_score(store: &Store<'_>, result: &str, id: &str) -> String {
         .unwrap()
 }
 
-async fn seed_receipt(store: &Store<'_>) -> (String, ssx_json::Value, Vec<Value>) {
-    // Both samples come from an earlier whole second to avoid racing TIME.
-    let epoch = (persistence::server_ms(&mut store.connection()) / 1000 - 2) as f64;
-    let now = at(epoch);
-    let target = SnapshotId::new(SNAP).unwrap();
+async fn put_snapshot(
+    store: &Store<'_>,
+    target: &SnapshotId,
+    owner: &TenantId,
+    now: WallClockTimestamp,
+    logical_seconds: f64,
+    physical_seconds: u64,
+) {
     let snapshot = SearchSnapshot::new(
         target.clone(),
         "mixed checkpoint evidence".into(),
@@ -363,19 +369,26 @@ async fn seed_receipt(store: &Store<'_>) -> (String, ssx_json::Value, Vec<Value>
             selected_engines: vec!["wikipedia".into()],
             ..Default::default()
         },
-        tenant(),
+        owner.clone(),
         now,
-        Some(WallClockExpiry::new(now.seconds() + 120.0).unwrap()),
+        Some(WallClockExpiry::new(now.seconds() + logical_seconds).unwrap()),
     )
     .unwrap();
     assert_eq!(
         ValkeySnapshots::new(store.native())
-            .create(&snapshot, ttl(420))
+            .create(&snapshot, ttl(physical_seconds))
             .await
             .unwrap(),
         SnapshotWrite::Stored
     );
-    let result = ResultId::new(target, 0).to_string();
+}
+
+async fn put_receipt(
+    store: &Store<'_>,
+    result: &str,
+    idem: &str,
+    now: WallClockTimestamp,
+) -> ssx_json::Value {
     let observation = ssx_json::json!({
         "contract":CONTRACT,"version":1,"result_id":result,
         "discovery":{"result_id":result,"verified":true},
@@ -384,6 +397,30 @@ async fn seed_receipt(store: &Store<'_>) -> (String, ssx_json::Value, Vec<Value>
         "observations_verified":false
     });
     let repository = ValkeyReceipts::new(store.native(), Arc::new(RandomReceiptIds));
+    let Submission::Created(receipt) = repository
+        .submit(Insert {
+            tenant: &tenant(),
+            result_id: result,
+            idempotency_key: idem,
+            digest: RECEIPT_DIGEST,
+            receipt: &observation,
+            now,
+            cancellation: &Cancellation::default(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("mixed retrieval observation was not created");
+    };
+    receipt
+}
+
+async fn seed_receipt(store: &Store<'_>) -> (String, ssx_json::Value, Vec<Value>) {
+    // Both samples come from an earlier whole second to avoid racing TIME.
+    let epoch = (persistence::server_ms(&mut store.connection()) / 1000 - 2) as f64;
+    let target = SnapshotId::new(SNAP).unwrap();
+    put_snapshot(store, &target, &tenant(), at(epoch), 120.0, 420).await;
+    let result = ResultId::new(target, 0).to_string();
     let mut written = Vec::new();
     let mut projections = Vec::new();
     for (idem, fraction, direction) in [
@@ -391,21 +428,7 @@ async fn seed_receipt(store: &Store<'_>) -> (String, ssx_json::Value, Vec<Value>
         (RECEIPT_SECOND_IDEM, 0.123_456_7, "up"),
     ] {
         let submitted = epoch + fraction;
-        let Submission::Created(row) = repository
-            .submit(Insert {
-                tenant: &tenant(),
-                result_id: &result,
-                idempotency_key: idem,
-                digest: RECEIPT_DIGEST,
-                receipt: &observation,
-                now: at(submitted),
-                cancellation: &Cancellation::default(),
-            })
-            .await
-            .unwrap()
-        else {
-            panic!("mixed retrieval observation was not created");
-        };
+        let row = put_receipt(store, &result, idem, at(submitted)).await;
         let id = row["receipt_id"].as_str().unwrap();
         let exact = receipt_score(store, &result, id);
         let encoded: String = redis::cmd("EVAL_RO")
@@ -428,6 +451,106 @@ async fn seed_receipt(store: &Store<'_>) -> (String, ssx_json::Value, Vec<Value>
     }
     let [receipt, _]: [ssx_json::Value; 2] = written.try_into().unwrap();
     (result, receipt, projections)
+}
+
+struct HistoricalReceipt {
+    result: ResultId,
+    data: ssx_json::Value,
+    original_source_deadline: i64,
+    durable: BTreeMap<String, (Vec<u8>, i64)>,
+}
+
+impl HistoricalReceipt {
+    async fn seed(store: &Store<'_>) -> Self {
+        let target = SnapshotId::new(RETIRED_SNAP).unwrap();
+        let now = at((persistence::server_ms(&mut store.connection()) / 1000) as f64);
+        // The private source expires naturally under a short fixture TTL.
+        // The normal receipt producer still assigns its full retention.
+        put_snapshot(store, &target, &tenant(), now, 1.0, 3).await;
+        let original_source_deadline = deadline(store, &keys::snapshot(&tenant(), target.as_str()));
+        assert!(original_source_deadline > persistence::server_ms(&mut store.connection()));
+        let result = ResultId::new(target, 0);
+        let result_id = result.to_string();
+        let data = put_receipt(store, &result_id, RETIRED_RECEIPT_IDEM, now).await;
+        let stem = format!("{}:{}", tenant(), hash(result_id.as_bytes()));
+        let receipt = data["receipt_id"].as_str().unwrap();
+        let idem = hash(RETIRED_RECEIPT_IDEM.as_bytes());
+        let durable = [
+            format!("mcp:retrieval-receipt:v1:horizon:{stem}"),
+            receipt_index(&result_id),
+            format!("mcp:retrieval-receipt:v1:receipt:{stem}:{receipt}"),
+            format!("mcp:retrieval-receipt:v1:idem:{stem}:{idem}"),
+        ]
+        .into_iter()
+        .map(|key| {
+            let observed = image(store, &key);
+            (key, observed)
+        })
+        .collect();
+        Self {
+            result,
+            data,
+            original_source_deadline,
+            durable,
+        }
+    }
+
+    async fn verify(&self, store: &Store<'_>) {
+        let now = server_time(&mut store.connection());
+        assert!(now.seconds() * 1000.0 >= self.original_source_deadline as f64);
+        assert_eq!(
+            deadline(
+                store,
+                &keys::snapshot(&tenant(), self.result.snapshot().as_str())
+            ),
+            -2
+        );
+        let reader = SnapshotService::new(
+            Arc::new(ValkeySnapshots::new(store.native())),
+            Arc::new(Clock(now)),
+            Arc::new(RandomSnapshotIds),
+            tenant(),
+            SnapshotTtl::new(1).unwrap(),
+        );
+        assert!(matches!(
+            reader.read_result(&self.result).await,
+            SnapshotResultLookup::Missing
+        ));
+        let receipts = ValkeyReceipts::new(store.native(), Arc::new(RandomReceiptIds));
+        assert_eq!(
+            receipts
+                .replay(
+                    &tenant(),
+                    &self.result.to_string(),
+                    RETIRED_RECEIPT_IDEM,
+                    RECEIPT_DIGEST,
+                    now,
+                    &Cancellation::default()
+                )
+                .await
+                .unwrap(),
+            Replay::Replayed(self.data.clone())
+        );
+        for (key, expected) in &self.durable {
+            assert_eq!(&image(store, key), expected);
+        }
+    }
+
+    fn reader_input(&self) -> Value {
+        let physical_deadlines: BTreeMap<_, _> = self
+            .durable
+            .iter()
+            .map(|(key, (_, expires))| (key, *expires))
+            .collect();
+        json!({
+            "tenant":tenant().as_str(),"result_id":self.result.to_string(),
+            "receipt_id":self.data["receipt_id"].as_str().unwrap(),
+            "idem":RETIRED_RECEIPT_IDEM,"request_digest":RECEIPT_DIGEST,
+            "expires_at":self.data["expires_at"].as_f64().unwrap(),
+            "physical_deadlines":physical_deadlines,
+            "original_snapshot_absolute_expiry_ms":self.original_source_deadline
+        })
+    }
 }
 
 async fn verify_clock(store: &Store<'_>, result: &str, receipt: &ssx_json::Value) {
@@ -532,6 +655,7 @@ async fn mixed_checkpoint_operator_preserves_dispositions() {
     workflows::legacy_ack(&old, &first, &legacy_ack, &stream);
     let original_ack = workflows::payload_and_deadline(&old, &legacy_ack);
     let (result, receipt, receipt_projections) = seed_receipt(&old).await;
+    let historical_receipt = HistoricalReceipt::seed(&old).await;
     let receipt_key = format!(
         "mcp:retrieval-receipt:v1:receipt:{}:{}:{}",
         tenant(),
@@ -619,11 +743,18 @@ async fn mixed_checkpoint_operator_preserves_dispositions() {
         "live-window.rdb",
         "mixed_undrained_quota_window",
     );
-    wait_for_windows(
+    let retired_snapshot_key = keys::snapshot(&tenant(), RETIRED_SNAP);
+    wait_for_expired_keys(
         &old,
-        &[&window.bucket_key, &renewed.bucket_key, &identity.quota],
+        &[
+            &window.bucket_key,
+            &renewed.bucket_key,
+            &identity.quota,
+            &retired_snapshot_key,
+        ],
     )
     .await;
+    historical_receipt.verify(&old).await;
 
     workspace.write("legacy.rdb", &old.checkpoint());
     old.stop();
@@ -632,9 +763,13 @@ async fn mixed_checkpoint_operator_preserves_dispositions() {
     workspace.run("mixed:validate", "legacy.capsule", &[]);
     assert_eq!(source["observations"]["mixed"]["pending_mutations"], 1);
     assert_eq!(
+        source["observations"]["mixed"]["retained_receipts_without_snapshot"],
+        1
+    );
+    assert_eq!(
         source["observations"]["mixed"]["kinds"],
         json!({
-            "retrieval_horizon":1,"retrieval_index":1,"retrieval_receipt":2,"retrieval_idempotency":2,
+            "retrieval_horizon":2,"retrieval_index":2,"retrieval_receipt":3,"retrieval_idempotency":3,
             "canonical_cache":1,"answer_cache":1,"suggestion_cache":1,"cooldown":1,
             "portal_mutation":2,"portal_audit":1,"query_audit":1,"engine_stats":1
         })
@@ -664,6 +799,7 @@ async fn mixed_checkpoint_operator_preserves_dispositions() {
         original_ack
     );
     verify_clock(&native, &result, &receipt).await;
+    historical_receipt.verify(&native).await;
     let cache = ValkeyCache::new(native.native());
     assert!(matches!(
         cache.read(&search_key).await.unwrap(),
@@ -809,6 +945,7 @@ async fn mixed_checkpoint_operator_preserves_dispositions() {
     assert_ne!(native.run_id(), native_run);
     assert_eq!(image(&native, &charged_key), native_job);
     verify_clock(&native, &result, &receipt).await;
+    historical_receipt.verify(&native).await;
     let restarted_run = native.run_id();
     native.stop();
 
@@ -881,6 +1018,7 @@ async fn mixed_checkpoint_operator_preserves_dispositions() {
     let read_only = legacy(&mut reverse.connection(), &duplicate, true);
     assert_eq!(read_only, (0, JOB.into()));
     verify_clock(&reverse, &result, &receipt).await;
+    historical_receipt.verify(&reverse).await;
     check_mutation_replay(&reverse, &mutation_digest).await;
     let reverse_checkpoint = reverse.checkpoint();
     let reverse_run = reverse.run_id();
@@ -904,6 +1042,7 @@ async fn mixed_checkpoint_operator_preserves_dispositions() {
     ]);
     assert_eq!(source_names.map(|key| image(&reverse, key)), source_side);
     verify_clock(&reverse, &result, &receipt).await;
+    historical_receipt.verify(&reverse).await;
     reverse.stop();
     // Keep the valid report and indexes, but make both staged references
     // point to the same missing run. The census must resolve the exact link.
@@ -999,6 +1138,55 @@ async fn mixed_checkpoint_operator_preserves_dispositions() {
         "mixed_retrieval_binding_mismatch",
     );
     drop(bad);
+    // The absence disposition is only for an actually missing source.
+    let malformed = workspace.reopen(&binary, ROLLBACK);
+    set_for(
+        &malformed,
+        &retired_snapshot_key,
+        "invalid-private-snapshot",
+        60,
+    );
+    refused_image(
+        &workspace,
+        &malformed,
+        "bad-retrieval-snapshot.rdb",
+        "invalid_snapshot_payload",
+    );
+    drop(malformed);
+    let foreign = workspace.reopen(&binary, ROLLBACK);
+    put_snapshot(
+        &foreign,
+        &SnapshotId::new(RETIRED_SNAP).unwrap(),
+        &TenantId::new("g04-receipt-foreign").unwrap(),
+        server_time(&mut foreign.connection()),
+        120.0,
+        420,
+    )
+    .await;
+    refused_image(
+        &workspace,
+        &foreign,
+        "foreign-retrieval-snapshot.rdb",
+        "mixed_retrieval_snapshot_foreign",
+    );
+    drop(foreign);
+    let out_of_range = workspace.reopen(&binary, ROLLBACK);
+    let invalid_result = ResultId::new(SnapshotId::new(SNAP).unwrap(), 1).to_string();
+    let invalid_time = at((persistence::server_ms(&mut out_of_range.connection()) / 1000) as f64);
+    put_receipt(
+        &out_of_range,
+        &invalid_result,
+        "g04-bad-ordinal",
+        invalid_time,
+    )
+    .await;
+    refused_image(
+        &workspace,
+        &out_of_range,
+        "out-of-range-retrieval.rdb",
+        "mixed_retrieval_snapshot_ordinal_invalid",
+    );
+    drop(out_of_range);
     let tombstoned = workspace.reopen(&binary, ROLLBACK);
     let tombstone = keys::saved("deleted", &saved_tenant, Some("g04-mixed-retired")).unwrap();
     let _: String = redis::cmd("SET")
@@ -1051,6 +1239,7 @@ async fn mixed_checkpoint_operator_preserves_dispositions() {
         "retrieval_score_projections":receipt_projections,
         "original_observation":retained_observations,
         "native_observation":later,
+        "retained_after_physical_expiry_reader_input":historical_receipt.reader_input(),
         "retrieval_reader_input":{
             "tenant":tenant().as_str(),"result_id":result,
             "receipt_id":receipt["receipt_id"].as_str().unwrap(),"idem":RECEIPT_IDEM,
@@ -1062,7 +1251,9 @@ async fn mixed_checkpoint_operator_preserves_dispositions() {
                 "shortened_retrieval_deadline_refused","missing_retrieval_alias_refused",
             "logical_clock_forward_and_back","mixed_tombstone_blocks_legacy_writer",
             "receipt_cjson_rounds_down","receipt_cjson_rounds_up","unexpected_receipt_score_refused",
-            "missing_mixed_saved_source_refused"],
+            "missing_mixed_saved_source_refused","retained_receipt_after_physical_snapshot_expiry",
+            "malformed_retrieval_snapshot_refused","foreign_retrieval_snapshot_refused",
+            "invalid_retrieval_ordinal_refused"],
             "reader_dispositions":["durable_exact","derived_preserved","live_quota_drained",
                 "retired_credentials_not_restored","charged_unknown_preserved","same_lineage_only"]
         })
