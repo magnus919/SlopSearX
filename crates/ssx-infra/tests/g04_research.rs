@@ -219,6 +219,8 @@ async fn recover_and_publish(backend: Arc<Valkey>, now: WallClockTimestamp) {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Action {
+    ParkAfterReservation,
+    ContendForReservation,
     Reserve,
     Recover,
     Reverse,
@@ -235,10 +237,14 @@ struct Peer {
 fn owned_socket(input: &Peer) {
     let socket = Path::new(input.url.strip_prefix("unix://").unwrap());
     let dir = socket.parent().unwrap();
+    let prefix = match input.action {
+        Action::ParkAfterReservation | Action::ContendForReservation => "g4-",
+        _ => "w07-",
+    };
     let fixture_name = dir
         .file_name()
         .and_then(|name| name.to_str())
-        .and_then(|name| name.strip_prefix("w07-"))
+        .and_then(|name| name.strip_prefix(prefix))
         .unwrap();
     assert_eq!(fixture_name.len(), 16);
     assert!(fixture_name.bytes().all(|byte| byte.is_ascii_hexdigit()));
@@ -265,7 +271,7 @@ async fn owned_worker_peer() {
     owned_socket(&input);
     let mut connection = redis::Client::open(input.url.as_str())
         .unwrap()
-        .get_connection()
+        .get_connection_with_timeout(Duration::from_millis(500))
         .unwrap();
     let marker: String = redis::cmd("GET")
         .arg(MARKER)
@@ -275,6 +281,16 @@ async fn owned_worker_peer() {
     let backend = Arc::new(Valkey::new(&input.url, Duration::from_millis(500)).unwrap());
     let now = server_time(&mut connection);
     match input.action {
+        Action::ParkAfterReservation => {
+            reserve_without_settling(backend, now).await;
+            // The parent must observe the charge, run the contender and reap us.
+            std::future::pending::<()>().await;
+        }
+        Action::ContendForReservation => {
+            let store = ResearchStore::new(backend, tenant());
+            assert!(claim(&store, NEW_TOKEN, now).await.is_none());
+            std::process::exit(78);
+        }
         Action::Reserve => {
             reserve_without_settling(backend, now).await;
             // Deliberately exit between durable reservation and settlement.
@@ -290,7 +306,7 @@ async fn owned_worker_peer() {
     }
 }
 
-async fn run_peer(server: &Server, marker: &str, action: Action, exit: i32) {
+async fn spawn_peer(url: &str, marker: &str, action: Action) -> tokio::process::Child {
     let mut peer = Command::new(std::env::current_exe().unwrap())
         .args(["owned_worker_peer", "--exact", "--ignored", "--nocapture"])
         .env_remove("VALKEY_URL")
@@ -304,7 +320,7 @@ async fn run_peer(server: &Server, marker: &str, action: Action, exit: i32) {
     stdin
         .write_all(
             &serde_json::to_vec(&Peer {
-                url: server.url().into(),
+                url: url.into(),
                 marker: marker.into(),
                 action,
             })
@@ -313,6 +329,11 @@ async fn run_peer(server: &Server, marker: &str, action: Action, exit: i32) {
         .await
         .unwrap();
     drop(stdin);
+    peer
+}
+
+async fn run_peer(server: &Server, marker: &str, action: Action, exit: i32) {
+    let peer = spawn_peer(server.url(), marker, action).await;
     let output = timeout(Duration::from_secs(12), peer.wait_with_output())
         .await
         .expect("G04 worker must exit within its fixture deadline")

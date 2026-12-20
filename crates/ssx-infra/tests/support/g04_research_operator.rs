@@ -1,4 +1,6 @@
 //! Process-level qualification of the installed-command shape, using only private state.
+#[path = "g04_mixed_operator.rs"]
+mod mixed;
 #[path = "g04_persistent_valkey.rs"]
 mod persistent;
 #[path = "g04_workflow_operator.rs"]

@@ -1,4 +1,6 @@
-//! A bounded research and snapshot inventory and the only writes this pilot allows.
+//! Bounded offline census and exact forward and reverse projections.
+#[path = "mixed.rs"]
+mod mixed;
 #[path = "workflows.rs"]
 mod workflows;
 
@@ -79,14 +81,20 @@ enum Kind {
     ReadyTurn,
     ReadyCursor,
     Workflow(workflows::Kind),
+    Mixed(mixed::Kind),
 }
 
 impl Kind {
     fn of(key: &str, profile: Profile) -> Result<Self> {
-        if profile == Profile::Workflows
+        if profile.workflows()
             && let Some(kind) = workflows::Kind::of(key)?
         {
             return Ok(Self::Workflow(kind));
+        }
+        if profile == Profile::Mixed
+            && let Some(kind) = mixed::Kind::of(key)?
+        {
+            return Ok(Self::Mixed(kind));
         }
         if key.starts_with("mcp:joblease:")
             || key.starts_with("mcp:jobcancel:")
@@ -130,6 +138,7 @@ impl Kind {
     fn sorted_set(self) -> bool {
         matches!(self, Self::Recent | Self::Ready | Self::ReadyTenants)
             || matches!(self, Self::Workflow(kind) if kind.sorted_set())
+            || matches!(self, Self::Mixed(mixed::Kind::RetrievalIndex))
     }
 }
 
@@ -157,12 +166,15 @@ pub struct Summary {
     pub inventory_sha256: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     workflows: Option<workflows::Summary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mixed: Option<mixed::Summary>,
 }
 
 #[derive(Clone, Eq, PartialEq)]
 enum Value {
     String(Vec<u8>),
     SortedSet(Vec<(String, String)>),
+    Hash(BTreeMap<String, String>),
     Stream {
         dump: Vec<u8>,
         entries: workflows::StreamEntries,
@@ -195,6 +207,7 @@ impl Record {
         let value_sha256 = match &self.value {
             Value::String(bytes) => hash(bytes),
             Value::SortedSet(members) => hash(&serde_json::to_vec(members).unwrap()),
+            Value::Hash(fields) => hash(&serde_json::to_vec(fields).unwrap()),
             Value::Stream { dump, .. } => hash(dump),
         };
         Observation {
@@ -294,7 +307,11 @@ fn names(connection: &mut Connection, deadline: Instant) -> Result<BTreeSet<Stri
 
 fn read(connection: &mut Connection, key: &str, now: i64, profile: Profile) -> Result<Record> {
     let kind = Kind::of(key, profile)?;
-    let (value, expiry_ms) = if kind == Kind::Workflow(workflows::Kind::Events) {
+    let (value, expiry_ms) = if let Kind::Mixed(kind) = kind
+        && let Some(observation) = mixed::read(connection, key, kind)?
+    {
+        observation
+    } else if kind == Kind::Workflow(workflows::Kind::Events) {
         workflows::stream(connection, key)?
     } else if kind.sorted_set() {
         let members: Vec<(String, String)> = redis::cmd("ZRANGE")
@@ -365,9 +382,10 @@ pub struct Census {
     pub profile: Profile,
     now_ms: i64,
     workflow: Option<workflows::Summary>,
+    mixed: Option<mixed::Summary>,
     records: BTreeMap<String, Record>,
     jobs: BTreeMap<String, Job>,
-    snapshots: BTreeMap<String, String>,
+    snapshots: BTreeMap<String, (String, usize)>,
 }
 
 impl Census {
@@ -389,6 +407,7 @@ impl Census {
                     .iter()
                     .map(|(member, score)| member.len() + score.len())
                     .sum(),
+                Value::Hash(fields) => fields.iter().map(|(k, v)| k.len() + v.len()).sum(),
                 Value::Stream { dump, entries } => {
                     dump.len()
                         + entries
@@ -439,7 +458,10 @@ impl Census {
                     if logical.timestamp().seconds() * 1000.0 > record.expiry_ms as f64 {
                         return Err(Failure("snapshot_expiry_mismatch"));
                     }
-                    snapshots.insert(key.clone(), snapshot.query_id().as_str().to_owned());
+                    snapshots.insert(
+                        key.clone(),
+                        (snapshot.query_id().as_str().to_owned(), snapshot.total()),
+                    );
                 }
                 Kind::ReadyTurn => {
                     let body = std::str::from_utf8(record.bytes()?)
@@ -472,13 +494,17 @@ impl Census {
             profile,
             now_ms: now,
             workflow: None,
+            mixed: None,
             records,
             jobs,
             snapshots,
         };
         census.validate_links()?;
-        if profile == Profile::Workflows {
+        if profile.workflows() {
             census.workflow = Some(workflows::validate(connection, &census, deadline)?);
+        }
+        if profile == Profile::Mixed {
+            census.mixed = Some(mixed::validate(&census, deadline)?);
         }
         Ok(census)
     }
@@ -607,7 +633,7 @@ impl Census {
     ) -> Result<()> {
         let Some(cursor) = cursor else { return Ok(()) };
         SnapshotId::new(cursor).map_err(|_| Failure("linked_snapshot_identity"))?;
-        let actual_query = self
+        let (actual_query, _) = self
             .snapshots
             .get(&keys::snapshot(tenant, cursor))
             .ok_or(Failure("linked_snapshot_missing"))?;
@@ -662,11 +688,12 @@ impl Census {
                 .max(),
             inventory_sha256: hash(&serde_json::to_vec(&observations).unwrap()),
             workflows: self.workflow.clone(),
+            mixed: self.mixed.clone(),
         }
     }
 
     pub fn migration(&self, direction: Direction) -> Result<Migration<'_>> {
-        let acknowledgements = if self.profile == Profile::Workflows {
+        let acknowledgements = if self.profile.workflows() {
             workflows::acknowledgements(self, direction)?
         } else {
             Vec::new()

@@ -1,4 +1,6 @@
 //! Native command-level proof for the offline G04 migration profiles.
+#[path = "mixed_operator.rs"]
+mod mixed;
 use super::{digest, saved_events::valid_checkpoint};
 use crate::{Result, command};
 use serde_json::{Value, json};
@@ -34,6 +36,22 @@ const PATHS: &[&str] = &[
     "crates/xtask/src/g04/operator.rs",
     "docs/rust-rewrite/g04/research-operator.md",
     "docs/rust-rewrite/g04/workflow-operator.md",
+    "crates/ssx-infra/src/bin/ssx-state-migrate/mixed.rs",
+    "crates/ssx-infra/tests/support/g04_mixed_operator.rs",
+    "crates/ssx-infra/tests/support/g04_identity_legacy.rs",
+    "crates/ssx-infra/tests/support/g04_final_observations.rs",
+    "crates/ssx-infra/src/valkey/retrieval.rs",
+    "crates/ssx-infra/src/valkey/retrieval_scripts/insert.lua",
+    "crates/ssx-infra/src/valkey/cache.rs",
+    "crates/ssx-infra/src/valkey/rate.rs",
+    "crates/ssx-infra/src/valkey/rate/cooldown.lua",
+    "crates/ssx-infra/src/valkey/rate/quota.lua",
+    "crates/ssx-infra/src/browser_identity/sessions.rs",
+    "crates/ssx-infra/src/observability/mod.rs",
+    "slopsearx/portal_oidc.py",
+    "slopsearx/portal_rate_limit.py",
+    "crates/xtask/src/g04/mixed_operator.rs",
+    "docs/rust-rewrite/g04/mixed-operator.md",
 ];
 type Pins = BTreeMap<&'static str, String>;
 
@@ -61,7 +79,7 @@ pub(super) fn revalidate(root: &Path, expected: &Pins) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn execute(root: &Path, pins: &Pins, records: &mut Vec<Value>) -> Result<[Value; 2]> {
+pub(super) fn execute(root: &Path, pins: &Pins, records: &mut Vec<Value>) -> Result<[Value; 3]> {
     let legacy_sha = &pins[super::LEGACY_SCRIPT];
     let stdout = command(
         root,
@@ -107,9 +125,11 @@ pub(super) fn execute(root: &Path, pins: &Pins, records: &mut Vec<Value>) -> Res
         return Err("G04 operator validator accepted changed legacy-reader bytes".into());
     }
     let workflows = workflow_receipt(&stdout, &receipt)?;
+    let mixed = mixed::receipt(&stdout, &receipt)?;
     Ok([
         json!({"role":"g04-executed-offline-research-operator","test":TEST,"receipt":receipt}),
         json!({"role":"g04-executed-offline-workflow-operator","test":WORKFLOW_TEST,"receipt":workflows}),
+        mixed,
     ])
 }
 

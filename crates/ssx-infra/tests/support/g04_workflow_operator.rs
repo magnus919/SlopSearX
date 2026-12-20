@@ -42,11 +42,11 @@ const FORWARD: &str = "forward.capsule";
 const FRACTION_UP: f64 = 0.123_456_7;
 const FRACTION_DOWN: f64 = 0.123_443_3;
 
-fn tenant() -> TenantId {
+pub(super) fn tenant() -> TenantId {
     TenantId::new(TENANT).unwrap()
 }
 
-fn search_policy() -> PolicyService {
+pub(super) fn search_policy() -> PolicyService {
     PolicyService {
         policy: SearchPolicy::default(),
         resolver: ScopeResolver::default(),
@@ -68,7 +68,11 @@ fn search_policy() -> PolicyService {
     }
 }
 
-async fn publish(store: &SavedStore, policy: &SavedPolicy<'_>, name: &str) -> (Value, Cursor) {
+pub(super) async fn publish(
+    store: &SavedStore,
+    policy: &SavedPolicy<'_>,
+    name: &str,
+) -> (Value, Cursor) {
     let start = store.now().await.unwrap().floor() - 2.0 + FRACTION_UP;
     let prepared = prepare_create(
         policy,
@@ -146,7 +150,12 @@ async fn publish(store: &SavedStore, policy: &SavedPolicy<'_>, name: &str) -> (V
     (report, first.cursor.unwrap())
 }
 
-fn staged_record(report: &Value, policy: &PolicyService, epoch: f64, id: &str) -> Record {
+pub(super) fn staged_record(
+    report: &Value,
+    policy: &PolicyService,
+    epoch: f64,
+    id: &str,
+) -> Record {
     let query = report["observation"]["window"]["query"].as_str().unwrap();
     let stage = Plan::build(
         policy,
@@ -188,7 +197,7 @@ fn set(store: &Store<'_>, key: &str, bytes: &[u8]) {
         .unwrap();
 }
 
-fn legacy_stage(store: &Store<'_>, record: &Record, time: f64, idem: &str) -> String {
+pub(super) fn legacy_stage(store: &Store<'_>, record: &Record, time: f64, idem: &str) -> String {
     let owner = tenant();
     let id = record.id();
     let key = keys::staged("record", &owner, Some(id.as_str())).unwrap();
@@ -222,7 +231,7 @@ fn legacy_stage(store: &Store<'_>, record: &Record, time: f64, idem: &str) -> St
     key
 }
 
-fn legacy_ack(store: &Store<'_>, cursor: &Cursor, legacy: &str, stream: &str) {
+pub(super) fn legacy_ack(store: &Store<'_>, cursor: &Cursor, legacy: &str, stream: &str) {
     let consumers = keys::saved("event-consumers", &tenant(), None).unwrap();
     let wall = super::persistent::server_ms(&mut store.connection());
     let when = wall as f64 / 1000.0;
@@ -245,7 +254,7 @@ fn legacy_ack(store: &Store<'_>, cursor: &Cursor, legacy: &str, stream: &str) {
     assert_eq!(status, 1);
 }
 
-fn payload_and_deadline(store: &Store<'_>, key: &str) -> (Vec<u8>, i64) {
+pub(super) fn payload_and_deadline(store: &Store<'_>, key: &str) -> (Vec<u8>, i64) {
     redis::cmd("EVAL_RO")
         .arg("return {redis.call('GET', KEYS[1]), redis.call('PEXPIRETIME', KEYS[1])}")
         .arg(1)
@@ -254,7 +263,7 @@ fn payload_and_deadline(store: &Store<'_>, key: &str) -> (Vec<u8>, i64) {
         .unwrap()
 }
 
-fn completed_stage(owned: &OwnedStage) -> Record {
+pub(super) fn completed_stage(owned: &OwnedStage) -> Record {
     let mut complete = owned.record().value().clone();
     complete["state"] = json!("completed");
     complete["owner_token"] = Value::Null;

@@ -1,0 +1,75 @@
+# Offline mixed-state checkpoint rehearsal
+
+The `mixed` profile of `ssx-state-migrate` extends the
+[workflow checkpoint profile](workflow-operator.md) for a single drained,
+sanitized checkpoint. Use the same owner-only workspace, pinned Valkey binary,
+capsule checks, and explicit file digests throughout. These commands are offline
+and nonpromoting. The profile refuses unknown keys and requires the deployed
+writer to be drained before capture.
+
+```sh
+"$operator" mixed inspect "$workspace" "$valkey" "$valkey_sha" drained.rdb "$drained_sha"
+"$operator" mixed export "$workspace" "$valkey" "$valkey_sha" drained.rdb "$drained_sha" drained.capsule
+"$operator" mixed validate "$workspace" "$valkey" "$valkey_sha" drained.capsule "$capsule_sha"
+"$operator" mixed migrate "$workspace" "$valkey" "$valkey_sha" drained.capsule "$capsule_sha" forward forward.capsule
+"$operator" mixed reconcile "$workspace" "$valkey" "$valkey_sha" drained.capsule "$capsule_sha" forward.capsule "$forward_sha"
+```
+
+| Checkpoint state | Executable disposition |
+| --- | --- |
+| Research jobs, indexes, idempotency and budget | Project only the other-version alias. Require owner drain, preserve the original deadline and exact records, and retain one interrupted charged attempt before the successful successor. Old admission finds the saved native job through the reverse alias. |
+| Research, saved, and staged scheduling authority | Refuse active research and staged owners on a private Valkey checkpoint. Reuse the workflow profile's checks for saved leases, indexes, and tombstones. A persistent saved tombstone allows inspection and export of the mixed image and blocks the rollback projection to an old writer that could re-admit the ID. |
+| Saved definition, report, baseline, event and staged records | Keep the same-tenant report link and staged admission. Commit a new saved result and staged completion in the native generation. Project the latest acknowledged cursor to the old reader. Reject a second staged completion and retain its exact report and operation bytes and absolute expiry. |
+| Snapshot and retrieval receipts | Match the retained tenant and result ordinal, receipt ID, digest-bound group, index, one-to-one idempotency link, and matching physical expiry. A forward and backward logical clock change exercises the retained receipt and snapshot expiry after each handoff. Physical deadlines remain exact. The bounded profile requires the referenced snapshot to remain physically present. |
+| Canonical, answer and suggestion cache | Carry validated representative derived values with their exact deadlines. The native cache reader verifies the restored negative search and answer slots. Cache recomputation and credential isolation remain covered by the separate [search-state rehearsal](search-state-rollback.md). |
+| Engine rate windows, portal rate window and upstream cooldown | Refuse a live quota bucket, then allow the private engine and portal windows to expire. Preserve the shared cooldown deadline and read its active state through the ordinary quota port. The operator never translates an old process-monotonic bucket into an authoritative new window. |
+| OAuth clients, codes, access and refresh, portal transactions and sessions | Refuse live old authority. In the fixture, compare every retiring key and deadline before explicit revocation after writer quiescence. A mismatched deadline preserves every key. Neither the forward nor reverse image contains the retired authority. Native reauthorization flows remain in the separate [identity rehearsal](identity-handoff.md). |
+| Portal mutations | Carry completed and pending legacy receipts, then record a real native acknowledgement claim and completion alongside a pending guard. On the reverse image the exact native command replays, a changed request conflicts, and the pending command remains denied. There is no cross-version pending-outcome translation. |
+| Portal audit, query audit and engine statistics | Retain legacy audit stream entries and aggregate fields. Preserve redacted native telemetry, including the single transaction whose reply was lost, without a second observed transaction or retry. Compare stream serialization, hash fields and exact deadlines throughout readback. |
+| OAuth client file and portal membership | Continue to use the separate T07 and T09 contracts. They are outside the Valkey checkpoint. |
+
+An old checkpoint cannot reconcile against the latest native export. After
+the native generation stops, restore its latest checkpoint under a separate
+private process and verify the bytes before performing the reverse projection.
+The test proves the former connection cannot reach the replacement, and
+repeats that check after restoring and restarting the reverse image. It reaps
+each private checkpoint writer before the next takes ownership. Operator
+subprocesses open private offline copies. There is no simultaneous writer
+admission or release control in the fixture.
+
+Within the native generation, a separate worker process reserves an actual
+research attempt and waits before settlement. A contender in another process
+is denied while the first is alive. The supervisor kills and reaps the first
+worker and verifies that another contender is still denied while its exact
+lease remains live. The fixture then expires only that lease and recovers the
+same charged attempt with the native worker APIs. A distinct pending portal
+mutation is a retained receipt of an unresolved request. It is kept with its
+original deadline and causes command replay denial. Live research and staged
+ownership block an entire candidate export.
+
+The test interrupts the operator after durable publication and before a
+successful response. The retry must return the same candidate digest and
+reconcile against the latest export. It records elapsed forward and rollback
+microseconds through the candidate reopen and reconciliation. The
+rollback sample includes the interruption and retry. This measures fixture
+restore time without assigning a production recovery objective.
+
+```sh
+cargo test --locked -p ssx-infra --test g04_research operator_case::mixed::mixed_checkpoint_operator_preserves_dispositions -- --show-output --include-ignored --exact --test-threads=1
+cargo xtask check G04 --output "$SLOPSEARX_BUILD_RUN/G04.json"
+```
+
+The existing protected x64 G04 operator step retains
+`G04-mixed-operator.json` with the exact compiler-emitted test binary, native
+operator, Valkey, source, checkpoint and receipt digests. The corresponding
+local partial receipt is `g04-executed-offline-mixed-operator`. For independent
+legacy-reader replay use the synthetic reverse checkpoint and recorded reader
+fields, capture original-reader source digests, and log expired or missing
+keys as observed. Do not renew an old expiry to obtain a live replay.
+
+G04 remains incomplete. The production authority inventory, source cutoff,
+writer teardown, exact release checkpoint and original-reader outcomes, and
+cutover and recovery timing still need a release-scoped rehearsal. Resolve
+retained tombstones, ambiguous admission or receipt bindings, and unknown
+external outcomes before promoting any release candidate. G05, G06 and G07
+own deployment fencing, operational objectives and live release evidence.

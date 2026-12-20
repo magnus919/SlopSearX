@@ -1,0 +1,163 @@
+//! Receipt checks for the single exact mixed-state operator process case.
+use super::super::saved_events::{sha, valid_checkpoint};
+use crate::Result;
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+const TEST: &str = "operator_case::mixed::mixed_checkpoint_operator_preserves_dispositions";
+
+pub(super) fn receipt(stdout: &str, research: &Value) -> Result<Value> {
+    let mut lines = stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("G04_MIXED_OPERATOR "));
+    let raw = lines.next().ok_or("missing G04 mixed operator receipt")?;
+    if lines.next().is_some()
+        || stdout
+            .lines()
+            .filter(|line| *line == format!("test {TEST} ... ok"))
+            .count()
+            != 1
+    {
+        return Err("G04 mixed operator execution inventory differs".into());
+    }
+    let result: Value = serde_json::from_str(raw).map_err(|error| error.to_string())?;
+    validate(&result, &research["operator_sha256"])?;
+    let mut tampered = result.clone();
+    tampered["reverse"]["observations"]["mixed"]["pending_mutations"] = json!(0);
+    if validate(&tampered, &research["operator_sha256"]).is_ok() {
+        return Err("G04 mixed validator accepted a lost native pending guard".into());
+    }
+    let mut tampered = result.clone();
+    tampered["source"]["observations"]["mixed"]["kinds"]["retrieval_receipt"] = json!(0);
+    if validate(&tampered, &research["operator_sha256"]).is_ok() {
+        return Err("G04 mixed validator accepted missing retained evidence".into());
+    }
+    let mut tampered = result.clone();
+    tampered["generation_roles"]["reverse"] = tampered["generation_roles"]["native"].clone();
+    if validate(&tampered, &research["operator_sha256"]).is_ok() {
+        return Err("G04 mixed validator accepted reuse of an earlier Valkey generation".into());
+    }
+    let mut tampered = result.clone();
+    tampered["writer_contest"]["competing_process_denied_after_kill"] = json!(false);
+    if validate(&tampered, &research["operator_sha256"]).is_ok() {
+        return Err(
+            "G04 mixed validator accepted a second writer while the old lease lived".into(),
+        );
+    }
+    Ok(json!({"role":"g04-executed-offline-mixed-operator","test":TEST,"receipt":result}))
+}
+
+fn generation_roster(result: &Value) -> bool {
+    let Some(roles) = result["generation_roles"].as_object() else {
+        return false;
+    };
+    let expected = [
+        "old",
+        "native",
+        "native_after_restart",
+        "reverse",
+        "reverse_after_restart",
+    ];
+    let mut seen = BTreeSet::new();
+    roles.len() == expected.len()
+        && expected.into_iter().all(|name| {
+            roles.get(name).and_then(Value::as_str).is_some_and(|id| {
+                id.len() == 40
+                    && id
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                    && seen.insert(id)
+            })
+        })
+}
+
+fn validate(result: &Value, operator_sha256: &Value) -> Result<()> {
+    let reader = &result["legacy_reader_input"];
+    let checkpoint = json!({
+        "checkpoint_hex":reader["checkpoint_hex"],
+        "checkpoint_sha256":result["rollback_checkpoint_sha256"],
+    });
+    let [source, forward, latest, reverse] =
+        ["source", "forward", "latest", "reverse"].map(|key| &result[key]);
+    let side = |stage: &Value| stage["observations"]["mixed"].clone();
+    let source_side = side(source);
+    let latest_side = side(latest);
+    let stages = [source, forward, latest, reverse];
+    if result["schema"] != "g04-mixed-operator/1"
+        || result["scope"] != "private-mixed-state-checkpoint"
+        || &result["operator_sha256"] != operator_sha256
+        || result["external_provider_calls"] != 0
+        || result["production_promotion"] != false
+        || result["identity_retired_count"] != 6
+        || result["unknown_charged_attempts"] != 1
+        || result["unknown_observation"] != 1
+        || result["fresh_generation_count"] != 5
+        || result["stale_channels_refused"] != 3
+        || !generation_roster(result)
+        || result["disconnections"] != json!({"old":true,"native":true,"reverse":true})
+        || result["writer_contest"]["first_process_reserved"] != true
+        || result["writer_contest"]["owner_terminated_by_signal"] != 9
+        || result["writer_contest"]["competing_process_denied_before_kill"] != true
+        || result["writer_contest"]["competing_process_denied_after_kill"] != true
+        || result["writer_contest"]["live_lease_absolute_expiry_ms"]
+            .as_i64()
+            .is_none_or(|ms| ms <= 0)
+        || result["rollback_native_mutation_replay"] != true
+        || !valid_checkpoint(&checkpoint)
+        || !stages
+            .into_iter()
+            .zip(["exported", "reconciled", "exported", "reconciled"])
+            .all(|(stage, status)| {
+                stage["authority"] == "offline_nonpromoting"
+                    && stage["scope"] == "mixed-state-v1"
+                    && stage["status"] == status
+                    && sha(&stage["sha256"])
+                    && sha(&stage["observations"]["inventory_sha256"])
+                    && sha(&stage["observations"]["mixed"]["observation_sha256"])
+            })
+        || ![forward, reverse].iter().all(|stage| {
+            stage["aliases_added"] == 1 && stage["acknowledgement_aliases_projected"] == 1
+        })
+        || source_side != side(forward)
+        || latest_side != side(reverse)
+        || source_side["pending_mutations"] != 1
+        || latest_side["pending_mutations"] != 2
+        || source_side["kinds"]
+            != json!({
+                "retrieval_horizon":1,"retrieval_index":1,"retrieval_receipt":1,"retrieval_idempotency":1,
+                "canonical_cache":1,"answer_cache":1,"suggestion_cache":1,"cooldown":1,
+                "portal_mutation":2,"portal_audit":1,"query_audit":1,"engine_stats":1
+            })
+        || latest_side["kinds"]
+            != json!({
+                "retrieval_horizon":1,"retrieval_index":1,"retrieval_receipt":1,"retrieval_idempotency":1,
+                "canonical_cache":1,"answer_cache":1,"suggestion_cache":1,"cooldown":1,
+                "portal_mutation":2,"native_portal_mutation":2,"portal_audit":1,"query_audit":2,"engine_stats":2
+            })
+        || !["forward_us", "rollback_us"].into_iter().all(|key| {
+            result[key]
+                .as_u64()
+                .is_some_and(|us| (1..=60_000_000).contains(&us))
+        })
+        || result["controls"]
+            != json!([
+                "source_identity_refused",
+                "identity_drain_compare_failed_atomically",
+                "live_quota_refused",
+                "active_research_refused",
+                "active_staged_refused",
+                "stale_lineage_refused",
+                "lost_response_retry",
+                "wrong_retrieval_tenant_refused",
+                "shortened_retrieval_deadline_refused",
+                "missing_retrieval_alias_refused",
+                "logical_clock_forward_and_back",
+                "mixed_tombstone_blocks_legacy_writer"
+            ])
+    {
+        return Err(
+            "G04 mixed operator receipt differs from the required checkpoint rehearsal".into(),
+        );
+    }
+    Ok(())
+}
