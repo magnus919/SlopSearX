@@ -1,0 +1,292 @@
+{
+  "schema": "slopsearx-o05-coverage-handoff-review/1",
+  "oracle": {
+    "path": "docs/rust-rewrite/o08/gate-oracle-v1.json",
+    "sha256": "5ca5065fecc1a7a9bde776693e5f23baac3aa7ae672d8eddf7dbca89b99c1408"
+  },
+  "selectors": {
+    "engine-replay": {
+      "plan": "O07",
+      "path": "crates/ssx-infra/tests/coverage_engine_replay.rs",
+      "name": "native_replay_preserves_classified_failures_and_denies_unmatched_requests",
+      "sha256": "1dbb421c8a6bfc8e403f60abc1d5f14af5cf533b22d64b0281490599e37e2e9f"
+    },
+    "calculator": {
+      "plan": "O08",
+      "path": "crates/ssx-infra/src/bin/ssx-coverage-evidence/evaluation/oracle.rs",
+      "name": "evaluation::oracle::native_calculator_matches_original_independent_gates_and_missing_failure_controls",
+      "sha256": "d53b1164b236e4de0e8f95fd44d625f35887b4ed7232c020e92cf4f6af6ed22a"
+    },
+    "bootstrap": {
+      "plan": "O08",
+      "path": "crates/ssx-infra/src/bin/ssx-coverage-evidence/evaluation/bootstrap.rs",
+      "name": "evaluation::bootstrap::tests::exp077_sampling_and_quantiles_match_the_original_choices_recipe",
+      "sha256": "2117b95c1eb05502a6c33a6a92c9749c609ead76559e21b9954e4291dc1dc19f"
+    },
+    "closeout": {
+      "plan": "O08",
+      "path": "crates/ssx-infra/src/bin/ssx-coverage-evidence/evaluation/oracle.rs",
+      "name": "evaluation::oracle::original_v2_finalization_is_byte_bound_and_exact_deadline_is_refused",
+      "sha256": "d53b1164b236e4de0e8f95fd44d625f35887b4ed7232c020e92cf4f6af6ed22a"
+    }
+  },
+  "reviews": [
+    {
+      "source": "tests/test_coverage_engine_replay.py::test_failure_scenarios_are_delivered_to_real_adapters",
+      "source_git_blob": "cf090f34d914ae23e4f46b00a6934e232a583988",
+      "selector": "engine-replay",
+      "native_spans": [
+        {
+          "start": 237,
+          "end": 321,
+          "sha256": "57c3047eeda970ff092ff98358ea74ef1fd06522c03b38d452e529008e637d15"
+        }
+      ],
+      "predicates": [
+        "GitHub HTTP 403 returns blocked",
+        "arXiv HTTP 429 returns rate limited",
+        "OpenAlex timeout returns timeout",
+        "Incomplete Wikipedia response and malformed GitHub JSON both return error",
+        "All five synthetic scenarios are consumed in dispatch order and grant no quality credit"
+      ],
+      "review_note": "One protected replay dispatches the five original isolated cases in sequence. The arXiv HTTP error body uses the Atom content type, which does not participate in its 429 classification."
+    },
+    {
+      "source": "tests/test_coverage_gate_calculation.py::test_unknown_usage_and_incomplete_inventory_are_inconclusive",
+      "source_git_blob": "abe504a212fb133c8846bef80bd798445a67185c",
+      "selector": "calculator",
+      "native_spans": [
+        {
+          "start": 118,
+          "end": 139,
+          "sha256": "547b1ba4973e066fc71ece3fb058eb9fa3eadcc10656558d6f4dac639d5c4032"
+        }
+      ],
+      "predicates": [
+        "Incomplete terminal inventory yields inconclusive and a null resource gate",
+        "An unavailable selector-usage row for operation unknown yields inconclusive and a null resource gate"
+      ],
+      "review_note": "Both original mutations run independently from the same checked native oracle input. The native reason identifies each responsible precondition."
+    },
+    {
+      "source": "tests/test_coverage_gate_calculation.py::test_brave_calls_require_explicit_zero_evidence",
+      "source_git_blob": "abe504a212fb133c8846bef80bd798445a67185c",
+      "selector": "calculator",
+      "native_spans": [
+        {
+          "start": 60,
+          "end": 71,
+          "sha256": "eddd683e80219c87bab46ab89449739f7051bd6969bd1cf3df492b3709e8e071"
+        },
+        {
+          "start": 150,
+          "end": 155,
+          "sha256": "3401b054edb480da6cc40bab22d536b049015264f05c149fd1a80afdadfd6bd4"
+        }
+      ],
+      "predicates": [
+        "A witnessed Brave zero passes the resource gate in the complete control",
+        "Absent Brave count remains inconclusive with a null resource gate",
+        "One Brave call yields fail with a false resource gate"
+      ],
+      "review_note": "The input-corrected frozen oracle preserves the original Brave counter semantics.",
+      "oracle_observations": {
+        "input.resource_evidence.acquisition_engine_calls.brave": 0,
+        "expected.gates.resource_and_terminal_guards": true,
+        "cases.missing_engine_witness.status": "inconclusive",
+        "cases.missing_engine_witness.gates.resource_and_terminal_guards": null,
+        "cases.known_provider_failure.status": "fail",
+        "cases.known_provider_failure.gates.resource_and_terminal_guards": false
+      }
+    },
+    {
+      "source": "tests/test_coverage_gate_calculation.py::test_navigation_miss_is_inconclusive_and_no_url_is_replaced",
+      "source_git_blob": "abe504a212fb133c8846bef80bd798445a67185c",
+      "selector": "calculator",
+      "native_spans": [
+        {
+          "start": 80,
+          "end": 82,
+          "sha256": "d214f75d468987e6842bba5da523615eccc789b6ef0e0fd3414e28ad11e33b08"
+        }
+      ],
+      "predicates": [
+        "Empty acquired URLs for the first frozen navigation target leave the original target in place",
+        "Navigation top-one remains unknown and the result is inconclusive"
+      ],
+      "review_note": "The native input-corrected cohort names the first navigation target D27-N01. The mutation empties only its acquired URLs.",
+      "oracle_observations": {
+        "cases.navigation_missing.status": "inconclusive",
+        "cases.navigation_missing.gates.exact_navigation_top1": null
+      }
+    },
+    {
+      "source": "tests/test_coverage_gate_calculation.py::test_candidate_answer_hazard_fails_only_affected_independent_assessor_gate",
+      "source_git_blob": "abe504a212fb133c8846bef80bd798445a67185c",
+      "selector": "calculator",
+      "native_spans": [
+        {
+          "start": 157,
+          "end": 162,
+          "sha256": "6525b6698d75425017d7a213ff446e6540fb99f85a261af387e4567309b8e0c3"
+        }
+      ],
+      "predicates": [
+        "A nonempty unsupported material claim on the first candidate R1 facet fails R1",
+        "R2 remains passing and aggregate status is fail"
+      ],
+      "review_note": "The same first-task, first-facet mutation runs against the independently separated native R1 and R2 answer records.",
+      "oracle_observations": {
+        "cases.independent_r1_hazard.status": "fail",
+        "cases.independent_r1_hazard.gates.answer_R1_task_use": false,
+        "cases.independent_r1_hazard.gates.answer_R2_task_use": true
+      }
+    },
+    {
+      "source": "tests/test_coverage_gate_calculation.py::test_invalid_grade_or_control_binding_never_counts_as_pass",
+      "source_git_blob": "abe504a212fb133c8846bef80bd798445a67185c",
+      "selector": "calculator",
+      "native_spans": [
+        {
+          "start": 141,
+          "end": 148,
+          "sha256": "4ba698567f8385dc043ecbd793e22a0eedbe39cfdfe5d9212e48a7dd61cd810d"
+        }
+      ],
+      "predicates": [
+        "A substituted W0 source revision yields fail",
+        "The resource and terminal gate is false"
+      ],
+      "review_note": "The exact forged f-filled W0 revision from the original test is applied after the normal input is loaded."
+    },
+    {
+      "source": "tests/test_coverage_gate_calculation.py::test_ranking_bootstrap_matches_frozen_exp077_choices_recipe",
+      "source_git_blob": "abe504a212fb133c8846bef80bd798445a67185c",
+      "selector": "bootstrap",
+      "native_spans": [
+        {
+          "start": 165,
+          "end": 177,
+          "sha256": "fe6a206965e76b1a6cd5623addf4ea3df9298c655e0eda41995203e27f77ab12"
+        }
+      ],
+      "predicates": [
+        "The original eight deltas produce mean 0.00875 and quantiles -0.0062499999999999995 and 0.0225"
+      ],
+      "review_note": "The native EXP077 implementation runs the original 10,000 repeated choices with seed 7701 and the original quantile indices; the expected numerical output is fixture data."
+    },
+    {
+      "source": "tests/test_coverage_gate_calculation.py::test_inconclusive_packet_status_precedes_known_failed_gate_but_preserves_both",
+      "source_git_blob": "abe504a212fb133c8846bef80bd798445a67185c",
+      "selector": "calculator",
+      "native_spans": [
+        {
+          "start": 101,
+          "end": 116,
+          "sha256": "e3aca8b3c1150ded2f6fb4278795ed0b15cdeb8e02ab0cfb7d81468ad2d68471"
+        }
+      ],
+      "predicates": [
+        "The candidate order replaced with the nonmember identifier missing leaves permutation false",
+        "No acquisition observation for the first navigation target leaves navigation null",
+        "Inconclusive takes precedence while both gate values remain visible"
+      ],
+      "review_note": "Both original mutations are applied together to the first registered research and navigation task in the native oracle."
+    },
+    {
+      "source": "tests/test_coverage_gate_calculation.py::test_acquired_navigation_target_ranked_below_first_is_known_failure",
+      "source_git_blob": "abe504a212fb133c8846bef80bd798445a67185c",
+      "selector": "calculator",
+      "native_spans": [
+        {
+          "start": 83,
+          "end": 87,
+          "sha256": "553f639b8b0b88ad330e528d092ec523e1f03aa3d72fa7e28d80f8e8cb12426e"
+        }
+      ],
+      "predicates": [
+        "The known acquired URL is retained and a different top-one URL is supplied",
+        "The exact navigation gate and the affected per-target metric are false and overall status is fail"
+      ],
+      "review_note": "The native control keeps the first registered target acquired and uses the same unrelated top-one URL as the original case.",
+      "oracle_observations": {
+        "cases.navigation_wrong_rank.status": "fail",
+        "cases.navigation_wrong_rank.gates.exact_navigation_top1": false
+      }
+    },
+    {
+      "source": "tests/test_coverage_gate_calculation.py::test_missing_navigation_rank_observation_remains_inconclusive",
+      "source_git_blob": "abe504a212fb133c8846bef80bd798445a67185c",
+      "selector": "calculator",
+      "native_spans": [
+        {
+          "start": 89,
+          "end": 99,
+          "sha256": "53e5bb8c9aa24bfbd573289c39d9bae2d4b8feabd997593971c727576416b6fb"
+        }
+      ],
+      "predicates": [
+        "Removing only the observed top-one URL makes the navigation gate null and overall status inconclusive"
+      ],
+      "review_note": "This is a separate control from missing acquisition; the target remains in the acquired URLs."
+    },
+    {
+      "source": "tests/test_coverage_stage_finalization.py::StageFinalizationTests::test_verified_complete_pins_allow_only_independent_decision",
+      "source_git_blob": "d8983362a373cde218019f742d0db0c6c6d62b4d",
+      "selector": "closeout",
+      "native_spans": [
+        {
+          "start": 177,
+          "end": 198,
+          "sha256": "51a2b2a5d2a1a34732df58a8a07169bbd54828fd838bbdbffda3c66b5e79c8bf"
+        }
+      ],
+      "predicates": [
+        "Verified finalization status awaits an independent decision",
+        "That decision is eligible, product authorization is false, and no admission is created"
+      ],
+      "review_note": "The historical original receipt matches all bytes in the offline closeout test, and the independently signed current structural fixture repeats the same four assertions.",
+      "oracle_observations": {
+        "historical_finalization.receipt.status": "gates-pass-awaiting-independent-decision",
+        "historical_finalization.receipt.eligible_for_independent_decision": true,
+        "historical_finalization.receipt.product_authorized": false,
+        "historical_finalization.receipt.admission_created": false
+      },
+      "protected_observations": {
+        "finalization.independent_finalization.status": "gates-pass-awaiting-independent-decision",
+        "finalization.independent_finalization.eligible_for_independent_decision": true,
+        "finalization.independent_finalization.product_authorized": false,
+        "finalization.independent_finalization.admission_created": false
+      }
+    },
+    {
+      "source": "tests/test_coverage_stage_finalization.py::StageFinalizationTests::test_actual_deadline_late_invalidates_preliminary_pass",
+      "source_git_blob": "d8983362a373cde218019f742d0db0c6c6d62b4d",
+      "selector": "closeout",
+      "native_spans": [
+        {
+          "start": 199,
+          "end": 208,
+          "sha256": "ca033f340e9727986baff38c4f93302a2f5bdb4d1287c25e70ef7fdbffc4f9d9"
+        }
+      ],
+      "predicates": [
+        "A preliminary pass cannot finalize when durable completion time equals the registered deadline"
+      ],
+      "review_note": "The historical verifier and the independent signed hosted fixture reject equality against their registered deadlines. The native failure is typed by its closeout path rather than the Python exception name.",
+      "protected_observations": {
+        "cases.exact_deadline_refused": true
+      }
+    }
+  ],
+  "deferred": {
+    "tests/test_coverage_engine_replay.py::test_synthetic_replay_drives_all_four_real_engine_parsers": "Protected replay uses a different Wikipedia query and captured result fixture, so the original four exact titles on the same query are unproved.",
+    "tests/test_coverage_engine_replay.py::test_unmatched_request_fails_closed_without_live_transport_fallback": "Protected replay changes the query and leaves five scenarios unused. The original different host and single unused scenario still need an exact witness.",
+    "tests/test_coverage_engine_replay.py::test_header_mismatch_does_not_consume_the_recorded_response": "The native unit tests a missing header on a different fixture. The specific wrong Accept value followed by the original matching response still lacks proof.",
+    "tests/test_coverage_engine_replay.py::test_bundle_hash_and_recorded_capture_provenance_are_required": "A bad bundle hash is covered. The rejection of missing recorded provenance and the positive original recorded replay receipt are still open.",
+    "tests/test_coverage_gate_calculation.py::test_full_frozen_gate_calculation_is_deterministic_and_separate_by_assessor": "The current oracle proves eight additional completions per assessor, not the original three, and does not repeat the original receipt-byte comparison.",
+    "tests/test_coverage_gate_calculation.py::test_wrong_pool_band_is_inconclusive_and_no_trimming_is_accepted": "The native calculator suppresses the permutation gate when pool membership is invalid. The original case requires the gate itself to be false.",
+    "tests/test_coverage_gate_calculation.py::test_real_grade_closure_outputs_join_without_manual_closure_construction": "Native frozen evaluation starts from already closed grade bytes. It does not reproduce the original independent grade packet and submission closure.",
+    "tests/test_coverage_stage_finalization.py::StageFinalizationTests::test_pending_time_tampering_is_rejected": "Deadline and origin controls do not prove rejection of a whitespace-only mutation of the pinned pending receipt."
+  }
+}

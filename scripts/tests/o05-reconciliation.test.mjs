@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { compareCase, completeTest, expectedIdentity, joinPartitionReports } from '../o05-reconciliation.mjs';
+import {
+  compareCase, completeTest, coverageExecution, coverageObservations, coverageProducer, expectedIdentity,
+  joinPartitionReports, originalHandoffDigest,
+} from '../o05-reconciliation.mjs';
 
 const expected = { sourceRevision: 'a'.repeat(40), target: 'x86_64-unknown-linux-gnu', runId: '42', runAttempt: 3 };
 const identity = { partition: 'runtime', source_revision: expected.sourceRevision, target: expected.target,
@@ -85,4 +89,131 @@ test('all committed corpus predicates independently replay the reviewed capture 
     assert.ok(entries[row.plan].has(caseReview.id));
     compareCase(row.plan, entries[row.plan].get(caseReview.id), caseReview);
   }
+});
+
+
+test('all reviewed coverage rows preserve the exact A06 assertion spans', () => {
+  const read = (path) => readFileSync(new URL('../../' + path, import.meta.url));
+  const fixture = (path) => JSON.parse(read('docs/rust-rewrite/' + path));
+  const map = fixture('o05/coverage-handoff-review.json');
+  const original = fixture('a06/source-regression-inventory.json').cross_surface_handoffs
+    .filter((row) => row.owner === 'O05');
+  assert.equal(original.length, 201);
+  assert.equal(map.reviews.length, 12);
+  assert.equal(new Set(map.reviews.map((row) => row.source)).size, map.reviews.length);
+  const sha = (raw) => createHash('sha256').update(raw).digest('hex');
+  const gitBlob = (raw) => createHash('sha1').update('blob ' + raw.length + '\0').update(raw).digest('hex');
+  const oracle = read(map.oracle.path);
+  assert.equal(sha(oracle), map.oracle.sha256);
+  for (const row of map.reviews) {
+    const item = original.find(({ source_identity: source }) => source === row.source);
+    assert.ok(item);
+    const raw = read(item.path);
+    assert.equal(gitBlob(raw), row.source_git_blob);
+    assert.equal(originalHandoffDigest(raw, item.line, item.end_line), item.function_sha256);
+    const changed = raw.toString('utf8').split('\n');
+    changed[item.line] += ' # changed';
+    assert.notEqual(originalHandoffDigest(Buffer.from(changed.join('\n')), item.line, item.end_line), item.function_sha256);
+    const selector = map.selectors[row.selector];
+    const source = read(selector.path);
+    assert.equal(sha(source), selector.sha256);
+    const lines = source.toString('utf8').split('\n');
+    for (const span of row.native_spans) {
+      assert.equal(sha(lines.slice(span.start - 1, span.end).join('\n') + '\n'), span.sha256);
+    }
+    if (row.oracle_observations) coverageObservations(JSON.parse(oracle), row.oracle_observations, row.source);
+  }
+  for (const name of Object.keys(map.deferred)) {
+    assert.ok(original.some((row) => row.source_identity === name));
+    assert.ok(!map.reviews.some((row) => row.source === name));
+  }
+});
+
+test('coverage joins require the exact command, tested source and selected passing case', () => {
+  const sha = (raw) => createHash('sha256').update(raw).digest('hex');
+  const file = { sha256: sha('current bytes'), git_blob: '3'.repeat(40) };
+  const selector = { plan: 'O07', name: 'replays_original_classification', path: 'crates/fixture.rs', sha256: file.sha256 };
+  const complete = 'test ' + selector.name + ' ... ok';
+  const terminal = 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s';
+  const execution = { program: 'cargo', args: ['test', '--locked', '--offline', '-p', 'ssx-infra', '--test', 'coverage_engine_replay'],
+    stdout: 'running 1 test\n' + complete + '\n' + terminal + '\n', exit_code: 0 };
+  const target = { O07_selected_test_target: { target: 'integration:coverage_engine_replay', active_platform: 'linux',
+    linked_source_sha256: { [selector.path]: file.sha256 }, completed_test_lines: [complete],
+    test_output_sha256: sha(execution.stdout) } };
+  const evidence = { O07: { sha256: sha('O07'), data: { source: { files: [{ path: selector.path, git_blob: file.git_blob }] },
+    commands: [execution, target] } } };
+  assert.equal(coverageExecution(evidence, selector, file).stdout_sha256, sha(execution.stdout));
+  for (const change of [
+    (data) => { data.commands.pop(); },
+    (data) => { data.commands[0].stdout = data.commands[0].stdout.replace(complete, 'test other ... ok'); },
+    (data) => { data.commands[0].stdout = data.commands[0].stdout.replace(complete, complete + '\n' + complete); },
+    (data) => { data.commands[0].stdout = data.commands[0].stdout.replace('0 ignored', '1 ignored'); },
+    (data) => { data.commands[0].args.push('--', '--list'); },
+    (data) => { data.commands[0].exit_code = 2; },
+    (data) => { data.source.files[0].git_blob = 'b'.repeat(40); },
+    (data) => { data.commands[1].O07_selected_test_target.linked_source_sha256[selector.path] = 'f'.repeat(64); },
+    (data) => { data.commands[1].O07_selected_test_target.test_output_sha256 = 'f'.repeat(64); },
+    (data) => { data.commands[1].O07_selected_test_target.active_platform = 'macos'; },
+  ]) {
+    const changed = structuredClone(evidence);
+    change(changed.O07.data);
+    assert.throws(() => coverageExecution(changed, selector, file));
+  }
+  assert.throws(() => coverageExecution(evidence, selector, { ...file, sha256: sha('substitute') }), /source drift/);
+
+  const unit = structuredClone(evidence);
+  unit.O08 = unit.O07;
+  delete unit.O07;
+  unit.O08.data.commands = [{
+    ...execution, args: ['test', '--locked', '--offline', '-p', 'ssx-infra', '--bin', 'ssx-coverage-evidence'],
+    stdout: execution.stdout.replace(terminal,
+      'test unrelated ... ignored, requires a different fixture\n' + terminal.replace('0 ignored', '1 ignored')),
+  }];
+  assert.equal(coverageExecution(unit, { ...selector, plan: 'O08' }, file).plan, 'O08');
+  unit.O08.data.commands[0].stdout = unit.O08.data.commands[0].stdout.replace(complete, 'test ' + selector.name + ' ... ignored');
+  assert.throws(() => coverageExecution(unit, { ...selector, plan: 'O08' }, file), /exact execution/);
+});
+
+test('protected coverage files must belong to the successful exact producer and case', () => {
+  const head = '1'.repeat(40);
+  const binary = '2'.repeat(64);
+  const source = { head, working_tree: '', files: [{ path: 'crates/fixture.rs', git_blob: '3'.repeat(40) }] };
+  const cases = { schema: 'slopsearx-o08-synthetic-evaluation-proof/1', source_revision: head, status: 'passed',
+    binary_sha256: binary, production_authority: false, non_loopback_ipv4_denied: true,
+    non_loopback_ipv6_denied: true, independent_closeout: true, exact_deadline_refused: true };
+  const finalization = { source_revision: head, binary_sha256: binary, issuer_authenticated: true, production_authority: false,
+    independent_finalization: { status: 'gates-pass-awaiting-independent-decision', admission_created: false } };
+  const passed = 'test positive::evaluation::signed_evaluation_and_finalization_match_original_oracle_in_isolation ... ok';
+  const terminal = 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.25s';
+  const fixture = {
+    O07: { data: { schema_version: 1, plan_id: 'O07', status: 'passed', error: null, source,
+      toolchain: 'rustc\nhost: x86_64-unknown-linux-gnu\n', commands: [] } },
+    O08: { data: { schema_version: 1, plan_id: 'O08', status: 'evaluation-passed', error: null, acceptance_complete: false,
+      source: structuredClone(source), commands: [{ evaluation: structuredClone(cases), selector_binary_sha256: binary }] } },
+    O07Exit: { data: '0\n' }, O08Exit: { data: '0\n' },
+    O08Cases: { data: cases }, O08Finalization: { data: finalization },
+    O08TestLog: { data: 'running 1 test\n' + passed + '\n' + terminal + '\n' },
+  };
+  const witness = coverageProducer(fixture, head);
+  coverageObservations(witness, { 'cases.exact_deadline_refused': true,
+    'finalization.independent_finalization.admission_created': false }, 'exact closeout');
+  for (const change of [
+    (copy) => { copy.O08.data.source.head = 'a'.repeat(40); },
+    (copy) => { copy.O08.data.source.files[0].git_blob = 'f'.repeat(40); },
+    (copy) => { copy.O08.data.status = 'failed'; },
+    (copy) => { copy.O08.data.acceptance_complete = true; },
+    (copy) => { copy.O07Exit.data = '1\n'; },
+    (copy) => { copy.O08Cases.data.exact_deadline_refused = false; },
+    (copy) => { copy.O08Finalization.data.binary_sha256 = '5'.repeat(64); },
+    (copy) => { copy.O08Finalization.data.issuer_authenticated = false; },
+    (copy) => { copy.O08TestLog.data = 'running 1 test\n' + passed; },
+    (copy) => { copy.O08TestLog.data = copy.O08TestLog.data.replace(passed, passed + '\ntest other ... ok'); },
+    (copy) => { copy.O08TestLog.data = copy.O08TestLog.data.replace('0 ignored', '1 ignored'); },
+  ]) {
+    const changed = structuredClone(fixture);
+    change(changed);
+    assert.throws(() => coverageProducer(changed, head));
+  }
+  assert.throws(() => coverageObservations(witness, { 'cases.missing': null }, 'unknown is distinct from absent'));
+  assert.throws(() => coverageObservations(witness, { 'finalization.independent_finalization.admission_created': true }, 'changed side effect'));
 });
