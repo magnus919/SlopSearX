@@ -368,10 +368,10 @@ fn audit(value: &Value, kind: Kind) -> bool {
     };
     !entries.is_empty()
         && entries.iter().all(|(_, fields)| {
-            let names: BTreeSet<_> = fields
-                .chunks_exact(2)
-                .map(|pair| pair[0].as_slice())
-                .collect();
+            let (pairs, []) = fields.as_chunks::<2>() else {
+                return false;
+            };
+            let names: BTreeSet<_> = pairs.iter().map(|pair| pair[0].as_slice()).collect();
             fields.len() == required.len() * 2 && required.iter().all(|name| names.contains(name))
         })
 }
