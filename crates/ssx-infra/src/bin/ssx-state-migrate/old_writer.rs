@@ -55,10 +55,10 @@ impl Census {
                 Kind::Mixed(mixed::Kind::SavedControlReceipt) => {
                     saved_receipts.insert(key.clone());
                 }
-                Kind::Mixed(mixed::Kind::PortalMutation) => {
-                    if guard_value(key)?["state"].as_str() != Some("done") {
-                        return Err(Failure("old_writer_hold_unknown_legacy_outcome"));
-                    }
+                Kind::Mixed(mixed::Kind::PortalMutation)
+                    if guard_value(key)?["state"].as_str() != Some("done") =>
+                {
+                    return Err(Failure("old_writer_hold_unknown_legacy_outcome"));
                 }
                 _ => {}
             }
