@@ -162,6 +162,11 @@ if [[ "$suffix" == research-operator ]]; then
         and .forward.acknowledgement_aliases_projected == 1
         and .reverse.acknowledgement_aliases_projected == 1
         and .rollback_native_mutation_replay == true
+        and .old_writer_readiness.old_native_channel_refused == true
+        and .old_writer_readiness.receipt.status == "retained_saved_pause_outcomes_resolved"
+        and .old_writer_readiness.receipt.observations.mixed.kinds.saved_control_receipt == 1
+        and .old_writer_readiness.receipt.observations.mixed.pending_mutations == 0
+        and .old_writer_readiness.resolved_revision == (.old_writer_readiness.expected_revision + 1)
         and .writer_contest.first_process_reserved == true
         and .writer_contest.owner_terminated_by_signal == 9
         and .writer_contest.competing_process_denied_before_kill == true

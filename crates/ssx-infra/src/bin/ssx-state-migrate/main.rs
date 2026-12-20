@@ -9,7 +9,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 #[cfg(unix)]
 use private::{CAPSULE_LIMIT, CHECKPOINT_LIMIT, Store, ValkeyBinary, Workspace, check_checkpoint};
 #[cfg(unix)]
-use research::{Census, Direction, Summary};
+use research::{Census, Direction, Summary, Witness};
 #[cfg(unix)]
 use serde::{Deserialize, Serialize};
 #[cfg(unix)]
@@ -42,6 +42,7 @@ const USAGE: &str = "\
 Usage:
   ssx-state-migrate inspect WORKSPACE VALKEY_BINARY VALKEY_SHA256 CHECKPOINT CHECKPOINT_SHA256
   ssx-state-migrate export WORKSPACE VALKEY_BINARY VALKEY_SHA256 CHECKPOINT CHECKPOINT_SHA256 CAPSULE
+  ssx-state-migrate mixed check-old-writer WORKSPACE VALKEY_BINARY VALKEY_SHA256 CAPSULE CAPSULE_SHA256 WITNESS WITNESS_SHA256
   ssx-state-migrate validate WORKSPACE VALKEY_BINARY VALKEY_SHA256 CAPSULE CAPSULE_SHA256
   ssx-state-migrate migrate WORKSPACE VALKEY_BINARY VALKEY_SHA256 CAPSULE CAPSULE_SHA256 DIRECTION OUTPUT
   ssx-state-migrate reconcile WORKSPACE VALKEY_BINARY VALKEY_SHA256 CAPSULE CAPSULE_SHA256 OUTPUT OUTPUT_SHA256
@@ -197,6 +198,7 @@ enum Action<'a> {
     Inspect,
     Export(&'a OsStr),
     Validate,
+    CheckOldWriter(&'a OsStr, &'a OsStr),
     Migrate(Direction, &'a OsStr),
     Reconcile(&'a OsStr, &'a OsStr),
 }
@@ -207,6 +209,9 @@ fn action<'a>(name: &OsStr, trailing: &[&'a OsStr]) -> Result<Action<'a>> {
         (Some("inspect"), []) => Ok(Action::Inspect),
         (Some("export"), [output]) => Ok(Action::Export(output)),
         (Some("validate"), []) => Ok(Action::Validate),
+        (Some("check-old-writer"), [witness, digest]) => {
+            Ok(Action::CheckOldWriter(witness, digest))
+        }
         (Some("migrate"), [direction, output]) => {
             let direction = match direction.to_str() {
                 Some("forward") => Direction::Forward,
@@ -228,6 +233,7 @@ struct Qualified {
     summary: Summary,
     aliases_added: usize,
     acknowledgement_aliases_projected: usize,
+    witness_sha256: Option<String>,
 }
 
 #[cfg(unix)]
@@ -257,6 +263,7 @@ fn verify_projection(
         summary: census.summary(),
         aliases_added: migration.count(),
         acknowledgement_aliases_projected: migration.acknowledgement_count(),
+        witness_sha256: None,
     })
 }
 
@@ -375,6 +382,7 @@ fn run(args: &[&OsStr]) -> Result<Qualified> {
                     summary: census.summary(),
                     aliases_added: 0,
                     acknowledgement_aliases_projected: 0,
+                    witness_sha256: None,
                 })
             } else {
                 Ok(Qualified {
@@ -384,6 +392,7 @@ fn run(args: &[&OsStr]) -> Result<Qualified> {
                     summary: census.summary(),
                     aliases_added: 0,
                     acknowledgement_aliases_projected: 0,
+                    witness_sha256: None,
                 })
             }
         }
@@ -396,6 +405,29 @@ fn run(args: &[&OsStr]) -> Result<Qualified> {
                 summary: census.summary(),
                 aliases_added: 0,
                 acknowledgement_aliases_projected: 0,
+                witness_sha256: None,
+            })
+        }
+        Action::CheckOldWriter(witness, digest) => {
+            if profile != Profile::Mixed {
+                return Err(Failure("old_writer_requires_mixed_profile"));
+            }
+            let (capsule, census) = Capsule::validate(&workspace, &binary, &bytes, profile)?;
+            if capsule.lineage.map(|lineage| lineage.direction) != Some(Direction::Rollback) {
+                return Err(Failure("old_writer_requires_rollback_projection"));
+            }
+            let witness = verified_input(&workspace, witness, input_hash(digest)?, 65_536)?;
+            let input: Witness = serde_json::from_slice(&witness)
+                .map_err(|_| Failure("old_writer_witness_invalid"))?;
+            census.check_old_writer(&input)?;
+            Ok(Qualified {
+                profile,
+                status: "retained_saved_pause_outcomes_resolved",
+                sha256: hash(&bytes),
+                summary: census.summary(),
+                aliases_added: 0,
+                acknowledgement_aliases_projected: 0,
+                witness_sha256: Some(hash(&witness)),
             })
         }
         Action::Migrate(direction, output) => {
@@ -453,6 +485,9 @@ fn main() -> ExitCode {
             if output.profile.workflows() {
                 receipt["acknowledgement_aliases_projected"] =
                     serde_json::json!(output.acknowledgement_aliases_projected);
+            }
+            if let Some(witness_sha256) = output.witness_sha256 {
+                receipt["witness_sha256"] = serde_json::json!(witness_sha256);
             }
             println!("{receipt}");
             ExitCode::SUCCESS

@@ -17,10 +17,10 @@ use ssx_application::{
     snapshot::SnapshotResultLookup,
 };
 use ssx_domain::{
-    ArtifactKind, ArtifactRef, ResultId, StagedSearchId,
+    ArtifactKind, ArtifactRef, ResultId, SavedSearchId, StagedSearchId,
     browser_identity::{
-        BrowserAdmission, BrowserContext, BrowserError, BrowserMembership, BrowserPrincipal,
-        BrowserSecret,
+        BrowserAdmission, BrowserAuditAction, BrowserContext, BrowserError, BrowserMembership,
+        BrowserPrincipal, BrowserSecret,
     },
     canonical::composite_artifact_id,
     rate::{EngineKey, QuotaConfig, SharedCooldown},
@@ -29,7 +29,10 @@ use ssx_infra::{
     browser_identity::{
         BrowserAuthority, BrowserAuthorityConfig, BrowserKeys, OidcSettings, StaticBrowserDirectory,
     },
-    saved_events::codec::ConsumerId,
+    saved_events::{
+        EventPrincipal, EventPublisher, EventService, SavedBrowserControl, StaticEventAuthority,
+        codec::ConsumerId, observations::NoopEventObserver,
+    },
     valkey::{
         browser_identity::BrowserStore,
         cache::ValkeyCache,
@@ -67,6 +70,7 @@ const FORBIDDEN: &str = "forbidden.capsule";
 const MUTATION: &str = "workflow.saved.ack";
 const MUTATION_DONE: &str = "g04-mixed-acknowledged-request";
 const MUTATION_PENDING: &str = "g04-mixed-pending-request";
+const FIXTURE_ADMISSION_KEY: &str = "g04-mixed-audit-fixture-key-for-testing";
 
 async fn mutation_authority(store: &Store<'_>) -> (BrowserAuthority, BrowserContext) {
     let secret = |value: &str| BrowserSecret::new(value.into()).unwrap();
@@ -74,7 +78,10 @@ async fn mutation_authority(store: &Store<'_>) -> (BrowserAuthority, BrowserCont
         principal_id: "g04-mixed-principal".into(),
         tenant_id: workflows::tenant().as_str().into(),
         tenant_label: "G04 private fixture".into(),
-        grants: BTreeSet::from([MUTATION.into()]),
+        grants: BTreeSet::from([
+            MUTATION.into(),
+            BrowserAuditAction::SavedControl.token().into(),
+        ]),
         principal_revision: 1,
         membership_revision: 1,
         generation: 1,
@@ -105,7 +112,7 @@ async fn mutation_authority(store: &Store<'_>) -> (BrowserAuthority, BrowserCont
         )
         .unwrap(),
         BrowserKeys::new(secret("g04-mixed-browser-fixture-key-for-testing"), None).unwrap(),
-        secret("g04-mixed-audit-fixture-key-for-testing"),
+        secret(FIXTURE_ADMISSION_KEY),
         Vec::new(),
     );
     let authority = BrowserAuthority::new(
@@ -721,10 +728,209 @@ async fn verify_clock(store: &Store<'_>, result: &str, receipt: &ssx_json::Value
     }
 }
 
+async fn resolved_old_writer_case(binary: &Binary) -> Value {
+    let workspace = Workspace::new();
+    let mut native = Store::start(binary, None);
+    let mut native_peer = native.connection();
+    let (authority, context) = mutation_authority(&native).await;
+    let search = workflows::search_policy();
+    let auth = BTreeMap::from([("wikipedia".into(), false)]);
+    let limits = SavedLimits::default();
+    let policy = SavedPolicy {
+        search: &search,
+        saved_granted: true,
+        auth_configured: &auth,
+        limits: &limits,
+    };
+    let saved = SavedStore::new(native.native(), workflows::tenant());
+    workflows::publish(&saved, &policy, SAVED).await;
+    let id = SavedSearchId::new(SAVED).unwrap();
+    let before = saved.load(&id).await.unwrap().unwrap();
+    assert!(!before.paused);
+    let grant = BrowserAuditAction::SavedControl.token();
+    let idem = "g04-old-writer-pause-request";
+    let digest = hash(
+        format!(
+            "saved_search\0{SAVED}\0pause\0{}\0\0\0triangulate",
+            before.revision
+        )
+        .as_bytes(),
+    );
+    let BrowserAdmission::Claimed(claim) = authority
+        .claim_mutation(&context, grant, idem, &digest)
+        .await
+        .unwrap()
+    else {
+        panic!("native writer must own the saved control claim");
+    };
+    let guard_keys: Vec<String> = redis::cmd("KEYS")
+        .arg("portal:native:v1:*:mutation:*")
+        .query(&mut native.connection())
+        .unwrap();
+    let [guard] = guard_keys.as_slice() else {
+        panic!("one real native saved control guard required");
+    };
+    let authority_digest = guard.split(':').nth(3).unwrap();
+    let witness = json!({
+        "schema": 1, "authority_digest": authority_digest, "admission_key": FIXTURE_ADMISSION_KEY,
+        "commands": [{"principal_id": context.principal_id, "tenant_id": context.tenant_id,
+            "idempotency": idem, "saved_id": SAVED, "expected_revision": before.revision, "paused": true}]
+    });
+    workspace.write(
+        "old-writer-witness.json",
+        &serde_json::to_vec(&witness).unwrap(),
+    );
+    let witness_sha = workspace.sha("old-writer-witness.json");
+    let witness_args = ["old-writer-witness.json", witness_sha.as_str()];
+    workspace.write("pending.rdb", &native.checkpoint());
+    workspace.run("mixed:export", "pending.rdb", &["pending.capsule"]);
+    workspace.run(
+        "mixed:migrate",
+        "pending.capsule",
+        &["rollback", "pending-reverse.capsule"],
+    );
+    workspace.refused(
+        "mixed:check-old-writer",
+        "pending-reverse.capsule",
+        &witness_args,
+        "old_writer_hold_unknown_native_outcome",
+    );
+
+    let principal = EventPrincipal::new(workflows::tenant(), context.principal_id.clone()).unwrap();
+    let service = EventService::new(
+        saved.clone(),
+        &principal,
+        EventPublisher {
+            limits: EventLimits::default(),
+            authority: Arc::new(StaticEventAuthority {
+                search: workflows::search_policy(),
+                events_granted: true,
+                saved_granted: true,
+            }),
+            observer: Arc::new(NoopEventObserver),
+        },
+    );
+    let request = SavedBrowserControl {
+        id: &id,
+        principal: principal.subject(),
+        idempotency: idem,
+        revision: before.revision,
+        paused: true,
+    };
+    service
+        .control_from_browser(&request, &policy)
+        .await
+        .unwrap();
+    let outcome = saved.load(&id).await.unwrap().unwrap();
+    service
+        .control_from_browser(&request, &policy)
+        .await
+        .unwrap();
+    assert_eq!(
+        saved.load(&id).await.unwrap().unwrap().revision,
+        outcome.revision
+    );
+    assert_eq!(outcome.revision, before.revision + 1);
+    assert!(outcome.paused);
+    // Even a durable outcome without an acknowledged guard completion stays held.
+    workspace.write("unknown.rdb", &native.checkpoint());
+    workspace.run("mixed:export", "unknown.rdb", &["unknown.capsule"]);
+    workspace.run(
+        "mixed:migrate",
+        "unknown.capsule",
+        &["rollback", "unknown-reverse.capsule"],
+    );
+    workspace.refused(
+        "mixed:check-old-writer",
+        "unknown-reverse.capsule",
+        &witness_args,
+        "old_writer_hold_unknown_native_outcome",
+    );
+
+    authority
+        .finish_mutation(&context, grant, idem, &digest, &claim)
+        .await
+        .unwrap();
+    let guard_image = image(&native, guard);
+    let definition = keys::saved("definition", &workflows::tenant(), Some(SAVED)).unwrap();
+    let saved_image = image(&native, &definition);
+    let definition_bytes: Vec<u8> = redis::cmd("GET")
+        .arg(&definition)
+        .query(&mut native.connection())
+        .unwrap();
+    let receipt_keys: Vec<String> = redis::cmd("KEYS")
+        .arg("portal:saved-control:v1:*")
+        .query(&mut native.connection())
+        .unwrap();
+    let [durable_key] = receipt_keys.as_slice() else {
+        panic!("one durable ordinary command receipt required");
+    };
+    let durable_image = image(&native, durable_key);
+    let durable_bytes: Vec<u8> = redis::cmd("GET")
+        .arg(durable_key)
+        .query(&mut native.connection())
+        .unwrap();
+    let captured = native.checkpoint();
+    native.stop();
+    assert!(
+        redis::cmd("PING")
+            .query::<String>(&mut native_peer)
+            .is_err()
+    );
+    workspace.write("resolved.rdb", &captured);
+    workspace.run("mixed:export", "resolved.rdb", &["resolved.capsule"]);
+    workspace.run(
+        "mixed:migrate",
+        "resolved.capsule",
+        &["rollback", "resolved-reverse.capsule"],
+    );
+    let projection_sha = workspace.sha("resolved-reverse.capsule");
+    let receipt = workspace.run(
+        "mixed:check-old-writer",
+        "resolved-reverse.capsule",
+        &witness_args,
+    );
+    assert_eq!(receipt["status"], "retained_saved_pause_outcomes_resolved");
+    assert_eq!(receipt["sha256"], projection_sha);
+    assert_eq!(receipt["witness_sha256"], witness_sha);
+    assert_eq!(workspace.sha("resolved-reverse.capsule"), projection_sha);
+    let mut wrong = witness.clone();
+    wrong["commands"][0]["idempotency"] = json!("not-the-captured-identity");
+    workspace.write("wrong-witness.json", &serde_json::to_vec(&wrong).unwrap());
+    workspace.refused(
+        "mixed:check-old-writer",
+        "resolved-reverse.capsule",
+        &["wrong-witness.json", &workspace.sha("wrong-witness.json")],
+        "old_writer_guard_identity_mismatch",
+    );
+    let mut wrong = witness;
+    wrong["commands"][0]["expected_revision"] = json!(before.revision + 1);
+    workspace.write("wrong-request.json", &serde_json::to_vec(&wrong).unwrap());
+    workspace.refused(
+        "mixed:check-old-writer",
+        "resolved-reverse.capsule",
+        &["wrong-request.json", &workspace.sha("wrong-request.json")],
+        "old_writer_request_mismatch",
+    );
+    let reverse = workspace.reopen(binary, "resolved-reverse.capsule");
+    assert_eq!(image(&reverse, guard), guard_image);
+    assert_eq!(image(&reverse, &definition), saved_image);
+    assert_eq!(image(&reverse, durable_key), durable_image);
+    let checkpoint = reverse.checkpoint();
+    json!({"receipt":receipt,"witness_sha256":witness_sha,"old_native_channel_refused":true,
+        "tenant":context.tenant_id,"principal_id":context.principal_id,"idempotency":idem,
+        "saved_id":SAVED,"expected_revision":before.revision,"resolved_revision":outcome.revision,
+        "checkpoint_sha256":hash(&checkpoint),"checkpoint_hex":persistence::checkpoint_hex(&checkpoint),
+        "definition_sha256":hash(&definition_bytes),"guard_expiry_ms":guard_image.1,
+        "command_receipt_key":durable_key,"command_receipt_sha256":hash(&durable_bytes),
+        "command_receipt_expiry_ms":durable_image.1})
+}
+
 #[tokio::test]
 #[ignore = "run the explicit G04 private mixed checkpoint operator gate"]
 async fn mixed_checkpoint_operator_preserves_dispositions() {
     let binary = Binary::pinned();
+    let authority_readiness = resolved_old_writer_case(&binary).await;
     let workspace = Workspace::new();
     let mut old = Store::start(&binary, None);
     let old_run = old.run_id();
@@ -1345,6 +1551,7 @@ async fn mixed_checkpoint_operator_preserves_dispositions() {
             "source":source,"forward":forward_reconciled,"latest":latest,"reverse":reverse_receipt,
             "forward_us":forward_us,"rollback_us":rollback_us,
             "prepublication_interruption":prepublication,
+            "old_writer_readiness":authority_readiness,
             "rollback_checkpoint_sha256":hash(&reverse_checkpoint),
             "legacy_reader_input":{
                 "checkpoint_hex":persistence::checkpoint_hex(&reverse_checkpoint),

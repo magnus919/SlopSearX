@@ -10,6 +10,7 @@ use std::{
 
 mod final_state;
 mod identity;
+mod namespace_dispositions;
 mod operator;
 mod saved_events;
 mod saved_workflows;
@@ -154,49 +155,16 @@ fn scope(root: &Path) -> Result<Value> {
                 "G04 state inventory needs reviewed reconciliation for {id}"
             ));
         }
-        let disposition = match id {
-            "state.retrieval_receipt" => Some("durable_fixture_read"),
-            "state.canonical_search_cache" | "state.answer_cache" | "state.suggestion_cache" => {
-                Some("derived_fixture_recompute")
-            }
-            "state.engine_rate_window" => Some("controlled_fixture_drain"),
-            "state.upstream_cooldown" => Some("shared_fixture_expiry"),
-            "state.oauth_access"
-            | "state.oauth_client"
-            | "state.oauth_code"
-            | "state.oauth_refresh"
-            | "state.portal_oidc_transaction"
-            | "state.portal_session" => Some("exclusive_fixture_drain_reissue"),
-            "state.portal_rate_limit" => Some("controlled_fixture_drain"),
-            "state.portal_audit" | "state.query_audit" | "state.engine_stats" => {
-                Some("preserved_fixture_evidence")
-            }
-            "state.portal_mutation" => Some("retained_fixture_replay_and_hold"),
-            _ => None,
-        };
-        let stage = match id {
-            "state.research_job"
-            | "state.research_budget"
-            | "state.research_indexes"
-            | "state.research_lease"
-            | "state.research_idempotency"
-            | "state.snapshot"
-            | "state.saved_events"
-            | "state.saved_definition"
-            | "state.saved_schedule_lease"
-            | "state.saved_report_baseline"
-            | "state.saved_tombstone"
-            | "state.staged_record"
-            | "state.staged_admission_index"
-            | "state.staged_lease_budget" => "scoped_fixture_only",
-            "state.oauth_client_file" | "state.portal_membership" => "separate_non_valkey_owner",
-            _ if disposition.is_some() => "scoped_fixture_only",
-            _ => "rehearsal_open",
-        };
-        let mut row = json!({"id":id,"owner":owner,"stage":stage});
-        if let Some(disposition) = disposition {
-            row["fixture_disposition"] = json!(disposition);
-        }
+        let contract = record["contract"]
+            .as_str()
+            .ok_or("G04 missing state contract")?;
+        let source = record["source_symbols"]
+            .as_array()
+            .filter(|entries| !entries.is_empty())
+            .ok_or("G04 missing state source symbols")?;
+        let row = json!({"id":id,"owner":owner,"key_contract":contract,
+            "serializer_sources":source,"observable_distinctions":record["observable_distinctions"],
+            "mandatory_regressions":record["mandatory_regressions"]});
         if rows.insert(id, row).is_some() {
             return Err(format!("duplicate G04 state record {id}"));
         }
@@ -204,20 +172,7 @@ fn scope(root: &Path) -> Result<Value> {
     if rows.len() != expected.len() {
         return Err("G04 state inventory needs reviewed reconciliation".into());
     }
-    Ok(json!({
-        "role":"g04-namespace-coverage",
-        "completion":"incomplete",
-        "state_records":rows.into_values().collect::<Vec<_>>(),
-        "remaining":[
-            "representative authoritative formats and authority outcomes outside the bounded mixed profile",
-            "operator decisions for ambiguous legacy aliases, saved tombstones and orphaned or inconsistent authority",
-            "production writer shutdown, handoff and rollback against the actual release checkpoint",
-            "production OAuth reauthorization, browser relogin and quota drain tied to deployment identities and traffic policy",
-            "mixed-version browser mutation admission fencing and reconciliation of pending external outcomes",
-            "fresh original-reader acceptance for retained families and changed production inputs",
-            "release restore-time objective and deployment rehearsal; G05, G06 and G07 own promotion and live evidence"
-        ]
-    }))
+    Ok(json!(rows.into_values().collect::<Vec<_>>()))
 }
 
 fn executed(stdout: &str) -> Result<Value> {
@@ -380,6 +335,19 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     identity_pins.revalidate(root)?;
     final_pins.revalidate(root)?;
     operator::revalidate(root, &operator_pins)?;
+    let census = namespace_dispositions::bind(
+        census,
+        &[
+            &research,
+            &saved,
+            &staged,
+            &workflows,
+            &search,
+            &identity,
+            &final_state,
+            &mixed_operator,
+        ],
+    )?;
     crate::partial_evidence::defer_all(
         [
             census,
