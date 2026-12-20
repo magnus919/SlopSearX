@@ -149,7 +149,7 @@ if test "$(grep -Fxc "test $test_name ... ok" "$evidence/test.log")" = 1; then
   ' "$o08/summary.json" > /dev/null
   cp -R "$o08" "$evidence/"
 fi
-for file in O08-evaluation-cases.json O08-synthetic-finalization.json O08-evaluation-case-files O08-native-profile2; do
+for file in O08-evaluation-cases.json O08-synthetic-finalization.json O08-evaluation-case-files O08-native-profile2 O08-frozen-settlement; do
   if test -e "$test_root/retained/$file"; then
     cp -R "$test_root/retained/$file" "$evidence/"
   fi
@@ -161,6 +161,14 @@ for name in "${refusal_cases[@]}"; do
   test "$(grep -Fxc "test $name ... ok" "$evidence/test.log")" = 1
 done
 test "$(grep -Fxc "test $test_name ... ok" "$evidence/test.log")" = 1
+jq -e --arg source "$GITHUB_SHA" '
+  .schema == "slopsearx-o08-frozen-settlement-proof/1" and .status == "passed"
+  and .source_revision == $source and .one_shot_replay_refused == true
+  and .substituted_request_refused == true and .unknown_wire_refused == true
+  and .reordered_wire_refused == true and .missing_terminal_refused == true
+  and .wire_before_sha256 == .wire_after_sha256
+  and .request_count > 0 and .authority_created == false and .production_authority == false
+' "$evidence/O08-frozen-settlement/proof.json" > /dev/null
 for name in "${live_cases[@]}" "${composed_cases[@]}"; do
   test "$(grep -Fxc "test $name ... ok" "$evidence/test.log")" = 1
 done

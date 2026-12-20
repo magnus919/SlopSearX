@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createServer as http } from 'node:http';
 import { createServer as https } from 'node:https';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 
 const [directory] = process.argv.slice(2);
 const input = (name) => readFileSync(`${directory}/${name}`);
 const json = (name) => JSON.parse(input(name));
 const hash = (data) => createHash('sha256').update(data).digest('hex');
+const healthControl = existsSync(`${directory}/frozen-health-control.json`)
+  ? json('frozen-health-control.json') : 'complete';
 const scenarios = new Map();
 for (const row of json('acquisition-wire.json')) {
   assert.equal(row.request.method, 'GET');
@@ -39,7 +41,8 @@ function record(phase, id, request, response, requestUrl, status, requestFacts) 
   appendFileSync(`${directory}/wire.jsonl`, JSON.stringify({
     phase, id, request_url: requestUrl, request_sha256: hash(request),
     response_sha256: response === null ? null : hash(response),
-    ...(phase === 'acquisition' ? { response_status: status, ...requestFacts } : {}),
+    response_status: status,
+    ...(phase === 'acquisition' ? requestFacts : {}),
   }) + '\n', { mode: 0o600 });
 }
 
@@ -102,6 +105,15 @@ async function secure(request, response) {
     if (url.pathname === '/health') {
       assert.equal(request.method, 'GET');
       assert.equal(captureIndex++, 0);
+      if (healthControl === 'health-failure') {
+        exchange(response, 'capture', 'health', Buffer.alloc(0), { status: 'synthetic-unavailable' }, undefined, 503);
+        return;
+      }
+      if (healthControl === 'health-no-ack') {
+        record('capture', 'health', Buffer.alloc(0), null, undefined, null);
+        response.destroy();
+        return;
+      }
       const health = { status: 'ok', runtime: json('candidate-identity.json').runtime };
       exchange(response, 'capture', 'health', Buffer.alloc(0), health);
       return;
