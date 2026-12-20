@@ -3,10 +3,12 @@
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-#[cfg(any(target_os = "linux", test))]
-mod assessment_schema;
+#[cfg(target_os = "linux")]
+mod answer_closure;
 #[cfg(target_os = "linux")]
 mod answer_packets;
+#[cfg(any(target_os = "linux", test))]
+mod assessment_schema;
 mod bootstrap;
 mod calculator;
 #[cfg(target_os = "linux")]
@@ -22,9 +24,9 @@ mod materials;
 #[cfg(target_os = "linux")]
 mod native;
 #[cfg(target_os = "linux")]
-mod reference_packets;
-#[cfg(target_os = "linux")]
 mod reference_closure;
+#[cfg(target_os = "linux")]
+mod reference_packets;
 mod resources;
 mod scores;
 #[cfg(target_os = "linux")]

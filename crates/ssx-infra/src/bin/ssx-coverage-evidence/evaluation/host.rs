@@ -489,16 +489,16 @@ pub(super) fn verify(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::evaluation::canonical;
 
-    fn fixture() -> (Expected, Vec<u8>, Vec<u8>, Value) {
+    pub(in crate::evaluation) fn fixture() -> (Expected, Vec<u8>, Vec<u8>, Value) {
         let stage = "00000000-0000-0000-0000-000000000001";
         let turn = "00000000-0000-0000-0000-000000000002";
         let thread = "fixture-thread";
         let model = "gpt-6.1-sol";
-        let packet_id = "fixture-packet";
+        let packet_id = &digest(b"fixture-packet");
         let schema = json!({"type":"object","additionalProperties":false});
         let policy = json!({"schema":"coverage-native-tool-policy/1","dynamic_tools":[],
             "disabled_features":[
@@ -509,7 +509,7 @@ mod tests {
             ],"disabled_mcp_server_ids":[],
             "config_tool_controls":{"web_search":"disabled","tools.view_image":false}});
         let packet = canonical(&json!({"schema":"coverage-assessment-model-packet/1",
-            "packet_id":packet_id,"role":"source","model_input":{"model_call_required":true},"output_schema":schema}))
+            "packet_id":packet_id,"task_id":"D1","assessor_id":"R1","role":"source","model_input":{"model_call_required":true},"output_schema":schema}))
         .unwrap();
         let response = b"{ }".to_vec();
         let input = json!([{"type":"text","text":std::str::from_utf8(&packet).unwrap()}]);
@@ -549,7 +549,7 @@ mod tests {
         let expected = Expected {
             stage_uuid: stage.into(),
             phase: "references".into(),
-            packet_id: packet_id.into(),
+            packet_id: packet_id.to_owned(),
             model: model.into(),
             model_catalog_row_sha256: None,
             model_catalog_response_sha256: "1".repeat(64),

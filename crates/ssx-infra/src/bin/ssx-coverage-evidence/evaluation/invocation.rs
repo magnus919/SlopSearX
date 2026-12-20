@@ -570,6 +570,13 @@ pub(crate) fn dispatch(verb: &str, flags: &BTreeMap<&OsStr, &OsStr>) -> Result<V
                     .map_err(|_| "grader results input manifest is invalid")?;
             checkpoint::seal(completed)
         }
+        ("verify-grader-handoff", 2) => {
+            let manifest = pin("--manifest", "--manifest-sha256")?;
+            let inputs: checkpoint::VerificationPins =
+                serde_json::from_value(canonical_document(&manifest.read(2_000_000)?)?)
+                    .map_err(|_| "grader verification manifest is invalid")?;
+            checkpoint::verify(inputs)
+        }
         ("verify-host-transcript", 2) => {
             let manifest = pin("--manifest", "--manifest-sha256")?;
             let pins: HostTranscriptPins =

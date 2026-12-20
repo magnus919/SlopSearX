@@ -176,9 +176,26 @@ pub(super) struct CompletedPins {
     calls: Vec<CompletedCall>,
     #[serde(default)]
     close_reference: bool,
+    #[serde(default)]
+    close_answer: Option<super::answer_closure::ReferencePins>,
 }
 
 pub(super) fn seal(pins: CompletedPins) -> Result<Value> {
+    complete(pins, None)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct VerificationPins {
+    completed: CompletedPins,
+    terminal: Pin,
+}
+
+pub(super) fn verify(pins: VerificationPins) -> Result<Value> {
+    complete(pins.completed, Some(pins.terminal))
+}
+
+fn complete(pins: CompletedPins, terminal: Option<Pin>) -> Result<Value> {
     use custody::Mode::Private;
 
     if pins.schema != "slopsearx-o08-native-grader-results-input/1"
@@ -214,6 +231,96 @@ pub(super) fn seal(pins: CompletedPins) -> Result<Value> {
     {
         return Err("grader result count or prepared checkpoint mismatch".into());
     }
+
+    if terminal.is_some() {
+        let rows = prepared["packets"]
+            .as_array()
+            .ok_or("prepared packet inventory missing")?;
+        if rows.is_empty() || rows.len() > MAX_REFERENCE_PACKETS {
+            return Err("prepared packet inventory invalid".into());
+        }
+        let mut required = Vec::new();
+        let mut packet_ids = BTreeSet::new();
+        for row in rows {
+            let id = row["packet_id"]
+                .as_str()
+                .filter(|id| super::host::is_sha256(id))
+                .ok_or("prepared packet ID invalid")?;
+            let bytes = custody::pinned(
+                &root.join("packets").join(format!("{id}.json")),
+                row["sha256"]
+                    .as_str()
+                    .ok_or("prepared packet pin missing")?,
+                Private,
+                PACKET_CAP,
+            )?;
+            let packet = object(&bytes)?;
+            if !packet_ids.insert(id)
+                || row["byte_count"] != bytes.len()
+                || packet["packet_id"] != id
+                || packet["task_id"] != row["task_id"]
+                || packet["assessor_id"] != row["assessor_id"]
+            {
+                return Err("retained packet differs from prepared inventory".into());
+            }
+            let call = match queue["phase"].as_str() {
+                Some("references") => packet["model_input"]["model_call_required"]
+                    .as_bool()
+                    .ok_or("reference call eligibility missing")?,
+                Some("answers") if rows.len() == ANSWER_PACKETS => true,
+                _ => return Err("prepared checkpoint phase invalid".into()),
+            };
+            if call {
+                required.push(row);
+            }
+        }
+        if !required.into_iter().eq(calls) {
+            return Err("grader queue differs from prepared call eligibility".into());
+        }
+    }
+
+    if pins.close_reference && pins.close_answer.is_some() {
+        return Err("grader checkpoint can close only one phase".into());
+    }
+    let mut answer = if let Some(reference) = pins.close_answer {
+        if queue["phase"] != "answers" || calls.len() != ANSWER_PACKETS {
+            return Err("answer grade closure requires all prepared answer calls".into());
+        }
+        let manifest_sha = prepared["manifest_sha256"]
+            .as_str()
+            .ok_or("prepared manifest pin missing")?;
+        let binding_sha = prepared["private_binding_sha256"]
+            .as_str()
+            .ok_or("private binding pin missing")?;
+        let manifest = object(&custody::pinned(
+            &root.join("preparation-manifest.json"),
+            manifest_sha,
+            Private,
+            MANIFEST_CAP,
+        )?)?;
+        let binding = object(&custody::pinned(
+            &root.join("private-binding.json"),
+            binding_sha,
+            Private,
+            PRIVATE_BINDING_CAP,
+        )?)?;
+        if manifest["schema"] != "coverage-answer-assessment-manifest/1"
+            || manifest["packet_stage_uuid"] != queue["stage_uuid"]
+            || manifest["private_binding_sha256"] != binding_sha
+            || manifest["packets"] != prepared["packets"]
+            || prepared["packets"] != queue["calls"]
+        {
+            return Err("answer closure prepared archive binding mismatch".into());
+        }
+        Some(super::answer_closure::AnswerClosure::new(
+            queue["stage_uuid"].as_str().ok_or("grader stage missing")?,
+            binding,
+            reference,
+            &manifest["reference_closure_sha256"],
+        )?)
+    } else {
+        None
+    };
 
     // An interrupted write leaves no terminal index. Do not replace either a completed
     // result or an interrupted publication for this queue.
@@ -253,7 +360,27 @@ pub(super) fn seal(pins: CompletedPins) -> Result<Value> {
         None
     };
     let output = root.join("verified-results");
-    custody::fresh_output(&output)?;
+    let terminal_bytes = if let Some(terminal) = &terminal {
+        if terminal.path != output.join("verified-results-index.json") {
+            return Err("terminal index must belong to the prepared checkpoint".into());
+        }
+        custody::private_directory(&output)?;
+        Some(terminal.read(MANIFEST_CAP)?)
+    } else {
+        custody::fresh_output(&output)?;
+        None
+    };
+    let retain = |name: &str, bytes: &[u8], cap: usize| -> Result<()> {
+        if terminal_bytes.is_some() {
+            let stored = custody::pinned(&output.join(name), &digest(bytes), Private, cap)?;
+            if stored != bytes {
+                return Err("grader checkpoint retained bytes differ".into());
+            }
+        } else {
+            custody::write_new(&output, name, bytes)?;
+        }
+        Ok(())
+    };
     let mut seen = BTreeSet::new();
     let mut turns = BTreeSet::new();
     let mut verified = Vec::with_capacity(calls.len());
@@ -284,7 +411,19 @@ pub(super) fn seal(pins: CompletedPins) -> Result<Value> {
         if !turns.insert(turn.to_owned()) {
             return Err("duplicate verified host turn".into());
         }
-        custody::write_new(&output, &format!("{id}.response.json"), &response)?;
+        retain(
+            &format!("{id}.response.json"),
+            &response,
+            super::host::RESPONSE_CAP,
+        )?;
+        retain(
+            &format!("{id}.transcript.json"),
+            &transcript,
+            super::host::TRANSCRIPT_CAP,
+        )?;
+        if let Some(answer) = answer.as_mut() {
+            answer.record(&packet, &response)?;
+        }
         if let Some(closure) = closure.as_mut() {
             closure.record(&packet, &response)?;
         }
@@ -294,13 +433,26 @@ pub(super) fn seal(pins: CompletedPins) -> Result<Value> {
         .map(super::reference_closure::ReferenceClosure::close)
         .transpose()?;
     let close_digest = if let Some(closed) = closed {
-        custody::write_new(&output, "closed-outputs.json", &closed.outputs)?;
-        custody::write_new(
-            &output,
+        retain(
+            "closed-outputs.json",
+            &closed.outputs,
+            super::reference_closure::CLOSED_DATA_CAP,
+        )?;
+        retain(
             "closed-source-outputs.json",
             &closed.source_outputs,
+            super::reference_closure::CLOSED_DATA_CAP,
         )?;
-        custody::write_new(&output, "grade-closure-receipt.json", &closed.receipt)?;
+        retain("grade-closure-receipt.json", &closed.receipt, MANIFEST_CAP)?;
+        Some(digest(&closed.receipt))
+    } else if let Some(answer) = answer {
+        let closed = answer.close()?;
+        retain(
+            "closed-outputs.json",
+            &closed.outputs,
+            super::reference_closure::CLOSED_DATA_CAP,
+        )?;
+        retain("grade-closure-receipt.json", &closed.receipt, MANIFEST_CAP)?;
         Some(digest(&closed.receipt))
     } else {
         None
@@ -311,7 +463,16 @@ pub(super) fn seal(pins: CompletedPins) -> Result<Value> {
         "prepared_index_sha256":queue["prepared_index_sha256"],"verified":verified,
         "grade_closure_sha256":close_digest,
     });
-    custody::write_new(&output, "verified-results-index.json", &canonical(&result)?)?;
+    let computed = canonical(&result)?;
+    if let Some(existing) = terminal_bytes {
+        if existing != computed {
+            return Err(
+                "completed grader index differs from independently verified evidence".into(),
+            );
+        }
+    } else {
+        custody::write_new(&output, "verified-results-index.json", &computed)?;
+    }
     Ok(result)
 }
 
@@ -352,7 +513,7 @@ mod tests {
             let packet = json!({
                 "schema":"coverage-assessment-model-packet/1","packet_id":packet_id,
                 "task_id":"D1","assessor_id":"R1","role":"source",
-                "model_input":{"model_call_required":required},"output_schema":{"type":"object"}
+                "model_input":{"model_call_required":required},"output_schema":{"type":"object","additionalProperties":false}
             });
             let packet_pin = self.write("packet.json", &packet);
             let manifest = json!({
@@ -401,8 +562,73 @@ mod tests {
             },
             calls: vec![],
             close_reference: false,
+            close_answer: None,
         };
-        assert_eq!(seal(completed()).unwrap()["verified"], json!([]));
+        let terminal_path = bundle.join("verified-results/verified-results-index.json");
+        let verification = |sha256| VerificationPins {
+            completed: completed(),
+            terminal: Pin {
+                path: terminal_path.clone(),
+                sha256,
+            },
+        };
+        assert!(verify(verification("0".repeat(64))).is_err());
+        let result = seal(completed()).unwrap();
+        assert_eq!(result["verified"], json!([]));
+        let sealed_bytes = fs::read(&terminal_path).unwrap();
+        assert_eq!(verify(verification(digest(&sealed_bytes))).unwrap(), result);
+        assert_eq!(fs::read(&terminal_path).unwrap(), sealed_bytes);
+        assert!(seal(completed()).is_err());
+        let mut changed = result;
+        changed["grade_closure_sha256"] = json!("0".repeat(64));
+        let changed = canonical(&changed).unwrap();
+        fs::write(&terminal_path, &changed).unwrap();
+        assert!(verify(verification(digest(&changed))).is_err());
+    }
+
+    #[test]
+    fn independent_verification_rejects_changed_retained_transcript() {
+        let fixture = Fixture::new();
+        let bundle = fixture.0.join("bundle");
+        let prepared = prepare(fixture.inputs(true), &bundle).unwrap();
+        let (_, _, response, record) = super::super::host::tests::fixture();
+        let transcript = fixture.write("transcript.json", &record);
+        custody::write_new(&fixture.0, "response.json", &response).unwrap();
+        let completed = || CompletedPins {
+            schema: "slopsearx-o08-native-grader-results-input/1".into(),
+            queue: Pin {
+                path: bundle.join("grader-queue.json"),
+                sha256: prepared["grader_queue_sha256"].as_str().unwrap().to_owned(),
+            },
+            calls: vec![CompletedCall {
+                expected: super::super::host::tests::fixture().0,
+                transcript: Pin {
+                    path: transcript.path.clone(),
+                    sha256: transcript.sha256.clone(),
+                },
+                response: Pin {
+                    path: fixture.0.join("response.json"),
+                    sha256: digest(&response),
+                },
+            }],
+            close_reference: false,
+            close_answer: None,
+        };
+        let result = seal(completed()).unwrap();
+        let verification = || VerificationPins {
+            completed: completed(),
+            terminal: Pin {
+                path: bundle.join("verified-results/verified-results-index.json"),
+                sha256: digest(&canonical(&result).unwrap()),
+            },
+        };
+        assert_eq!(verify(verification()).unwrap(), result);
+        let id = record["packet_id"].as_str().unwrap();
+        let retained = bundle
+            .join("verified-results")
+            .join(format!("{id}.transcript.json"));
+        fs::write(retained, canonical(&json!({})).unwrap()).unwrap();
+        assert!(verify(verification()).is_err());
         assert!(seal(completed()).is_err());
     }
 
@@ -429,6 +655,7 @@ mod tests {
                 queue,
                 calls: vec![],
                 close_reference: false,
+                close_answer: None,
             })
             .is_err()
         );

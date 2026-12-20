@@ -442,6 +442,7 @@ pub(super) fn prepare(pins: AnswerPins, output: &Path) -> Result<Value> {
     }
     let manifest = canonical(&json!({"schema":"coverage-answer-assessment-manifest/1",
         "packet_stage_uuid":stage,"source_stage_uuid":source_stage,"private_binding_sha256":pins.private_binding.sha256,
+        "reference_closure_sha256":pins.closure_receipt.sha256,
         "answer_prompt_sha256":digest(PROMPT.as_bytes()),"packets":rows,"grader_packet_count":rows.len(),
         "grader_submission_ceiling":112,"combined_admission_ceiling":130,"model_calls_performed":0,
         "admission_created":false,"quality_credit":false}))?;
