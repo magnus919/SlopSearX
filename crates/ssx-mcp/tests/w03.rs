@@ -1888,14 +1888,28 @@ async fn terminal_budget_completion_waits_for_actual_lease_release_over_http() -
         "completion_response={}",
         bounded_body(&done)
     );
-    assert_eq!(
-        done["queries"],
-        serde_json::to_value(ssx_infra::research_planning::job_summary(&terminal))?["queries"]
+    let [query] = terminal.queries.as_slice() else {
+        panic!("expected exactly one retained query");
+    };
+    let [attempt] = query.attempts.as_slice() else {
+        panic!("expected exactly one retained attempt");
+    };
+    let query_id = query.query_id.as_deref().expect("retained raw query ID");
+    assert_eq!(attempt.query_id.as_deref(), Some(query_id));
+    assert_eq!(query_id.len(), 12);
+    assert!(
+        query_id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     );
-    assert_eq!(
-        done["budgets"],
-        serde_json::to_value(ssx_infra::research_planning::job_summary(&terminal))?["budgets"]
-    );
+    // Compare the entire retained query and attempt after independently applying
+    // the public ID spelling. The lease and durable-byte checks above stay raw.
+    let mut expected = serde_json::to_value(ssx_infra::research_planning::job_summary(&terminal))?;
+    let public_id = format!("ssx-{query_id}");
+    expected["queries"][0]["query_id"] = json!(public_id);
+    expected["queries"][0]["attempts"][0]["query_id"] = json!(public_id);
+    assert_eq!(done["queries"], expected["queries"]);
+    assert_eq!(done["budgets"], expected["budgets"]);
     assert_eq!(replay, done);
     assert_eq!(calls_after_complete, calls_before);
     println!(
