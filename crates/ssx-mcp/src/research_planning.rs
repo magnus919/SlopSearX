@@ -735,9 +735,10 @@ mod query_id_tests {
             {"query_id":"012345abc890","attempts":[{"query_id":"012345abc890"},{"query_id":"ssx-legacy"},{"query_id":"opaque-legacy"}]},
             {"query_id":null},{"query_id":"012345ABC890"},{"query_id":"native-with-other-shape"},{},
         ]});
-        let mut expected = raw.clone();
-        expected["queries"][0]["query_id"] = "ssx-012345abc890".into();
-        expected["queries"][0]["attempts"][0]["query_id"] = "ssx-012345abc890".into();
+        let expected = json!({"queries":[
+            {"query_id":"ssx-012345abc890","attempts":[{"query_id":"ssx-012345abc890"},{"query_id":"ssx-legacy"},{"query_id":"opaque-legacy"}]},
+            {"query_id":null},{"query_id":"012345ABC890"},{"query_id":"native-with-other-shape"},{},
+        ]});
         let wire = project_job_query_ids(raw);
         assert_eq!(wire, expected);
         assert_eq!(project_job_query_ids(wire), expected);
