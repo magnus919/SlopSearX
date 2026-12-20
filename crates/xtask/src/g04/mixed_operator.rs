@@ -57,9 +57,9 @@ pub(super) fn receipt(stdout: &str, research: &Value) -> Result<Value> {
         let mut tampered = result.clone();
         tampered["prepublication_interruption"][field] = value;
         if validate(&tampered, &research["operator_sha256"]).is_ok() {
-            return Err(
-                format!("G04 mixed validator accepted altered prepublication {field}").into(),
-            );
+            return Err(format!(
+                "G04 mixed validator accepted altered prepublication {field}"
+            ));
         }
     }
     Ok(json!({"role":"g04-executed-offline-mixed-operator","test":TEST,"receipt":result}))
