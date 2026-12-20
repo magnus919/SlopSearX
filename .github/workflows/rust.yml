@@ -986,6 +986,12 @@ jobs:
       - name: O04 protected packaged runtime evidence
         run: cargo xtask check O04 --output target/rust-evidence/O04.json
 
+      - name: G02 packaged worker and scheduler recovery
+        if: matrix.runner == 'ubuntu-24.04'
+        timeout-minutes: 5
+        shell: bash
+        run: scripts/rust-g02-packaged-recovery.sh target/rust-evidence/O04.json target/rust-evidence/partitions/runtime/workspace.jsonl target/rust-evidence/partitions/runtime/G02-packaged-recovery
+
       - name: Retire O04 executable witness copies
         if: always()
         shell: bash
