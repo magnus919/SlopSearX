@@ -224,6 +224,36 @@ fn staged_hash(raw: &str, width: usize) -> bool {
             .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
 }
 
+// Saved and staged claim scripts encode their record with cjson but retain
+// existing index scores. Compare only in that producer's direction.
+fn producer_score_matches(
+    connection: &mut Connection,
+    score: &str,
+    stored: f64,
+    was_claimed: bool,
+) -> Result<bool> {
+    if finite_score(score)? == stored {
+        return Ok(true);
+    }
+    if !was_claimed {
+        return Ok(false);
+    }
+    let encoded: String = redis::cmd("EVAL_RO")
+        .arg("return cjson.encode(tonumber(ARGV[1]))")
+        .arg(0)
+        .arg(score)
+        .query(connection)
+        .map_err(|_| Failure("workflow_score_encoding_failed"))?;
+    Ok(finite_score(&encoded)? == stored)
+}
+
+fn expiry_score_is_safe(score: f64, stored: f64, now_ms: i64, physical_ms: i64) -> bool {
+    let score_ms = score * 1000.0;
+    score_ms > 0.0
+        && score_ms <= physical_ms as f64
+        && (score_ms > now_ms as f64) == (stored * 1000.0 > now_ms as f64)
+}
+
 fn index_score(record: &Record, member: &str) -> Result<Option<f64>> {
     record
         .members()?
@@ -444,7 +474,11 @@ fn validate_saved_event(entries: &StreamEntries) -> Result<usize> {
     Ok(entries.len())
 }
 
-pub(super) fn validate(census: &Census, deadline: Instant) -> Result<Summary> {
+pub(super) fn validate(
+    connection: &mut Connection,
+    census: &Census,
+    deadline: Instant,
+) -> Result<Summary> {
     let mut summary = Summary::default();
     let mut references = References::default();
     for (key, record) in &census.records {
@@ -541,7 +575,7 @@ pub(super) fn validate(census: &Census, deadline: Instant) -> Result<Summary> {
             | Kind::ReportIndex
             | Kind::Baseline
             | Kind::ExpiryMarker => {
-                validate_saved_index(census, &references, key, record, kind)?;
+                validate_saved_index(connection, census, &references, key, record, kind)?;
                 if kind == Kind::Tombstone {
                     summary.saved_tombstones += 1;
                 }
@@ -563,7 +597,7 @@ pub(super) fn validate(census: &Census, deadline: Instant) -> Result<Summary> {
             }
             Kind::LegacyAck | Kind::NativeAck => summary.saved_acknowledgement_keys += 1,
             Kind::StagedIndex | Kind::StagedReady | Kind::StagedTenant | Kind::StagedIdem => {
-                validate_staged_index(census, &references, key, record, kind)?;
+                validate_staged_index(connection, census, &references, key, record, kind)?;
             }
             Kind::StagedRecord => {
                 if references.validate_staged_composition(&references.staged[key])? {
@@ -597,10 +631,9 @@ fn validate_discovery(census: &Census, references: &References, deadline: Instan
             .records
             .get(keys::SAVED_TENANTS)
             .ok_or(Failure("saved_tenant_index_unbound"))?;
-        if index_score(definition_index, id)? != Some(definition.expires_at.get())
-            || index_score(tenant_index, owner.as_str())?
-                .is_none_or(|horizon| horizon < definition.expires_at.get())
-        {
+        let score =
+            index_score(definition_index, id)?.ok_or(Failure("saved_definition_index_unbound"))?;
+        if index_score(tenant_index, owner.as_str())?.is_none_or(|horizon| horizon < score) {
             return Err(Failure("saved_definition_index_unbound"));
         }
         let due = census
@@ -635,7 +668,7 @@ fn validate_discovery(census: &Census, references: &References, deadline: Instan
             .records
             .get(&staged_key("index", &owner, None))
             .ok_or(Failure("staged_index_missing"))?;
-        if index_score(index, id.as_str())? != Some(record.expires_at())
+        if index_score(index, id.as_str())?.is_none()
             || !census
                 .records
                 .contains_key(&staged_key("tenant", &owner, None))
@@ -656,6 +689,7 @@ fn validate_discovery(census: &Census, references: &References, deadline: Instan
 }
 
 fn validate_saved_index(
+    connection: &mut Connection,
     census: &Census,
     references: &References,
     key: &str,
@@ -705,13 +739,34 @@ fn validate_saved_index(
             let owner = tenant(saved_parts(key)?.1)?;
             for (id, score) in record.members()? {
                 let definition = references.live_definition(&owner, saved_id(id)?)?;
-                let expected = match kind {
-                    Kind::DefinitionIndex => definition.expires_at.get(),
-                    Kind::Recent => definition.created_at.get(),
-                    Kind::Due if !definition.paused => definition.next_due.get(),
+                let matches = match kind {
+                    Kind::DefinitionIndex => {
+                        let authority = &census.records[&saved_key("definition", &owner, Some(id))];
+                        let expiry = definition.expires_at.get();
+                        expiry_score_is_safe(
+                            finite_score(score)?,
+                            expiry,
+                            census.now_ms,
+                            authority.expiry_ms,
+                        ) && producer_score_matches(
+                            connection,
+                            score,
+                            expiry,
+                            definition.latest_run_id.is_some(),
+                        )?
+                    }
+                    Kind::Recent => producer_score_matches(
+                        connection,
+                        score,
+                        definition.created_at.get(),
+                        definition.latest_run_id.is_some(),
+                    )?,
+                    Kind::Due if !definition.paused => {
+                        finite_score(score)? == definition.next_due.get()
+                    }
                     _ => return Err(Failure("saved_due_authority_mismatch")),
                 };
-                if finite_score(score)? != expected {
+                if !matches {
                     return Err(Failure("saved_index_score_mismatch"));
                 }
             }
@@ -779,6 +834,7 @@ fn validate_saved_index(
 }
 
 fn validate_staged_index(
+    connection: &mut Connection,
     census: &Census,
     references: &References,
     key: &str,
@@ -807,11 +863,28 @@ fn validate_staged_index(
                 return Err(Failure("staged_index_quota_mismatch"));
             }
             for (id, score) in record.members()? {
+                let key = staged_key("record", owner, Some(id));
                 let staged = references
                     .staged
-                    .get(&staged_key("record", owner, Some(id)))
+                    .get(&key)
                     .ok_or(Failure("staged_index_unbound"))?;
-                if finite_score(score)? != staged.expires_at() {
+                let expiry = staged.expires_at();
+                // A queued record with no attempts has no completed claim rewrite.
+                let was_claimed = staged.state() != "queued"
+                    || staged.value()["stages"].as_array().is_some_and(|stages| {
+                        stages.iter().any(|stage| {
+                            stage["attempts"]
+                                .as_array()
+                                .is_some_and(|attempts| !attempts.is_empty())
+                        })
+                    });
+                if !expiry_score_is_safe(
+                    finite_score(score)?,
+                    expiry,
+                    census.now_ms,
+                    census.records[&key].expiry_ms,
+                ) || !producer_score_matches(connection, score, expiry, was_claimed)?
+                {
                     return Err(Failure("staged_index_score_mismatch"));
                 }
             }
@@ -845,12 +918,41 @@ fn validate_staged_index(
                 || !staged_hash(digest, 64)
                 || value.as_object().is_none_or(|fields| fields.len() != 1)
                 || index_key.strip_prefix("mcp:staged:v1:index:") != Some(owner)
-                || census.records[target].expiry_ms < record.expiry_ms
             {
                 return Err(Failure("staged_alias_binding_mismatch"));
+            }
+            if census.records[target].expiry_ms < record.expiry_ms {
+                return Err(Failure("staged_alias_outlives_target"));
             }
         }
         _ => unreachable!("staged index kind"),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::expiry_score_is_safe;
+
+    #[test]
+    fn workflow_expiry_scores_preserve_live_classification_and_physical_deadline() {
+        let boundary = 1_797_733_413_124;
+        let score = 1_797_733_413.124_029_9;
+        let stored = 1_797_733_413.124;
+        assert!(expiry_score_is_safe(
+            score,
+            stored,
+            boundary - 1,
+            boundary + 1
+        ));
+        assert!(!expiry_score_is_safe(score, stored, boundary, boundary + 1));
+        assert!(!expiry_score_is_safe(stored, score, boundary, boundary + 1));
+        assert!(!expiry_score_is_safe(score, stored, boundary - 1, boundary));
+        assert!(expiry_score_is_safe(
+            score,
+            stored,
+            boundary + 1,
+            boundary + 2
+        ));
+    }
 }

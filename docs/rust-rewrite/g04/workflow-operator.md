@@ -27,6 +27,24 @@ serialization and order. Historical events can refer to reports or definitions
 that have already left the live indexes. A staged or research composition with
 an unexplained missing source is outside this profile.
 
+The saved and staged claim scripts can round timestamps when they encode
+record JSON while leaving the old sorted-set scores in place. For saved
+definition expiry and recent scores with a retained run, and staged expiry
+scores after execution, the operator compares the exact score and its pinned
+Valkey cjson encoding against the stored timestamp. Saved due and report
+scores still require exact equality. A rounded match can represent multiple
+original scores. The operator keeps the actual captured score and rejects a
+match that would change live versus expired classification or exceed the
+captured physical expiry. It checks the tenant horizon against the actual
+definition index score.
+
+A staged admission alias can physically outlive its target when a rounded
+expiry truncates the retention on completion. This profile refuses that
+checkpoint with `staged_alias_outlives_target`. Retain the original archive
+and use the platform's controlled drain or reconciliation procedure to resolve
+the outliving alias before supplying a fresh checkpoint. The operator does not
+rewrite either deadline.
+
 The profile projects only the other-version research alias and saved event
 acknowledgement required by the selected direction. The captured source cursor,
 consumer authority and stream tail determine the projection. A conflicting

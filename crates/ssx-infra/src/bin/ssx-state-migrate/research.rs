@@ -478,7 +478,7 @@ impl Census {
         };
         census.validate_links()?;
         if profile == Profile::Workflows {
-            census.workflow = Some(workflows::validate(&census, deadline)?);
+            census.workflow = Some(workflows::validate(connection, &census, deadline)?);
         }
         Ok(census)
     }

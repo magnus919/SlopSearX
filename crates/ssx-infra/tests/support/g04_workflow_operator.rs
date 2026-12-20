@@ -24,7 +24,7 @@ use ssx_infra::{
             events::{EventLimits, Publication, acknowledgement_key},
         },
         scripts::Script,
-        staged::{RecordRead, StagedStore},
+        staged::{OwnedStage, RecordRead, StagedStore},
     },
 };
 use ssx_json::{Value, json};
@@ -37,6 +37,10 @@ const STAGED: &str = "staged-g04-workflow";
 const IDEM: &str = "g04-workflow-admission";
 const CONSUMER: &str = "g04-rollback-reader";
 const FORWARD: &str = "forward.capsule";
+// Both fractions are inside an earlier whole second, farther apart than
+// cjson rounds at current epoch magnitudes, and independent of socket latency.
+const FRACTION_UP: f64 = 0.123_456_7;
+const FRACTION_DOWN: f64 = 0.123_443_3;
 
 fn tenant() -> TenantId {
     TenantId::new(TENANT).unwrap()
@@ -65,7 +69,7 @@ fn search_policy() -> PolicyService {
 }
 
 async fn publish(store: &SavedStore, policy: &SavedPolicy<'_>, name: &str) -> (Value, Cursor) {
-    let start = store.now().await.unwrap();
+    let start = store.now().await.unwrap().floor() - 2.0 + FRACTION_UP;
     let prepared = prepare_create(
         policy,
         TENANT,
@@ -142,7 +146,7 @@ async fn publish(store: &SavedStore, policy: &SavedPolicy<'_>, name: &str) -> (V
     (report, first.cursor.unwrap())
 }
 
-fn staged_record(report: &Value, policy: &PolicyService, epoch: f64) -> Record {
+fn staged_record(report: &Value, policy: &PolicyService, epoch: f64, id: &str) -> Record {
     let query = report["observation"]["window"]["query"].as_str().unwrap();
     let stage = Plan::build(
         policy,
@@ -160,7 +164,7 @@ fn staged_record(report: &Value, policy: &PolicyService, epoch: f64) -> Record {
         },
     )
     .unwrap();
-    let id = StagedSearchId::new(STAGED).unwrap();
+    let id = StagedSearchId::new(id).unwrap();
     let source = ArtifactRef::new(
         ArtifactKind::SavedReport,
         composite_artifact_id(&[SAVED, report["run_id"].as_str().unwrap()]).unwrap(),
@@ -171,7 +175,7 @@ fn staged_record(report: &Value, policy: &PolicyService, epoch: f64) -> Record {
     raw["composition"] = json!({"source":{"artifact":source,"status":"live","result_ids":[],"query":query,
         "details":{"search_id":SAVED,"run_id":report["run_id"],
         "revision":report["revision"],"report_status":report["status"]}}});
-    raw["lineage"] = json!([{"from": ArtifactRef::new(ArtifactKind::StagedSearch, STAGED).unwrap().to_value(),
+    raw["lineage"] = json!([{"from": ArtifactRef::new(ArtifactKind::StagedSearch, id.as_str()).unwrap().to_value(),
         "relation":"derived_from","to":source}]);
     Record::from_value(raw).unwrap()
 }
@@ -184,10 +188,11 @@ fn set(store: &Store<'_>, key: &str, bytes: &[u8]) {
         .unwrap();
 }
 
-fn legacy_stage(store: &Store<'_>, record: &Record, time: f64) -> String {
+fn legacy_stage(store: &Store<'_>, record: &Record, time: f64, idem: &str) -> String {
     let owner = tenant();
-    let key = keys::staged("record", &owner, Some(STAGED)).unwrap();
-    let idem = keys::staged("idem", &owner, Some(IDEM)).unwrap();
+    let id = record.id();
+    let key = keys::staged("record", &owner, Some(id.as_str())).unwrap();
+    let idem = keys::staged("idem", &owner, Some(idem)).unwrap();
     let index = keys::staged("index", &owner, None).unwrap();
     let marker = keys::staged("tenant", &owner, None).unwrap();
     let prefix = keys::staged("record", &owner, None).unwrap();
@@ -209,7 +214,7 @@ fn legacy_stage(store: &Store<'_>, record: &Record, time: f64) -> String {
         .arg(payload.as_slice())
         .arg(record.expires_at())
         .arg(format!("{prefix}:*"))
-        .arg(STAGED)
+        .arg(id.as_str())
         .query(&mut store.connection())
         .unwrap();
     assert_eq!(status, "created");
@@ -249,6 +254,74 @@ fn payload_and_deadline(store: &Store<'_>, key: &str) -> (Vec<u8>, i64) {
         .unwrap()
 }
 
+fn completed_stage(owned: &OwnedStage, epoch: f64) -> Record {
+    let mut complete = owned.record().value().clone();
+    complete["state"] = json!("completed");
+    complete["owner_token"] = Value::Null;
+    complete["stop_reason"] = Value::Null;
+    let stage = &mut complete["stages"].as_array_mut().unwrap()[0];
+    stage["state"] = json!("done");
+    let attempt = stage["attempts"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap();
+    attempt["state"] = json!("done");
+    attempt["finished_at"] = json!(epoch);
+    attempt["observed_engine_calls"] = json!(0);
+    Record::from_value(complete).unwrap()
+}
+
+fn score(store: &Store<'_>, index: &str, member: &str) -> String {
+    redis::cmd("ZSCORE")
+        .arg(index)
+        .arg(member)
+        .query(&mut store.connection())
+        .unwrap()
+}
+
+fn set_score(store: &Store<'_>, index: &str, member: &str, value: &str) {
+    let _: i64 = redis::cmd("ZADD")
+        .arg(index)
+        .arg(value)
+        .arg(member)
+        .query(&mut store.connection())
+        .unwrap();
+}
+
+fn cjson_score(store: &Store<'_>, score: &str) -> f64 {
+    let value: String = redis::cmd("EVAL_RO")
+        .arg("return cjson.encode(tonumber(ARGV[1]))")
+        .arg(0)
+        .arg(score)
+        .query(&mut store.connection())
+        .unwrap();
+    value.parse().unwrap()
+}
+
+fn refused_score(
+    workspace: &Workspace,
+    store: &Store<'_>,
+    index: &str,
+    member: &str,
+    replacement: f64,
+    checkpoint: &str,
+    reason: &str,
+) {
+    let original = score(store, index, member);
+    set_score(store, index, member, &replacement.to_string());
+    workspace.write(checkpoint, &store.checkpoint());
+    workspace.refused(
+        "workflows:export",
+        checkpoint,
+        &["forbidden.capsule"],
+        reason,
+    );
+    assert!(!workspace.0.join("forbidden.capsule").exists());
+    set_score(store, index, member, &original);
+    assert_eq!(score(store, index, member), original);
+}
+
 #[tokio::test]
 #[ignore = "run the explicit G04 private workflows operator checkpoint gate"]
 async fn workflow_checkpoint_operator_keeps_latest_writes() {
@@ -276,9 +349,26 @@ async fn workflow_checkpoint_operator_keeps_latest_writes() {
         SAVED,
     )
     .await;
-    let epoch = super::persistent::server_ms(&mut old.connection()) as f64 / 1000.0;
-    let record = staged_record(&report, &policy, epoch);
-    let staged_key = legacy_stage(&old, &record, epoch);
+    let definition_key = keys::saved("definition", &tenant(), Some(SAVED)).unwrap();
+    let definitions = keys::saved("definitions", &tenant(), None).unwrap();
+    let recent = keys::saved("recent", &tenant(), None).unwrap();
+    let durable: Value =
+        ssx_json::from_slice(&payload_and_deadline(&old, &definition_key).0).unwrap();
+    for (index, field) in [(&definitions, "expires_at"), (&recent, "created_at")] {
+        let exact = score(&old, index, SAVED);
+        let rounded = durable[field].as_f64().unwrap();
+        assert!(exact.parse::<f64>().unwrap() < rounded);
+        assert_eq!(cjson_score(&old, &exact), rounded);
+        assert_eq!(
+            cjson_score(&old, &exact.parse::<f64>().unwrap().next_up().to_string()),
+            rounded
+        );
+    }
+
+    let epoch =
+        (super::persistent::server_ms(&mut old.connection()) / 1000 - 2) as f64 + FRACTION_UP;
+    let record = staged_record(&report, &policy, epoch, STAGED);
+    let staged_key = legacy_stage(&old, &record, epoch, IDEM);
     legacy_ack(&old, &first, &old_ack, &stream);
     let initial_deadline = payload_and_deadline(&old, &old_ack).1;
     assert!(initial_deadline > 0);
@@ -361,21 +451,7 @@ async fn workflow_checkpoint_operator_keeps_latest_writes() {
     );
     assert!(!workspace.0.join("forbidden.capsule").exists());
 
-    let mut complete = owned.record().value().clone();
-    complete["state"] = json!("completed");
-    complete["owner_token"] = Value::Null;
-    complete["stop_reason"] = Value::Null;
-    let stage = &mut complete["stages"].as_array_mut().unwrap()[0];
-    stage["state"] = json!("done");
-    let attempt = stage["attempts"]
-        .as_array_mut()
-        .unwrap()
-        .last_mut()
-        .unwrap();
-    attempt["state"] = json!("done");
-    attempt["finished_at"] = json!(epoch);
-    attempt["observed_engine_calls"] = json!(0);
-    let complete = Record::from_value(complete).unwrap();
+    let complete = completed_stage(&owned, epoch);
     assert!(
         staged
             .save_owned(&owned, &complete, read_time)
@@ -388,6 +464,12 @@ async fn workflow_checkpoint_operator_keeps_latest_writes() {
             .await
             .unwrap()
     );
+
+    let staged_index = keys::staged("index", &tenant(), None).unwrap();
+    let staged_score = score(&native, &staged_index, STAGED);
+    assert_eq!(staged_score.parse::<f64>().unwrap(), record.expires_at());
+    assert!(complete.expires_at() > record.expires_at());
+    assert_eq!(cjson_score(&native, &staged_score), complete.expires_at());
 
     let saved = SavedStore::new(native.native(), tenant());
     let (native_report, second) = publish(&saved, &saved_policy, NATIVE_SAVED).await;
@@ -465,6 +547,58 @@ async fn workflow_checkpoint_operator_keeps_latest_writes() {
         native_report_image
     );
     let restart_us = elapsed_us(start);
+
+    let due_index = keys::saved("due", &tenant(), None).unwrap();
+    let report_index = keys::saved("reports", &tenant(), Some(NATIVE_SAVED)).unwrap();
+    for (index, member, checkpoint, reason) in [
+        (
+            &due_index,
+            NATIVE_SAVED,
+            "adjacent-due.rdb",
+            "saved_index_score_mismatch",
+        ),
+        (
+            &report_index,
+            run,
+            "adjacent-report.rdb",
+            "saved_report_binding_mismatch",
+        ),
+    ] {
+        let exact = score(&reverse, index, member).parse::<f64>().unwrap();
+        refused_score(
+            &workspace,
+            &reverse,
+            index,
+            member,
+            exact.next_up(),
+            checkpoint,
+            reason,
+        );
+    }
+    for (index, member, checkpoint, reason) in [
+        (
+            &definitions,
+            SAVED,
+            "bad-definition-score.rdb",
+            "saved_index_score_mismatch",
+        ),
+        (
+            &staged_index,
+            STAGED,
+            "bad-staged-score.rdb",
+            "staged_index_score_mismatch",
+        ),
+    ] {
+        let exact = score(&reverse, index, member);
+        let outside = exact.parse::<f64>().unwrap() + 0.001;
+        assert_ne!(
+            cjson_score(&reverse, &outside.to_string()),
+            cjson_score(&reverse, &exact)
+        );
+        refused_score(
+            &workspace, &reverse, index, member, outside, checkpoint, reason,
+        );
+    }
 
     let tombstone = keys::saved("deleted", &tenant(), Some("g04-retired")).unwrap();
     set(&reverse, &tombstone, b"1");
@@ -591,6 +725,59 @@ async fn workflow_checkpoint_operator_keeps_latest_writes() {
     assert_eq!(workspace.sha(ROLLBACK), retry["sha256"].as_str().unwrap());
     reverse.stop();
 
+    // Repeat with a down-rounding admission. Preserve a producer-observed
+    // one-second physical deadline difference without relying on scheduler time.
+    let mut down = workspace.reopen(&binary, ROLLBACK);
+    let down_epoch =
+        (super::persistent::server_ms(&mut down.connection()) / 1000 - 2) as f64 + FRACTION_DOWN;
+    let down_id = "staged-g04-down";
+    let down_idem = "g04-down-admission";
+    let down_stage = staged_record(&report, &policy, down_epoch, down_id);
+    let down_key = legacy_stage(&down, &down_stage, down_epoch, down_idem);
+    let down_peer = down.native();
+    let down_staged = StagedStore::new(&down_peer);
+    let down_time = WallClockTimestamp::new(down_epoch).unwrap();
+    let owned = down_staged
+        .claim(
+            &tenant(),
+            &StagedSearchId::new(down_id).unwrap(),
+            LeaseToken::new("g04-down-owner").unwrap(),
+            "g04-down-attempt",
+            down_time,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let completed = completed_stage(&owned, down_epoch);
+    assert!(completed.expires_at() < down_stage.expires_at());
+    assert_eq!(
+        cjson_score(&down, &score(&down, &staged_index, down_id)),
+        completed.expires_at()
+    );
+    assert!(
+        down_staged
+            .save_owned(&owned, &completed, down_time)
+            .await
+            .unwrap()
+    );
+    let target_deadline = payload_and_deadline(&down, &down_key).1;
+    let down_alias = keys::staged("idem", &tenant(), Some(down_idem)).unwrap();
+    let changed: i64 = redis::cmd("PEXPIREAT")
+        .arg(&down_alias)
+        .arg(target_deadline + 1000)
+        .query(&mut down.connection())
+        .unwrap();
+    assert_eq!(changed, 1);
+    workspace.write("alias-outlives-target.rdb", &down.checkpoint());
+    workspace.refused(
+        "workflows:export",
+        "alias-outlives-target.rdb",
+        &["forbidden.capsule"],
+        "staged_alias_outlives_target",
+    );
+    assert!(!workspace.0.join("forbidden.capsule").exists());
+    down.stop();
+
     println!(
         "G04_WORKFLOW_OPERATOR {}",
         serde_json::json!({
@@ -602,7 +789,11 @@ async fn workflow_checkpoint_operator_keeps_latest_writes() {
                 "lost_response_retry","preserved_absolute_deadlines",
                 "persistent_tombstone_holds_legacy_writer","wrong_saved_report_revision_refused",
             "missing_saved_report_refused","malformed_lineage_refused","null_source_status_refused",
-            "missing_source_query_refused","null_source_revision_refused"],
+            "missing_source_query_refused","null_source_revision_refused",
+                "saved_fractional_producer_projection","staged_fractional_producer_projection",
+                "irreversible_adjacent_claim_precision","strict_adjacent_due_refused",
+                "strict_adjacent_report_refused","wrong_saved_projection_refused",
+                "wrong_staged_projection_refused","down_rounded_alias_outlives_target_refused"],
             "forward_acknowledgements":forward["acknowledgement_aliases_projected"],
             "rollback_acknowledgements":retry["acknowledgement_aliases_projected"],
             "latest_inventory_sha256":retry["observations"]["inventory_sha256"],
