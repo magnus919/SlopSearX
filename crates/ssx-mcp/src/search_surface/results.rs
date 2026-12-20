@@ -1,7 +1,7 @@
 use super::artifact;
+pub(super) use crate::research_planning::snapshot_query_id;
 use ssx_domain::{SearchResult, SearchSnapshot};
 use ssx_json::{Value, json};
-use std::borrow::Cow;
 
 const NOTE: &str = "SlopSearX did not fetch or verify the linked page";
 fn engines(r: &SearchResult) -> Vec<String> {
@@ -13,21 +13,6 @@ fn engines(r: &SearchResult) -> Vec<String> {
 }
 pub(super) fn card(r: &SearchResult, id: Option<&str>, requested: bool) -> Value {
     crate::projection::wire_result_card(r, id, requested)
-}
-/// Historical research snapshots already link to the owning attempt. Other
-/// MCP searches keep their existing wire identity even if their ID is hex.
-pub(super) fn snapshot_query_id(snapshot: &SearchSnapshot) -> Cow<'_, str> {
-    let id = snapshot.query_id().as_str();
-    if snapshot.lineage().iter().any(|edge| {
-        edge["relation"] == "derived_from"
-            && edge["from"]["kind"] == "snapshot"
-            && edge["from"]["id"] == snapshot.id().as_str()
-            && edge["to"]["kind"] == "research_attempt"
-    }) {
-        crate::research_planning::wire_query_id(id)
-    } else {
-        Cow::Borrowed(id)
-    }
 }
 pub(super) fn record(r: &SearchResult, s: &SearchSnapshot, id: &str) -> Value {
     let source = engines(r);
@@ -67,51 +52,4 @@ fn valid_payload(v: &Value) -> bool {
         && v["domain"].as_str().is_some_and(|s| !s.is_empty())
         && v["type"].as_str().is_some_and(|s| !s.is_empty())
         && v["data"].is_object()
-}
-
-#[cfg(test)]
-mod query_id_tests {
-    use super::*;
-    use ssx_domain::{QueryId, ScopeDecision, SnapshotId, TenantId, WallClockTimestamp};
-
-    #[test]
-    fn research_snapshot_projection_preserves_ordinary_search_and_legacy_ids() {
-        let snapshot = |query_id, parent| {
-            SearchSnapshot::new(
-                SnapshotId::new("snap").unwrap(),
-                "query".into(),
-                QueryId::new(query_id).unwrap(),
-                vec![],
-                ScopeDecision::default(),
-                TenantId::new("fixture").unwrap(),
-                WallClockTimestamp::new(1.0).unwrap(),
-                None,
-            )
-            .unwrap()
-            .with_lineage(
-                "rank".into(),
-                vec![json!({
-                    "from":{"kind":"snapshot","id":"snap"},
-                    "relation":"derived_from","to":{"kind":parent,"id":"parent"}
-                })],
-                true,
-            )
-        };
-        assert_eq!(
-            snapshot_query_id(&snapshot("012345abc890", "search_snapshot")),
-            "012345abc890"
-        );
-        assert_eq!(
-            snapshot_query_id(&snapshot("012345abc890", "research_attempt")),
-            "ssx-012345abc890"
-        );
-        assert_eq!(
-            snapshot_query_id(&snapshot("ssx-legacy", "research_attempt")),
-            "ssx-legacy"
-        );
-        assert_eq!(
-            snapshot_query_id(&snapshot("legacy-opaque", "research_attempt")),
-            "legacy-opaque"
-        );
-    }
 }
