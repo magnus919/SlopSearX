@@ -288,7 +288,10 @@ fn validate_workflow(receipt: &Value, research: &Value) -> Result<()> {
                 "persistent_tombstone_holds_legacy_writer",
                 "wrong_saved_report_revision_refused",
                 "missing_saved_report_refused",
-                "malformed_lineage_refused"
+                "malformed_lineage_refused",
+                "null_source_status_refused",
+                "missing_source_query_refused",
+                "null_source_revision_refused"
             ])
     {
         return Err("G04 workflow operator receipt differs from the required offline cases".into());

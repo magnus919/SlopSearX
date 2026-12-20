@@ -525,6 +525,69 @@ async fn workflow_checkpoint_operator_keeps_latest_writes() {
         workspace.refused("workflows:export", name, &["forbidden.capsule"], reason);
         assert!(!workspace.0.join("forbidden.capsule").exists());
     }
+    let source_run = report["run_id"].as_str().unwrap();
+    let source_report_key =
+        keys::saved("report", &tenant(), Some(&format!("{SAVED}:{source_run}"))).unwrap();
+    let source_deadline = payload_and_deadline(&reverse, &source_report_key).1;
+    for (name, field, store_field, reason) in [
+        (
+            "null-status.rdb",
+            "status",
+            "report_status",
+            "linked_saved_report_identity_mismatch",
+        ),
+        (
+            "missing-query.rdb",
+            "query",
+            "query",
+            "linked_saved_report_identity_mismatch",
+        ),
+        (
+            "null-revision.rdb",
+            "revision",
+            "revision",
+            "saved_report_identity_mismatch",
+        ),
+    ] {
+        let mut report = report.clone();
+        let mut operation = complete.value().clone();
+        if field == "query" {
+            report["observation"]["window"]
+                .as_object_mut()
+                .unwrap()
+                .remove(field);
+            operation["composition"]["source"]
+                .as_object_mut()
+                .unwrap()
+                .remove(store_field);
+        } else {
+            report[field] = Value::Null;
+            operation["composition"]["source"]["details"][store_field] = Value::Null;
+        }
+        for (key, bytes, expires) in [
+            (
+                &source_report_key,
+                ssx_json::to_vec(&report).unwrap(),
+                source_deadline,
+            ),
+            (
+                &staged_key,
+                ssx_json::to_vec(&operation).unwrap(),
+                native_stage_image.1,
+            ),
+        ] {
+            let _: String = redis::cmd("SET")
+                .arg(key)
+                .arg(bytes)
+                .arg("PXAT")
+                .arg(expires)
+                .query(&mut reverse.connection())
+                .unwrap();
+        }
+        workspace.write(name, &reverse.checkpoint());
+        workspace.refused("workflows:export", name, &["forbidden.capsule"], reason);
+        assert!(!workspace.0.join("forbidden.capsule").exists());
+    }
     assert_eq!(workspace.sha(ROLLBACK), retry["sha256"].as_str().unwrap());
     reverse.stop();
 
@@ -538,7 +601,8 @@ async fn workflow_checkpoint_operator_keeps_latest_writes() {
                 "active_staged_owner_refused","rollback_with_active_owner_refused","discard_older_checkpoint_refused",
                 "lost_response_retry","preserved_absolute_deadlines",
                 "persistent_tombstone_holds_legacy_writer","wrong_saved_report_revision_refused",
-            "missing_saved_report_refused","malformed_lineage_refused"],
+            "missing_saved_report_refused","malformed_lineage_refused","null_source_status_refused",
+            "missing_source_query_refused","null_source_revision_refused"],
             "forward_acknowledgements":forward["acknowledgement_aliases_projected"],
             "rollback_acknowledgements":retry["acknowledgement_aliases_projected"],
             "latest_inventory_sha256":retry["observations"]["inventory_sha256"],

@@ -285,11 +285,23 @@ impl References {
             .get(&report_key(owner, id, run))
             .ok_or(Failure("linked_saved_report_missing"))?;
         let details = &input["details"];
+        let revision = report["revision"]
+            .as_u64()
+            .filter(|revision| *revision > 0)
+            .ok_or(Failure("linked_saved_report_identity_mismatch"))?;
+        let status = report["status"]
+            .as_str()
+            .filter(|status| matches!(*status, "baseline_initialized" | "compared"))
+            .ok_or(Failure("linked_saved_report_identity_mismatch"))?;
+        let query = report["observation"]["window"]["query"]
+            .as_str()
+            .filter(|query| !query.trim().is_empty())
+            .ok_or(Failure("linked_saved_report_identity_mismatch"))?;
         if details["search_id"].as_str() != Some(id)
             || details["run_id"].as_str() != Some(run)
-            || details["revision"] != report["revision"]
-            || details["report_status"] != report["status"]
-            || input["query"] != report["observation"]["window"]["query"]
+            || details["revision"].as_u64() != Some(revision)
+            || details["report_status"].as_str() != Some(status)
+            || input["query"].as_str() != Some(query)
         {
             return Err(Failure("linked_saved_report_identity_mismatch"));
         }
