@@ -743,7 +743,11 @@ async fn resolved_old_writer_case(binary: &Binary) -> Value {
         limits: &limits,
     };
     let saved = SavedStore::new(native.native(), workflows::tenant());
-    workflows::publish(&saved, &policy, SAVED).await;
+    let (report, _) = workflows::publish(&saved, &policy, SAVED).await;
+    // The mixed profile requires a saved definition and its staged workflow family.
+    let stage_epoch = saved.now().await.unwrap().floor() - 2.0 + 0.123_456_7;
+    let stage = workflows::staged_record(&report, &search, stage_epoch, STAGED);
+    workflows::legacy_stage(&native, &stage, stage_epoch, STAGE_IDEM);
     let id = SavedSearchId::new(SAVED).unwrap();
     let before = saved.load(&id).await.unwrap().unwrap();
     assert!(!before.paused);
