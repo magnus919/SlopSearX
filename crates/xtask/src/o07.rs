@@ -556,11 +556,14 @@ pub(super) fn verify_linux_receipt_targets(
             "O07 command and completion inventory does not match the seven selected targets".into(),
         );
     }
+    let (pairs, []) = rows[..prefix_len].as_chunks::<2>() else {
+        return Err("O07 command and completion pairs have an incomplete remainder".into());
+    };
     TEST_TARGETS
         .iter()
-        .zip(rows[..prefix_len].chunks_exact(2))
-        .map(|(target, pair)| {
-            verify_linux_target(root, &ledger, target, &pair[0], &pair[1])?;
+        .zip(pairs)
+        .map(|(target, [command, declaration])| {
+            verify_linux_target(root, &ledger, target, command, declaration)?;
             Ok((target.ledger_name, target.linux_pass_count))
         })
         .collect()
