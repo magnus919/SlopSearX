@@ -836,9 +836,32 @@ async fn resolved_old_writer_case(binary: &Binary) -> Value {
     );
     assert_eq!(outcome.revision, before.revision + 1);
     assert!(outcome.paused);
+    let retained_run = before.latest_run_id.as_ref().unwrap();
+    assert!(outcome.latest_run_id.is_none());
+    assert_eq!(report["search_id"], SAVED);
+    assert_eq!(report["run_id"].as_str(), Some(retained_run.as_str()));
+    assert_eq!(report["revision"].as_u64(), Some(before.revision));
     // Even a durable outcome without an acknowledged guard completion stays held.
     workspace.write("unknown.rdb", &native.checkpoint());
     workspace.run("mixed:export", "unknown.rdb", &["unknown.capsule"]);
+    let bad_expiry = workspace.reopen(binary, "unknown.capsule");
+    let definition_index = keys::saved("definitions", &workflows::tenant(), None).unwrap();
+    let changed: usize = redis::cmd("ZADD")
+        .arg(&definition_index)
+        .arg("XX")
+        .arg("CH")
+        .arg(outcome.expires_at.get() + 0.01)
+        .arg(SAVED)
+        .query(&mut bad_expiry.connection())
+        .unwrap();
+    assert_eq!(changed, 1);
+    refused_image(
+        &workspace,
+        &bad_expiry,
+        "retained-report-wrong-expiry.rdb",
+        "saved_index_score_mismatch",
+    );
+    drop(bad_expiry);
     workspace.run(
         "mixed:migrate",
         "unknown.capsule",
@@ -858,6 +881,14 @@ async fn resolved_old_writer_case(binary: &Binary) -> Value {
     let guard_image = image(&native, guard);
     let definition = keys::saved("definition", &workflows::tenant(), Some(SAVED)).unwrap();
     let saved_image = image(&native, &definition);
+    let expiry_index_image = image(&native, &definition_index);
+    let report_key = keys::saved(
+        "report",
+        &workflows::tenant(),
+        Some(&format!("{SAVED}:{retained_run}")),
+    )
+    .unwrap();
+    let report_image = image(&native, &report_key);
     let definition_bytes: Vec<u8> = redis::cmd("GET")
         .arg(&definition)
         .query(&mut native.connection())
@@ -919,6 +950,8 @@ async fn resolved_old_writer_case(binary: &Binary) -> Value {
     let reverse = workspace.reopen(binary, "resolved-reverse.capsule");
     assert_eq!(image(&reverse, guard), guard_image);
     assert_eq!(image(&reverse, &definition), saved_image);
+    assert_eq!(image(&reverse, &definition_index), expiry_index_image);
+    assert_eq!(image(&reverse, &report_key), report_image);
     assert_eq!(image(&reverse, durable_key), durable_image);
     let checkpoint = reverse.checkpoint();
     json!({"receipt":receipt,"witness_sha256":witness_sha,"old_native_channel_refused":true,

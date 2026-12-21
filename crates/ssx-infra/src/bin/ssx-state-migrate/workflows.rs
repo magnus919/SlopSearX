@@ -752,7 +752,15 @@ fn validate_saved_index(
                                 .get(&saved_key("reports", &owner, Some(id)))
                                 .map(Record::members)
                                 .transpose()?
-                                .is_some_and(|members| !members.is_empty());
+                                .is_some_and(|members| {
+                                    members.iter().any(|(run, _)| {
+                                        references
+                                            .reports
+                                            .get(&report_key(&owner, id, run))
+                                            .and_then(|report| report["revision"].as_u64())
+                                            .is_some_and(|revision| revision < definition.revision)
+                                    })
+                                });
                         expiry_score_is_safe(
                             finite_score(score)?,
                             expiry,
