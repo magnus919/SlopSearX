@@ -132,7 +132,8 @@ async fn persistent_tombstone_holds_rollback() {
             .unwrap()
     );
     let permanent = payload_and_deadline(&source, &marker);
-    assert_eq!(permanent, (ordinary.0, -1));
+    assert_eq!(permanent.0, ordinary.0);
+    assert_eq!(permanent.1, -1);
     assert!(
         SavedStore::new(source.native(), foreign.clone())
             .create(&prepare(&foreign))
