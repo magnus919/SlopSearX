@@ -99,27 +99,26 @@ fn retained_history(before: &ResearchJob, after: &ResearchJob) {
 
 async fn native_retry_extend_expire(server: &Store<'_>, case: Case) -> ResearchJob {
     let now = server_time(&mut server.connection());
-    let retried = native_prepared(server, case, now, |job| {
-        job.reset_retryable_queries();
-        Ok(())
-    })
-    .await;
-    assert_eq!(retried.state, "running");
-    assert_eq!(retried.queries[0].state, "pending");
     let store = case.store(server);
     let id = JobId::new(case.job).unwrap();
     let live = store
-        .claim(
+        .claim_prepared(
             &id,
             "fixture-live-owner",
             NonZeroU64::new(60).unwrap(),
             &mut Tokens("research-matrix-live-owner"),
             now,
             || AttemptId::new("fixture-unused-live-attempt").unwrap(),
+            false,
+            |job| {
+                job.state = "running".into();
+                Ok(())
+            },
         )
         .await
         .unwrap()
         .unwrap();
+    assert!(live.job.queries[0].retryable());
     let owned_before = read(server, case).await;
     assert!(
         store
@@ -143,6 +142,13 @@ async fn native_retry_extend_expire(server: &Store<'_>, case: Case) -> ResearchJ
         store.release(&id, &live.token).await.unwrap(),
         Ownership::Applied
     );
+    let retried = native_prepared(server, case, now, |job| {
+        job.reset_retryable_queries();
+        Ok(())
+    })
+    .await;
+    assert_eq!(retried.state, "running");
+    assert_eq!(retried.queries[0].state, "pending");
     let extended = native_prepared(server, case, now, |job| {
         assert!((job.queries.len() as u64) < job.budget_limits["queries"]);
         job.queries.push(ResearchQuery {

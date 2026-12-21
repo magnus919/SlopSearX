@@ -281,7 +281,11 @@ fn describe(job: &ResearchJob) -> Value {
     json!({
         "id":job.job_id,"tenant":job.tenant,"state":job.state,"budget":job.budget_used,
         "attempts":job.queries.iter().flat_map(|query| query.attempts.iter())
-            .map(|attempt| [&attempt.attempt_id, &attempt.state]).collect::<Vec<_>>()
+            .map(|attempt| [&attempt.attempt_id, &attempt.state]).collect::<Vec<_>>(),
+        "successful_queries":job.queries.iter().filter(|query| query.state == "done")
+            .map(|query| json!({"index":query.index,"query_id":query.query_id,"cursor":query.cursor,
+                "attempts":query.attempts.iter().map(|attempt| [&attempt.query_id,&attempt.cursor]).collect::<Vec<_>>()
+            })).collect::<Vec<_>>()
     })
 }
 
