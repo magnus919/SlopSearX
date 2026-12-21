@@ -1,8 +1,8 @@
 use nix::{
     errno::Errno,
-    fcntl::{AtFlags, OFlag, open, openat},
+    fcntl::{OFlag, open, openat},
     sys::statvfs::{FsFlags, fstatvfs},
-    unistd::{UnlinkatFlags, geteuid, linkat, unlinkat},
+    unistd::{UnlinkatFlags, geteuid, unlinkat},
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -242,6 +242,42 @@ pub(super) fn write_new(root: &Path, name: &str, bytes: &[u8]) -> Result<()> {
         .map_err(|error| io_at("evidence output directory sync failed", error))
 }
 
+fn rename_receipt_noreplace(directory: &File, staging: &str, name: &str) -> nix::Result<()> {
+    #[cfg(target_env = "gnu")]
+    {
+        use nix::fcntl::{RenameFlags, renameat2};
+        renameat2(
+            directory,
+            staging,
+            directory,
+            name,
+            RenameFlags::RENAME_NOREPLACE,
+        )
+    }
+    #[cfg(not(target_env = "gnu"))]
+    {
+        use nix::{NixPath, libc};
+        use std::os::fd::AsRawFd;
+        staging.with_nix_path(|staging| {
+            name.with_nix_path(|name| {
+                let fd = directory.as_raw_fd();
+                // Both NixPath closures retain their NUL-terminated strings through the syscall.
+                let result = unsafe {
+                    libc::syscall(
+                        libc::SYS_renameat2,
+                        fd,
+                        staging.as_ptr(),
+                        fd,
+                        name.as_ptr(),
+                        libc::RENAME_NOREPLACE,
+                    )
+                };
+                Errno::result(result).map(|_| ())
+            })
+        })??
+    }
+}
+
 // A receipt name is visible only after its complete contents have been synced.
 pub(super) fn publish_receipt(root: &Path, name: &str, bytes: &[u8]) -> Result<bool> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -269,21 +305,19 @@ pub(super) fn publish_receipt(root: &Path, name: &str, bytes: &[u8]) -> Result<b
             .map_err(|error| io_at("evidence receipt staging write failed", error))?;
         file.sync_all()
             .map_err(|error| io_at("evidence receipt staging sync failed", error))?;
-        match linkat(
-            &directory,
-            staging.as_str(),
-            &directory,
-            name,
-            AtFlags::empty(),
-        ) {
+        match rename_receipt_noreplace(&directory, &staging, name) {
             Ok(()) => Ok(true),
             Err(Errno::EEXIST) => Ok(false),
             Err(error) => Err(format!("evidence receipt publication failed: {error}")),
         }
     })();
-    let cleanup = unlinkat(&directory, staging.as_str(), UnlinkatFlags::NoRemoveDir);
+    if !matches!(result, Ok(true)) {
+        let cleanup = unlinkat(&directory, staging.as_str(), UnlinkatFlags::NoRemoveDir);
+        if result.is_ok() {
+            cleanup.map_err(|error| format!("evidence receipt staging cleanup failed: {error}"))?;
+        }
+    }
     let published = result?;
-    cleanup.map_err(|error| format!("evidence receipt staging cleanup failed: {error}"))?;
     directory
         .sync_all()
         .map_err(|error| io_at("evidence receipt directory sync failed", error))?;
@@ -306,4 +340,51 @@ pub(super) fn fresh_output(path: &Path) -> Result<()> {
 
 pub(super) fn open_image(path: &Path, limit: u64) -> Result<(File, Metadata)> {
     open_file(path, Mode::Image, limit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, os::unix::fs::DirBuilderExt, sync::Barrier, thread};
+
+    #[test]
+    fn simultaneous_synced_receipts_publish_one_stable_inode() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("o08-receipt-{}-{nonce}", std::process::id()));
+        fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+        let raw = b"synthetic-receipt";
+        for stage in ["stage-one", "stage-two"] {
+            write_new(&root, stage, raw).unwrap();
+        }
+        let final_path = root.join("receipt.json");
+        assert!(!final_path.exists());
+        let directory = private_directory(&root).unwrap();
+        let ready = Barrier::new(2);
+        let published = Barrier::new(2);
+        thread::scope(|scope| {
+            let publish = |staging: &'static str| {
+                ready.wait();
+                let result = rename_receipt_noreplace(&directory, staging, "receipt.json");
+                published.wait();
+                if result == Err(Errno::EEXIST) {
+                    unlinkat(&directory, staging, UnlinkatFlags::NoRemoveDir).unwrap();
+                }
+                assert_eq!(read(&final_path, Mode::Private, 128).unwrap(), raw);
+                result
+            };
+            let first = scope.spawn(move || publish("stage-one"));
+            let second = scope.spawn(move || publish("stage-two"));
+            let results = [first.join().unwrap(), second.join().unwrap()];
+            assert!(results.contains(&Ok(())));
+            assert!(results.contains(&Err(Errno::EEXIST)));
+        });
+        let before = fs::metadata(&final_path).unwrap();
+        assert!(!publish_receipt(&root, "receipt.json", raw).unwrap());
+        let after = fs::metadata(&final_path).unwrap();
+        assert_eq!(identity(&before), identity(&after));
+        fs::remove_dir_all(root).unwrap();
+    }
 }
