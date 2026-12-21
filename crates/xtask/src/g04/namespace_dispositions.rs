@@ -794,14 +794,87 @@ fn saved_lease_writer(bytes: &[u8]) -> Result<Value> {
     Ok(receipt)
 }
 
-pub(super) fn verify_saved_lease_material(pins: &BTreeMap<&str, String>) -> Result<()> {
-    let receipt = saved_lease_writer(SAVED_LEASE_WRITER)?;
-    let source_files = receipt["source_files_sha256"]
-        .as_object()
-        .ok_or("G04 saved lease handover source bindings missing")?;
-    for (path, expected) in source_files {
-        if pins.get(path.as_str()).map(String::as_str) != expected.as_str() {
-            return Err(format!("G04 saved lease handover source changed: {path}"));
+const SAVED_REPORT_WRITER: &[u8] =
+    include_bytes!("../../../../docs/rust-rewrite/g04/saved-report-handover-evidence.json");
+
+fn saved_report_writer(bytes: &[u8]) -> Result<Value> {
+    use super::saved_events::sha;
+
+    let receipt: Value = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    let result = &receipt["result"];
+    let [earlier, later] = result["reports"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+    else {
+        return Err("G04 saved report handover must retain exactly two reports".into());
+    };
+    let valid_image = |image: &Value| {
+        sha(&image["sha256"])
+            && image["deadline_ms"]
+                .as_u64()
+                .is_some_and(|millis| millis > 0)
+    };
+    if digest(bytes) != "a1ed2f69fd0e6b6a213f8be126248528959157ed00efa347290e66c116acd46b"
+        || receipt["schema"] != "g04-retained-saved-report-handover/1"
+        || receipt["source"] != "f685e065296834b31c86f5aa38620f06d1216c7d"
+        || receipt["original_baseline"] != "577973146b9c78c212dc6005a603156eb9cd65d7"
+        || ![
+            "test_executable_sha256",
+            "test_stdout_sha256",
+            "original_peer_sha256",
+            "valkey_sha256",
+        ]
+        .into_iter()
+        .all(|key| sha(&receipt[key]))
+        || result["schema"] != "g04-saved-report-handover/1"
+        || result["tenant"] != "g04:report"
+        || result["saved_id"] != "saved-g04-report"
+        || result["revision"] != 1
+        || result["external_provider_calls"] != 0
+        || result["production_promotion"] != false
+        || !sha(&result["before_checkpoint_sha256"])
+        || !sha(&result["rollback_checkpoint_sha256"])
+        || result["before_checkpoint_sha256"] == result["rollback_checkpoint_sha256"]
+        || result["before_commit_signal"] != 9
+        || result["before_acknowledgement_signal"] != 9
+        || ![earlier, later].into_iter().all(|report| {
+            report["run_id"].as_str().is_some_and(|run| !run.is_empty())
+                && valid_image(&report["image"])
+        })
+        || earlier["run_id"] == later["run_id"]
+        || earlier["image"]["sha256"] == later["image"]["sha256"]
+        || later["run_id"] != result["latest_run_id"]
+        || !valid_image(&result["initial_baseline"])
+        || !valid_image(&result["retained_baseline"])
+        || result["initial_baseline"]["sha256"] == result["retained_baseline"]["sha256"]
+        || result["report_index_count"] != 2
+        || ![
+            "original_and_native_retries_refused",
+            "native_and_original_readback",
+            "all_images_and_deadlines_unchanged",
+            "foreign_tenant_refused",
+        ]
+        .into_iter()
+        .all(|key| result[key] == true)
+    {
+        return Err("G04 saved report and baseline custody or recovery outcome differs".into());
+    }
+    Ok(receipt)
+}
+
+pub(super) fn verify_saved_writer_material(pins: &BTreeMap<&str, String>) -> Result<()> {
+    for receipt in [
+        saved_lease_writer(SAVED_LEASE_WRITER)?,
+        saved_report_writer(SAVED_REPORT_WRITER)?,
+    ] {
+        let source_files = receipt["source_files_sha256"]
+            .as_object()
+            .ok_or("G04 saved writer source bindings missing")?;
+        for (path, expected) in source_files {
+            if pins.get(path.as_str()).map(String::as_str) != expected.as_str() {
+                return Err(format!("G04 saved writer source changed: {path}"));
+            }
         }
     }
     Ok(())
@@ -858,6 +931,13 @@ pub(super) fn bind(census: Value, evidence: &[&Value]) -> Result<Value> {
             row["original_reader"]["writer_evidence"] = saved_lease_writer(SAVED_LEASE_WRITER)?;
             row["remaining_acceptance"] = Value::Null;
         }
+        if id == "state.saved_report_baseline" {
+            row["disposition"] = json!("durable_exact");
+            row["original_reader"]["current_gate_status"] =
+                json!("original_and_native_publication_recovery_verified");
+            row["original_reader"]["writer_evidence"] = saved_report_writer(SAVED_REPORT_WRITER)?;
+            row["remaining_acceptance"] = Value::Null;
+        }
         let mut references = serde_json::Map::new();
         references.insert(
             "fixture".into(),
@@ -893,6 +973,11 @@ mod tests {
         assert!(saved_lease_writer(SAVED_LEASE_WRITER).is_ok());
         assert!(saved_definition_writer(SAVED_LEASE_WRITER).is_err());
         assert!(saved_lease_writer(SAVED_DEFINITION_WRITER).is_err());
+        assert!(saved_report_writer(SAVED_REPORT_WRITER).is_ok());
+        assert!(saved_report_writer(SAVED_LEASE_WRITER).is_err());
+        let mut changed_report: Value = serde_json::from_slice(SAVED_REPORT_WRITER).unwrap();
+        changed_report["result"]["reports"][1]["image"]["deadline_ms"] = json!(1);
+        assert!(saved_report_writer(&serde_json::to_vec(&changed_report).unwrap()).is_err());
 
         let mut replaced_lease: Value = serde_json::from_slice(SAVED_LEASE_WRITER).unwrap();
         replaced_lease["result"]["tenant"] = json!("another-tenant");
