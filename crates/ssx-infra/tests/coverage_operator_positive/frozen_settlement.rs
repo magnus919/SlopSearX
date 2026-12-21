@@ -144,6 +144,12 @@ impl Controller {
         command
     }
 
+    pub(super) fn resume_grader_command(&self, output: &Path, grant: &Value) -> Command {
+        let mut command = self.base_command("resume-frozen-grader", output);
+        add_pin(&mut command, "grant", grant);
+        command
+    }
+
     pub(super) fn recover_grader_command(
         &self,
         output: &Path,

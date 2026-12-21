@@ -6,8 +6,8 @@ use nix::{
 };
 use sha2::{Digest, Sha256};
 use std::{
-    fs::{File, Metadata},
-    io::{Read, Write},
+    fs::{self, File, Metadata},
+    io::{ErrorKind, Read, Write},
     os::{fd::AsFd, unix::fs::MetadataExt},
     path::{Component, Path},
     sync::atomic::{AtomicU64, Ordering},
@@ -322,6 +322,40 @@ pub(super) fn publish_receipt(root: &Path, name: &str, bytes: &[u8]) -> Result<b
         .sync_all()
         .map_err(|error| io_at("evidence receipt directory sync failed", error))?;
     Ok(published)
+}
+
+pub(super) fn check_publication(path: &Path, bytes: &[u8], cap: usize) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(io_at("evidence publication destination unavailable", error)),
+        Ok(_) if read(path, Mode::Private, cap)? == bytes => Ok(()),
+        Ok(_) => Err("conflicting retained evidence publication".into()),
+    }
+}
+
+pub(super) fn publish_exact(root: &Path, name: &str, bytes: &[u8], cap: usize) -> Result<()> {
+    if !publish_receipt(root, name, bytes)? && read(&root.join(name), Mode::Private, cap)? != bytes
+    {
+        return Err("conflicting retained evidence publication".into());
+    }
+    Ok(())
+}
+
+pub(super) fn ensure_private_output(path: &Path) -> Result<()> {
+    let parent = path.parent().ok_or("output has no parent")?;
+    let name = path.file_name().ok_or("output has no filename")?;
+    if parent.join(name).as_os_str() != path.as_os_str() {
+        return Err("output must use a canonical absolute path".into());
+    }
+    let parent = private_directory(parent)?;
+    match nix::sys::stat::mkdirat(&parent, name, nix::sys::stat::Mode::S_IRWXU) {
+        Ok(()) | Err(Errno::EEXIST) => {}
+        Err(error) => return Err(format!("evidence output directory create failed: {error}")),
+    }
+    private_directory(path)?;
+    parent
+        .sync_all()
+        .map_err(|error| io_at("evidence output parent sync failed", error))
 }
 
 pub(super) fn fresh_output(path: &Path) -> Result<()> {

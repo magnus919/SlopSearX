@@ -168,6 +168,15 @@ async fn exchange(
     Ok(events)
 }
 
+pub(super) fn claim(expected: &host::Expected, packet: &Pin) -> Result<Vec<u8>> {
+    canonical(&json!({
+        "schema": "slopsearx-o08-synthetic-host-claim/1",
+        "packet_id": expected.packet_id,
+        "packet_sha256": packet.sha256,
+        "expected_executable_sha256": expected.cli_executable_sha256,
+    }))
+}
+
 pub(super) async fn run(fixture: Fixture, output: &Path) -> Result<Value> {
     if fixture.schema != "slopsearx-o08-synthetic-host-operation/1"
         || !(1..=30_000).contains(&fixture.timeout_ms)
@@ -204,10 +213,11 @@ pub(super) async fn run(fixture: Fixture, output: &Path) -> Result<Value> {
     // Claim the destination before creating a child. Failure or interruption cannot
     // authorize a second turn in this destination.
     custody::fresh_output(output)?;
-    let claim = canonical(&json!({"schema":"slopsearx-o08-synthetic-host-claim/1",
-        "packet_id":fixture.expected.packet_id,"packet_sha256":fixture.packet.sha256,
-        "expected_executable_sha256":fixture.expected.cli_executable_sha256}))?;
-    custody::write_new(output, "dispatch-claim.json", &claim)?;
+    custody::write_new(
+        output,
+        "dispatch-claim.json",
+        &claim(&fixture.expected, &fixture.packet)?,
+    )?;
     let mut child = Command::new("/proc/self/exe")
         .arg("__synthetic-grader-peer")
         .arg(fixture.mode.name())
@@ -262,7 +272,7 @@ pub(super) async fn run(fixture: Fixture, output: &Path) -> Result<Value> {
     if verified["host_reported_provider"] != "synthetic-host" {
         return Err("fixture host did not identify as synthetic".into());
     }
-    custody::write_new(output, "result.json", &canonical(&verified)?)?;
+    custody::publish_exact(output, "result.json", &canonical(&verified)?, EVENT_LIMIT)?;
     Ok(verified)
 }
 

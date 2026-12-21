@@ -206,11 +206,57 @@ fn grade(
     assert!(
         errors
             .iter()
-            .any(|error| error.contains("conflicting retained frozen grader receipt")),
+            .any(|error| error.contains("conflicting retained evidence publication")),
         "{errors:?}"
     );
     let terminal_path = checkpoint.join("verified-results/verified-results-index.json");
     let completed_path = output.join("completed.json");
+    let resume = || controller.resume_grader_command(output, &grant);
+    let sealed_path = issuer.root_for("lease_root").join(format!(
+        "o08-frozen-grader-{}-{phase}.json.sealed",
+        issuer.stage()
+    ));
+    assert!(!completed_path.exists() && !terminal_path.exists());
+    assert!(!resume().output().unwrap().status.success());
+    fs::remove_file(&result_path).unwrap();
+    let last_call = calls.last().unwrap()["packet_id"].as_str().unwrap();
+    let marker = output.join(last_call).join("result.json");
+    let saved_marker = marker.with_extension("withheld");
+    fs::rename(&marker, &saved_marker).unwrap();
+    assert!(!resume().output().unwrap().status.success());
+    assert!(!completed_path.exists() && !terminal_path.exists() && !result_path.exists());
+    write_private(&marker, b"{}");
+    assert!(!resume().output().unwrap().status.success());
+    assert!(!completed_path.exists() && !terminal_path.exists() && !result_path.exists());
+    fs::remove_file(&marker).unwrap();
+    fs::rename(saved_marker, &marker).unwrap();
+
+    let marker_identity = fs::metadata(&marker).unwrap();
+    let spawn_resume = || {
+        resume()
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let first_resume = spawn_resume();
+    let second_resume = spawn_resume();
+    let first_resume = first_resume.wait_with_output().unwrap();
+    let second_resume = second_resume.wait_with_output().unwrap();
+    assert!(
+        first_resume.status.success() && second_resume.status.success(),
+        "{first_resume:?}; {second_resume:?}"
+    );
+    assert_eq!(first_resume.stdout, second_resume.stdout);
+    assert_eq!(
+        fs::metadata(&marker).unwrap().modified().unwrap(),
+        marker_identity.modified().unwrap()
+    );
+    assert_eq!(fs::read(&wire).unwrap(), initial_wire);
+
+    fs::remove_file(&result_path).unwrap();
+    fs::remove_file(&sealed_path).unwrap();
+    write_private(&result_path, b"{}");
     let completed_pin = pin(&completed_path);
     let terminal_pin = pin(&terminal_path);
     let recovery = || {
@@ -221,10 +267,6 @@ fn grade(
             terminal_pin["sha256"].as_str().unwrap(),
         )
     };
-    let sealed_path = issuer.root_for("lease_root").join(format!(
-        "o08-frozen-grader-{}-{phase}.json.sealed",
-        issuer.stage()
-    ));
     assert!(!recovery().output().unwrap().status.success());
     assert!(
         !sealed_path.exists(),
