@@ -143,8 +143,8 @@ release and publication leave the current owner, deadline and saved state
 intact in both directions. The mixed operator continues to refuse a checkpoint
 with live or embedded undrained workflow authority.
 
-The retained lease receipt records the successful private execution at
-`656a2aaa2c5099d1288e4f964197362f0596d958`, the compiled test digest, the
+The retained lease receipt records the successful private requalification of the native transition at
+`fd45c187d80a6c58101fa7c2771f5671b185ce67`, the compiled test digest, the
 original peer digest, the pinned Python baseline and the Valkey binary digest.
 The independent Python peer stays with the private raw evidence. To repeat the
 rehearsal, recover that peer by its recorded SHA-256, set
@@ -224,3 +224,42 @@ cargo test --locked --offline -p ssx-infra --test g04_saved_events \
 
 The disposition covers the private event and consumer authority proof.
 G04 remains incomplete for unrelated state rows.
+
+### Persistent saved deletion
+
+Ordinary native and original deletion keep an expiring revision marker. The
+private tombstone rehearsal explicitly makes one synthetic marker persistent
+after native deletion. Native creation refuses that tenant and saved ID before
+index repair or any other write. The marker bytes and persistent lifetime
+survive restart and restoration of the latest private checkpoint. The same
+textual ID can still be used by a different tenant. A separate control checks
+that native creation retains its existing behavior for an expiring marker.
+
+The pinned original reader observes the deleted definition as absent and still
+reads the unrelated live definition. On a separate discarded checkpoint copy,
+the original writer can recreate the deleted ID while the persistent marker
+still exists. The original writer therefore stays held. The workflow operator
+can export the latest checkpoint for inspection but refuses reverse projection
+with `legacy_writer_hold_saved_tombstone` and produces no rollback capsule.
+The existing hold also applies to expiring tombstones.
+
+Follow [ADR 004](../../adr/004-rust-valkey-authority-and-migration.md) when reverse
+compatibility fails. Keep mutation admission and workers stopped or read-only
+while fixing forward. Keep the latest authoritative state and all tombstones.
+A pre-cutover snapshot would discard writes accepted after cutover. Native
+continuation in this rehearsal means resuming on the verified private checkpoint
+under one native mutation owner, with the original process limited to reading.
+Legacy writer readmission requires a pinned writer that atomically refuses a
+persistent marker in the same tenant and restart, replay and reverse migration
+evidence on the latest reconciled state.
+
+Run this case with the private original peer and its digest as
+`G04_ORIGINAL_TOMBSTONE_PEER` and `G04_ORIGINAL_TOMBSTONE_PEER_SHA256`. Also
+supply `G04_ORIGINAL_PYTHON`, pinned Valkey, and a registered private scratch
+root. Apply kernel non-loopback network denial before starting the test.
+
+```bash
+cargo test --locked --offline -p ssx-infra --test g04_research \
+  operator_case::workflows::tombstone::persistent_tombstone_holds_rollback \
+  -- --exact --ignored --show-output --test-threads=1
+```

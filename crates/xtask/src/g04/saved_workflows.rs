@@ -9,10 +9,13 @@ use super::{
 };
 
 const BASELINE: &str = "a19bc6cf52a834dc90c21041f74245431106c3f7";
+const TRANSITION_SOURCE: &str = "fd45c187d80a6c58101fa7c2771f5671b185ce67";
+const TRANSITION_SHA256: &str = "edcb6cdb1b9f03b69ff9aaf102c58c0b2f399fcb65ded17e6bba9165e2a39852";
+const TRANSITION_PATH: &str = "crates/ssx-infra/src/valkey/saved_scripts/transition.lua";
 const SOURCES: [&str; 4] = [
     "slopsearx/saved_store.py",
     "slopsearx/saved_models.py",
-    "crates/ssx-infra/src/valkey/saved_scripts/transition.lua",
+    TRANSITION_PATH,
     "crates/ssx-infra/src/valkey/saved_scripts/events/commit.lua",
 ];
 const TEST: &str = "g04_saved_workflows_checkpoint_restart_restore";
@@ -38,20 +41,28 @@ impl Pins {
     pub(super) fn capture(root: &Path, records: &mut Vec<Value>) -> Result<Self> {
         let mut pins = BTreeMap::new();
         for path in SOURCES {
-            let pinned = command(
-                root,
-                "git",
-                &["show", &format!("{BASELINE}:{path}")],
-                records,
-            )?;
             let source = fs::read(root.join(path)).map_err(|error| error.to_string())?;
-            if pinned.as_bytes() != source {
+            let source_digest = digest(&source);
+            let matches_pin = if path == TRANSITION_PATH {
+                // The test source commit can lose reachability after a squash.
+                source_digest == TRANSITION_SHA256
+            } else {
+                let pinned = command(
+                    root,
+                    "git",
+                    &["show", &format!("{BASELINE}:{path}")],
+                    records,
+                )?;
+                pinned.as_bytes() == source
+            };
+            if !matches_pin {
                 return Err(format!("G04 pinned saved workflow source differs: {path}"));
             }
-            pins.insert(path, digest(&source));
+            pins.insert(path, source_digest);
         }
         records.push(json!({
-            "role":"g04-saved-workflow-source", "baseline":BASELINE, "sha256":pins
+            "role":"g04-saved-workflow-source", "baseline":BASELINE,
+            "native_transition_source":TRANSITION_SOURCE, "sha256":pins
         }));
         Ok(Self(pins))
     }
