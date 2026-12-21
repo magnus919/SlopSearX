@@ -47,6 +47,26 @@ pub(super) struct Fixture {
     timeout_ms: u64,
 }
 
+impl Fixture {
+    pub(super) fn complete(
+        expected: host::Expected,
+        namespace: String,
+        packet: Pin,
+        response: Pin,
+        timeout_ms: u64,
+    ) -> Self {
+        Self {
+            schema: "slopsearx-o08-synthetic-host-operation/1".into(),
+            expected,
+            namespace,
+            packet,
+            response,
+            mode: Mode::Complete,
+            timeout_ms,
+        }
+    }
+}
+
 async fn send(stdin: &mut ChildStdin, events: &mut Vec<Value>, message: Value) -> Result<()> {
     let mut bytes = canonical(&message)?;
     bytes.push(b'\n');

@@ -82,14 +82,14 @@
     },
     {
       "legacy_path": "scripts/coverage_native_grader_handoff.py",
-      "native_evidence": "prepare-grader-handoff and seal-grader-handoff bind prepared packet queues, exclude no-call packets and seal exact verified submissions.",
+      "native_evidence": "Frozen synthetic grader grants consume a durable claim, close ordered reference and answer queues, and verify the retained call artifacts and closure independently.",
       "original_blob": "6e78cc628364b92768fd1b2242c9fe96b65b5c23",
-      "remaining": "The protected fixture covers synthetic host invocations. Provider handoff and answer-grade closure remain uncovered.",
+      "remaining": "Production grader authority and provider handoff remain open. An interrupted synthetic claim cannot be reissued.",
       "status": "partial"
     },
     {
       "legacy_path": "scripts/coverage_native_host_dispatch.py",
-      "native_evidence": "run-synthetic-grader starts at most one synthetic child per new destination bundle. verify-host-transcript checks native retained app-server event and response bindings.",
+      "native_evidence": "run-frozen-grader consumes one stage-phase claim before starting the exact ordered synthetic invocations. verify-host-transcript checks native retained app-server event and response bindings.",
       "original_blob": "e479bddda4b50e3af074be953b35ba7e383109da",
       "remaining": "Only the synthetic local app-server peer is executable through the native path. Installed Codex provider dispatch and schema projection remain uncovered.",
       "status": "partial"

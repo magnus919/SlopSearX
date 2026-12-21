@@ -16,6 +16,8 @@ mod checkpoint;
 mod closeout;
 mod exact;
 use exact::decode;
+#[cfg(target_os = "linux")]
+pub(super) mod frozen_grader;
 #[cfg(any(target_os = "linux", test))]
 mod host;
 #[cfg(target_os = "linux")]
