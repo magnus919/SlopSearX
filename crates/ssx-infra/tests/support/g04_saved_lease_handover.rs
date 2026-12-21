@@ -10,11 +10,14 @@ use std::{
 
 fn original(store: &Store<'_>, action: &str, saved: &SavedSearchId, prior: &[u8]) -> Value {
     let python = PathBuf::from(std::env::var_os("G04_ORIGINAL_PYTHON").unwrap());
-    assert!(python.is_absolute());
+    let peer = PathBuf::from(std::env::var_os("G04_ORIGINAL_LEASE_PEER").unwrap());
+    let peer_sha = std::env::var("G04_ORIGINAL_LEASE_PEER_SHA256").unwrap();
+    assert!(python.is_absolute() && peer.is_absolute());
+    assert_eq!(sha256(&std::fs::read(&peer).unwrap()), peer_sha);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut peer = Command::new(python)
         .args(["-I", "-B"])
-        .arg(root.join("docs/rust-rewrite/g04/saved-lease-original-peer.py"))
+        .arg(peer)
         .arg(root.canonicalize().unwrap())
         .arg(store.socket())
         .args([TENANT, saved.as_str(), action])
