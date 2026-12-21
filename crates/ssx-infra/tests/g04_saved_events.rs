@@ -19,7 +19,7 @@ use ssx_infra::{
     saved_events::codec::{ConsumerId, Cursor},
     valkey::saved::{
         SavedStore,
-        events::{AckStatus, EventLimits, acknowledgement_key},
+        events::{AckStatus, EventError, EventLimits, acknowledgement_key},
     },
 };
 use ssx_json::{Value, json};
@@ -106,6 +106,14 @@ async fn native_events(server: &Store<'_>) -> [Cursor; 3] {
 
 fn get(connection: &mut Connection, key: &str) -> Option<String> {
     redis::cmd("GET").arg(key).query(connection).unwrap()
+}
+
+fn consumer_horizon(server: &Store<'_>) -> f64 {
+    redis::cmd("ZSCORE")
+        .arg(CONSUMERS)
+        .arg(CONSUMER)
+        .query(&mut server.connection())
+        .unwrap()
 }
 
 fn inventory(server: &Store<'_>) -> Inventory {
@@ -672,6 +680,7 @@ async fn saved_event_original_handover() {
         0
     );
 
+    let horizon_before = consumer_horizon(&rollback);
     assert_eq!(
         original_event_peer(&rollback, TENANT, "ack", first.as_str()),
         json!({"acknowledged":second.as_str()})
@@ -681,6 +690,15 @@ async fn saved_event_original_handover() {
         &after_stale_ack,
         &BTreeSet::from([LEGACY_KEY.to_owned(), CONSUMERS.to_owned()])
     ));
+    let refreshed_deadline = after_stale_ack.expiry(LEGACY_KEY);
+    let horizon_after = consumer_horizon(&rollback);
+    assert!(refreshed_deadline > projected.expiry(LEGACY_KEY));
+    assert!(horizon_after > horizon_before);
+    assert!(after_stale_ack.expiry(CONSUMERS) > projected.expiry(CONSUMERS));
+    assert_eq!(
+        after_stale_ack.expiry(&key(CONSUMER)),
+        projected.expiry(&key(CONSUMER))
+    );
     native_read(&rollback, &second, &third).await;
 
     // Trim the oldest entry to reproduce the observable boundary of retention.
@@ -697,7 +715,24 @@ async fn saved_event_original_handover() {
         .read_events(&consumer(CONSUMER), Some(&first), 10, limits())
         .await
         .unwrap();
-    assert!(native_gap.gap());
+    let native_metadata = native_gap.metadata();
+    for field in [
+        "requested_cursor",
+        "acknowledged_cursor",
+        "next_cursor",
+        "gap",
+    ] {
+        assert_eq!(
+            native_metadata[field], gap[field],
+            "native gap metadata {field}"
+        );
+    }
+    let native_gap_events: Vec<_> = native_gap
+        .events
+        .iter()
+        .map(|(cursor, event)| json!([cursor.as_str(), event.payload()]))
+        .collect();
+    assert_eq!(json!(native_gap_events), gap["events"]);
     assert_eq!(
         gap["gap"],
         json!({"detected":true,"reason":"retention_expired","first_available_cursor":second.as_str()})
@@ -708,10 +743,33 @@ async fn saved_event_original_handover() {
         original_event_peer(&rollback, TENANT, "ack", first.as_str()),
         json!({"refused":"event cursor expired from the tenant stream"})
     );
+    assert!(matches!(
+        saved(&rollback)
+            .acknowledge_event(&consumer(CONSUMER), &first, limits())
+            .await,
+        Err(EventError::CursorExpired)
+    ));
+    let foreign_tenant = "g04-foreign";
+    let foreign_store = SavedStore::new(rollback.native(), TenantId::new(foreign_tenant).unwrap());
+    let foreign = original_event_peer(&rollback, foreign_tenant, "read", "");
+    let native_foreign = foreign_store
+        .read_events(&consumer(CONSUMER), None, 10, limits())
+        .await
+        .unwrap();
+    assert_eq!(foreign["acknowledged_cursor"], "0-0");
+    assert_eq!(native_foreign.acknowledged, Cursor::zero());
+    assert_eq!(foreign["events"], json!([]));
+    assert!(native_foreign.events.is_empty());
     assert_eq!(
-        original_event_peer(&rollback, "g04-foreign", "read", "")["events"],
-        json!([])
+        original_event_peer(&rollback, foreign_tenant, "ack", third.as_str()),
+        json!({"refused":"event stream is unavailable or expired"})
     );
+    assert!(matches!(
+        foreign_store
+            .acknowledge_event(&consumer(CONSUMER), &third, limits())
+            .await,
+        Err(EventError::CursorExpired)
+    ));
     assert_eq!(inventory(&rollback), trimmed);
 
     println!(
@@ -724,9 +782,12 @@ async fn saved_event_original_handover() {
             "rollback_checkpoint_sha256":sha256(&rollback_checkpoint),
             "cursor":[first.as_str(),second.as_str(),third.as_str()],
             "ack_deadline_ms":projected.expiry(LEGACY_KEY),
+            "refreshed_ack_deadline_ms":refreshed_deadline,
+            "consumer_horizon_before":horizon_before,
+            "consumer_horizon_after":horizon_after,
             "original_native_replay":true,"original_native_redaction":true,
             "original_native_gap":true,"lagging_ack_monotonic":true,
-            "expired_ack_refused":true,"foreign_tenant_empty":true,
+            "expired_ack_refused":true,"foreign_tenant_empty":true,"foreign_ack_refused":true,
             "projection_writes":writes,"projection_retry_writes":0,
             "external_provider_calls":0,"production_promotion":false
         })
