@@ -35,6 +35,17 @@ const PATHS: &[&str] = &[
     "crates/ssx-domain/src/storage/snapshot.rs",
     "crates/xtask/src/g04/operator.rs",
     "docs/rust-rewrite/g04/research-operator.md",
+    "docs/rust-rewrite/g04/research-job-alias-reconciliation-evidence.json",
+    "crates/ssx-infra/tests/g04_research_alias_handover.rs",
+    "crates/ssx-infra/tests/support/g04_research_alias_lifecycle.rs",
+    "crates/ssx-infra/tests/support/g04_research_rollback.rs",
+    "crates/ssx-infra/src/valkey/research_scripts/legacy_idempotency_lookup.lua",
+    "slopsearx/research.py",
+    "slopsearx/research_store.py",
+    "slopsearx/research_models.py",
+    "slopsearx/research_budget.py",
+    "slopsearx/capabilities.py",
+    "slopsearx/snapshot.py",
     "docs/rust-rewrite/g04/workflow-operator.md",
     "crates/ssx-infra/src/bin/ssx-state-migrate/mixed.rs",
     "crates/ssx-infra/src/bin/ssx-state-migrate/old_writer.rs",
@@ -95,7 +106,7 @@ fn sources(root: &Path) -> Result<Pins> {
 
 pub(super) fn capture(root: &Path, records: &mut Vec<Value>) -> Result<Pins> {
     let pins = sources(root)?;
-    namespace_dispositions::verify_saved_writer_material(&pins)?;
+    namespace_dispositions::verify_retained_material(&pins)?;
     records.push(json!({"role":"g04-operator-source-inputs","sha256":pins}));
     Ok(pins)
 }
