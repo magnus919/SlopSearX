@@ -38,6 +38,7 @@ const PATHS: &[&str] = &[
     "docs/rust-rewrite/g04/research-job-alias-reconciliation-evidence.json",
     "crates/ssx-infra/tests/g04_research_alias_handover.rs",
     "crates/ssx-infra/tests/support/g04_research_alias_lifecycle.rs",
+    "crates/ssx-infra/tests/support/g04_research_alias_window.rs",
     "crates/ssx-infra/tests/support/g04_research_rollback.rs",
     "crates/ssx-infra/src/valkey/research_scripts/legacy_idempotency_lookup.lua",
     "slopsearx/research.py",

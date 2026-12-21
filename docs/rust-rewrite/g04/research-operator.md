@@ -125,6 +125,20 @@ invalid inputs before handoff. The research idempotency row remains blocked for
 broader admission acceptance. Stale or divergent input keeps writer handoff
 held. Do not use online admission to repair an unverified checkpoint.
 
+A separate forward migration on private Valkey with `noeviction` verifies
+that the legacy and framed aliases share one absolute deadline. Both disappear
+under the server clock while the canonical job and its charges remain exact.
+After the alias window ends, native online admission can accept a new ID.
+That does not make the surviving old job exportable without its alias.
+
+Another copy removes only the target job while both valid aliases remain in
+their window. The surviving framed mapping makes native lookup malformed and
+native admission refuses. Original admission returns neither a job nor a
+creation. The remaining authority is unchanged and the drained operator
+refuses export. These cases apply to the observed private retained window and
+exact forward projection. They provide no production eviction, writer-fencing,
+or arbitrary alias-deletion qualification.
+
 A separate lifecycle copy adds synthetic successful evidence to one job per
 runtime before testing the fenced retry and extension mutations. A live owner
 refuses retry while the prior failed query is still eligible. A retry resets

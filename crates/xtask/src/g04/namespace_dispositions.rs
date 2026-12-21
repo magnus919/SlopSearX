@@ -1013,6 +1013,9 @@ fn research_job_alias_reconciliation(bytes: &[u8]) -> Result<Value> {
     let receipt: Value = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
     let result = &receipt["result"];
     let lifecycle = &result["lifecycle"];
+    let window = &result["valid_alias_window"];
+    let expiry = &window["forward_pair_expiry"];
+    let target_loss = &window["target_only_loss"];
     let mut expected_rows = BTreeSet::from(ROWS);
     let mut expected_conflicts: BTreeSet<_> = ROWS
         .iter()
@@ -1078,10 +1081,10 @@ fn research_job_alias_reconciliation(bytes: &[u8]) -> Result<Value> {
         .as_array()
         .map(Vec::as_slice);
     let cancellations = lifecycle["cancellations"].as_array().map(Vec::as_slice);
-    if digest(bytes) != "71c1c3e22dd672e25f48d588b69cacf03bb096475eb62ab81a0c70cb0ee49f7c"
+    if digest(bytes) != "988af214a1c0e8efacc401a93083a3b66987513f7aeeab4f8a497206f1c8c69e"
         || receipt["schema"] != "g04-retained-research-job-alias-reconciliation/1"
-        || receipt["source"] != "8c0db863467253b1bd3bf44ef677e626c46fcfc1"
-        || receipt["source_tree"] != "b5ecde77e35ebe6a43f2029ee8d41130eff2d336"
+        || receipt["source"] != "49b1b3ec3c21219995a9ef073263fc2b24703322"
+        || receipt["source_tree"] != "d88603520323a874b6c7915933940c985eb0ac47"
         || receipt["original_baseline"] != "577973146b9c78c212dc6005a603156eb9cd65d7"
         || ![
             "test_executable_sha256",
@@ -1126,6 +1129,25 @@ fn research_job_alias_reconciliation(bytes: &[u8]) -> Result<Value> {
         ]
         .into_iter()
         .all(|key| lifecycle[key] == true)
+        || window["fixture_eviction_policy"] != "noeviction"
+        || window["production_fencing_verified"] != false
+        || !sha(&expiry["forward_capsule_sha256"])
+        || positive_expiry(&expiry["paired_alias_deadline_ms"])
+            .zip(positive_expiry(&expiry["observed_absent_ms"]))
+            .zip(positive_expiry(&expiry["canonical_job_expiry_ms"]))
+            .is_none_or(|((alias, observed), job)| observed < alias || observed >= job)
+        || expiry["canonical_history_preserved"] != true
+        || expiry["native_new_job_after_window"] != true
+        || expiry["post_expiry_operator_refusal"] != "job_alias_missing"
+        || positive_expiry(&target_loss["alias_deadline_ms"]).is_none()
+        || target_loss["paired_alias_images_preserved"] != true
+        || target_loss["native_read_malformed"] != true
+        || target_loss["native_create_refused"] != true
+        || target_loss["original_no_job_no_create"] != true
+        || target_loss["new_jobs"] != 0
+        || target_loss["remaining_authority_changed"] != false
+        || target_loss["operator_refusal"] != "alias_authority_missing"
+        || target_loss["rollback_output_created"] != false
         || !sha(&lifecycle["reconciled_capsule_sha256"])
         || lifecycle["provider_calls"] != 0
         || !matches!(snapshots, Some([left, right])
@@ -1286,6 +1308,9 @@ mod tests {
         assert!(research_job_alias_reconciliation(&serde_json::to_vec(&altered).unwrap()).is_err());
         let mut altered: Value = serde_json::from_slice(RESEARCH_JOB_ALIASES).unwrap();
         altered["result"]["conflicts"][0]["operator_refused"] = json!(false);
+        assert!(research_job_alias_reconciliation(&serde_json::to_vec(&altered).unwrap()).is_err());
+        let mut altered: Value = serde_json::from_slice(RESEARCH_JOB_ALIASES).unwrap();
+        altered["result"]["valid_alias_window"]["production_fencing_verified"] = json!(true);
         assert!(research_job_alias_reconciliation(&serde_json::to_vec(&altered).unwrap()).is_err());
     }
 
