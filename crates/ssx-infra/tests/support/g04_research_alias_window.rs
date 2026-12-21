@@ -8,7 +8,8 @@ use std::time::Duration;
 
 fn require_noeviction(server: &Store<'_>) {
     let settings: Vec<String> = redis::cmd("CONFIG")
-        .args(["GET", "maxmemory-policy"])
+        .arg("GET")
+        .arg("maxmemory-policy")
         .query(&mut server.connection())
         .unwrap();
     assert_eq!(settings, ["maxmemory-policy", "noeviction"]);
