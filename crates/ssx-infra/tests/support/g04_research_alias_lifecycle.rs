@@ -396,12 +396,17 @@ pub(super) async fn rehearse(binary: &Binary, workspace: &Workspace, checkpoint:
             "operator_hold":"undrained_research_authority"}));
     }
 
+    let successful_snapshots: Vec<_> = [CURSOR_ORIGINAL, CURSOR_NATIVE]
+        .iter()
+        .zip(snapshot_images)
+        .map(|(cursor, snapshot)| {
+            json!({"cursor":cursor,"sha256":hash(&snapshot.bytes),"expiry_ms":snapshot.expiry_ms})
+        })
+        .collect();
     json!({
         "original_retry_and_extend_prepared":true,"native_retry_and_extend_prepared":true,
         "original_and_native_live_retry_refused":true,"original_and_native_expiry_preserved":true,
-        "successful_snapshots":[CURSOR_ORIGINAL,CURSOR_NATIVE].iter().zip(snapshot_images)
-            .map(|(cursor, snapshot)| json!({"cursor":cursor,"sha256":hash(&snapshot.bytes),"expiry_ms":snapshot.expiry_ms}))
-            .collect::<Vec<_>>(),
+        "successful_snapshots":successful_snapshots,
         "charges_and_attempt_history_preserved":true,
         "terminal_non_resurrection":true,"reconciled_capsule_sha256":reconciled,
         "cancellations":cancellation,"provider_calls":0,
