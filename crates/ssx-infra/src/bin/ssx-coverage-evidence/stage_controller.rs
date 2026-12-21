@@ -400,7 +400,7 @@ impl Context {
         output: &Path,
         receipt_pin: Option<&str>,
     ) -> Result<Vec<u8>> {
-        use super::evaluation::frozen_grader::{self, Authority, Grant};
+        use crate::evaluation::frozen_grader::{self, Authority, Grant};
         let grant: Grant = signed(&grant_pin, &self.key)?;
         let lease_root = self.root("lease_root")?;
         let claim = self.claim()?;
