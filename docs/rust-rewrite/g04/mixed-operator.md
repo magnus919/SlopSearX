@@ -123,3 +123,42 @@ fenced. The persistent saved tombstone also keeps legacy rollback held. A
 matching retained saved-control outcome establishes that fixture's
 compatibility. The G04 namespace receipt reports blocked rows where
 original-reader and authority evidence is incomplete.
+
+### Saved definition and lease evidence
+
+The saved-definition row binds the original writer receipt for the exact
+synthetic checkout `ff52685777a0c17452c43911dc9a6641397b5d4a` from PR #1487.
+The runtime archive is Actions artifact `17416935320` from run `50737560715`.
+The receipt records stale revision refusal, independent resume to revision 3,
+original replay and byte-exact preservation of the native command receipt and
+its absolute expiry.
+
+The saved-lease rehearsal runs the original Python scheduler and the native
+Rust scheduler against the same private saved definition. It preserves the
+native owner's token and deadlines across restart, then proves that only the
+original scheduler acquires the expired lease. It preserves that replacement
+owner across checkpoint rollback, then recovers exactly one native claimant
+after the original lease expires. The rehearsal checks that stale renewal,
+release and publication leave the current owner, deadline and saved state
+intact in both directions. The mixed operator continues to refuse a checkpoint
+with live or embedded undrained workflow authority.
+
+The retained lease receipt records the successful private execution at
+`656a2aaa2c5099d1288e4f964197362f0596d958`, the compiled test digest, the
+original peer digest, the pinned Python baseline and the Valkey binary digest.
+The independent Python peer stays with the private raw evidence. To repeat the
+rehearsal, recover that peer by its recorded SHA-256, set
+`G04_ORIGINAL_PYTHON` to the pinned environment's absolute interpreter path and
+set `G04_ORIGINAL_LEASE_PEER` and `G04_ORIGINAL_LEASE_PEER_SHA256` to the
+peer's absolute path and verified digest. Use a registered private Valkey
+scratch root and the recorded Valkey binary. Run under a kernel profile that
+permits only loopback and Unix sockets, with no credentials or provider calls.
+
+```bash
+cargo test --locked --offline -p ssx-infra --test g04_saved_workflows \
+  lease_handover::saved_schedule_lease_handover -- \
+  --exact --ignored --show-output --test-threads=1
+```
+
+These two dispositions cover the recorded private fixtures. G04 remains
+incomplete for the unrelated state rows.
