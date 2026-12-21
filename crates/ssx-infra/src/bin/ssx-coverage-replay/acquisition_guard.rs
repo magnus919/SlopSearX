@@ -977,22 +977,24 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn pacing_timeout_consumes_no_physical_request() {
-        let inner = fixture(200, None, 0);
+        let inner = fixture(302, Some("/api/query?redirected=1"), 0);
         let started = Instant::now();
         let transport = GuardedTransport::new(
             Endpoint::registered("arxiv").unwrap(),
             inner.clone(),
             2,
             Duration::from_micros(3_000_001),
-            Duration::from_secs(1),
+            Duration::from_millis(50),
             started + Duration::from_secs(10),
         );
-        transport
+        let first = transport
             .exchange(Request::get(ARXIV).unwrap())
             .await
             .unwrap();
+        assert_eq!(first.status, 302);
+        assert_eq!(first.headers[header::LOCATION], "/api/query?redirected=1");
         let expired = transport
-            .exchange(Request::get(ARXIV).unwrap())
+            .exchange(Request::get("https://export.arxiv.org/api/query?redirected=1").unwrap())
             .await
             .unwrap_err();
         assert_eq!(expired, Error::Deadline);
@@ -1004,7 +1006,7 @@ mod tests {
             "request_deadline_before_dispatch"
         );
         assert!(!state.attempts[1].dispatched);
-        assert_eq!(Instant::now() - started, Duration::from_secs(1));
+        assert_eq!(Instant::now() - started, Duration::from_millis(50));
     }
 
     #[tokio::test(start_paused = true)]

@@ -153,7 +153,9 @@ fn stage_pool_input_mode(
         protocol["schema"].as_str(),
         modes.get("development").and_then(Value::as_str),
     ) {
-        (Some("coverage-first-study-protocol/4"), Some("frozen-pool/1")) => {
+        (Some("coverage-first-study-protocol/4"), Some("frozen-pool/1"))
+            if matches!(stage_kind, "development" | "confirmation") =>
+        {
             Ok(PoolInputMode::FrozenPool)
         }
         (Some("coverage-first-study-protocol/3"), Some("saved-corpus/1"))
@@ -1409,4 +1411,56 @@ pub(super) fn verify_development_receipt(
         "development_stage_uuid": development_uuid,
         "result_sha256": result_sha256,
     }))
+}
+
+#[cfg(test)]
+mod study_acquisition_tests {
+    use super::*;
+
+    #[test]
+    fn frozen_stage_mode_and_profile_preserve_registered_inputs_and_refuse_drift() {
+        let protocol: Value = serde_json::from_slice(include_bytes!(
+            "../../../../../docs/experiments/evidence/coverage-first-study/research-task-use-method-materials/protocol.json"
+        ))
+        .unwrap();
+        for stage in ["development", "confirmation"] {
+            assert!(matches!(
+                stage_pool_input_mode(&protocol, stage),
+                Ok(PoolInputMode::FrozenPool)
+            ));
+        }
+        for stage in ["", "other"] {
+            assert!(stage_pool_input_mode(&protocol, stage).is_err());
+        }
+        for version in 1..=3 {
+            let mut legacy = protocol.clone();
+            legacy["schema"] = json!(format!("coverage-first-study-protocol/{version}"));
+            assert!(stage_pool_input_mode(&legacy, "development").is_err());
+        }
+        let mut conflict = protocol.clone();
+        conflict["pool_input_mode"] = json!("saved-corpus/1");
+        assert!(stage_pool_input_mode(&conflict, "development").is_err());
+
+        let descriptor: Value = serde_json::from_slice(include_bytes!(
+            "../../../../../docs/experiments/evidence/coverage-first-study/frozen-input-method-materials/protocol.json"
+        ))
+        .unwrap();
+        assert_eq!(descriptor["pool_input_mode"], "frozen-pool/1");
+        assert!(validate_frozen_v4_acquisition_profile(&descriptor).is_ok());
+        for (field, replacement) in [
+            ("pacing_seconds", json!(6)),
+            ("max_physical_http_calls", json!(54)),
+            ("finalization_reserve_seconds", json!(301)),
+        ] {
+            let mut changed = descriptor.clone();
+            changed["acquisition"][field] = replacement;
+            assert!(
+                validate_frozen_v4_acquisition_profile(&changed).is_err(),
+                "{field}"
+            );
+        }
+        let mut unknown = descriptor;
+        unknown["pool_input_mode"] = json!("unregistered-mode");
+        assert!(stage_pool_input_mode(&unknown, "development").is_err());
+    }
 }

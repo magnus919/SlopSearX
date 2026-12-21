@@ -9,7 +9,8 @@
       "plan": "O07",
       "path": "crates/ssx-infra/tests/coverage_engine_replay.rs",
       "name": "native_replay_preserves_classified_failures_and_denies_unmatched_requests",
-      "sha256": "1dbb421c8a6bfc8e403f60abc1d5f14af5cf533b22d64b0281490599e37e2e9f"
+      "sha256": "df790f8e3f42f715f67554483e9de322b0d26ec8020ee3210af5920c1e1df637",
+      "target": "integration:coverage_engine_replay"
     },
     "calculator": {
       "plan": "O08",
@@ -28,6 +29,69 @@
       "path": "crates/ssx-infra/src/bin/ssx-coverage-evidence/evaluation/oracle.rs",
       "name": "evaluation::oracle::original_v2_finalization_is_byte_bound_and_exact_deadline_is_refused",
       "sha256": "d53b1164b236e4de0e8f95fd44d625f35887b4ed7232c020e92cf4f6af6ed22a"
+    },
+    "replay-success": {
+      "plan": "O07",
+      "target": "integration:coverage_engine_replay",
+      "path": "crates/ssx-infra/tests/coverage_engine_replay.rs",
+      "name": "native_replay_command_uses_pinned_responses_and_reports_each_dispatch",
+      "sha256": "df790f8e3f42f715f67554483e9de322b0d26ec8020ee3210af5920c1e1df637"
+    },
+    "study-preflight": {
+      "plan": "O07",
+      "target": "integration:coverage_study_preflight",
+      "path": "crates/ssx-infra/tests/coverage_study_preflight.rs",
+      "name": "native_study_preflight_checks_pinned_python_fixture_and_resealed_mutations",
+      "sha256": "5dddcb8f0a8639338c10a012ce68f181aecea63b244f1e25ccad25e200efe2f8"
+    },
+    "replay-header": {
+      "plan": "O07",
+      "target": "bin:ssx-coverage-replay",
+      "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/transport.rs",
+      "name": "transport::tests::match_once_in_request_order_and_record_outcomes",
+      "sha256": "0c7539a6466db6f25b8fb4f64e8b8a353668c87ab7699a8e4b6a98d8d3a6c703"
+    },
+    "replay-bundle": {
+      "plan": "O07",
+      "target": "bin:ssx-coverage-replay",
+      "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/transport.rs",
+      "name": "transport::tests::reject_tampered_and_unbound_fixtures_before_any_exchange",
+      "sha256": "0c7539a6466db6f25b8fb4f64e8b8a353668c87ab7699a8e4b6a98d8d3a6c703"
+    },
+    "study-inputs": {
+      "plan": "O07",
+      "target": "bin:ssx-coverage-replay",
+      "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_inputs.rs",
+      "name": "operator_inputs::study_acquisition_tests::frozen_stage_mode_and_profile_preserve_registered_inputs_and_refuse_drift",
+      "sha256": "921390feb365b25222050fc4c8755c84758be2f50bcefca6e37c02b85ae5c77d"
+    },
+    "pipeline": {
+      "plan": "O07",
+      "target": "bin:ssx-coverage-replay",
+      "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_pipeline.rs",
+      "name": "frozen_pipeline::tests::frozen_projection_preserves_full_pools_hashes_and_canonical_uniqueness",
+      "sha256": "8bb7c40e43397f7396d39a44e3574eaf75d6b34d85e46b4672e638869b2c61e7"
+    },
+    "arxiv-deadline": {
+      "plan": "O07",
+      "target": "bin:ssx-coverage-replay",
+      "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_guard.rs",
+      "name": "acquisition_guard::tests::pacing_timeout_consumes_no_physical_request",
+      "sha256": "d32c324edd8c9db56d217130668d2a564d1115d952aae9c0450ca6bc64dbecc5"
+    },
+    "offline-stage": {
+      "plan": "O07",
+      "target": "integration:coverage_operator_inputs",
+      "path": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+      "name": "offline_stage_process_rejects_pinned_invalid_fixture_before_output_creation",
+      "sha256": "994ae14db172fb41566f560f9f595a48b4e49ac96352e7bc4d5ba59ff7cfefe0"
+    },
+    "live-profile": {
+      "plan": "O07",
+      "target": "bin:ssx-coverage-replay",
+      "path": "crates/ssx-infra/src/bin/ssx-coverage-replay/live_acquisition.rs",
+      "name": "live_acquisition::tests::historical_nonfrozen_profiles_and_exact_permits_reject_resealed_drift",
+      "sha256": "da7e88f677fbab0709e42772213254e1f2ab1944ce231b67e826cecd3defc71a"
     }
   },
   "reviews": [
@@ -37,9 +101,9 @@
       "selector": "engine-replay",
       "native_spans": [
         {
-          "start": 237,
-          "end": 321,
-          "sha256": "57c3047eeda970ff092ff98358ea74ef1fd06522c03b38d452e529008e637d15"
+          "start": 229,
+          "end": 312,
+          "sha256": "646bece73a3305786de76057520ecc588d036afd72449e9f8d717e29a3021a77"
         }
       ],
       "predicates": [
@@ -277,16 +341,620 @@
       "protected_observations": {
         "cases.exact_deadline_refused": true
       }
+    },
+    {
+      "source": "tests/test_coverage_engine_replay.py::test_synthetic_replay_drives_all_four_real_engine_parsers",
+      "source_git_blob": "cf090f34d914ae23e4f46b00a6934e232a583988",
+      "selector": "replay-success",
+      "native_spans": [
+        {
+          "start": 76,
+          "end": 215,
+          "sha256": "ba7ae373282e15cd328bbcbc895bfc1836f1f03f965b3e96b4600e78dc08fbbc"
+        }
+      ],
+      "predicates": [
+        "All four native parsers return the original titles for the shared synthetic query, consume all five scenarios, and grant no quality credit."
+      ],
+      "review_note": "The protected native replay uses the original synthetic inputs and checks refusal or recorded fixture state directly."
+    },
+    {
+      "source": "tests/test_coverage_engine_replay.py::test_unmatched_request_fails_closed_without_live_transport_fallback",
+      "source_git_blob": "cf090f34d914ae23e4f46b00a6934e232a583988",
+      "selector": "engine-replay",
+      "native_spans": [
+        {
+          "start": 344,
+          "end": 376,
+          "sha256": "bc0f01f5cd663ed565c78d7579d0c4f4e4ca56c90a7fbb7bad4e5aeb787ea63c"
+        }
+      ],
+      "predicates": [
+        "The unmatched host returns an error with zero provider requests, no consumed scenarios, and precisely one unused scenario."
+      ],
+      "review_note": "The protected native replay uses the original synthetic inputs and checks refusal or recorded fixture state directly."
+    },
+    {
+      "source": "tests/test_coverage_engine_replay.py::test_header_mismatch_does_not_consume_the_recorded_response",
+      "source_git_blob": "cf090f34d914ae23e4f46b00a6934e232a583988",
+      "selector": "replay-header",
+      "native_spans": [
+        {
+          "start": 502,
+          "end": 532,
+          "sha256": "c51108c97d0f094904aa220b049532276fdb027021294c5c7e782ab3e5baa4a1"
+        }
+      ],
+      "predicates": [
+        "A wrong Accept value leaves the sole OpenAlex response unconsumed; the expected header returns the retained JSON body and consumes that scenario."
+      ],
+      "review_note": "The protected native replay uses the original synthetic inputs and checks refusal or recorded fixture state directly."
+    },
+    {
+      "source": "tests/test_coverage_engine_replay.py::test_bundle_hash_and_recorded_capture_provenance_are_required",
+      "source_git_blob": "cf090f34d914ae23e4f46b00a6934e232a583988",
+      "selector": "replay-bundle",
+      "native_spans": [
+        {
+          "start": 555,
+          "end": 621,
+          "sha256": "c428b2d7f0a184423c00e3c28a801344ce17e289a6f3dedeb7f58d2d6bf9693c"
+        }
+      ],
+      "predicates": [
+        "Bad bundle pins and missing recorded provenance are refused; the pinned recorded fixture reports recorded replay without quality credit."
+      ],
+      "review_note": "The protected native replay uses the original synthetic inputs and checks refusal or recorded fixture state directly."
+    },
+    {
+      "source": "tests/test_coverage_engine_replay.py::test_credential_like_query_names_are_rejected",
+      "source_git_blob": "cf090f34d914ae23e4f46b00a6934e232a583988",
+      "selector": "replay-bundle",
+      "native_spans": [
+        {
+          "start": 568,
+          "end": 574,
+          "sha256": "1070ae83180bbdba6e3a914bbe7c1a56f6c1a2a85b24f09470167fae53ff1da6"
+        }
+      ],
+      "predicates": [
+        "All three original credential-like query names are refused during bundle validation."
+      ],
+      "review_note": "The protected native replay uses the original synthetic inputs and checks refusal or recorded fixture state directly."
+    },
+    {
+      "source": "tests/test_coverage_engine_replay.py::test_credential_like_request_headers_are_rejected",
+      "source_git_blob": "cf090f34d914ae23e4f46b00a6934e232a583988",
+      "selector": "replay-bundle",
+      "native_spans": [
+        {
+          "start": 579,
+          "end": 590,
+          "sha256": "23fcf0b5db8a8445d09e7ccb6132f77e9eaf164b38c749bc3294217da38f31e7"
+        }
+      ],
+      "predicates": [
+        "All four original credential-like request headers are refused by the native request allowlist."
+      ],
+      "review_note": "The protected native replay uses the original synthetic inputs and checks refusal or recorded fixture state directly."
+    },
+    {
+      "source": "tests/test_coverage_engine_replay.py::test_arbitrary_request_headers_are_not_replayable",
+      "source_git_blob": "cf090f34d914ae23e4f46b00a6934e232a583988",
+      "selector": "replay-bundle",
+      "native_spans": [
+        {
+          "start": 583,
+          "end": 590,
+          "sha256": "98aa5b75f569422b42078df59c96e103e99b205b05072b5439550e42be099285"
+        }
+      ],
+      "predicates": [
+        "The original arbitrary context header is refused by the native request allowlist."
+      ],
+      "review_note": "The protected native replay uses the original synthetic inputs and checks refusal or recorded fixture state directly."
+    },
+    {
+      "source": "tests/test_coverage_engine_replay.py::test_credential_like_response_headers_are_rejected",
+      "source_git_blob": "cf090f34d914ae23e4f46b00a6934e232a583988",
+      "selector": "replay-bundle",
+      "native_spans": [
+        {
+          "start": 594,
+          "end": 600,
+          "sha256": "9bffb994a6cd35102cfd80cfadd5e6e8cfc5c88b224d0c685105f43a2e23b997"
+        }
+      ],
+      "predicates": [
+        "All three original credential-like response headers are refused before the retained body can be replayed."
+      ],
+      "review_note": "The protected native replay uses the original synthetic inputs and checks refusal or recorded fixture state directly."
+    },
+    {
+      "source": "tests/test_coverage_study_core.py::RegistrationPreflightTests::test_valid_development_is_preflight_only_and_never_authorizes",
+      "source_git_blob": "5f09b567f36c4ddc8743dd5e811736b075871272",
+      "selector": "study-preflight",
+      "native_spans": [
+        {
+          "start": 89,
+          "end": 96,
+          "sha256": "a6c03d4d0d65714a373b23d7b0ddd182ed91a7e4b72871514c6f916b65633076"
+        }
+      ],
+      "predicates": [
+        "Development preflight reports 39 scheduled operations, 26 acquisition calls, 13 scrape calls and one health call without returning an authority clock, permit or selection-map requirement."
+      ],
+      "review_note": "The protected native preflight fixture exercises the same input or guard, including resealing the independent pins when testing a semantic mutation.",
+      "source_span": {
+        "start": 281,
+        "end": 292
+      }
+    },
+    {
+      "source": "tests/test_coverage_study_core.py::RegistrationPreflightTests::test_versioned_v2_protocol_persistently_requires_selector_input_map",
+      "source_git_blob": "5f09b567f36c4ddc8743dd5e811736b075871272",
+      "selector": "study-preflight",
+      "native_spans": [
+        {
+          "start": 216,
+          "end": 247,
+          "sha256": "ab20dca24921988f04a7975277bb4f1ec654c06bebb1c31d0e998e600d45e5eb"
+        }
+      ],
+      "predicates": [
+        "The v2 draft selector input map remains required and an unrecognized schema is refused."
+      ],
+      "review_note": "The protected native preflight fixture exercises the same input or guard, including resealing the independent pins when testing a semantic mutation.",
+      "source_span": {
+        "start": 294,
+        "end": 310
+      }
+    },
+    {
+      "source": "tests/test_coverage_study_core.py::RegistrationPreflightTests::test_registered_map_schema_requires_registered_status_and_external_pin",
+      "source_git_blob": "5f09b567f36c4ddc8743dd5e811736b075871272",
+      "selector": "study-preflight",
+      "native_spans": [
+        {
+          "start": 216,
+          "end": 253,
+          "sha256": "fe5568450436257f96189c8538ac2143778640b6464848e571bd2e56d40ef27b"
+        }
+      ],
+      "predicates": [
+        "A pinned registered map reports its schema and remains non-authorizing, while the same declared schema without registered status is refused."
+      ],
+      "review_note": "The protected native preflight fixture exercises the same input or guard, including resealing the independent pins when testing a semantic mutation.",
+      "source_span": {
+        "start": 312,
+        "end": 331
+      }
+    },
+    {
+      "source": "tests/test_coverage_study_core.py::RegistrationPreflightTests::test_registration_and_materials_require_external_hashes",
+      "source_git_blob": "5f09b567f36c4ddc8743dd5e811736b075871272",
+      "selector": "study-preflight",
+      "native_spans": [
+        {
+          "start": 141,
+          "end": 145,
+          "sha256": "f30c23d793344ac3d2fcf4df47d0665719867d570d29d0a4863b15f956afc0d9"
+        }
+      ],
+      "predicates": [
+        "Altering the source material alone or substituting the independent registration digest stops preflight."
+      ],
+      "review_note": "The protected native preflight fixture exercises the same input or guard, including resealing the independent pins when testing a semantic mutation.",
+      "source_span": {
+        "start": 333,
+        "end": 344
+      }
+    },
+    {
+      "source": "tests/test_coverage_study_core.py::RegistrationPreflightTests::test_old_uuid_and_extra_clock_authority_are_rejected",
+      "source_git_blob": "5f09b567f36c4ddc8743dd5e811736b075871272",
+      "selector": "study-preflight",
+      "native_spans": [
+        {
+          "start": 148,
+          "end": 157,
+          "sha256": "2c13add194d10fa775ef4fb0be938b5bc339d14764e99990211c50f79cf18465"
+        }
+      ],
+      "predicates": [
+        "An old stage UUID, an unexpected clock field and a non-string operation ID are all refused."
+      ],
+      "review_note": "The protected native preflight fixture exercises the same input or guard, including resealing the independent pins when testing a semantic mutation.",
+      "source_span": {
+        "start": 346,
+        "end": 368
+      }
+    },
+    {
+      "source": "tests/test_coverage_study_core.py::RegistrationPreflightTests::test_source_revision_is_only_a_label_without_matching_sealed_closure",
+      "source_git_blob": "5f09b567f36c4ddc8743dd5e811736b075871272",
+      "selector": "study-preflight",
+      "native_spans": [
+        {
+          "start": 163,
+          "end": 165,
+          "sha256": "191ba0b224f9864c54e6133ca7c8c34af3b0d14bb6d3598c6dad125b0a19e898"
+        }
+      ],
+      "predicates": [
+        "A resealed source closure naming a different revision cannot qualify the expected revision."
+      ],
+      "review_note": "The protected native preflight fixture exercises the same input or guard, including resealing the independent pins when testing a semantic mutation.",
+      "source_span": {
+        "start": 370,
+        "end": 377
+      }
+    },
+    {
+      "source": "tests/test_coverage_study_core.py::RegistrationPreflightTests::test_source_closure_rejects_resealed_dependency_pin_drift",
+      "source_git_blob": "5f09b567f36c4ddc8743dd5e811736b075871272",
+      "selector": "study-preflight",
+      "native_spans": [
+        {
+          "start": 168,
+          "end": 170,
+          "sha256": "8483c16d9acf500d2e212f79d9b086de6256e15423dd28aacb6fc7d61c2b11d6"
+        }
+      ],
+      "predicates": [
+        "A resealed source closure cannot replace the independently pinned dependency lock."
+      ],
+      "review_note": "The protected native preflight fixture exercises the same input or guard, including resealing the independent pins when testing a semantic mutation.",
+      "source_span": {
+        "start": 379,
+        "end": 386
+      }
+    },
+    {
+      "source": "tests/test_coverage_study_core.py::RegistrationPreflightTests::test_input_manifest_must_be_stage_bound_and_exact_task_inventory",
+      "source_git_blob": "5f09b567f36c4ddc8743dd5e811736b075871272",
+      "selector": "study-preflight",
+      "native_spans": [
+        {
+          "start": 174,
+          "end": 182,
+          "sha256": "534cf90162faec72feccbf7a68876d52921140b4dbcc8a1ea4668ddd7700fe34"
+        }
+      ],
+      "predicates": [
+        "A substituted research task ID and a reference manifest for a forbidden stage each fail their binding checks."
+      ],
+      "review_note": "The protected native preflight fixture exercises the same input or guard, including resealing the independent pins when testing a semantic mutation.",
+      "source_span": {
+        "start": 388,
+        "end": 403
+      }
+    },
+    {
+      "source": "tests/test_coverage_study_core.py::RegistrationPreflightTests::test_confirmation_requires_separately_pinned_development_pass",
+      "source_git_blob": "5f09b567f36c4ddc8743dd5e811736b075871272",
+      "selector": "study-preflight",
+      "native_spans": [
+        {
+          "start": 378,
+          "end": 454,
+          "sha256": "3c78e64c0fa4eecd07cdda7e1e249f2f7a3cfaa618964ae1bd79c23638dcde79"
+        }
+      ],
+      "predicates": [
+        "A valid separately pinned development pass permits confirmation inspection only. A missing receipt, inconclusive status, substituted source revision and forbidden receipt UUID are refused."
+      ],
+      "review_note": "The protected native preflight fixture exercises the same input or guard, including resealing the independent pins when testing a semantic mutation.",
+      "source_span": {
+        "start": 434,
+        "end": 479
+      }
+    },
+    {
+      "source": "tests/test_coverage_study_core.py::ScheduleAndPlanTests::test_frozen_stability_task_indices_are_1_4_7_8",
+      "source_git_blob": "5f09b567f36c4ddc8743dd5e811736b075871272",
+      "selector": "study-preflight",
+      "native_spans": [
+        {
+          "start": 100,
+          "end": 138,
+          "sha256": "6fabbc9a07ea924e1107d366bb37700a9d20cf0e4dda8267aac31c15106088a3"
+        }
+      ],
+      "predicates": [
+        "The schedule has 39 operations, exact repeat ordinals 1, 4, 7 and 8, five navigation operations, and refuses a navigation skip absent production guards."
+      ],
+      "review_note": "The protected native preflight fixture exercises the same input or guard, including resealing the independent pins when testing a semantic mutation.",
+      "source_span": {
+        "start": 483,
+        "end": 491
+      }
+    },
+    {
+      "source": "tests/test_coverage_study_core.py::ScheduleAndPlanTests::test_acquisition_plan_uses_normalized_names_and_per_task_limits",
+      "source_git_blob": "5f09b567f36c4ddc8743dd5e811736b075871272",
+      "selector": "study-preflight",
+      "native_spans": [
+        {
+          "start": 186,
+          "end": 190,
+          "sha256": "461427cd70ec75eaa7b917964170312a0cf5b947bf5bb9b518c0811e6b800c89"
+        },
+        {
+          "start": 273,
+          "end": 308,
+          "sha256": "fa01c7ee501056aa68137732e5cf245e6e9c7110383739f7ce813a392d98490a"
+        }
+      ],
+      "predicates": [
+        "The pinned 26-call baseline passes, while substituting wiki for wikipedia is refused rather than normalized after qualification."
+      ],
+      "review_note": "The protected native preflight fixture exercises the same input or guard, including resealing the independent pins when testing a semantic mutation.",
+      "source_span": {
+        "start": 493,
+        "end": 514
+      }
+    },
+    {
+      "source": "tests/test_coverage_study_core.py::ScheduleAndPlanTests::test_acquisition_plan_has_53_call_stage_limit_and_exact_task_rows",
+      "source_git_blob": "5f09b567f36c4ddc8743dd5e811736b075871272",
+      "selector": "study-preflight",
+      "native_spans": [
+        {
+          "start": 194,
+          "end": 201,
+          "sha256": "7259a3ab7d556701f2cb4ad463a2ad9596b38d4c04e09b25cc20d4e8627d9bd2"
+        }
+      ],
+      "predicates": [
+        "An acquisition inventory of more than 53 calls and an inventory missing one required task both stop preflight."
+      ],
+      "review_note": "The protected native preflight fixture exercises the same input or guard, including resealing the independent pins when testing a semantic mutation.",
+      "source_span": {
+        "start": 516,
+        "end": 537
+      }
+    },
+    {
+      "source": "tests/test_coverage_study_core.py::ScheduleAndPlanTests::test_capture_plan_enforces_640_plus_one_separate_health",
+      "source_git_blob": "5f09b567f36c4ddc8743dd5e811736b075871272",
+      "selector": "study-preflight",
+      "native_spans": [
+        {
+          "start": 206,
+          "end": 213,
+          "sha256": "ca4cc646f6dc9844568c2288d37136374e9693e9c6013ad2595e59710215e195"
+        }
+      ],
+      "predicates": [
+        "The baseline retains 13 scraper calls and one separate health call. More than 640 scraper calls or a missing health allocation is refused."
+      ],
+      "review_note": "The protected native preflight fixture exercises the same input or guard, including resealing the independent pins when testing a semantic mutation.",
+      "source_span": {
+        "start": 539,
+        "end": 569
+      }
+    },
+    {
+      "source": "tests/test_coverage_study_acquire.py::test_v2_execution_profile_is_closed_and_preserves_v1_timeout",
+      "source_git_blob": "76dd9fa6d0ee87ecf55c914616679f42ad196e17",
+      "selector": "live-profile",
+      "native_spans": [
+        {
+          "start": 1094,
+          "end": 1122,
+          "sha256": "60446722205705d65f0246034941cab1a6cceb980109cfa7e7052a33ee0d1491"
+        }
+      ],
+      "predicates": [
+        "The original ten-second legacy profile and closed v2 profile validate, while altered request or logical deadlines, retries, an added retry field and missing pool policy are refused."
+      ],
+      "review_note": "The native offline test uses both original historical protocol files and checks the same profile mutations without provider execution."
+    },
+    {
+      "source": "tests/test_coverage_study_acquire.py::test_frozen_pool_profile_accepts_only_locked_operational_descriptor",
+      "source_git_blob": "76dd9fa6d0ee87ecf55c914616679f42ad196e17",
+      "selector": "study-inputs",
+      "native_spans": [
+        {
+          "start": 1444,
+          "end": 1464,
+          "sha256": "f829edf3eb66a4f79365ce11d168f5316c427e44c5dbc00bc859f572c95edb00"
+        }
+      ],
+      "predicates": [
+        "The frozen registered descriptor accepts the locked profile and rejects changed pacing, physical calls, reserve and unknown mode."
+      ],
+      "review_note": "The protected test loads the original frozen-input protocol and exercises both descriptor and mode decisions offline."
+    },
+    {
+      "source": "tests/test_coverage_study_acquire.py::test_registered_v4_selects_fresh_inputs_for_each_stage",
+      "source_git_blob": "76dd9fa6d0ee87ecf55c914616679f42ad196e17",
+      "selector": "study-inputs",
+      "native_spans": [
+        {
+          "start": 1421,
+          "end": 1432,
+          "sha256": "a802e4256eb6b9f05f7e99041b15d734ee826561ed077490d491be0050be52fa"
+        }
+      ],
+      "predicates": [
+        "The exact registered v4 protocol selects frozen pool inputs for both development and confirmation."
+      ],
+      "review_note": "The native test consumes the same registered public protocol bytes."
+    },
+    {
+      "source": "tests/test_coverage_study_acquire.py::test_fresh_stage_map_does_not_change_legacy_contracts",
+      "source_git_blob": "76dd9fa6d0ee87ecf55c914616679f42ad196e17",
+      "selector": "study-inputs",
+      "native_spans": [
+        {
+          "start": 1435,
+          "end": 1438,
+          "sha256": "f250b0b13f244bf9ab23afff0acf657afa4247c800324029f64f929c6defaab4"
+        }
+      ],
+      "predicates": [
+        "A frozen per-stage map is refused for legacy protocol versions 1, 2 and 3."
+      ],
+      "review_note": "The test changes only the schema version of the protected v4 map."
+    },
+    {
+      "source": "tests/test_coverage_study_acquire.py::test_fresh_stage_map_requires_a_declared_stage",
+      "source_git_blob": "76dd9fa6d0ee87ecf55c914616679f42ad196e17",
+      "selector": "study-inputs",
+      "native_spans": [
+        {
+          "start": 1432,
+          "end": 1433,
+          "sha256": "c4fa8101e8310709322c8400065320ae0e8e382183e30b57d0581e076757805a"
+        }
+      ],
+      "predicates": [
+        "A valid fresh stage map refuses both an empty stage and an undeclared stage name."
+      ],
+      "review_note": "The typed native stage parameter cannot express Python None; the empty and unknown stage strings both fail closed."
+    },
+    {
+      "source": "tests/test_coverage_study_acquire.py::test_fresh_stage_map_rejects_conflicting_global_mode",
+      "source_git_blob": "76dd9fa6d0ee87ecf55c914616679f42ad196e17",
+      "selector": "study-inputs",
+      "native_spans": [
+        {
+          "start": 1440,
+          "end": 1442,
+          "sha256": "f5c21cdf137c46b63c1ab08fe5f60443e4c163379f4a5daa26f22d757ba3133d"
+        }
+      ],
+      "predicates": [
+        "A frozen stage map is refused when paired with a conflicting global saved-corpus mode."
+      ],
+      "review_note": "The protected input-mode selector changes the same global field as the original test."
+    },
+    {
+      "source": "tests/test_coverage_live_acquire.py::test_arxiv_physical_wait_consumes_the_per_request_deadline",
+      "source_git_blob": "86f890cab4393b4734b723d1d8896666e5ba49e6",
+      "selector": "arxiv-deadline",
+      "native_spans": [
+        {
+          "start": 979,
+          "end": 1009,
+          "sha256": "2940434732c6c68ce96ba3a2a2605db8462cd0660c438dd37e2ad44524732a7d"
+        }
+      ],
+      "predicates": [
+        "After a permitted arXiv redirect, the physical pacing wait expires a 50 ms request deadline. No second request dispatches, and the failed attempt records the deadline refusal."
+      ],
+      "review_note": "The guarded native transport uses an in-process offline redirect fixture and a paused clock."
+    },
+    {
+      "source": "tests/test_coverage_live_acquire.py::test_public_offline_entrypoint_cannot_accept_live_transport",
+      "source_git_blob": "86f890cab4393b4734b723d1d8896666e5ba49e6",
+      "selector": "offline-stage",
+      "native_spans": [
+        {
+          "start": 1734,
+          "end": 1740,
+          "sha256": "10cf543c6ca713e81abafa3790934022922e538f4c80b67e5922c1d20c9e66be"
+        }
+      ],
+      "predicates": [
+        "Passing a live transport option to the native offline entrypoint fails before output creation."
+      ],
+      "review_note": "The protected process passes a live transport argument to the actual isolated native offline entrypoint and requires an argument refusal."
+    },
+    {
+      "source": "tests/test_coverage_pipeline_inputs.py::test_complete_640_card_high_band_pools_are_retained_without_truncation",
+      "source_git_blob": "b614a57e95657db6b2c1d665597ede604edd092c",
+      "selector": "pipeline",
+      "native_spans": [
+        {
+          "start": 596,
+          "end": 603,
+          "sha256": "bc9a56be61def387a97331b7f31fb33a86fac510ca60fa4c791f146ae97ca0df"
+        }
+      ],
+      "predicates": [
+        "Eight high-band pools of 80 cards retain all 640 unique sources and cards with each exact c0 to c79 incumbent order."
+      ],
+      "review_note": "The protected fixture calls the native projection and pipeline builder with eight deterministic 80-card pools."
+    },
+    {
+      "source": "tests/test_coverage_pipeline_inputs.py::test_projection_and_payload_digests_are_deterministic_and_sensitive",
+      "source_git_blob": "b614a57e95657db6b2c1d665597ede604edd092c",
+      "selector": "pipeline",
+      "native_spans": [
+        {
+          "start": 606,
+          "end": 625,
+          "sha256": "b3278235effa5d28059c7dcc2f15e7c1dcc390fd53312defff38d905fb0de365"
+        }
+      ],
+      "predicates": [
+        "Identical original inputs produce identical capture bytes and binding hashes; a changed visible snippet changes both the metadata and ranking projection hashes."
+      ],
+      "review_note": "The protected fixture builds independent identical inputs then changes only the first card snippet."
+    },
+    {
+      "source": "tests/test_coverage_pipeline_inputs.py::test_duplicate_canonical_url_within_pool_fails_closed",
+      "source_git_blob": "b614a57e95657db6b2c1d665597ede604edd092c",
+      "selector": "pipeline",
+      "native_spans": [
+        {
+          "start": 628,
+          "end": 632,
+          "sha256": "dc2dee9d8d77f53635f16ff32558c3079f80de4738185f8cd7661964d6a4be9e"
+        }
+      ],
+      "predicates": [
+        "A within-pool URL duplicate differing only by the original tracking query is refused by the native input builder."
+      ],
+      "review_note": "The projection binds canonical public URLs before the protected builder rejects the duplicate."
     }
   ],
   "deferred": {
-    "tests/test_coverage_engine_replay.py::test_synthetic_replay_drives_all_four_real_engine_parsers": "Protected replay uses a different Wikipedia query and captured result fixture, so the original four exact titles on the same query are unproved.",
-    "tests/test_coverage_engine_replay.py::test_unmatched_request_fails_closed_without_live_transport_fallback": "Protected replay changes the query and leaves five scenarios unused. The original different host and single unused scenario still need an exact witness.",
-    "tests/test_coverage_engine_replay.py::test_header_mismatch_does_not_consume_the_recorded_response": "The native unit tests a missing header on a different fixture. The specific wrong Accept value followed by the original matching response still lacks proof.",
-    "tests/test_coverage_engine_replay.py::test_bundle_hash_and_recorded_capture_provenance_are_required": "A bad bundle hash is covered. The rejection of missing recorded provenance and the positive original recorded replay receipt are still open.",
     "tests/test_coverage_gate_calculation.py::test_full_frozen_gate_calculation_is_deterministic_and_separate_by_assessor": "The current oracle proves eight additional completions per assessor, not the original three, and does not repeat the original receipt-byte comparison.",
     "tests/test_coverage_gate_calculation.py::test_wrong_pool_band_is_inconclusive_and_no_trimming_is_accepted": "The native calculator suppresses the permutation gate when pool membership is invalid. The original case requires the gate itself to be false.",
     "tests/test_coverage_gate_calculation.py::test_real_grade_closure_outputs_join_without_manual_closure_construction": "Native frozen evaluation starts from already closed grade bytes. It does not reproduce the original independent grade packet and submission closure.",
-    "tests/test_coverage_stage_finalization.py::StageFinalizationTests::test_pending_time_tampering_is_rejected": "Deadline and origin controls do not prove rejection of a whitespace-only mutation of the pinned pending receipt."
+    "tests/test_coverage_stage_finalization.py::StageFinalizationTests::test_pending_time_tampering_is_rejected": "Deadline and origin controls do not prove rejection of a whitespace-only mutation of the pinned pending receipt.",
+    "tests/test_coverage_study_core.py::OneShotBudgetAndInventoryTests::test_aggregate_output_reserve_failure_retains_stop_and_no_partial_credit": "No protected native witness yet reproduces every original registration, parser or one-shot study ledger predicate for this case.",
+    "tests/test_coverage_study_core.py::OneShotBudgetAndInventoryTests::test_early_close_cannot_return_partial_science": "No protected native witness yet reproduces every original registration, parser or one-shot study ledger predicate for this case.",
+    "tests/test_coverage_study_core.py::OneShotBudgetAndInventoryTests::test_external_failure_is_terminal_no_retry_and_no_partial_science": "No protected native witness yet reproduces every original registration, parser or one-shot study ledger predicate for this case.",
+    "tests/test_coverage_study_core.py::OneShotBudgetAndInventoryTests::test_full_registered_schedule_closes_only_after_all_ordered_successes": "No protected native witness yet reproduces every original registration, parser or one-shot study ledger predicate for this case.",
+    "tests/test_coverage_study_core.py::OneShotBudgetAndInventoryTests::test_invalid_complete_response_and_out_of_order_are_terminal": "No protected native witness yet reproduces every original registration, parser or one-shot study ledger predicate for this case.",
+    "tests/test_coverage_study_core.py::OneShotBudgetAndInventoryTests::test_ledger_requires_a_pinned_preflight_schedule": "No protected native witness yet reproduces every original registration, parser or one-shot study ledger predicate for this case.",
+    "tests/test_coverage_study_core.py::OneShotBudgetAndInventoryTests::test_unknown_usage_is_terminal_and_all_later_slots_are_uninvoked": "No protected native witness yet reproduces every original registration, parser or one-shot study ledger predicate for this case.",
+    "tests/test_coverage_study_core.py::RegistrationPreflightTests::test_input_preflight_requires_four_natural_size_41_to_80_candidate_pools": "No protected native witness yet reproduces every original registration, parser or one-shot study ledger predicate for this case.",
+    "tests/test_coverage_study_core.py::RegistrationPreflightTests::test_registered_v2_companion_keeps_development_confirmation_closure_identical": "No protected native witness yet reproduces every original registration, parser or one-shot study ledger predicate for this case.",
+    "tests/test_coverage_study_core.py::RegistrationPreflightTests::test_strict_json_rejects_duplicate_nonfinite_and_large_integer_failures": "No protected native witness yet reproduces every original registration, parser or one-shot study ledger predicate for this case.",
+    "tests/test_coverage_live_acquire.py::test_arxiv_redirect_dispatches_are_physically_paced_within_request_deadline": "The offline native transport or stage fixture does not yet match every original live-acquisition cutoff, receipt, dispatch or lease predicate for this case.",
+    "tests/test_coverage_live_acquire.py::test_bad_external_receipt_stops_before_verifier_lease_sink_or_transport": "The offline native transport or stage fixture does not yet match every original live-acquisition cutoff, receipt, dispatch or lease predicate for this case.",
+    "tests/test_coverage_live_acquire.py::test_derived_stage_transfer_limit_still_rejects_true_overflow": "The offline native transport or stage fixture does not yet match every original live-acquisition cutoff, receipt, dispatch or lease predicate for this case.",
+    "tests/test_coverage_live_acquire.py::test_external_lease_failure_makes_no_provider_request": "The offline native transport or stage fixture does not yet match every original live-acquisition cutoff, receipt, dispatch or lease predicate for this case.",
+    "tests/test_coverage_live_acquire.py::test_full_synthetic_stage_uses_pinned_scope_and_durable_private_receipts": "The offline native transport or stage fixture does not yet match every original live-acquisition cutoff, receipt, dispatch or lease predicate for this case.",
+    "tests/test_coverage_live_acquire.py::test_incomplete_pool_failure_is_terminal_and_remaining_slots_are_not_invoked": "The offline native transport or stage fixture does not yet match every original live-acquisition cutoff, receipt, dispatch or lease predicate for this case.",
+    "tests/test_coverage_live_acquire.py::test_oversized_response_is_retained_as_failed_without_retry": "The offline native transport or stage fixture does not yet match every original live-acquisition cutoff, receipt, dispatch or lease predicate for this case.",
+    "tests/test_coverage_live_acquire.py::test_permit_binding_drift_stops_before_lease_and_dispatch": "The offline native transport or stage fixture does not yet match every original live-acquisition cutoff, receipt, dispatch or lease predicate for this case.",
+    "tests/test_coverage_live_acquire.py::test_pool_snapshot_write_failure_is_terminal_before_next_operation": "The offline native transport or stage fixture does not yet match every original live-acquisition cutoff, receipt, dispatch or lease predicate for this case.",
+    "tests/test_coverage_live_acquire.py::test_production_path_rejects_custom_pacer_before_consuming_lease": "The offline native transport or stage fixture does not yet match every original live-acquisition cutoff, receipt, dispatch or lease predicate for this case.",
+    "tests/test_coverage_live_acquire.py::test_snapshot_verifier_stops_reading_when_deadline_expires": "The offline native transport or stage fixture does not yet match every original live-acquisition cutoff, receipt, dispatch or lease predicate for this case.",
+    "tests/test_coverage_live_acquire.py::test_source_scope_drift_and_plan_scope_drift_fail_before_lease": "The offline native transport or stage fixture does not yet match every original live-acquisition cutoff, receipt, dispatch or lease predicate for this case.",
+    "tests/test_coverage_live_acquire.py::test_stage_aggregate_may_exceed_two_mb_when_each_response_is_bounded": "The offline native transport or stage fixture does not yet match every original live-acquisition cutoff, receipt, dispatch or lease predicate for this case.",
+    "tests/test_coverage_live_acquire.py::test_transport_operation_ledger_rejects_duplicate_invocation": "The offline native transport or stage fixture does not yet match every original live-acquisition cutoff, receipt, dispatch or lease predicate for this case.",
+    "tests/test_coverage_live_acquire.py::test_v2_logical_deadline_seals_timeout_then_invokes_remaining_operations": "The offline native transport or stage fixture does not yet match every original live-acquisition cutoff, receipt, dispatch or lease predicate for this case.",
+    "tests/test_coverage_live_acquire.py::test_v2_ordinary_timeout_retains_row_and_invokes_every_planned_operation": "The offline native transport or stage fixture does not yet match every original live-acquisition cutoff, receipt, dispatch or lease predicate for this case.",
+    "tests/test_coverage_live_acquire.py::test_v2_rate_limit_is_terminal_and_later_operations_remain_uninvoked": "The offline native transport or stage fixture does not yet match every original live-acquisition cutoff, receipt, dispatch or lease predicate for this case.",
+    "tests/test_coverage_study_acquire.py::test_failures_are_retained_without_retry_or_rescue": "The native offline fixture does not yet reproduce this full original adapter pool, physical dispatch count, or navigation outcome.",
+    "tests/test_coverage_study_acquire.py::test_four_engine_pool_over_40_is_kept_and_operation_pacing_is_fixed": "The native offline fixture does not yet reproduce this full original adapter pool, physical dispatch count, or navigation outcome.",
+    "tests/test_coverage_study_acquire.py::test_navigation_requires_github_only_and_exact_rank_one_url": "The native offline fixture does not yet reproduce this full original adapter pool, physical dispatch count, or navigation outcome.",
+    "tests/test_coverage_study_acquire.py::test_research_band_engine_count_mismatch_fails_before_any_dispatch": "The native offline fixture does not yet reproduce this full original adapter pool, physical dispatch count, or navigation outcome.",
+    "tests/test_coverage_study_acquire.py::test_two_engine_pool_keeps_complete_canonical_results_and_paces": "The native offline fixture does not yet reproduce this full original adapter pool, physical dispatch count, or navigation outcome.",
+    "tests/test_coverage_pipeline_inputs.py::test_bad_stage_or_cohort_bindings_are_rejected": "The native pipeline proof does not yet match the complete original source capture, ordered card projection, or saved/frozen evidence binding and refusal predicates for this case.",
+    "tests/test_coverage_pipeline_inputs.py::test_builder_binds_saved_task_plan_to_current_cohort_row": "The native pipeline proof does not yet match the complete original source capture, ordered card projection, or saved/frozen evidence binding and refusal predicates for this case.",
+    "tests/test_coverage_pipeline_inputs.py::test_builder_reloads_only_hash_verified_snapshot_files": "The native pipeline proof does not yet match the complete original source capture, ordered card projection, or saved/frozen evidence binding and refusal predicates for this case.",
+    "tests/test_coverage_pipeline_inputs.py::test_builds_source_capture_manifest_and_full_native_card_maps": "The native pipeline proof does not yet match the complete original source capture, ordered card projection, or saved/frozen evidence binding and refusal predicates for this case.",
+    "tests/test_coverage_pipeline_inputs.py::test_fresh_frozen_pool_path_builds_same_cards_and_preserves_partial_availability": "The native pipeline proof does not yet match the complete original source capture, ordered card projection, or saved/frozen evidence binding and refusal predicates for this case.",
+    "tests/test_coverage_pipeline_inputs.py::test_frozen_pool_path_rejects_missing_replaced_or_misbound_evidence": "The native pipeline proof does not yet match the complete original source capture, ordered card projection, or saved/frozen evidence binding and refusal predicates for this case.",
+    "tests/test_coverage_pipeline_inputs.py::test_invalid_pins_duplicate_tasks_and_oversized_pools_fail_closed": "The native pipeline proof does not yet match the complete original source capture, ordered card projection, or saved/frozen evidence binding and refusal predicates for this case."
   }
 }

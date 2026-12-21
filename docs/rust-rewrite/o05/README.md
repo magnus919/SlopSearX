@@ -79,10 +79,11 @@ wire-only theme test. It retains each module's F01 disposition and records
 executed, partial and separately qualified cases. All 201 exact A06 handoff
 nodes remain accounted for.
 
-[The coverage handoff review](coverage-handoff-review.json) adds 12 source
-cases from the 184 coverage-study handoffs. One O07 case covers all five
-classified failures through the four actual native adapters using recorded
-synthetic responses. Eleven O08 cases cover independent calculator outcomes,
+[The coverage handoff review](coverage-handoff-review.json) maps 44 source
+cases from the 184 coverage-study handoffs. The 33 O07 mappings cover offline
+replay, study preflight, acquisition input and profile checks, an offline
+transport refusal, arXiv dispatch deadlines, and frozen pipeline projection.
+Eleven O08 cases cover independent calculator outcomes,
 the original EXP077 bootstrap, and historical and current synthetic
 finalization predicates. Native fixture and source spans are pinned to each
 original source function, including the parameterized replay's input file.
@@ -104,9 +105,10 @@ zero dispatches and zero durable writes. The public MCP research job,
 snapshot page and expansion use the same prefixed query identity while
 the private store and search cache retain the raw native ID.
 
-The 172 remaining coverage-study handoffs stay open. The independent fixture
-does not reproduce the original baseline's three added tasks per assessor,
-live acquisition, or the original full assessment packet closure. F11 remains
+The 140 remaining coverage-study handoffs stay open. These include full
+synthetic acquisition-stage receipt equivalence, multi-operation arXiv
+pacing, profile-specific stage continuation and terminal behavior,
+source-capture and frozen archive custody, and full assessment closure. F11 remains
 in its own gate pending reviewed callable-to-case links. T02's 162 executed
 HTTP cases, the W10 saved-index case and T03 browser evidence keep their
 existing proof boundaries. Overall O05 remains incomplete.
