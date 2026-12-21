@@ -2,6 +2,7 @@
 use super::digest;
 use crate::Result;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 const SEARCH: &str = "g04-executed-search-state-rehearsal";
 const IDENTITY: &str = "g04-executed-identity-rehearsal";
@@ -689,6 +690,123 @@ fn historical_reader(id: &str, history: &Value) -> Result<Value> {
     }))
 }
 
+const SAVED_DEFINITION_WRITER: &[u8] =
+    include_bytes!("../../../../docs/rust-rewrite/g04/saved-definition-original-writer.json");
+
+fn saved_definition_writer(bytes: &[u8]) -> Result<Value> {
+    let receipt: Value = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    let receipt_sha256 = digest(bytes);
+    if receipt_sha256 != "8a32ce145f524540e6cb2343c83dbb1bbfc4249bdcad379261f66619143eb7a2"
+        || receipt["status"] != "passed"
+        || receipt["source"] != "ff52685777a0c17452c43911dc9a6641397b5d4a"
+        || receipt["native_receipt_sha256"]
+            != "62fe0af6af08604cf6e6001665683466684717d5c72d8d93dc10b32204429028"
+        || receipt["checkpoint_sha256"]
+            != "a257266db10bc3c81f19d8dd12ff328b45b923fcbf9dfb8d4c2df9322961bbea"
+        || receipt["legacy_writer"]
+            != json!({
+                "fresh_original_revision":3,"legacy_guard_replay":true,
+                "native_command_receipt_unchanged":true,"stale_original_revision_refused":true
+            })
+    {
+        return Err("G04 original saved-definition writer custody or outcome differs".into());
+    }
+    Ok(json!({
+        "source":receipt["source"],"native_receipt_sha256":receipt["native_receipt_sha256"],
+        "checkpoint_sha256":receipt["checkpoint_sha256"],"original_writer_sha256":receipt_sha256,
+        "observations":receipt["legacy_writer"],
+    }))
+}
+
+const SAVED_LEASE_WRITER: &[u8] =
+    include_bytes!("../../../../docs/rust-rewrite/g04/saved-lease-handover-evidence.json");
+
+fn saved_lease_writer(bytes: &[u8]) -> Result<Value> {
+    let receipt: Value = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    let result = &receipt["result"];
+    let leases = &result["leases"];
+    let definitions = &result["definitions"];
+    let positive_deadline = |value: &Value| value.as_u64().is_some_and(|millis| millis > 0);
+    let retained_deadline =
+        |owner: &Value, restored: &Value| positive_deadline(owner) && owner == restored;
+    let tokens = [
+        &leases["native_sha256"],
+        &leases["original_sha256"],
+        &leases["recovered_sha256"],
+    ];
+    if digest(bytes) != "e20c2efc23271406df3465bdbcd45638fde5f699e5686c4245d126f6b8160312"
+        || receipt["schema"] != "g04-retained-original-lease-handover/1"
+        || receipt["source"] != "656a2aaa2c5099d1288e4f964197362f0596d958"
+        || receipt["original_baseline"] != "577973146b9c78c212dc6005a603156eb9cd65d7"
+        || ![
+            "test_executable_sha256",
+            "test_stdout_sha256",
+            "original_peer_sha256",
+            "valkey_sha256",
+        ]
+        .into_iter()
+        .all(|key| super::saved_events::sha(&receipt[key]))
+        || result["schema"] != "g04-saved-lease-handover/1"
+        || result["tenant"] != "g04:saved"
+        || result["saved_id"] != "saved-g04-active"
+        || result["revision"] != 1
+        || result["external_provider_calls"] != 0
+        || result["production_promotion"] != false
+        || !super::saved_events::sha(&result["native_checkpoint_sha256"])
+        || !super::saved_events::sha(&result["rollback_checkpoint_sha256"])
+        || result["native_checkpoint_sha256"] == result["rollback_checkpoint_sha256"]
+        || !tokens.into_iter().all(super::saved_events::sha)
+        || tokens[0] == tokens[1]
+        || tokens[0] == tokens[2]
+        || tokens[1] == tokens[2]
+        || !retained_deadline(
+            &leases["native_deadline_ms"],
+            &leases["native_restarted_deadline_ms"],
+        )
+        || !retained_deadline(
+            &leases["original_deadline_ms"],
+            &leases["original_restored_deadline_ms"],
+        )
+        || !positive_deadline(&leases["recovered_deadline_ms"])
+        || !retained_deadline(
+            &definitions["native_deadline_ms"],
+            &definitions["native_restarted_deadline_ms"],
+        )
+        || !retained_deadline(
+            &definitions["original_deadline_ms"],
+            &definitions["original_restored_deadline_ms"],
+        )
+        || ![
+            "native_expired_original_single_claim",
+            "original_expired_native_single_claim",
+            "live_original_and_native_contenders_refused",
+            "stale_native_mutations_refused",
+            "no_stale_report",
+        ]
+        .into_iter()
+        .all(|key| result[key] == true)
+        || result["stale_original_mutations"]
+            != json!({"renewed":false,"released":false,"published":false})
+        || result["recovered_native_report_count"] != 1
+    {
+        return Err("G04 original/native saved lease custody or handover outcome differs".into());
+    }
+    Ok(receipt)
+}
+
+pub(super) fn verify_saved_lease_material(pins: &BTreeMap<&str, String>) -> Result<()> {
+    let receipt = saved_lease_writer(SAVED_LEASE_WRITER)?;
+    let source_files = receipt["source_files_sha256"]
+        .as_object()
+        .ok_or("G04 saved lease handover source bindings missing")?;
+    for (path, expected) in source_files {
+        if pins.get(path.as_str()).map(String::as_str) != expected.as_str() {
+            return Err(format!("G04 saved lease handover source changed: {path}"));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn bind(census: Value, evidence: &[&Value]) -> Result<Value> {
     let history: Value =
         serde_json::from_str(ORIGINAL_READER_INDEX).map_err(|error| error.to_string())?;
@@ -725,6 +843,21 @@ pub(super) fn bind(census: Value, evidence: &[&Value]) -> Result<Value> {
             "current_gate_status": if recompute { "not_required_for_derived_recompute" } else { "independent_replay_required" },
         });
         row["remaining_acceptance"] = json!(requirement);
+        if id == "state.saved_definition" {
+            row["disposition"] = json!("durable_exact");
+            row["original_reader"]["current_gate_status"] =
+                json!("original_writer_replay_verified");
+            row["original_reader"]["writer_evidence"] =
+                saved_definition_writer(SAVED_DEFINITION_WRITER)?;
+            row["remaining_acceptance"] = Value::Null;
+        }
+        if id == "state.saved_schedule_lease" {
+            row["disposition"] = json!("exclusive_lease_handover");
+            row["original_reader"]["current_gate_status"] =
+                json!("original_writer_handover_verified");
+            row["original_reader"]["writer_evidence"] = saved_lease_writer(SAVED_LEASE_WRITER)?;
+            row["remaining_acceptance"] = Value::Null;
+        }
         let mut references = serde_json::Map::new();
         references.insert(
             "fixture".into(),
@@ -748,4 +881,21 @@ pub(super) fn bind(census: Value, evidence: &[&Value]) -> Result<Value> {
         json!({"role":"g04-namespace-coverage","completion":"incomplete",
         "state_records":valkey,"process_config":process_config}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_writer_proofs_reject_substituted_receipts() {
+        assert!(saved_definition_writer(SAVED_DEFINITION_WRITER).is_ok());
+        assert!(saved_lease_writer(SAVED_LEASE_WRITER).is_ok());
+        assert!(saved_definition_writer(SAVED_LEASE_WRITER).is_err());
+        assert!(saved_lease_writer(SAVED_DEFINITION_WRITER).is_err());
+
+        let mut replaced_lease: Value = serde_json::from_slice(SAVED_LEASE_WRITER).unwrap();
+        replaced_lease["result"]["tenant"] = json!("another-tenant");
+        assert!(saved_lease_writer(&serde_json::to_vec(&replaced_lease).unwrap()).is_err());
+    }
 }
