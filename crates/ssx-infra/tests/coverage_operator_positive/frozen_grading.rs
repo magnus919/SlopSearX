@@ -170,20 +170,129 @@ fn grade(
     };
     let one = spawn(&first);
     let two = spawn(&second);
+    let first_intent = format!("intents/{}.json", calls[0]["packet_id"].as_str().unwrap());
+    let timeout = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let output = loop {
+        if let Some(output) = [&first, &second]
+            .into_iter()
+            .find(|path| path.join(&first_intent).is_file())
+        {
+            break output;
+        }
+        assert!(
+            std::time::Instant::now() < timeout,
+            "grader never published its first intent"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    let result_path = output.join("batch-results.json");
+    write_private(&result_path, b"{}");
     let one = one.wait_with_output().unwrap();
     let two = two.wait_with_output().unwrap();
-    assert_ne!(
-        one.status.success(),
-        two.status.success(),
+    assert!(
+        !one.status.success() && !two.status.success(),
         "{one:?}; {two:?}"
     );
-    let (output, refused) = if one.status.success() {
-        (first, two)
-    } else {
-        (second, one)
+    let errors: Vec<_> = [&one, &two]
+        .into_iter()
+        .map(|run| String::from_utf8_lossy(&run.stderr))
+        .collect();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("already consumed")),
+        "{errors:?}"
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("conflicting retained frozen grader receipt")),
+        "{errors:?}"
+    );
+    let terminal_path = checkpoint.join("verified-results/verified-results-index.json");
+    let completed_path = output.join("completed.json");
+    let completed_pin = pin(&completed_path);
+    let terminal_pin = pin(&terminal_path);
+    let recovery = || {
+        controller.recover_grader_command(
+            output,
+            &grant,
+            completed_pin["sha256"].as_str().unwrap(),
+            terminal_pin["sha256"].as_str().unwrap(),
+        )
     };
-    assert!(String::from_utf8_lossy(&refused.stderr).contains("already consumed"));
-    let result_path = output.join("batch-results.json");
+    let sealed_path = issuer.root_for("lease_root").join(format!(
+        "o08-frozen-grader-{}-{phase}.json.sealed",
+        issuer.stage()
+    ));
+    assert!(!recovery().output().unwrap().status.success());
+    assert!(
+        !sealed_path.exists(),
+        "conflicting result published a durable receipt"
+    );
+    fs::remove_file(&result_path).unwrap();
+    write_private(&sealed_path, b"{}");
+    assert!(!recovery().output().unwrap().status.success());
+    assert!(
+        !result_path.exists(),
+        "conflicting durable receipt published a bundle result"
+    );
+    fs::remove_file(&sealed_path).unwrap();
+
+    let original_completed = fs::read(&completed_path).unwrap();
+    for (field, value) in [
+        ("model", json!("alternate-model")),
+        ("output_schema", json!({})),
+    ] {
+        let mut altered = json_at(&completed_path);
+        assert_ne!(altered["calls"][0]["expected"][field], value);
+        altered["calls"][0]["expected"][field] = value;
+        let altered_bytes = canonical(&altered);
+        fs::write(&completed_path, &altered_bytes).unwrap();
+        let rejected = controller
+            .recover_grader_command(
+                output,
+                &grant,
+                &sha256(&altered_bytes),
+                terminal_pin["sha256"].as_str().unwrap(),
+            )
+            .output()
+            .unwrap();
+        assert!(!rejected.status.success());
+        assert!(
+            String::from_utf8_lossy(&rejected.stderr)
+                .contains("calls differ from signed response authority")
+        );
+        assert!(!result_path.exists() && !sealed_path.exists());
+    }
+    fs::write(&completed_path, original_completed).unwrap();
+
+    let abandoned = output.join(".pending-batch-results.json-interrupted-fixture");
+    write_private(&abandoned, b"{");
+    let start_recovery = || {
+        recovery()
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let left = start_recovery();
+    let right = start_recovery();
+    let left = left.wait_with_output().unwrap();
+    let right = right.wait_with_output().unwrap();
+    assert!(
+        left.status.success() && right.status.success(),
+        "{left:?}; {right:?}"
+    );
+    let result_bytes = fs::read(&result_path).unwrap();
+    for result in [left, right] {
+        assert_eq!(
+            serde_json::from_slice::<Value>(&result.stdout).unwrap(),
+            json_at(&result_path)
+        );
+    }
+    assert_eq!(fs::read(&sealed_path).unwrap(), result_bytes);
+    assert_eq!(fs::read(abandoned).unwrap(), b"{");
     let receipt = json_at(&result_path);
     assert_eq!(receipt["accounting"]["synthetic_dispatched"], calls.len());
     assert_eq!(receipt["accounting"]["synthetic_settled"], calls.len());
@@ -194,7 +303,7 @@ fn grade(
     for call in &calls {
         fs::remove_dir_all(output.join(call["packet_id"].as_str().unwrap())).unwrap();
     }
-    let verify = || controller.grader_command(&output, &grant, Some(receipt_pin));
+    let verify = || controller.grader_command(output, &grant, Some(receipt_pin));
     assert_eq!(
         accepted_process(&mut verify(), "retained grader verification"),
         receipt
@@ -218,7 +327,54 @@ fn grade(
             .status
             .success()
     );
-    fs::rename(withheld, result_path).unwrap();
+    let recover = |path: &Path| {
+        controller.recover_grader_command(
+            path,
+            &grant,
+            receipt["completed_sha256"].as_str().unwrap(),
+            receipt["terminal_sha256"].as_str().unwrap(),
+        )
+    };
+    let displaced = area.join("displaced-bundle");
+    fs::rename(output, &displaced).unwrap();
+    assert!(!recover(&displaced).output().unwrap().status.success());
+    assert!(!displaced.join("batch-results.json").exists());
+    fs::rename(&displaced, output).unwrap();
+
+    let terminal = checkpoint.join("verified-results/verified-results-index.json");
+    let withheld_terminal = terminal.with_extension("withheld");
+    fs::rename(&terminal, &withheld_terminal).unwrap();
+    assert!(!recover(output).output().unwrap().status.success());
+    assert!(!result_path.exists());
+    fs::rename(&withheld_terminal, &terminal).unwrap();
+
+    let good_terminal = fs::read(&terminal).unwrap();
+    fs::write(&terminal, b"{}").unwrap();
+    assert!(!recover(output).output().unwrap().status.success());
+    assert!(!result_path.exists());
+    fs::write(&terminal, good_terminal).unwrap();
+    write_private(&result_path, b"{}");
+    assert!(!recover(output).output().unwrap().status.success());
+    assert_eq!(fs::read(&result_path).unwrap(), b"{}");
+    fs::remove_file(&result_path).unwrap();
+
+    assert_eq!(
+        accepted_process(&mut recover(output), "recover frozen grader"),
+        receipt
+    );
+    assert_eq!(fs::read(&result_path).unwrap(), fs::read(withheld).unwrap());
+    assert_eq!(
+        accepted_process(&mut recover(output), "repeat grader recovery"),
+        receipt
+    );
+    assert_eq!(
+        accepted_process(&mut verify(), "verify recovered grader"),
+        receipt
+    );
+    for call in &calls {
+        assert!(!output.join(call["packet_id"].as_str().unwrap()).exists());
+    }
+
     assert_eq!(fs::read(wire).unwrap(), initial_wire);
     receipt
 }

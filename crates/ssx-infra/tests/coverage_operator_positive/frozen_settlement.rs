@@ -144,6 +144,24 @@ impl Controller {
         command
     }
 
+    pub(super) fn recover_grader_command(
+        &self,
+        output: &Path,
+        grant: &Value,
+        completed: &str,
+        terminal: &str,
+    ) -> Command {
+        let mut command = self.base_command("recover-frozen-grader", output);
+        add_pin(&mut command, "grant", grant);
+        command.args([
+            "--completed-sha256",
+            completed,
+            "--terminal-sha256",
+            terminal,
+        ]);
+        command
+    }
+
     pub(super) fn approve(
         &mut self,
         directory: &Path,
