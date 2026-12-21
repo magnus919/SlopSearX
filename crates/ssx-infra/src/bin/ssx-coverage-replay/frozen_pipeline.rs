@@ -386,6 +386,7 @@ pub(super) fn consumer_cli(
 #[cfg(all(test, unix))]
 pub(super) mod tests {
     use super::*;
+    use crate::selector_inputs::project_cards;
     use std::collections::BTreeSet;
 
     fn consumer_fixture(pipeline: &Value) -> (Value, Value) {
@@ -541,5 +542,94 @@ pub(super) mod tests {
                 std::fs::write(path.join(name), serde_json::to_vec(value).unwrap()).unwrap();
             }
         }
+    }
+
+    fn result(task: usize, index: usize) -> Value {
+        json!({
+            "url": format!("https://example.test/D-R{task:02}/card/{index}"),
+            "title": format!("Synthetic card {index}"),
+            "content": format!("Visible result description {index}"),
+            "engine": "github", "engines": ["wikipedia", "github"],
+            "payload": {"kind": "test", "nested": [1, "two"]},
+        })
+    }
+
+    fn append(pipeline: &mut Pipeline, task: usize, results: &[Value]) -> Result<(), String> {
+        let cards = project_cards(results)?;
+        let bindings: Vec<_> = cards
+            .iter()
+            .zip(results)
+            .map(|(card, row)| {
+                json!({
+                    "card_id": card.id,
+                    "canonical_public_url": capture_url(row["url"].as_str().unwrap()).unwrap(),
+                })
+            })
+            .collect();
+        let order: Vec<_> = cards.iter().map(|card| &card.id).collect();
+        pipeline.add(
+            &json!({
+                "task_id": format!("D-R{task:02}"),
+                "pool_plan": {"band": "research_41_80", "engines": ["arxiv", "github", "openalex", "wikipedia"]},
+            }),
+            &json!({"operation": {"canonical_response": {"results": results}}}),
+            &json!({"capture_bindings": bindings, "candidates": &cards, "incumbent_order": order}),
+        )
+    }
+
+    fn build(pool_size: usize, changed_content: Option<&str>) -> Value {
+        let mut pipeline = Pipeline::default();
+        for task in 1..=8 {
+            let mut rows: Vec<_> = (0..pool_size).map(|index| result(task, index)).collect();
+            if let Some(content) = changed_content.filter(|_| task == 1) {
+                rows[0]["content"] = json!(content);
+            }
+            append(&mut pipeline, task, &rows).unwrap();
+        }
+        pipeline
+            .finish_saved(&json!({"stage": "development"}), &json!({}))
+            .unwrap()
+    }
+
+    #[test]
+    fn frozen_projection_preserves_full_pools_hashes_and_canonical_uniqueness() {
+        let output = build(80, None);
+        assert_eq!(output["card_count"], 640);
+        assert_eq!(output["source_count"], 640);
+        assert_eq!(output["tasks"].as_array().unwrap().len(), 8);
+        for task in output["tasks"].as_array().unwrap() {
+            assert_eq!(task["cards"].as_array().unwrap().len(), 80);
+            assert_eq!(task["native_order"][0], "c0");
+            assert_eq!(task["native_order"][79], "c79");
+        }
+
+        let original = build(3, None);
+        let replay = build(3, None);
+        assert_eq!(
+            canonical_line(&original["capture_manifest"]).unwrap(),
+            canonical_line(&replay["capture_manifest"]).unwrap()
+        );
+        assert_eq!(
+            original["card_bindings_sha256"],
+            replay["card_bindings_sha256"]
+        );
+        let changed = build(3, Some("different snippet"));
+        let original_card = &original["tasks"][0]["cards"][0];
+        let changed_card = &changed["tasks"][0]["cards"][0];
+        assert_ne!(
+            original_card["full_metadata_sha256"],
+            changed_card["full_metadata_sha256"]
+        );
+        assert_ne!(
+            original_card["ranking_projection_sha256"],
+            changed_card["ranking_projection_sha256"]
+        );
+
+        let mut duplicate = vec![result(1, 0), result(1, 1), result(1, 2)];
+        duplicate[1]["url"] = json!("https://example.test/D-R01/card/0?utm_campaign=duplicate");
+        assert_eq!(
+            append(&mut Pipeline::default(), 1, &duplicate).unwrap_err(),
+            "duplicate canonical URL within a frozen pool"
+        );
     }
 }

@@ -3922,15 +3922,15 @@
               "run": "cargo xtask check F10 --output target/rust-evidence/F10.json"
             },
             {
-              "name": "Browser OIDC sessions and tenant authority evidence",
-              "run": "cargo xtask check T09 --output target/rust-evidence/T09.json"
-            },
-            {
               "name": "Retire completed x64 workspace build outputs for W10",
               "id": "w10_storage",
               "if": "runner.arch == 'X64'",
               "shell": "bash",
               "run": "bash scripts/tests/retire-w10-workspace-build.sh retire"
+            },
+            {
+              "name": "Browser OIDC sessions and tenant authority evidence",
+              "run": "cargo xtask check T09 --output target/rust-evidence/T09.json"
             },
             {
               "name": "Set up pinned Node major for protected browser evidence",

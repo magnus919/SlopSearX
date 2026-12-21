@@ -15,7 +15,7 @@ const F01_PATH = 'inventory/python-disposition.json';
 const A06_PATH = 'a06/source-regression-inventory.json';
 const HTTP_PATH = 'o05/http-successors.json';
 const COVERAGE_REVIEW_PATH = 'o05/coverage-handoff-review.json';
-const COVERAGE_REVIEW_SHA256 = 'e525e6ae2fc96f50f335a8e7d6be288a87a5f1f8cffcc0331174889c30522f33';
+const COVERAGE_REVIEW_SHA256 = '19f945fe4bd4b4e06880daa6a6175088f30b9642f7afb62aa3afe497adeaee06';
 const RESEARCH_REVIEW_PATH = 'o05/research-handoff-review.json';
 const RESEARCH_REVIEW_SHA256 = 'f4a0ada89673e3ea2bbee1140191ad9343da68349e9f83365f63ba7d595cb453';
 const RESEARCH_SOURCE = 'tests/test_research_coverage.py';
@@ -314,23 +314,30 @@ function exactCoverageTest(commands, args, name, program = 'cargo') {
 }
 
 export function coverageExecution(receipts, selector, file) {
-  const replay = selector.plan === 'O07';
-  requireValue(replay || selector.plan === 'O08', 'unreviewed coverage producer');
+  const o07 = selector.plan === 'O07';
+  requireValue(o07 || selector.plan === 'O08', 'unreviewed coverage producer');
   requireValue(file.sha256 === selector.sha256, 'O05 native source drift: ' + selector.path);
   const report = receipts[selector.plan].data;
   const identity = single(report.source.files, (row) => row.path === selector.path, 'native coverage source identity');
   requireValue(identity.git_blob === file.git_blob, 'coverage receipt source mismatch: ' + selector.path);
-  const args = ['test', '--locked', '--offline', '-p', 'ssx-infra',
-    ...(replay ? ['--test', 'coverage_engine_replay'] : ['--bin', 'ssx-coverage-evidence'])];
+  let flag = '--bin';
+  let cargoTarget = 'ssx-coverage-evidence';
+  if (o07) {
+    const target = /^(integration|bin):([a-z][a-z0-9_-]*)$/.exec(selector.target);
+    requireValue(target, 'invalid O07 coverage target');
+    flag = target[1] === 'integration' ? '--test' : '--bin';
+    cargoTarget = target[2];
+  }
+  const args = ['test', '--locked', '--offline', '-p', 'ssx-infra', flag, cargoTarget];
   const result = exactCoverageTest(report.commands, args, selector.name);
-  if (replay) {
-    const target = single(report.commands, (row) => row.O07_selected_test_target?.target === 'integration:coverage_engine_replay',
-      'O07 engine replay target').O07_selected_test_target;
+  if (o07) {
+    const target = single(report.commands, (row) => row.O07_selected_test_target?.target === selector.target,
+      'O07 exact selected target').O07_selected_test_target;
     requireValue(target.active_platform === 'linux' && target.test_output_sha256 === result.stdout_sha256
-      && target.linked_source_sha256[selector.path] === file.sha256, 'O07 selected replay target was substituted');
+      && target.linked_source_sha256[selector.path] === file.sha256, 'O07 selected target was substituted');
     same(target.completed_test_lines.slice().sort(), result.passed.slice().sort(), 'O07 replay target completion lines');
   }
-  return { plan: selector.plan, test: selector.name, source: selector.path, source_git_blob: file.git_blob,
+  return { plan: selector.plan, ...(o07 ? { target: selector.target } : {}), test: selector.name, source: selector.path, source_git_blob: file.git_blob,
     source_sha256: file.sha256, stdout_sha256: result.stdout_sha256, receipt_sha256: receipts[selector.plan].sha256 };
 }
 
@@ -410,8 +417,10 @@ function reconcileCoverageHandoffs(checkout, identity, receipts, frozen, gaps) {
     reviews.delete(handoff.source);
     const original = frozen.get(handoff.source);
     const current = checkout.read(handoff.path);
+    const sourceSpan = row.source_span ?? { start: original.line, end: original.end_line };
     requireValue(current.git_blob === row.source_git_blob
-      && originalHandoffDigest(current.raw, original.line, original.end_line) === handoff.source_function_sha256,
+      && sourceSpan.end - sourceSpan.start === original.end_line - original.line
+      && originalHandoffDigest(current.raw, sourceSpan.start, sourceSpan.end) === handoff.source_function_sha256,
     'A06 coverage source or assertion span drifted: ' + handoff.source);
     const witness = selectors.get(row.selector);
     requireValue(witness && Array.isArray(row.predicates) && row.predicates.length > 0
@@ -421,7 +430,7 @@ function reconcileCoverageHandoffs(checkout, identity, receipts, frozen, gaps) {
     if (row.oracle_observations) coverageObservations(oracle, row.oracle_observations, handoff.source);
     if (row.protected_observations) coverageObservations(protectedCases, row.protected_observations, handoff.source);
     completed.push({ ...handoff, status: 'reviewed-equivalent', reason: row.review_note,
-      source_git_blob: current.git_blob, source_span: { start: original.line, end: original.end_line },
+      source_git_blob: current.git_blob, source_span: sourceSpan,
       execution: [witness.execution], native_spans: row.native_spans, predicates: row.predicates,
       oracle_observations: row.oracle_observations ?? null, protected_observations: row.protected_observations ?? null,
       ...(row.protected_observations ? { protected_test_log_sha256: receipts.O08TestLog.sha256 } : {}) });

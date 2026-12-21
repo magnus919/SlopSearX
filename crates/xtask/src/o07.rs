@@ -30,7 +30,8 @@ impl TestTarget {
 }
 
 // Sorted exact "test ... ok" lines, with one final newline, from the
-// independently audited Linux O07 receipt at #1476, artifact 17332995588.
+// independently audited Linux O07 receipt at #1476, artifact 17332995588,
+// plus the frozen projection and registered input-mode test completions.
 const TEST_TARGETS: &[TestTarget] = &[
     TestTarget {
         ledger_name: "integration:coverage_study_preflight",
@@ -50,8 +51,8 @@ const TEST_TARGETS: &[TestTarget] = &[
         ledger_name: "bin:ssx-coverage-replay",
         cargo_flag: "--bin",
         cargo_name: "ssx-coverage-replay",
-        linux_pass_count: 147,
-        linux_pass_sha256: "41ba2369cc5d13c7e1bb1d3fee78a24c23641821b1ac3f14a5ce3f5f16373a0b",
+        linux_pass_count: 149,
+        linux_pass_sha256: "8154d78174106b4955c39e90e8c63dd5487b3b8b6d125c23024640736b041e73",
     },
     TestTarget {
         ledger_name: "integration:coverage_engine_replay",
@@ -87,6 +88,12 @@ const REPLAY_SCOPE: &str = "offline coverage engine, acquisition operation, full
 const SAVED_ORIGIN_SCOPE: &str = "historical saved-origin package-tree integrity only: the digest-verified public protocol supplies origin identity and package digest; acquisition-plan and historical-runner sidecars are not verified because the public protocol does not pin them. Traversal uses bounded total entries across both roots, directories, depth, per-file bytes, and aggregate bytes. The per-file origin cap is stricter than the offline-stage cap, and aggregate limits match; traversal bounds are safeguards rather than protocol-declared evidence dimensions. The command grants no target-stage eligibility, authority, import, or quality credit and performs zero current search or capture calls. Synthetic success exists only through cfg(test) registration injection; real CLI refusal is checked for missing and substituted archives";
 
 const REQUIRED_TESTS: &[&str] = &[
+    "transport::tests::match_once_in_request_order_and_record_outcomes",
+    "transport::tests::reject_tampered_and_unbound_fixtures_before_any_exchange",
+    "acquisition_guard::tests::pacing_timeout_consumes_no_physical_request",
+    #[cfg(unix)]
+    "frozen_pipeline::tests::frozen_projection_preserves_full_pools_hashes_and_canonical_uniqueness",
+    "operator_inputs::study_acquisition_tests::frozen_stage_mode_and_profile_preserve_registered_inputs_and_refuse_drift",
     #[cfg(target_os = "linux")]
     "live_acquisition::tests::retained_live_operation_preserves_exact_float_metadata_and_refuses_ambiguous_json",
     #[cfg(target_os = "linux")]

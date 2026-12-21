@@ -74,15 +74,6 @@ fn dispatch(engine: &str, query: &str, base_url: &str, max_results: u8) -> Value
 
 #[test]
 fn native_replay_command_uses_pinned_responses_and_reports_each_dispatch() {
-    let wikipedia: Value =
-        serde_json::from_str(include_str!("../../../docs/rust-rewrite/a04/cases.json")).unwrap();
-    let wikipedia = wikipedia["records"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["id"] == "wikipedia.two_stage")
-        .unwrap();
-    let wiki_bodies = wikipedia["responses"].as_array().unwrap();
     let rows = [
         scenario(
             "github",
@@ -111,16 +102,16 @@ fn native_replay_command_uses_pinned_responses_and_reports_each_dispatch() {
         scenario(
             "wikipedia-first",
             "wikipedia",
-            "https://replay.example/w/api.php?action=opensearch&search=test+query&limit=3&format=json&origin=*",
+            "https://replay.example/wikipedia/api.php?action=opensearch&search=synthetic+topic&limit=2&format=json&origin=*",
             "application/json",
-            wiki_bodies[0]["body_utf8"].as_str().unwrap().as_bytes(),
+            br#"["synthetic topic",["Synthetic topic"],["Fixture snippet"],["https://en.wikipedia.org/wiki/Synthetic_topic"]]"#,
         ),
         scenario(
             "wikipedia-second",
             "wikipedia",
-            "https://replay.example/w/api.php?action=query&titles=Test+Page+1%7CTest+Page+2&prop=extracts%7Cpageimages%7Cpageprops&exintro=1&explaintext=1&pithumbsize=300&format=json&origin=*",
+            "https://replay.example/wikipedia/api.php?action=query&titles=Synthetic+topic&prop=extracts%7Cpageimages%7Cpageprops&exintro=1&explaintext=1&pithumbsize=300&format=json&origin=*",
             "application/json",
-            wiki_bodies[1]["body_utf8"].as_str().unwrap().as_bytes(),
+            br#"{"query":{"pages":{"123":{"pageid":123,"title":"Synthetic topic","extract":"Fixture article extract."}}}}"#,
         ),
     ];
     let bundle = serde_json::to_vec(&json!({
@@ -136,7 +127,7 @@ fn native_replay_command_uses_pinned_responses_and_reports_each_dispatch() {
             dispatch("github", "synthetic topic", "https://replay.example/github", 2),
             dispatch("arxiv", "synthetic topic", "https://replay.example/arxiv/api/query", 2),
             dispatch("openalex", "synthetic topic", "https://replay.example/openalex", 2),
-            dispatch("wikipedia", "test query", "https://replay.example/w/api.php", 3),
+            dispatch("wikipedia", "synthetic topic", "https://replay.example/wikipedia/api.php", 2),
         ],
     });
     let directory = Scratch::new();
@@ -196,6 +187,7 @@ fn native_replay_command_uses_pinned_responses_and_reports_each_dispatch() {
     assert_eq!(result["plan_id"], "offline-four-engines");
     assert_eq!(result["complete"], true);
     assert_eq!(result["provider_requests"], 0);
+    assert_eq!(result["replay"]["mode"], "synthetic-scenario");
     assert_eq!(result["replay"]["quality_credit"], false);
     assert_eq!(result["replay"]["denied_requests"], 0);
     assert_eq!(result["replay"]["unused_scenario_ids"], json!([]));
@@ -215,7 +207,7 @@ fn native_replay_command_uses_pinned_responses_and_reports_each_dispatch() {
         ("github", "sample/project", 1),
         ("arxiv", "Synthetic paper", 1),
         ("openalex", "Synthetic work", 1),
-        ("wikipedia", "Test Page 1", 2),
+        ("wikipedia", "Synthetic topic", 1),
     ]) {
         assert_eq!(outcome["engine"], engine);
         assert_eq!(outcome["status"], "ok");
@@ -348,4 +340,38 @@ fn native_replay_preserves_classified_failures_and_denies_unmatched_requests() {
         serde_json::from_slice::<Value>(&fs::read(denied_path).unwrap()).unwrap(),
         receipt
     );
+
+    let only_scenario = serde_json::to_vec(&json!({
+        "schema": "slopsearx-coverage-engine-replay/1",
+        "mode": "synthetic-scenario",
+        "scenarios": [scenario("different-host", "github", "https://replay.example/other", "application/json", b"{}")],
+    }))
+    .unwrap();
+    fs::write(&bundle_path, &only_scenario).unwrap();
+    fs::write(
+        &plan_path,
+        serde_json::to_vec(&json!({
+            "schema": "slopsearx-coverage-replay-plan/1",
+            "plan_id": "offline-host-mismatch",
+            "dispatches": [dispatch("github", "test", "https://unmatched.invalid", 2)]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
+        .arg(&bundle_path)
+        .arg(sha256(&only_scenario))
+        .arg(&plan_path)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let refused: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(refused["outcomes"][0]["status"], "error");
+    assert_eq!(refused["provider_requests"], 0);
+    assert_eq!(refused["replay"]["consumed_scenario_ids"], json!([]));
+    assert_eq!(
+        refused["replay"]["unused_scenario_ids"],
+        json!(["different-host"])
+    );
+    assert_eq!(refused["replay"]["denied_requests"], 1);
 }

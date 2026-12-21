@@ -671,6 +671,22 @@ fn reverse_integration_edits(
     Ok(raw)
 }
 
+// Restore the audited order before reversing the G02 integration.
+const EARLY_STORAGE_CATALOG_SHA: &str =
+    "735ccc47dc745afc8381518ebc1e2a0b7eb8f69458f1f7e352d9a231f9b3777b";
+const STORAGE_AND_T09_OFFSET: usize = 241981;
+const STORAGE_STEP_BYTES: usize = 296;
+const T09_STEP_BYTES: usize = 190;
+
+fn early_storage_catalog_prior(mut raw: Vec<u8>) -> Result<Vec<u8>> {
+    if raw.len() != G02_RECOVERY_CATALOG_BYTES || hash(&raw) != EARLY_STORAGE_CATALOG_SHA {
+        return Err("O02 CI successor: exact early storage catalog required".into());
+    }
+    let end = STORAGE_AND_T09_OFFSET + STORAGE_STEP_BYTES + T09_STEP_BYTES;
+    raw[STORAGE_AND_T09_OFFSET..end].rotate_left(STORAGE_STEP_BYTES);
+    Ok(raw)
+}
+
 const G02_RECOVERY_CATALOG_BYTES: usize = 306038;
 const G02_RECOVERY_CATALOG_SHA: &str =
     "47042e84320ee3a36ee06b36d94a4f18b52970467ea0ed0b278010e167ec6e22";
@@ -1308,7 +1324,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
-    let raw = g02_recovery_catalog_prior(raw)?;
+    let raw = g02_recovery_catalog_prior(early_storage_catalog_prior(raw)?)?;
     let raw = o05_reconciliation_catalog_prior(raw)?;
     let raw = w10_storage_catalog_prior(raw)?;
     let raw = o05_browser_catalog_prior(g04_operator_catalog_prior(raw)?)?;
@@ -1458,11 +1474,17 @@ pub(super) fn controls(root: &std::path::Path) {
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
     let current_width = raw.len();
-    let before_recovery = g02_recovery_catalog_prior(raw.clone()).unwrap();
+    let before_storage_reorder = early_storage_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_storage_reorder), G02_RECOVERY_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_storage_reorder.clone()).is_err());
+    let mut drift = raw.clone();
+    drift[STORAGE_AND_T09_OFFSET] ^= 1;
+    assert!(early_storage_catalog_prior(drift).is_err());
+    let before_recovery = g02_recovery_catalog_prior(before_storage_reorder.clone()).unwrap();
     assert_eq!(hash(&before_recovery), O05_RECONCILIATION_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_recovery.clone()).is_err());
     for position in std::iter::once(0).chain(G02_RECOVERY_CATALOG_EDITS.iter().map(|edit| edit.0)) {
-        let mut drift = raw.clone();
+        let mut drift = before_storage_reorder.clone();
         drift[position] ^= 1;
         assert!(g02_recovery_catalog_prior(drift).is_err());
     }

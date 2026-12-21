@@ -663,6 +663,18 @@
           "target": "integration:coverage_engine_replay",
           "source": "crates/ssx-infra/tests/coverage_engine_replay.rs",
           "platform": "any"
+        },
+        {
+          "name": "transport::tests::match_once_in_request_order_and_record_outcomes",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/transport.rs",
+          "platform": "any"
+        },
+        {
+          "name": "transport::tests::reject_tampered_and_unbound_fixtures_before_any_exchange",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/transport.rs",
+          "platform": "any"
         }
       ],
       "parity_boundary": "native-fixture-no-cross-language-golden",
@@ -1914,6 +1926,18 @@
           "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/live_acquisition.rs",
           "platform": "linux"
+        },
+        {
+          "name": "acquisition_guard::tests::pacing_timeout_consumes_no_physical_request",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_guard.rs",
+          "platform": "any"
+        },
+        {
+          "name": "offline_stage_process_rejects_pinned_invalid_fixture_before_output_creation",
+          "target": "integration:coverage_operator_inputs",
+          "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "unix"
         }
       ],
       "parity_boundary": "tested-subset-only",
@@ -2434,6 +2458,12 @@
           "name": "native_registered_stage_derives_pairs_and_publishes_bound_handoff_without_python",
           "target": "integration:coverage_operator_inputs",
           "source": "crates/ssx-infra/tests/coverage_operator_inputs.rs",
+          "platform": "unix"
+        },
+        {
+          "name": "frozen_pipeline::tests::frozen_projection_preserves_full_pools_hashes_and_canonical_uniqueness",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_pipeline.rs",
           "platform": "unix"
         }
       ],
@@ -3350,6 +3380,12 @@
           "name": "acquisition_stage::tests::admitted_stage_stops_after_a_terminal_engine_outcome",
           "target": "bin:ssx-coverage-replay",
           "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/acquisition_stage.rs",
+          "platform": "any"
+        },
+        {
+          "name": "operator_inputs::study_acquisition_tests::frozen_stage_mode_and_profile_preserve_registered_inputs_and_refuse_drift",
+          "target": "bin:ssx-coverage-replay",
+          "source": "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_inputs.rs",
           "platform": "any"
         }
       ],

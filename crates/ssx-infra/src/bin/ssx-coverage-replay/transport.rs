@@ -498,6 +498,38 @@ mod tests {
         assert!(receipt.unused_scenario_ids.is_empty());
         assert_eq!(receipt.denied_requests, 4);
         assert!(!receipt.quality_credit);
+
+        const OPENALEX: &str = "https://replay.example/works?search=test";
+        let body = br#"{"results":[]}"#;
+        let mut row = fixture("header-match", response());
+        row["engine"] = json!("openalex");
+        row["request"]["url"] = json!(OPENALEX);
+        row["outcome"]["body_base64"] = json!(STANDARD.encode(body));
+        row["outcome"]["body_sha256"] = json!(digest(body));
+        let raw = bundle(vec![row]);
+        let replay = Arc::new(EngineReplay::from_bytes(&raw, &digest(&raw)).unwrap());
+        let transport = replay.for_engine(Engine::Openalex);
+        let mut request = Request::get(OPENALEX).unwrap();
+        request
+            .headers
+            .insert("accept", HeaderValue::from_static("text/plain"));
+        assert!(matches!(
+            transport.exchange(request).await,
+            Err(Error::InvalidRequest)
+        ));
+        let untouched = replay.receipt();
+        assert!(untouched.consumed_scenario_ids.is_empty());
+        assert_eq!(untouched.unused_scenario_ids, ["header-match"]);
+        let mut request = Request::get(OPENALEX).unwrap();
+        request
+            .headers
+            .insert("accept", HeaderValue::from_static("application/json"));
+        let reply = transport.exchange(request).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&reply.body).unwrap(),
+            json!({"results": []})
+        );
+        assert_eq!(replay.receipt().consumed_scenario_ids, ["header-match"]);
     }
 
     #[tokio::test]
@@ -528,17 +560,64 @@ mod tests {
         ));
         let mut tampered = fixture("response", response());
         tampered["outcome"]["body_sha256"] = json!("0".repeat(64));
-        let raw = bundle(vec![tampered]);
+        let tampered_bytes = bundle(vec![tampered]);
         assert!(matches!(
-            EngineReplay::from_bytes(&raw, &digest(&raw)),
+            EngineReplay::from_bytes(&tampered_bytes, &digest(&tampered_bytes)),
             Err("scenario-body-hash-mismatch")
         ));
-        let mut prohibited = fixture("response", response());
-        prohibited["request"]["url"] = json!("https://replay.example/?access_token=forbidden");
-        let raw = bundle(vec![prohibited]);
+        for name in ["client_secret", "subscription-key", "access_token"] {
+            let mut prohibited = fixture("response", response());
+            prohibited["request"]["url"] = json!(format!("https://replay.example/?{name}=hidden"));
+            let raw = bundle(vec![prohibited]);
+            assert!(matches!(
+                EngineReplay::from_bytes(&raw, &digest(&raw)),
+                Err("request-credential-query-forbidden")
+            ));
+        }
+
+        for name in [
+            "x-api-key",
+            "x-auth-token",
+            "x-github-token",
+            "subscription-key",
+            "x-custom-context",
+        ] {
+            let mut prohibited = fixture("response", response());
+            prohibited["request"]["headers"][name] = json!("fixture");
+            let raw = bundle(vec![prohibited]);
+            assert!(matches!(
+                EngineReplay::from_bytes(&raw, &digest(&raw)),
+                Err("header-not-allowlisted")
+            ));
+        }
+
+        for name in ["x-api-key", "x-auth-token", "x-github-token"] {
+            let mut prohibited = fixture("response", response());
+            prohibited["outcome"]["headers"][name] = json!("fixture");
+            let raw = bundle(vec![prohibited]);
+            assert!(matches!(
+                EngineReplay::from_bytes(&raw, &digest(&raw)),
+                Err("header-not-allowlisted")
+            ));
+        }
+
+        let mut recorded: Value = serde_json::from_slice(&raw).unwrap();
+        recorded["mode"] = json!("recorded-replay");
+        let without_capture = serde_json::to_vec(&recorded).unwrap();
         assert!(matches!(
-            EngineReplay::from_bytes(&raw, &digest(&raw)),
-            Err("request-credential-query-forbidden")
+            EngineReplay::from_bytes(&without_capture, &digest(&without_capture)),
+            Err("bundle-capture-invalid")
         ));
+        recorded["capture"] = json!({
+            "capture_id": "sanitized-capture-1",
+            "captured_at": "2026-10-14T00:00:00Z",
+            "source_digest": "a".repeat(64)
+        });
+        let with_capture = serde_json::to_vec(&recorded).unwrap();
+        let receipt = EngineReplay::from_bytes(&with_capture, &digest(&with_capture))
+            .unwrap()
+            .receipt();
+        assert!(matches!(receipt.mode, Mode::RecordedReplay));
+        assert!(!receipt.quality_credit);
     }
 }
