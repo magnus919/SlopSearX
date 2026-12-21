@@ -191,3 +191,36 @@ cargo test --locked --offline -p ssx-infra --test g04_saved_report_handover \
 
 The disposition is limited to the recorded private report and baseline proof.
 G04 remains incomplete for unrelated state rows.
+
+### Saved event replay and consumer authority
+
+The saved-event rehearsal publishes three transitions with the native store.
+The original reader observes the older legacy acknowledgement while the native
+reader uses the newer framed cursor. Both positions survive a Valkey restart.
+Restoring the checkpoint and projecting the framed cursor advances only the
+legacy acknowledgement record and preserves its absolute deadline. The original
+reader then resumes from the newer cursor, including after another restart.
+A retry of the projection writes nothing.
+
+The original and native readers agree on the resumed event and its public and
+redacted representations. Trimming the oldest entry simulates the retained
+stream boundary. Both readers return the same gap metadata and retained
+events. Both writers refuse the expired cursor. A foreign tenant sees an empty
+stream and cannot acknowledge the source tenant's cursor through either writer.
+Before the trim, the original acknowledgement retry keeps the newer position
+and the native deadline while extending the legacy deadline and consumer
+horizon.
+
+Run the rehearsal after verifying the pinned original Python sources and
+private peer. Supply the peer path and digest as `G04_ORIGINAL_EVENT_PEER`
+and `G04_ORIGINAL_EVENT_PEER_SHA256`, alongside `G04_ORIGINAL_PYTHON`, pinned
+Valkey and a registered private scratch root. Apply kernel non-loopback network
+denial before running the rehearsal.
+
+```bash
+cargo test --locked --offline -p ssx-infra --test g04_saved_events \
+  saved_event_original_handover -- --exact --ignored --show-output --test-threads=1
+```
+
+The disposition covers the private event and consumer authority proof.
+G04 remains incomplete for unrelated state rows.

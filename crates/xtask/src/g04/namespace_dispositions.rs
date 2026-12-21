@@ -863,10 +863,78 @@ fn saved_report_writer(bytes: &[u8]) -> Result<Value> {
     Ok(receipt)
 }
 
+const SAVED_EVENT_HANDOVER: &[u8] =
+    include_bytes!("../../../../docs/rust-rewrite/g04/saved-event-handover-evidence.json");
+
+fn saved_event_handover(bytes: &[u8]) -> Result<Value> {
+    use super::saved_events::{cursor, sha};
+
+    let receipt: Value = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    let result = &receipt["result"];
+    let [first, second, third] = result["cursor"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+    else {
+        return Err("G04 saved event handover must retain three ordered cursors".into());
+    };
+    if digest(bytes) != "548100e74abdf1f114992ebc6757336061d4059891a30117ba1d66d67f44bbef"
+        || receipt["schema"] != "g04-retained-saved-event-handover/1"
+        || receipt["source"] != "fe531a2ea9fff8e9febf3db2d4c8178a8085f1b0"
+        || receipt["source_tree"] != "2dcfb8f3c92eec33320b2b72b5aee8821fc20b99"
+        || receipt["original_baseline"] != "8843ad958369913092b94f750fc32192f6eeb106"
+        || ![
+            "test_executable_sha256",
+            "test_stdout_sha256",
+            "original_peer_sha256",
+            "valkey_sha256",
+        ]
+        .into_iter()
+        .all(|key| sha(&receipt[key]))
+        || result["schema"] != "g04-original-event-handover/1"
+        || result["tenant"] != "g04-workspace"
+        || result["consumer"] != "g04-reader"
+        || cursor(first)
+            .zip(cursor(second))
+            .zip(cursor(third))
+            .is_none_or(|((first, second), third)| first >= second || second >= third)
+        || !sha(&result["checkpoint_sha256"])
+        || !sha(&result["rollback_checkpoint_sha256"])
+        || result["checkpoint_sha256"] == result["rollback_checkpoint_sha256"]
+        || result["ack_deadline_ms"]
+            .as_u64()
+            .zip(result["refreshed_ack_deadline_ms"].as_u64())
+            .is_none_or(|(initial, refreshed)| initial == 0 || refreshed <= initial)
+        || result["consumer_horizon_before"]
+            .as_f64()
+            .zip(result["consumer_horizon_after"].as_f64())
+            .is_none_or(|(initial, refreshed)| initial <= 0.0 || refreshed <= initial)
+        || result["projection_writes"] != 1
+        || result["projection_retry_writes"] != 0
+        || result["external_provider_calls"] != 0
+        || result["production_promotion"] != false
+        || ![
+            "original_native_replay",
+            "original_native_redaction",
+            "original_native_gap",
+            "lagging_ack_monotonic",
+            "expired_ack_refused",
+            "foreign_tenant_empty",
+            "foreign_ack_refused",
+        ]
+        .into_iter()
+        .all(|key| result[key] == true)
+    {
+        return Err("G04 saved event custody or consumer recovery outcome differs".into());
+    }
+    Ok(receipt)
+}
+
 pub(super) fn verify_saved_writer_material(pins: &BTreeMap<&str, String>) -> Result<()> {
     for receipt in [
         saved_lease_writer(SAVED_LEASE_WRITER)?,
         saved_report_writer(SAVED_REPORT_WRITER)?,
+        saved_event_handover(SAVED_EVENT_HANDOVER)?,
     ] {
         let source_files = receipt["source_files_sha256"]
             .as_object()
@@ -938,6 +1006,13 @@ pub(super) fn bind(census: Value, evidence: &[&Value]) -> Result<Value> {
             row["original_reader"]["writer_evidence"] = saved_report_writer(SAVED_REPORT_WRITER)?;
             row["remaining_acceptance"] = Value::Null;
         }
+        if id == "state.saved_events" {
+            row["disposition"] = json!("durable_exact");
+            row["original_reader"]["current_gate_status"] =
+                json!("original_and_native_event_consumer_recovery_verified");
+            row["original_reader"]["reader_evidence"] = saved_event_handover(SAVED_EVENT_HANDOVER)?;
+            row["remaining_acceptance"] = Value::Null;
+        }
         let mut references = serde_json::Map::new();
         references.insert(
             "fixture".into(),
@@ -975,6 +1050,11 @@ mod tests {
         assert!(saved_lease_writer(SAVED_DEFINITION_WRITER).is_err());
         assert!(saved_report_writer(SAVED_REPORT_WRITER).is_ok());
         assert!(saved_report_writer(SAVED_LEASE_WRITER).is_err());
+        assert!(saved_event_handover(SAVED_EVENT_HANDOVER).is_ok());
+        assert!(saved_event_handover(SAVED_REPORT_WRITER).is_err());
+        let mut changed_event: Value = serde_json::from_slice(SAVED_EVENT_HANDOVER).unwrap();
+        changed_event["result"]["cursor"][1] = changed_event["result"]["cursor"][0].clone();
+        assert!(saved_event_handover(&serde_json::to_vec(&changed_event).unwrap()).is_err());
         let mut changed_report: Value = serde_json::from_slice(SAVED_REPORT_WRITER).unwrap();
         changed_report["result"]["reports"][1]["image"]["deadline_ms"] = json!(1);
         assert!(saved_report_writer(&serde_json::to_vec(&changed_report).unwrap()).is_err());

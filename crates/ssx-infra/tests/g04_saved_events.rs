@@ -19,7 +19,7 @@ use ssx_infra::{
     saved_events::codec::{ConsumerId, Cursor},
     valkey::saved::{
         SavedStore,
-        events::{AckStatus, EventLimits, acknowledgement_key},
+        events::{AckStatus, EventError, EventLimits, acknowledgement_key},
     },
 };
 use ssx_json::{Value, json};
@@ -106,6 +106,14 @@ async fn native_events(server: &Store<'_>) -> [Cursor; 3] {
 
 fn get(connection: &mut Connection, key: &str) -> Option<String> {
     redis::cmd("GET").arg(key).query(connection).unwrap()
+}
+
+fn consumer_horizon(server: &Store<'_>) -> f64 {
+    redis::cmd("ZSCORE")
+        .arg(CONSUMERS)
+        .arg(CONSUMER)
+        .query(&mut server.connection())
+        .unwrap()
 }
 
 fn inventory(server: &Store<'_>) -> Inventory {
@@ -552,6 +560,236 @@ async fn g04_saved_event_projection_refuses_unrepresentable_or_changed_authority
                         "inventory_changed_without_changing_count","consumer_expired_after_plan",
                         "orphan_legacy_acknowledgement","other_key_bytes_changed","other_key_deadline_changed"],
             "legacy_publications":0,"provider_calls":0
+        })
+    );
+}
+
+fn original_event_peer(server: &Store<'_>, tenant: &str, action: &str, cursor: &str) -> Value {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let peer = std::env::var_os("G04_ORIGINAL_EVENT_PEER").expect("pinned original peer path");
+    let expected =
+        std::env::var("G04_ORIGINAL_EVENT_PEER_SHA256").expect("pinned original peer SHA");
+    assert_eq!(sha256(&std::fs::read(&peer).unwrap()), expected);
+    let output = std::process::Command::new(
+        std::env::var_os("G04_ORIGINAL_PYTHON").expect("pinned original Python path"),
+    )
+    .args(["-I", "-B"])
+    .arg(peer)
+    .arg(root.canonicalize().unwrap())
+    .arg(server.socket())
+    .args([tenant, CONSUMER, action, cursor])
+    .output()
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    ssx_json::from_slice(&output.stdout).unwrap()
+}
+
+#[tokio::test]
+#[ignore = "run the original event peer against pinned private Valkey"]
+async fn saved_event_original_handover() {
+    let binary = Binary::pinned();
+    let mut source = Store::start(&binary, None);
+    let [first, second, third] = native_events(&source).await;
+    assert_eq!(
+        original_event_peer(&source, TENANT, "ack", first.as_str()),
+        json!({"acknowledged":first.as_str()})
+    );
+    assert_eq!(
+        saved(&source)
+            .acknowledge_event(&consumer(CONSUMER), &second, limits())
+            .await
+            .unwrap()
+            .status,
+        AckStatus::Advanced
+    );
+    let before = inventory(&source);
+    let before_original = original_event_peer(&source, TENANT, "read", "");
+    assert_eq!(before_original["acknowledged_cursor"], first.as_str());
+    assert_eq!(before_original["events"].as_array().unwrap().len(), 2);
+    assert_eq!(before_original["events"][0][0], second.as_str());
+    assert_eq!(before_original["events"][1][0], third.as_str());
+    assert_eq!(before_original["gap"]["detected"], false);
+    assert_eq!(inventory(&source), before);
+    let checkpoint = source.checkpoint();
+    let source_generation = source.run_id();
+    source.stop();
+    source.launch();
+    let restarted_generation = source.run_id();
+    assert_ne!(source_generation, restarted_generation);
+    assert_eq!(inventory(&source), before);
+    assert_eq!(
+        original_event_peer(&source, TENANT, "read", ""),
+        before_original
+    );
+    native_read(&source, &second, &third).await;
+    source.stop();
+
+    let mut rollback = Store::start(&binary, Some(&checkpoint));
+    let rollback_generation = rollback.run_id();
+    assert_ne!(rollback_generation, restarted_generation);
+    assert_eq!(inventory(&rollback), before);
+    let writes = Plan::capture(&mut rollback.connection())
+        .unwrap()
+        .apply(&mut rollback.connection())
+        .unwrap();
+    assert_eq!(writes, 1);
+    let projected = inventory(&rollback);
+    assert!(before.unchanged_except(&projected, &BTreeSet::from([LEGACY_KEY.to_owned()])));
+    assert_eq!(projected.expiry(LEGACY_KEY), before.expiry(&key(CONSUMER)));
+    let resumed = original_event_peer(&rollback, TENANT, "read", "");
+    assert_eq!(resumed["acknowledged_cursor"], second.as_str());
+    assert_eq!(
+        resumed["events"],
+        json!([before_original["events"][1].clone()])
+    );
+    let batch = saved(&rollback)
+        .read_events(&consumer(CONSUMER), None, 10, limits())
+        .await
+        .unwrap();
+    let [(cursor, event)] = batch.events.as_slice() else {
+        panic!("expected one resumed native event");
+    };
+    assert_eq!(cursor, &third);
+    assert_eq!(event.payload()["_policy_engines"], json!(["brave"]));
+    let public = event.public(cursor, false);
+    let redacted = event.public(cursor, true);
+    assert_eq!(resumed["public"], json!([public]));
+    assert_eq!(resumed["redacted"], json!([redacted]));
+    assert!(redacted.get("_policy_engines").is_none());
+    assert_eq!(redacted["policy_state"], "redacted");
+    assert_eq!(redacted["coverage_state"], "redacted");
+    assert_eq!(redacted["reason_code"], "policy_redacted");
+    assert!(redacted["summary"].is_null());
+
+    let rollback_checkpoint = rollback.checkpoint();
+    rollback.stop();
+    rollback.launch();
+    let projected_generation = rollback.run_id();
+    assert_ne!(projected_generation, rollback_generation);
+    assert_eq!(inventory(&rollback), projected);
+    assert_eq!(original_event_peer(&rollback, TENANT, "read", ""), resumed);
+    assert_eq!(
+        Plan::capture(&mut rollback.connection())
+            .unwrap()
+            .apply(&mut rollback.connection())
+            .unwrap(),
+        0
+    );
+
+    let horizon_before = consumer_horizon(&rollback);
+    assert_eq!(
+        original_event_peer(&rollback, TENANT, "ack", first.as_str()),
+        json!({"acknowledged":second.as_str()})
+    );
+    let after_stale_ack = inventory(&rollback);
+    assert!(projected.unchanged_except(
+        &after_stale_ack,
+        &BTreeSet::from([LEGACY_KEY.to_owned(), CONSUMERS.to_owned()])
+    ));
+    let refreshed_deadline = after_stale_ack.expiry(LEGACY_KEY);
+    let horizon_after = consumer_horizon(&rollback);
+    assert!(refreshed_deadline > projected.expiry(LEGACY_KEY));
+    assert!(horizon_after > horizon_before);
+    assert!(after_stale_ack.expiry(CONSUMERS) > projected.expiry(CONSUMERS));
+    assert_eq!(
+        after_stale_ack.expiry(&key(CONSUMER)),
+        projected.expiry(&key(CONSUMER))
+    );
+    native_read(&rollback, &second, &third).await;
+
+    // Trim the oldest entry to reproduce the observable boundary of retention.
+    let removed: u64 = redis::cmd("XTRIM")
+        .arg(STREAM)
+        .arg("MINID")
+        .arg(second.as_str())
+        .query(&mut rollback.connection())
+        .unwrap();
+    assert_eq!(removed, 1);
+    let trimmed = inventory(&rollback);
+    let gap = original_event_peer(&rollback, TENANT, "read", first.as_str());
+    let native_gap = saved(&rollback)
+        .read_events(&consumer(CONSUMER), Some(&first), 10, limits())
+        .await
+        .unwrap();
+    let native_metadata = native_gap.metadata();
+    for field in [
+        "requested_cursor",
+        "acknowledged_cursor",
+        "next_cursor",
+        "gap",
+    ] {
+        assert_eq!(
+            native_metadata[field], gap[field],
+            "native gap metadata {field}"
+        );
+    }
+    let native_gap_events: Vec<_> = native_gap
+        .events
+        .iter()
+        .map(|(cursor, event)| json!([cursor.as_str(), event.payload()]))
+        .collect();
+    assert_eq!(json!(native_gap_events), gap["events"]);
+    assert_eq!(
+        gap["gap"],
+        json!({"detected":true,"reason":"retention_expired","first_available_cursor":second.as_str()})
+    );
+    assert_eq!(gap["acknowledged_cursor"], second.as_str());
+    assert_eq!(gap["events"], before_original["events"]);
+    assert_eq!(
+        original_event_peer(&rollback, TENANT, "ack", first.as_str()),
+        json!({"refused":"event cursor expired from the tenant stream"})
+    );
+    assert!(matches!(
+        saved(&rollback)
+            .acknowledge_event(&consumer(CONSUMER), &first, limits())
+            .await,
+        Err(EventError::CursorExpired)
+    ));
+    let foreign_tenant = "g04-foreign";
+    let foreign_store = SavedStore::new(rollback.native(), TenantId::new(foreign_tenant).unwrap());
+    let foreign = original_event_peer(&rollback, foreign_tenant, "read", "");
+    let native_foreign = foreign_store
+        .read_events(&consumer(CONSUMER), None, 10, limits())
+        .await
+        .unwrap();
+    assert_eq!(foreign["acknowledged_cursor"], "0-0");
+    assert_eq!(native_foreign.acknowledged, Cursor::zero());
+    assert_eq!(foreign["events"], json!([]));
+    assert!(native_foreign.events.is_empty());
+    assert_eq!(
+        original_event_peer(&rollback, foreign_tenant, "ack", third.as_str()),
+        json!({"refused":"event stream is unavailable or expired"})
+    );
+    assert!(matches!(
+        foreign_store
+            .acknowledge_event(&consumer(CONSUMER), &third, limits())
+            .await,
+        Err(EventError::CursorExpired)
+    ));
+    assert_eq!(inventory(&rollback), trimmed);
+
+    println!(
+        "G04_ORIGINAL_EVENT_HANDOVER {}",
+        json!({
+            "schema":"g04-original-event-handover/1",
+            "tenant":TENANT,"consumer":CONSUMER,
+            "generations":[source_generation,restarted_generation,rollback_generation,projected_generation],
+            "checkpoint_sha256":sha256(&checkpoint),
+            "rollback_checkpoint_sha256":sha256(&rollback_checkpoint),
+            "cursor":[first.as_str(),second.as_str(),third.as_str()],
+            "ack_deadline_ms":projected.expiry(LEGACY_KEY),
+            "refreshed_ack_deadline_ms":refreshed_deadline,
+            "consumer_horizon_before":horizon_before,
+            "consumer_horizon_after":horizon_after,
+            "original_native_replay":true,"original_native_redaction":true,
+            "original_native_gap":true,"lagging_ack_monotonic":true,
+            "expired_ack_refused":true,"foreign_tenant_empty":true,"foreign_ack_refused":true,
+            "projection_writes":writes,"projection_retry_writes":0,
+            "external_provider_calls":0,"production_promotion":false
         })
     );
 }
