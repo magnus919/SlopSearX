@@ -162,3 +162,32 @@ cargo test --locked --offline -p ssx-infra --test g04_saved_workflows \
 
 These two dispositions cover the recorded private fixtures. G04 remains
 incomplete for the unrelated state rows.
+
+### Saved reports and baselines
+
+The report and baseline row binds the private execution at
+`f685e065296834b31c86f5aa38620f06d1216c7d`. The native writer published the
+first report and baseline for one saved identity. The original writer was
+stopped after it explicitly signalled readiness to publish the second report.
+After restarting Valkey, the original writer retried from the preserved lease
+and baseline. It was stopped again after the commit completed and before it
+returned the outcome to the test driver. Restoring the latest checkpoint
+preserved both report payloads, the replacement baseline, the index cardinality,
+and their absolute expiration times. Both writers refused duplicate
+publication and both readers recovered the same lineage and baseline.
+
+The receipt records the exact original peer and native test executable
+digests. The peer remains in the private evidence store. Run the following
+command after verifying the peer and pinned original Python sources. Supply its
+absolute path and digest as `G04_ORIGINAL_REPORT_PEER` and
+`G04_ORIGINAL_REPORT_PEER_SHA256`, along with `G04_ORIGINAL_PYTHON`, pinned
+Valkey and a registered private scratch root. Apply kernel non-loopback
+network denial before starting the test.
+
+```bash
+cargo test --locked --offline -p ssx-infra --test g04_saved_report_handover \
+  saved_report_handover -- --exact --ignored --show-output --test-threads=1
+```
+
+The disposition is limited to the recorded private report and baseline proof.
+G04 remains incomplete for unrelated state rows.

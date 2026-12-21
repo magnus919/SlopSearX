@@ -58,6 +58,10 @@ const PATHS: &[&str] = &[
     "docs/rust-rewrite/g04/original-reader-evidence.json",
     "docs/rust-rewrite/g04/saved-definition-original-writer.json",
     "docs/rust-rewrite/g04/saved-lease-handover-evidence.json",
+    "docs/rust-rewrite/g04/saved-report-handover-evidence.json",
+    "crates/ssx-infra/tests/g04_saved_report_handover.rs",
+    "crates/ssx-infra/src/valkey/saved_scripts/commit.lua",
+    "crates/ssx-application/src/saved.rs",
     "crates/ssx-infra/tests/g04_saved_workflows.rs",
     "crates/ssx-infra/tests/support/g04_saved_lease_handover.rs",
     "crates/ssx-infra/src/valkey/saved_scripts/transition.lua",
@@ -80,7 +84,7 @@ fn sources(root: &Path) -> Result<Pins> {
 
 pub(super) fn capture(root: &Path, records: &mut Vec<Value>) -> Result<Pins> {
     let pins = sources(root)?;
-    namespace_dispositions::verify_saved_lease_material(&pins)?;
+    namespace_dispositions::verify_saved_writer_material(&pins)?;
     records.push(json!({"role":"g04-operator-source-inputs","sha256":pins}));
     Ok(pins)
 }

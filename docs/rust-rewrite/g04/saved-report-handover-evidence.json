@@ -1,0 +1,78 @@
+{
+  "schema": "g04-retained-saved-report-handover/1",
+  "source": "f685e065296834b31c86f5aa38620f06d1216c7d",
+  "source_tree": "e7df9533034a11259cddf5a3b20e1179c2d0f5ba",
+  "source_files_sha256": {
+    "crates/ssx-infra/tests/g04_saved_report_handover.rs": "06ebe7bc0ab17183512b45bf2f471ce2cec124fc67b9f7a1c2661a895b24dd5e",
+    "crates/ssx-infra/tests/support/g04_persistent_valkey.rs": "5fa731b1dae3d903f202c0d484f0ec919725c43f294924a23549ab84b2c532cd",
+    "crates/ssx-infra/src/valkey/saved.rs": "d943f091387a746dd2b48ec95ef8dec3fded5161852cb8f12bf7ec9b4704e1d4",
+    "crates/ssx-infra/src/valkey/saved_scripts/commit.lua": "0884b443c5aebb994d36a765c88bf5bfa705f2b22a71669d7a7834267822a15a",
+    "crates/ssx-application/src/saved.rs": "88fa901893e92afd0ac1298ebc8695e54465acc39da30f701757f3bf92b9c1f3",
+    "crates/ssx-domain/src/saved.rs": "423f4e2c8e7cfdf296e324573c39399832d6bba7a6d09a85d7e4c420a23828b7",
+    "slopsearx/saved_store.py": "9e3d03577d6721a5ef46e19b872b1c8744471e167e305130b48db582bd0006df",
+    "slopsearx/saved_models.py": "0a9fc0864b414a0a27b29509e2da3006b44976e94716c56a837559fe553d0593",
+    "slopsearx/saved_events.py": "83a389ac5895fa0b9f8311d846e31d01533e639ea73c09f80838dc674da4b4b9"
+  },
+  "original_baseline": "577973146b9c78c212dc6005a603156eb9cd65d7",
+  "original_peer_sha256": "7d9eb109c13a894102c99dea8a695443d21b728866c00b194466bfe7dba3e4e4",
+  "test_executable_sha256": "92aabecc221e14d44acfda7129cf9a1968f046b2c0f9db88542c1b33f68a2df6",
+  "test_stdout_sha256": "b811d87436eba5accbddcc08474541d96168905fdf66e16f92c52859153fb21e",
+  "valkey_sha256": "810015ba337b8efbd63f1f566715bd509a529d07e154519c17922b41cce2c496",
+  "network": {
+    "external_ip_connect_denied": {
+      "192.0.2.1/tcp": "EPERM",
+      "192.0.2.1/udp": "EPERM",
+      "2001:db8::1/tcp": "EPERM",
+      "2001:db8::1/udp": "EPERM"
+    },
+    "loopback_tcp": true,
+    "unix_socket": true
+  },
+  "result": {
+    "all_images_and_deadlines_unchanged": true,
+    "before_acknowledgement_signal": 9,
+    "before_checkpoint_sha256": "fdf4a61e94c7573323c6ccfda6fd975ebce3d094c5af003ccacbaa57a8a7b492",
+    "before_commit_signal": 9,
+    "external_provider_calls": 0,
+    "foreign_tenant_refused": true,
+    "generations": [
+      "9fcbcc26316adc1781fe8b1cbb15d95202718aaf",
+      "2b392b95c77d1a2594887eb706be61b608acc322",
+      "190808cac7ec3c3144d02d5979f77df8558eaeb2"
+    ],
+    "initial_baseline": {
+      "deadline_ms": 1797852009844,
+      "sha256": "5b21a5e062703d36e55d97854dd53ed192928ec929bddf31cc4864f6af8e98e1"
+    },
+    "latest_run_id": "run-f2db88c08338f7e113eb091a",
+    "native_and_original_readback": true,
+    "original_and_native_retries_refused": true,
+    "production_promotion": false,
+    "report_index_count": 2,
+    "reports": [
+      {
+        "image": {
+          "deadline_ms": 1797852009844,
+          "sha256": "e9b4ca87a7326f2f50c5deec47aec44785a70c4e551ec13c62e73f4e90095291"
+        },
+        "run_id": "run-7d8bcf44bad234f6c72fa8da"
+      },
+      {
+        "image": {
+          "deadline_ms": 1797855611454,
+          "sha256": "8f7eb47e7b7b95d1d9c7aa7f4e16ba73ec881a4598ec46bc5556521da917db60"
+        },
+        "run_id": "run-f2db88c08338f7e113eb091a"
+      }
+    ],
+    "retained_baseline": {
+      "deadline_ms": 1797855611454,
+      "sha256": "8fb137f00959dfda6d96851b8022bb1d2a410b3236b9c775852d880ff15a2b2b"
+    },
+    "revision": 1,
+    "rollback_checkpoint_sha256": "07e2f64894be286f56608cacf812b7e4881598c74524b96966960785f2c99e0a",
+    "saved_id": "saved-g04-report",
+    "schema": "g04-saved-report-handover/1",
+    "tenant": "g04:report"
+  }
+}
