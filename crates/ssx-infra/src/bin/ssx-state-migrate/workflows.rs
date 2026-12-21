@@ -743,6 +743,16 @@ fn validate_saved_index(
                     Kind::DefinitionIndex => {
                         let authority = &census.records[&saved_key("definition", &owner, Some(id))];
                         let expiry = definition.expires_at.get();
+                        // Claim rewrites expiry through cjson before any
+                        // report exists. Release leaves those bytes in place.
+                        // A later schedule reset clears the run and lease state
+                        // but leaves the original expiry index score untouched.
+                        let schedule_reset = definition.revision > 1
+                            && definition.latest_run_id.is_none()
+                            && definition.baseline.is_none()
+                            && definition.last_slot == -1
+                            && definition.next_due.get()
+                                == definition.created_at.get() + definition.interval_seconds as f64;
                         expiry_score_is_safe(
                             finite_score(score)?,
                             expiry,
@@ -752,7 +762,7 @@ fn validate_saved_index(
                             connection,
                             score,
                             expiry,
-                            definition.latest_run_id.is_some(),
+                            definition.latest_run_id.is_some() || schedule_reset,
                         )?
                     }
                     Kind::Recent => producer_score_matches(

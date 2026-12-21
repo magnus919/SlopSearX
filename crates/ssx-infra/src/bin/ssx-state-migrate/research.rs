@@ -1,6 +1,9 @@
 //! Bounded offline census and exact forward and reverse projections.
 #[path = "mixed.rs"]
 mod mixed;
+#[path = "old_writer.rs"]
+mod old_writer;
+pub(super) use old_writer::Witness;
 #[path = "workflows.rs"]
 mod workflows;
 

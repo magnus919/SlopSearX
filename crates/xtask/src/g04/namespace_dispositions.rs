@@ -1,0 +1,751 @@
+//! Bind each F01 state row to an executed, validated G04 observation.
+use super::digest;
+use crate::Result;
+use serde_json::{Value, json};
+
+const SEARCH: &str = "g04-executed-search-state-rehearsal";
+const IDENTITY: &str = "g04-executed-identity-rehearsal";
+const RESEARCH: &str = "g04-executed-research-rehearsal";
+const SAVED: &str = "g04-executed-saved-workflow-rehearsal";
+const STAGED: &str = "g04-executed-staged-rehearsal";
+const FINAL: &str = "g04-executed-final-state-rehearsal";
+const MIXED: &str = "g04-executed-offline-mixed-operator";
+
+struct Binding {
+    role: &'static str,
+    path: &'static str,
+    codec: &'static str,
+    fixture_disposition: &'static str,
+    original_reader: &'static str,
+    requirement: &'static str,
+}
+
+fn binding(id: &str) -> Option<Binding> {
+    let (role, path, codec, fixture_disposition, original_reader, requirement) = match id {
+        "state.answer_cache" => (
+            SEARCH,
+            "/cases/cache_recompute",
+            "answer:v2 JSON",
+            "derived_fixture_recompute",
+            "original cache fallback path",
+            "Confirm cold and populated original answer reads across input scopes.",
+        ),
+        "state.canonical_search_cache" => (
+            SEARCH,
+            "/cases/cache_recompute",
+            "search:v2 JSON to search:native:v1 JSON",
+            "derived_fixture_recompute",
+            "independent durable IDs and native cold recomputation",
+            "Keep cold-cache behavior and durable identity independent.",
+        ),
+        "state.suggestion_cache" => (
+            SEARCH,
+            "/cases/cache_recompute",
+            "suggest JSON positive and empty values",
+            "derived_fixture_recompute",
+            "original suggestion hit and miss reader",
+            "Confirm both original and native positive, empty, and expired suggestion paths.",
+        ),
+        "state.engine_rate_window" => (
+            SEARCH,
+            "/cases/admission_drain",
+            "legacy counter to native server-time counter",
+            "controlled_fixture_drain",
+            "legacy writer window drain",
+            "Bind old-window retirement to exclusive writer admission for each quota class.",
+        ),
+        "state.upstream_cooldown" => (
+            SEARCH,
+            "/cases/admission_drain",
+            "shared cooldown marker and deadline",
+            "shared_fixture_expiry",
+            "original cooldown absence/expiry interpretation",
+            "Verify original reader preserves live cooldown and distinguishes unavailable from absent.",
+        ),
+        "state.engine_stats" => (
+            FINAL,
+            "/case/observations",
+            "legacy stats hashes to compatible native observation fields",
+            "preserved_fixture_evidence",
+            "original stats writer and absent-stats behavior",
+            "Reconcile original reader coverage for native and unknown observation outcomes.",
+        ),
+        "state.query_audit" => (
+            FINAL,
+            "/case/original_reader_input/observations",
+            "legacy and native stream field pairs",
+            "preserved_fixture_evidence",
+            "original audit writer and stream reader",
+            "Verify retention/redaction and old-reader treatment of native observation fields.",
+        ),
+        "state.oauth_access" => (
+            IDENTITY,
+            "/case",
+            "legacy access digest records to native issued authority",
+            "exclusive_fixture_drain_reissue",
+            "original access lookup denies retired native handle",
+            "Tie retired access authorities and new issue to the same exclusive handoff.",
+        ),
+        "state.oauth_client" => (
+            IDENTITY,
+            "/case",
+            "legacy client JSON to native registration authority",
+            "exclusive_fixture_drain_reissue",
+            "original client record lookup",
+            "Verify retained registration semantics or explicit controlled re-registration.",
+        ),
+        "state.oauth_code" => (
+            IDENTITY,
+            "/case",
+            "legacy single-use code JSON and native atomic redemption",
+            "exclusive_fixture_drain_reissue",
+            "original code reader rejects retired generation",
+            "Confirm whole old code generation is retired before original issuer resumes.",
+        ),
+        "state.oauth_refresh" => (
+            IDENTITY,
+            "/case",
+            "legacy refresh records and native rotation/revocation",
+            "exclusive_fixture_drain_reissue",
+            "original refresh reader rejects retired native token",
+            "Bind rotation-family revocation and reissue to exclusive writer handoff.",
+        ),
+        "state.portal_audit" => (
+            IDENTITY,
+            "/case",
+            "legacy and native portal audit stream field pairs",
+            "preserved_fixture_evidence",
+            "original audit retention and redacted event reader",
+            "Verify original readback of retained native audit without reinterpreting identity.",
+        ),
+        "state.portal_mutation" => (
+            MIXED,
+            "/receipt",
+            "legacy guard JSON, native guard JSON and saved-control receipt digest",
+            "retained_fixture_replay_and_hold",
+            "original saved-control revision CAS on resolved checkpoint",
+            "Keep unknown or unattributed outcomes fenced. Qualify other mutation actions independently.",
+        ),
+        "state.portal_oidc_transaction" => (
+            IDENTITY,
+            "/case",
+            "legacy transaction JSON and keyed native transaction",
+            "exclusive_fixture_drain_reissue",
+            "original consumer denies retired transaction IDs",
+            "Reconcile outstanding callbacks before fresh original sign-in.",
+        ),
+        "state.portal_session" => (
+            IDENTITY,
+            "/case",
+            "legacy session JSON and keyed native session",
+            "exclusive_fixture_drain_reissue",
+            "original session resolver denies retired native handles",
+            "Require a verified exclusive generation and current membership on fresh sign-in.",
+        ),
+        "state.portal_rate_limit" => (
+            IDENTITY,
+            "/case",
+            "legacy quota counter and native rate window",
+            "controlled_fixture_drain",
+            "original rate window expiry and readmission",
+            "Observe both quota generations drain before admitting the rollback writer.",
+        ),
+        "state.research_budget" => (
+            RESEARCH,
+            "/cases/research_snapshot_handoff_and_rollback",
+            "embedded research job/attempt JSON",
+            "scoped_fixture_only",
+            "original job decoder preserves charged unknown attempt",
+            "Reconcile every attempt purpose, budget class and unknown external result.",
+        ),
+        "state.research_idempotency" => (
+            RESEARCH,
+            "/cases/research_snapshot_handoff_and_rollback",
+            "legacy delimiter key to native framed alias",
+            "scoped_fixture_only",
+            "original alias resolves the same durable job",
+            "Require an attributable bijection and conflict refusal on every retained alias.",
+        ),
+        "state.research_indexes" => (
+            MIXED,
+            "/receipt",
+            "research ready/recent sorted sets and cursor records",
+            "scoped_fixture_only",
+            "original index eligibility and bounded repair",
+            "Verify original readers distinguish ready hints from lease authority.",
+        ),
+        "state.research_job" => (
+            RESEARCH,
+            "/cases/research_snapshot_handoff_and_rollback",
+            "shared source-compatible research job JSON",
+            "scoped_fixture_only",
+            "original Rust-created job read by ID and alias",
+            "Reconcile original and native job transitions beyond the retained representative states.",
+        ),
+        "state.research_lease" => (
+            MIXED,
+            "/receipt/writer_contest",
+            "research lease ownership token and absolute deadline",
+            "scoped_fixture_only",
+            "original write fence after native process termination",
+            "Verify every in-flight legacy and native claimant is fenced without resetting the lease.",
+        ),
+        "state.retrieval_receipt" => (
+            MIXED,
+            "/receipt/retained_after_physical_expiry_reader_input",
+            "mcp:retrieval-receipt:v1 JSON, alias and horizon index",
+            "durable_fixture_read",
+            "original replay after physical snapshot expiry",
+            "Verify original readback at receipt equality/expiry and missing-source controls.",
+        ),
+        "state.saved_definition" => (
+            SAVED,
+            "/case",
+            "source-compatible saved definition JSON and revision CAS",
+            "scoped_fixture_only",
+            "original read and stale-revision rejection",
+            "Run original writer replay against the exact resolved saved-control checkpoint.",
+        ),
+        "state.saved_events" => (
+            "g04-executed-saved-event-rehearsal",
+            "/cases/checkpoint_restart_restore_and_rollback",
+            "saved event stream, consumer horizon and framed acknowledgement cursor",
+            "scoped_fixture_only",
+            "original event reader and consumer cursor reverse projection",
+            "Verify original event replay, gap/redaction and lagging consumer authority.",
+        ),
+        "state.saved_report_baseline" => (
+            MIXED,
+            "/receipt/legacy_reader_input",
+            "saved report and baseline JSON plus report indexes",
+            "scoped_fixture_only",
+            "original report and baseline link readback",
+            "Verify original report lineage and exact baseline across publication interruption.",
+        ),
+        "state.saved_schedule_lease" => (
+            SAVED,
+            "/case",
+            "saved definition lease token and due sorted set",
+            "scoped_fixture_only",
+            "original scheduler stale revision/lease fencing",
+            "Prove exclusive claimant and expired lease response for the original writer.",
+        ),
+        "state.saved_tombstone" => (
+            SAVED,
+            "/case",
+            "saved deleted marker and absolute/persistent lifetime",
+            "scoped_fixture_only",
+            "original tombstone visibility without legacy writer admission",
+            "Persistent tombstone keeps legacy rollback held until a compatible disposition exists.",
+        ),
+        "state.snapshot" => (
+            SEARCH,
+            "/cases/cache_recompute",
+            "immutable legacy snapshot JSON and independent opaque handle",
+            "scoped_fixture_only",
+            "original snapshot reader on current native-created bytes",
+            "Observe original live, logically expired, physically absent and unavailable results.",
+        ),
+        "state.staged_admission_index" => (
+            STAGED,
+            "/cases/admission_rebuild_conflict_and_capacity",
+            "legacy staged idempotency keys and ready/admission indexes",
+            "scoped_fixture_only",
+            "original admission alias replays the same staged record",
+            "Check original collision, quota and rebuilt indexes against the same canonical rows.",
+        ),
+        "state.staged_lease_budget" => (
+            STAGED,
+            "/cases/restart_recover_and_replay_legacy_admission",
+            "staged record lease/accounting and retained claim fence",
+            "scoped_fixture_only",
+            "original exhausted/unknown charge read and claimant fencing",
+            "Verify original writer cannot repeat unknown incurred acquisition.",
+        ),
+        "state.staged_record" => (
+            STAGED,
+            "/cases/restart_recover_and_replay_legacy_admission",
+            "source-compatible staged record JSON",
+            "scoped_fixture_only",
+            "original direct and idempotency record readback",
+            "Verify original source-lineage and terminal/interrupted state distinctions.",
+        ),
+        _ => return None,
+    };
+    Some(Binding {
+        role,
+        path,
+        codec,
+        fixture_disposition,
+        original_reader,
+        requirement,
+    })
+}
+
+type Locator = (&'static str, &'static str, &'static str);
+
+fn detail_bindings(id: &str) -> &'static [Locator] {
+    match id {
+        "state.answer_cache" | "state.canonical_search_cache" | "state.suggestion_cache" => &[
+            (
+                "deadlines",
+                SEARCH,
+                "/cases/cache_recompute/observation/cache_deadlines_ms",
+            ),
+            (
+                "cold_cache_and_reader_controls",
+                SEARCH,
+                "/cases/cache_recompute/observation/controls",
+            ),
+            (
+                "rollback_image",
+                SEARCH,
+                "/cases/cache_recompute/backup/sha256",
+            ),
+        ],
+        "state.engine_rate_window" | "state.upstream_cooldown" => &[
+            (
+                "legacy_counter_deadline",
+                SEARCH,
+                "/cases/admission_drain/observation/legacy_deadline_ms",
+            ),
+            (
+                "native_counter_deadline",
+                SEARCH,
+                "/cases/admission_drain/observation/native_bucket_deadline_ms",
+            ),
+            (
+                "shared_cooldown_deadline",
+                SEARCH,
+                "/cases/admission_drain/observation/cooldown_deadline_ms",
+            ),
+            (
+                "quota_controls",
+                SEARCH,
+                "/cases/admission_drain/observation/controls",
+            ),
+            (
+                "rollback_image",
+                SEARCH,
+                "/cases/admission_drain/backup/sha256",
+            ),
+        ],
+        "state.oauth_access"
+        | "state.oauth_client"
+        | "state.oauth_code"
+        | "state.oauth_refresh"
+        | "state.portal_oidc_transaction"
+        | "state.portal_session" => &[
+            (
+                "original_reader_inputs",
+                IDENTITY,
+                "/case/legacy_reader_input",
+            ),
+            ("exclusive_authority_controls", IDENTITY, "/case/controls"),
+            (
+                "rollback_image",
+                IDENTITY,
+                "/case/rollback_checkpoint/sha256",
+            ),
+        ],
+        "state.portal_rate_limit" => &[
+            (
+                "legacy_window_deadline",
+                IDENTITY,
+                "/case/legacy_quota_deadline_ms",
+            ),
+            (
+                "native_window_deadline",
+                IDENTITY,
+                "/case/native_quota_deadline_ms",
+            ),
+            ("exclusive_authority_controls", IDENTITY, "/case/controls"),
+            (
+                "rollback_image",
+                IDENTITY,
+                "/case/rollback_checkpoint/sha256",
+            ),
+        ],
+        "state.portal_audit" => &[
+            (
+                "legacy_audit_deadline",
+                IDENTITY,
+                "/case/legacy_audit_deadline_ms",
+            ),
+            (
+                "native_audit_deadline",
+                IDENTITY,
+                "/case/native_audit_deadline_ms",
+            ),
+            (
+                "rollback_image",
+                IDENTITY,
+                "/case/rollback_checkpoint/sha256",
+            ),
+        ],
+        "state.engine_stats" | "state.query_audit" => &[
+            (
+                "original_observation_inputs",
+                FINAL,
+                "/case/original_reader_input/observations",
+            ),
+            ("observation_controls", FINAL, "/case/controls"),
+            ("rollback_image", FINAL, "/case/rollback_checkpoint/sha256"),
+        ],
+        "state.portal_mutation" => &[
+            (
+                "retained_guard_observations",
+                MIXED,
+                "/receipt/reverse/observations/mixed",
+            ),
+            ("scoped_guard_refusals", FINAL, "/case/controls"),
+            (
+                "resolved_command_receipt",
+                MIXED,
+                "/receipt/old_writer_readiness/command_receipt_sha256",
+            ),
+            (
+                "resolved_guard_deadline",
+                MIXED,
+                "/receipt/old_writer_readiness/guard_expiry_ms",
+            ),
+            (
+                "resolved_command_deadline",
+                MIXED,
+                "/receipt/old_writer_readiness/command_receipt_expiry_ms",
+            ),
+            (
+                "resolved_rollback_image",
+                MIXED,
+                "/receipt/old_writer_readiness/checkpoint_sha256",
+            ),
+        ],
+        "state.research_job" | "state.research_idempotency" | "state.research_budget" => &[
+            (
+                "job_deadline",
+                RESEARCH,
+                "/cases/research_snapshot_handoff_and_rollback/job_expiry_ms",
+            ),
+            (
+                "native_alias_deadline",
+                RESEARCH,
+                "/cases/research_snapshot_handoff_and_rollback/native_alias_expiry_ms",
+            ),
+            (
+                "legacy_alias_deadline",
+                RESEARCH,
+                "/cases/research_snapshot_handoff_and_rollback/legacy_alias_expiry_ms",
+            ),
+            (
+                "unknown_attempt_retained",
+                RESEARCH,
+                "/cases/research_snapshot_handoff_and_rollback/unknown_attempt_preserved",
+            ),
+            (
+                "rollback_refusals",
+                RESEARCH,
+                "/cases/refuses_unrepresentable_or_incomplete_rollback/controls",
+            ),
+            (
+                "mixed_rollback_image",
+                MIXED,
+                "/receipt/rollback_checkpoint_sha256",
+            ),
+        ],
+        "state.research_lease" | "state.research_indexes" => &[
+            ("lease_reaped_and_fenced", MIXED, "/receipt/writer_contest"),
+            (
+                "ready_members",
+                RESEARCH,
+                "/cases/research_snapshot_handoff_and_rollback/ready_members",
+            ),
+            (
+                "recent_members",
+                RESEARCH,
+                "/cases/research_snapshot_handoff_and_rollback/recent_members",
+            ),
+            (
+                "mixed_rollback_image",
+                MIXED,
+                "/receipt/rollback_checkpoint_sha256",
+            ),
+        ],
+        "state.retrieval_receipt" => &[
+            (
+                "physical_receipt_deadlines",
+                MIXED,
+                "/receipt/retained_after_physical_expiry_reader_input/physical_deadlines",
+            ),
+            (
+                "source_snapshot_deadline",
+                MIXED,
+                "/receipt/retained_after_physical_expiry_reader_input/original_snapshot_absolute_expiry_ms",
+            ),
+            (
+                "control_cases",
+                SEARCH,
+                "/cases/receipt_recovery/observation/controls",
+            ),
+            (
+                "mixed_rollback_image",
+                MIXED,
+                "/receipt/rollback_checkpoint_sha256",
+            ),
+        ],
+        "state.snapshot" => &[
+            (
+                "snapshot_deadline",
+                SEARCH,
+                "/cases/cache_recompute/observation/snapshot_deadline_ms",
+            ),
+            (
+                "snapshot_payload",
+                SEARCH,
+                "/cases/cache_recompute/observation/snapshot_sha256",
+            ),
+            (
+                "rollback_image",
+                SEARCH,
+                "/cases/cache_recompute/backup/sha256",
+            ),
+        ],
+        "state.saved_definition" | "state.saved_schedule_lease" | "state.saved_tombstone" => &[
+            ("lease_before_restart", SAVED, "/case/lease_deadline_ms"),
+            (
+                "lease_after_restart",
+                SAVED,
+                "/case/restarted_lease_deadline_ms",
+            ),
+            (
+                "tombstone_before_restore",
+                SAVED,
+                "/case/tombstone_deadline_ms",
+            ),
+            (
+                "tombstone_after_restore",
+                SAVED,
+                "/case/restored_tombstone_deadline_ms",
+            ),
+            ("tombstone_refusal", SAVED, "/case/tombstone_preflight"),
+            ("rollback_image", SAVED, "/case/backup/sha256"),
+        ],
+        "state.saved_report_baseline" => &[
+            (
+                "report_payload_sha256",
+                MIXED,
+                "/receipt/legacy_reader_input/report_payload_sha256",
+            ),
+            (
+                "report_deadline",
+                MIXED,
+                "/receipt/legacy_reader_input/report_absolute_expiry_ms",
+            ),
+            (
+                "mixed_rollback_image",
+                MIXED,
+                "/receipt/rollback_checkpoint_sha256",
+            ),
+        ],
+        "state.saved_events" => &[
+            (
+                "acknowledgement_deadline",
+                MIXED,
+                "/receipt/legacy_reader_input/ack_absolute_expiry_ms",
+            ),
+            (
+                "legacy_acknowledgement",
+                MIXED,
+                "/receipt/legacy_reader_input/acknowledged",
+            ),
+            (
+                "mixed_rollback_image",
+                MIXED,
+                "/receipt/rollback_checkpoint_sha256",
+            ),
+        ],
+        "state.staged_record" | "state.staged_admission_index" | "state.staged_lease_budget" => &[
+            (
+                "lease_before_restart",
+                STAGED,
+                "/cases/restart_recover_and_replay_legacy_admission/lease_deadline_at_checkpoint_ms",
+            ),
+            (
+                "lease_after_restart",
+                STAGED,
+                "/cases/restart_recover_and_replay_legacy_admission/lease_deadline_at_restart_ms",
+            ),
+            (
+                "record_after_restore",
+                STAGED,
+                "/cases/restart_recover_and_replay_legacy_admission/restored_record_deadline_ms",
+            ),
+            (
+                "unknown_observed_calls",
+                STAGED,
+                "/cases/restart_recover_and_replay_legacy_admission/unknown_observed_calls_preserved",
+            ),
+            (
+                "index_rebuild_controls",
+                STAGED,
+                "/cases/admission_rebuild_conflict_and_capacity",
+            ),
+            (
+                "rollback_image",
+                STAGED,
+                "/cases/restart_recover_and_replay_legacy_admission/backup/sha256",
+            ),
+        ],
+        _ => &[],
+    }
+}
+
+fn evidence_binding(evidence: &[&Value], role: &str, path: &str, id: &str) -> Result<Value> {
+    let fixture = evidence
+        .iter()
+        .find(|case| case["role"] == role)
+        .ok_or_else(|| format!("G04 missing validated evidence {role} for {id}"))?;
+    let value = fixture
+        .pointer(path)
+        .filter(|value| !value.is_null())
+        .ok_or_else(|| format!("G04 missing observation {path} for {id}"))?;
+    let summary = if value.is_number() || value.is_boolean() || value.is_string() {
+        value.clone()
+    } else {
+        Value::Null
+    };
+    Ok(json!({
+        "role":role,"json_pointer":path,"observed_scalar":summary,
+        "observation_sha256":digest(&serde_json::to_vec(value).map_err(|error| error.to_string())?),
+        "receipt_sha256":digest(&serde_json::to_vec(fixture).map_err(|error| error.to_string())?),
+    }))
+}
+
+// These are historical observations from separate pinned reader executions. They
+// carry forward the exact scope and do not attest to the current executable.
+const ORIGINAL_READER_INDEX: &str =
+    include_str!("../../../../docs/rust-rewrite/g04/original-reader-evidence.json");
+
+fn historical_reader(id: &str, history: &Value) -> Result<Value> {
+    let (case, fields): (&str, &[&str]) = match id {
+        "state.oauth_access"
+        | "state.oauth_code"
+        | "state.oauth_refresh"
+        | "state.portal_oidc_transaction"
+        | "state.portal_session" => (
+            "identity",
+            &[
+                "original_readers_deny_retired_handles",
+                "fresh_original_reader",
+            ],
+        ),
+        "state.oauth_client" => (
+            "identity",
+            &["source_original_reader", "fresh_original_reader"],
+        ),
+        "state.engine_stats" | "state.query_audit" => {
+            ("observations", &["legacy_observation_writers_matched"])
+        }
+        "state.portal_mutation" => (
+            "observations",
+            &["legacy_mutation_guard", "changed_digest_conflicts"],
+        ),
+        "state.research_job" | "state.research_idempotency" | "state.research_budget" => {
+            ("mixed", &["research"])
+        }
+        "state.retrieval_receipt" => ("mixed", &["retrieval", "retained_after_physical_expiry"]),
+        "state.saved_definition"
+        | "state.saved_events"
+        | "state.saved_report_baseline"
+        | "state.staged_record"
+        | "state.staged_admission_index" => ("mixed", &["saved_and_staged"]),
+        _ => return Ok(Value::Null),
+    };
+    let receipt = history["receipts"]
+        .as_array()
+        .and_then(|receipts| receipts.iter().find(|row| row["id"] == case))
+        .ok_or("G04 historical original reader receipt missing")?;
+    if ![
+        "native_receipt_sha256",
+        "original_reader_sha256",
+        "checkpoint_sha256",
+    ]
+    .into_iter()
+    .all(|key| super::saved_events::sha(&receipt[key]))
+    {
+        return Err("G04 historical original reader receipt digest invalid".into());
+    }
+    let mut observations = serde_json::Map::new();
+    for field in fields {
+        let value = receipt["observations"]
+            .get(*field)
+            .filter(|value| !value.is_null())
+            .ok_or("G04 historical original reader observation missing")?;
+        observations.insert((*field).into(), value.clone());
+    }
+    Ok(json!({
+        "source":receipt["source"],"native_receipt_sha256":receipt["native_receipt_sha256"],
+        "original_reader_sha256":receipt["original_reader_sha256"],
+        "checkpoint_sha256":receipt["checkpoint_sha256"],"observations":observations,
+    }))
+}
+
+pub(super) fn bind(census: Value, evidence: &[&Value]) -> Result<Value> {
+    let history: Value =
+        serde_json::from_str(ORIGINAL_READER_INDEX).map_err(|error| error.to_string())?;
+    if history["schema"] != "g04-historical-original-readers/1" {
+        return Err("G04 historical original reader schema invalid".into());
+    }
+    let mut valkey = Vec::new();
+    let mut process_config = Vec::new();
+    for row in census.as_array().ok_or("G04 missing namespace census")? {
+        let id = row["id"].as_str().ok_or("G04 missing namespace identity")?;
+        if matches!(id, "state.oauth_client_file" | "state.portal_membership") {
+            let mut row = row.clone();
+            row["stage"] = json!("separate_non_valkey_owner");
+            process_config.push(row);
+            continue;
+        }
+        let Binding {
+            role,
+            path,
+            codec,
+            fixture_disposition,
+            original_reader,
+            requirement,
+        } = binding(id).ok_or_else(|| format!("G04 missing per-namespace binding for {id}"))?;
+        let recompute = fixture_disposition == "derived_fixture_recompute";
+        let mut row = row.clone();
+        row["serializer"] = json!(codec);
+        row["stage"] = json!("scoped_fixture_only");
+        row["fixture_disposition"] = json!(fixture_disposition);
+        row["disposition"] = json!(if recompute { "recompute" } else { "blocked" });
+        row["original_reader"] = json!({
+            "contract":original_reader,
+            "historical_evidence":historical_reader(id, &history)?,
+            "current_gate_status": if recompute { "not_required_for_derived_recompute" } else { "independent_replay_required" },
+        });
+        row["remaining_acceptance"] = json!(requirement);
+        let mut references = serde_json::Map::new();
+        references.insert(
+            "fixture".into(),
+            evidence_binding(evidence, role, path, id)?,
+        );
+        for (label, role, path) in detail_bindings(id) {
+            references.insert((*label).into(), evidence_binding(evidence, role, path, id)?);
+        }
+        if references.len() < 3 {
+            return Err(format!(
+                "G04 missing authority or retention bindings for {id}"
+            ));
+        }
+        row["evidence"] = Value::Object(references);
+        valkey.push(row);
+    }
+    if valkey.len() != 31 || process_config.len() != 2 {
+        return Err("G04 F02 namespace count differs from reviewed scope".into());
+    }
+    Ok(
+        json!({"role":"g04-namespace-coverage","completion":"incomplete",
+        "state_records":valkey,"process_config":process_config}),
+    )
+}

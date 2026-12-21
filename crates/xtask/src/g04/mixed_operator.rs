@@ -112,6 +112,35 @@ fn receipt_projections(result: &Value) -> bool {
         })
 }
 
+fn resolved_old_writer(value: &Value) -> bool {
+    value["receipt"]["status"] == "retained_saved_pause_outcomes_resolved"
+        && value["receipt"]["scope"] == "mixed-state-v1"
+        && value["receipt"]["authority"] == "offline_nonpromoting"
+        && value["receipt"]["observations"]["mixed"]["kinds"]["saved_control_receipt"] == 1
+        && value["receipt"]["observations"]["mixed"]["pending_mutations"] == 0
+        && value["old_native_channel_refused"] == true
+        && value["expected_revision"]
+            .as_u64()
+            .and_then(|revision| revision.checked_add(1))
+            == value["resolved_revision"].as_u64()
+        && value["resolved_revision"]
+            .as_u64()
+            .is_some_and(|revision| revision > 1)
+        && sha(&value["receipt"]["sha256"])
+        && sha(&value["witness_sha256"])
+        && value["witness_sha256"] == value["receipt"]["witness_sha256"]
+        && sha(&value["definition_sha256"])
+        && sha(&value["command_receipt_sha256"])
+        && value["guard_expiry_ms"]
+            .as_i64()
+            .zip(value["command_receipt_expiry_ms"].as_i64())
+            .is_some_and(|(guard, command)| command > guard && guard > 0)
+        && valid_checkpoint(&json!({
+            "checkpoint_sha256": value["checkpoint_sha256"],
+            "checkpoint_hex": value["checkpoint_hex"],
+        }))
+}
+
 fn validate(result: &Value, operator_sha256: &Value) -> Result<()> {
     let reader = &result["legacy_reader_input"];
     let checkpoint = json!({
@@ -159,6 +188,7 @@ fn validate(result: &Value, operator_sha256: &Value) -> Result<()> {
         || !sha(&projected["sha256"])
         || projected["sha256"] == interrupted["source_rdb_sha256"]
         || projected["observations"] != reverse["observations"]
+        || !resolved_old_writer(&result["old_writer_readiness"])
         || !receipt_projections(result)
         || result["rollback_native_mutation_replay"] != true
         || !valid_checkpoint(&checkpoint)

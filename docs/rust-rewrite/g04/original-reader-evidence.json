@@ -1,0 +1,86 @@
+{
+  "schema": "g04-historical-original-readers/1",
+  "receipts": [
+    {
+      "id": "identity",
+      "source": "fc4f769eae649cdd96d2531977b969d75f8366d9",
+      "native_receipt_sha256": "1bda9ce8a9d4ee91523b11e46e238f4e9afe20a9b22a804b25bd7d323e0dbc3b",
+      "original_reader_sha256": "77f6aae29096869cf10ea0e1d62f688e44aae6b40085fcc5566a066854bdeeec",
+      "checkpoint_sha256": "91c0ea38b8e9966376eff9b72ee8a219f1aae618870ca4eba1b295009e7f30b2",
+      "observations": {
+        "source_original_reader": {
+          "material_sha256": "4d5cdad36d0830b3408d8b30cea7ec37037d7d3aeadba45a86945244829d4651",
+          "records": 6
+        },
+        "original_readers_deny_retired_handles": true,
+        "fresh_original_reader": {
+          "material_sha256": "85f4ba08f2270ae692b0ea0b9d7974b8b32a1bb57b207a21c2fa5370364978bb",
+          "records": 6
+        }
+      }
+    },
+    {
+      "id": "observations",
+      "source": "fc4f769eae649cdd96d2531977b969d75f8366d9",
+      "native_receipt_sha256": "11dce932644cc161e1d70c4d39f0c1da4b988fa5d0bca79b731803b0801daa7a",
+      "original_reader_sha256": "4d9424e7acc728eb24aa8b35a9c3c7b00f6594f86a14677b1190d0493daa8d93",
+      "checkpoint_sha256": "5e779a73ddf88af8dcb7ace035d4e8636c9c58810ce285a23749ca4b338fc870",
+      "observations": {
+        "legacy_mutation_guard": {
+          "done": "replay",
+          "pending": "inflight"
+        },
+        "changed_digest_conflicts": 2,
+        "legacy_observation_writers_matched": 2,
+        "exact_recovered_deadlines": 2,
+        "elapsed_mutation_receipts_absent_in_exact_image": 2,
+        "rollback_snapshot_changed": false
+      }
+    },
+    {
+      "id": "mixed",
+      "source": "92488396f0b90aa04aa0cfafb4c570ab6a7a9216",
+      "native_receipt_sha256": "f74973f0dfdc8014f7a811f2a4815ed96efe105810283248114ff24fb5a44d9d",
+      "original_reader_sha256": "7f55ac871fbd7fb8c7b01a30a2f7b919f4fe51d9b7772daa6d46bb1bd88caa7d",
+      "checkpoint_sha256": "7be8e0bce0faa1349eb5255be427aa52fb1347a36689833555272b1533590c54",
+      "observations": {
+        "status": "passed",
+        "saved_and_staged": {
+          "absolute_expiry_reproduced": [
+            "ack",
+            "report",
+            "staged"
+          ],
+          "checkpoint_unchanged": true,
+          "external_requests": 0,
+          "original_writes": 0,
+          "saved_original_reader": "definition-report-baseline-and-acknowledgement",
+          "saved_to_staged_link": "same-tenant-source-report-and-revision",
+          "staged_original_reader": "terminal-record-and-idempotency",
+          "status": "passed"
+        },
+        "research": {
+          "legacy_alias": true,
+          "status": "passed",
+          "unknown_charged_attempts": 1
+        },
+        "retrieval": {
+          "expiry_and_tenant_denial": true,
+          "original_replay": true,
+          "source_snapshot_logically_expired": false,
+          "source_snapshot_physically_present": false,
+          "status": "passed"
+        },
+        "retained_after_physical_expiry": {
+          "expiry_and_tenant_denial": true,
+          "original_replay": true,
+          "source_snapshot_logically_expired": false,
+          "source_snapshot_physically_present": false,
+          "status": "passed"
+        },
+        "checkpoint_unchanged": true,
+        "original_writes": 0
+      }
+    }
+  ]
+}

@@ -91,3 +91,35 @@ cutover and recovery timing still need a release-scoped rehearsal. Resolve
 retained tombstones, ambiguous admission or receipt bindings, and unknown
 external outcomes before promoting any release candidate. G05, G06 and G07
 own deployment fencing, operational objectives and live release evidence.
+
+### Private saved-control writer check
+
+After a successful mixed rollback migration, run the read-only check against
+the reconciled rollback capsule and a protected witness.
+
+    ssx-state-migrate mixed check-old-writer WORKSPACE VALKEY_BINARY VALKEY_SHA256 \
+      ROLLBACK_CAPSULE ROLLBACK_SHA256 WITNESS WITNESS_SHA256
+
+The schema-1 witness contains the native authority digest, its private admission
+key, and the retained saved pause or resume commands with principal, tenant,
+idempotency, saved ID, expected revision, and paused state. Use an owner-only
+0600 file and synthetic fixture credentials. The check verifies the matching
+native guard, exact request digest, atomic saved-control receipt, and the
+durable saved outcome. It emits the capsule and witness digests.
+
+The known saved outcome fences the matching original revision. The original
+writer rehearsal tests the stale compare-and-set and a fresh resume on a
+disposable rollback copy. The independent oracle source and digest belong
+in the G04 qualification ledger. Its inputs are the verified mixed receipt,
+the exact source checkout and pinned original module bytes, the Valkey binary
+and its digest, and a disposable private socket directory. Run the oracle
+under verified kernel nonloopback denial. Check that the old revision is
+refused, a fresh original command commits exactly the next revision, and its
+duplicate replays while the native receipt bytes and deadline remain exact.
+
+Pending admissions in either namespace, missing or inconsistent receipts,
+unattributed native guards, and unreconciled aliases keep the old writer
+fenced. The persistent saved tombstone also keeps legacy rollback held. A
+matching retained saved-control outcome establishes that fixture's
+compatibility. The G04 namespace receipt reports blocked rows where
+original-reader and authority evidence is incomplete.
