@@ -288,7 +288,21 @@ pub(crate) fn peer(mode: &str, response: Pin) -> Result<()> {
         return Err("fixture requires initialized and thread/start".into());
     }
     let thread = "native-synthetic-thread";
-    let turn = "00000000-0000-0000-0000-000000000002";
+    let mut turn_bytes = [0_u8; 16];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut device| device.read_exact(&mut turn_bytes))
+        .map_err(|_| "synthetic host turn identity unavailable")?;
+    turn_bytes[6] = (turn_bytes[6] & 0x0f) | 0x40;
+    turn_bytes[8] = (turn_bytes[8] & 0x3f) | 0x80;
+    let turn_hex = custody::digest_hex(&turn_bytes);
+    let turn = format!(
+        "{}-{}-{}-{}-{}",
+        &turn_hex[..8],
+        &turn_hex[8..12],
+        &turn_hex[12..16],
+        &turn_hex[16..20],
+        &turn_hex[20..]
+    );
     emit(
         &mut stdout,
         json!({"id":2,"result":{"thread":{"id":thread},"model":start["params"]["model"],

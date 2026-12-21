@@ -402,8 +402,25 @@ fn complete(pins: CompletedPins, terminal: Option<Pin>) -> Result<Value> {
             Private,
             PACKET_CAP,
         )?;
-        let transcript = call.transcript.read(super::host::TRANSCRIPT_CAP)?;
-        let response = call.response.read(super::host::RESPONSE_CAP)?;
+        let read_call_artifact = |name: &str, pin: &Pin, cap| {
+            if terminal_bytes.is_some() {
+                custody::pinned(&output.join(name), &pin.sha256, Private, cap)
+            } else {
+                let bytes = pin.read(cap)?;
+                custody::write_new(&output, name, &bytes)?;
+                Ok(bytes)
+            }
+        };
+        let transcript = read_call_artifact(
+            &format!("{id}.transcript.json"),
+            &call.transcript,
+            super::host::TRANSCRIPT_CAP,
+        )?;
+        let response = read_call_artifact(
+            &format!("{id}.response.json"),
+            &call.response,
+            super::host::RESPONSE_CAP,
+        )?;
         let receipt = super::host::verify(&transcript, &packet, &response, &call.expected)?;
         let turn = receipt["host_turn_id"]
             .as_str()
@@ -411,16 +428,6 @@ fn complete(pins: CompletedPins, terminal: Option<Pin>) -> Result<Value> {
         if !turns.insert(turn.to_owned()) {
             return Err("duplicate verified host turn".into());
         }
-        retain(
-            &format!("{id}.response.json"),
-            &response,
-            super::host::RESPONSE_CAP,
-        )?;
-        retain(
-            &format!("{id}.transcript.json"),
-            &transcript,
-            super::host::TRANSCRIPT_CAP,
-        )?;
         if let Some(answer) = answer.as_mut() {
             answer.record(&packet, &response)?;
         }
@@ -587,7 +594,7 @@ mod tests {
     }
 
     #[test]
-    fn independent_verification_rejects_changed_retained_transcript() {
+    fn independent_verification_uses_retained_call_artifacts() {
         let fixture = Fixture::new();
         let bundle = fixture.0.join("bundle");
         let prepared = prepare(fixture.inputs(true), &bundle).unwrap();
@@ -615,6 +622,8 @@ mod tests {
             close_answer: None,
         };
         let result = seal(completed()).unwrap();
+        fs::remove_file(&transcript.path).unwrap();
+        fs::remove_file(fixture.0.join("response.json")).unwrap();
         let verification = || VerificationPins {
             completed: completed(),
             terminal: Pin {

@@ -89,7 +89,7 @@
     },
     {
       "legacy_path": "scripts/coverage_native_host_dispatch.py",
-      "native_evidence": "run-synthetic-grader exercises one-shot native child execution. verify-host-transcript checks native retained app-server event and response bindings.",
+      "native_evidence": "run-synthetic-grader starts at most one synthetic child per new destination bundle. verify-host-transcript checks native retained app-server event and response bindings.",
       "original_blob": "e479bddda4b50e3af074be953b35ba7e383109da",
       "remaining": "Only the synthetic local app-server peer is executable through the native path. Installed Codex provider dispatch and schema projection remain uncovered.",
       "status": "partial"

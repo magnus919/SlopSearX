@@ -302,6 +302,24 @@ impl Task<'_> {
     }
 }
 
+fn order_source_inventory(inventory: Vec<Value>, stage: &str, task: &str) -> Result<Vec<Value>> {
+    // The answer grader receives this inventory too. Keep its order independent of retrieval rank.
+    let mut keyed = inventory
+        .into_iter()
+        .map(|row| {
+            let source = id(&row["source_id"])?;
+            let key = digest_id(&[stage, task, "source-inventory", source]);
+            Ok((key, row))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    keyed.sort_by(|(left_key, left), (right_key, right)| {
+        left_key
+            .cmp(right_key)
+            .then_with(|| left["source_id"].as_str().cmp(&right["source_id"].as_str()))
+    });
+    Ok(keyed.into_iter().map(|(_, row)| row).collect())
+}
+
 fn source_inventory(
     contexts: &Map<String, Value>,
     task: &str,
@@ -499,15 +517,11 @@ pub(super) fn prepare(pins: ReferencePins, output: &Path) -> Result<Value> {
             return Err("duplicate frozen assessment task".into());
         }
         let task = task_projection(material, case, contexts, &bindings, stage, index + 1)?;
-        let mut inventory = source_inventory(contexts, task_id, capture_rows)?;
-        let source_map = &material["source_id_by_card_id"];
-        let mut source_positions = BTreeMap::new();
-        for (position, card) in rows(&material["native_order"])?.iter().enumerate() {
-            let source = id(&source_map[id(card)?])?;
-            source_positions.entry(source).or_insert(position);
-        }
-        inventory
-            .sort_by_key(|row| source_positions[row["source_id"].as_str().unwrap_or_default()]);
+        let inventory = order_source_inventory(
+            source_inventory(contexts, task_id, capture_rows)?,
+            stage,
+            task_id,
+        )?;
         seen_sources.extend(contexts.keys().map(|source| (task_id, source.as_str())));
         seen_cards.extend(task.cards.keys().map(|card| (task_id, *card)));
         for assessor in ["A", "B"] {
@@ -583,4 +597,25 @@ pub(super) fn prepare(pins: ReferencePins, output: &Path) -> Result<Value> {
         json!({"schema":"slopsearx-o08-native-reference-preparation/1","stage_uuid":stage,
         "manifest_sha256":digest(&manifest),"private_binding_sha256":digest(&binding),"model_calls_performed":0}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blinded_source_inventory_is_independent_of_input_order() -> Result<()> {
+        let first = vec![
+            json!({"source_id":"source-a","state":"success"}),
+            json!({"source_id":"source-b","state":"success"}),
+            json!({"source_id":"source-c","state":"success"}),
+        ];
+        let mut second = first.clone();
+        second.reverse();
+        assert_eq!(
+            order_source_inventory(first, "stage", "task")?,
+            order_source_inventory(second, "stage", "task")?
+        );
+        Ok(())
+    }
 }
