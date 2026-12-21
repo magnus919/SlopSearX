@@ -1,0 +1,71 @@
+{
+  "schema": "g04-retained-saved-event-handover/1",
+  "source": "fe531a2ea9fff8e9febf3db2d4c8178a8085f1b0",
+  "source_tree": "2dcfb8f3c92eec33320b2b72b5aee8821fc20b99",
+  "source_files_sha256": {
+    "crates/ssx-infra/tests/g04_saved_events.rs": "9d4ae41cf22d11e6e220822b776a1c72fb9d99df3264b549774ca2d1aca130ab",
+    "crates/ssx-infra/tests/support/g04_persistent_valkey.rs": "5fa731b1dae3d903f202c0d484f0ec919725c43f294924a23549ab84b2c532cd",
+    "crates/ssx-infra/tests/support/g04_saved_projection.rs": "bd9689837a2f46e2960916cdae477de3fc3371d45ce43c18456915f0b10ca921",
+    "crates/ssx-infra/src/valkey/saved.rs": "d943f091387a746dd2b48ec95ef8dec3fded5161852cb8f12bf7ec9b4704e1d4",
+    "crates/ssx-infra/src/valkey/saved/events.rs": "547ab69e14e4fec69751766b63894dff0433982f41ccc169b430047e29934b58",
+    "crates/ssx-infra/src/valkey/saved_scripts/events/common.lua": "a50276f23706679f69620c056980ddbe4f82c59200620e2413f8feeaaf6e37b6",
+    "crates/ssx-infra/src/valkey/saved_scripts/events/pause.lua": "bfe0e81896641b0f6962aaa6cf52dae040868e4f0084e6bb29b179bc5abf5f3b",
+    "crates/ssx-infra/src/valkey/saved_scripts/events/read.lua": "99bb2a4a5585a3bff3070d040504bb1ad7458efdf628d31e74877f43a2c8667b",
+    "crates/ssx-infra/src/valkey/saved_scripts/events/ack.lua": "b863253472ea5628571fcb380befe93d0400e7c4ec991b1ab65b058fdd4f69e9",
+    "crates/ssx-infra/src/saved_events/codec.rs": "ffe9581bd2383f58aac7beb3f7ead93c8694edf73aed7c86f4d1ff4e4ab54fe8",
+    "crates/ssx-application/src/saved.rs": "88fa901893e92afd0ac1298ebc8695e54465acc39da30f701757f3bf92b9c1f3",
+    "crates/ssx-domain/src/saved.rs": "423f4e2c8e7cfdf296e324573c39399832d6bba7a6d09a85d7e4c420a23828b7",
+    "slopsearx/saved_store.py": "9e3d03577d6721a5ef46e19b872b1c8744471e167e305130b48db582bd0006df",
+    "slopsearx/saved_models.py": "0a9fc0864b414a0a27b29509e2da3006b44976e94716c56a837559fe553d0593",
+    "slopsearx/saved_events.py": "83a389ac5895fa0b9f8311d846e31d01533e639ea73c09f80838dc674da4b4b9",
+    "slopsearx/artifacts.py": "61aad828f61008623cc23d57b3a51c2c40e591ebfeece8c4065ec9d5a7470678"
+  },
+  "original_baseline": "8843ad958369913092b94f750fc32192f6eeb106",
+  "original_peer_sha256": "4e52a961aa2ffee1fbd8f320c59198f41d927eb675ddb55c1afb82b7c624d553",
+  "test_executable_sha256": "f9b44741729bbaf3d39c3079a7dfdd158a970a6b7fa5f413fc4b8dc7b22cb31e",
+  "test_stdout_sha256": "47f1ab4f306927ec7da633cd87d1a7d692a3e2237cec9bb31ee935cb72c0c43e",
+  "valkey_sha256": "810015ba337b8efbd63f1f566715bd509a529d07e154519c17922b41cce2c496",
+  "network": {
+    "external_ip_connect_denied": {
+      "192.0.2.1/tcp": "EPERM",
+      "192.0.2.1/udp": "EPERM",
+      "2001:db8::1/tcp": "EPERM",
+      "2001:db8::1/udp": "EPERM"
+    },
+    "loopback_tcp": true,
+    "unix_socket": true
+  },
+  "result": {
+    "schema": "g04-original-event-handover/1",
+    "tenant": "g04-workspace",
+    "consumer": "g04-reader",
+    "generations": [
+      "2524cb5b73cffb3a796668c9b2097dcda2d3bed4",
+      "bb09c38c240d0c23e10a5d3fa56de2878a04cafa",
+      "e03742bd9363d8e72377be5d244db217a8846f07",
+      "95a9f4deb1bfc60245e44697dd17cee5770963fd"
+    ],
+    "checkpoint_sha256": "8077d80acef030beeefab394c174f5dd4cc87aa5fc4ad5d860f9340220a7a057",
+    "rollback_checkpoint_sha256": "15e7164fee39e97c395096edf2e4107ba25ada621d9ee2937e52fbf73afa7b2b",
+    "cursor": [
+      "1797859055872-0",
+      "1797859055878-0",
+      "1797859055883-0"
+    ],
+    "ack_deadline_ms": 1798464156189,
+    "refreshed_ack_deadline_ms": 1798464157220,
+    "consumer_horizon_before": 1798464156.189326,
+    "consumer_horizon_after": 1798464157.220541,
+    "original_native_replay": true,
+    "original_native_redaction": true,
+    "original_native_gap": true,
+    "lagging_ack_monotonic": true,
+    "expired_ack_refused": true,
+    "foreign_tenant_empty": true,
+    "foreign_ack_refused": true,
+    "projection_writes": 1,
+    "projection_retry_writes": 0,
+    "external_provider_calls": 0,
+    "production_promotion": false
+  }
+}
