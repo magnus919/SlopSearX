@@ -82,9 +82,9 @@
     },
     {
       "legacy_path": "scripts/coverage_native_grader_handoff.py",
-      "native_evidence": "Frozen synthetic grader grants consume a durable claim, close ordered reference and answer queues, and verify the retained call artifacts and closure independently.",
+      "native_evidence": "Frozen synthetic grader grants consume a durable claim, close ordered reference and answer queues, and verify the retained call artifacts and closure independently. Completed synthetic checkpoints can republish missing receipts with recover-frozen-grader without dispatching children.",
       "original_blob": "6e78cc628364b92768fd1b2242c9fe96b65b5c23",
-      "remaining": "Production grader authority and provider handoff remain open. An interrupted synthetic claim cannot be reissued.",
+      "remaining": "Production grader authority and provider handoff remain open. An interrupted synthetic claim cannot be reissued. Recovery before the complete verified checkpoint terminal is unavailable.",
       "status": "partial"
     },
     {

@@ -4,7 +4,7 @@ use super::{Result, canonical, canonical_document, checkpoint, digest, host, syn
 use crate::{custody, linux::Pin, operation};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{ffi::OsStr, path::Path};
+use std::{ffi::OsStr, fs, io::ErrorKind, path::Path};
 
 const LIMIT: usize = 2_000_000;
 
@@ -44,6 +44,15 @@ pub(crate) struct Authority<'a> {
     pub(crate) lease_root: &'a Path,
     pub(crate) namespace: &'a str,
     pub(crate) deadline_ms: u64,
+}
+
+pub(crate) enum BatchMode<'a> {
+    Run,
+    Verify(&'a str),
+    Recover {
+        completed: &'a str,
+        terminal: &'a str,
+    },
 }
 
 struct Prepared<'a> {
@@ -380,6 +389,41 @@ impl<'a> Prepared<'a> {
         }))
     }
 
+    fn packet(&self, row: &Value, call: &Response) -> Result<Pin> {
+        Ok(Pin {
+            path: self
+                .queue_root
+                .join("packets")
+                .join(format!("{}.json", call.packet_id)),
+            sha256: sha(&row["sha256"])?.into(),
+        })
+    }
+
+    fn expected(&self, packet: &Pin, call: &Response) -> Result<Value> {
+        let document = canonical_document(&packet.read(host::PACKET_CAP)?)?;
+        Ok(json!({
+            "stage_uuid": self.authority.packet_stage,
+            "phase": self.grant.phase,
+            "packet_id": call.packet_id,
+            "model": "gpt-6.1-sol",
+            "model_catalog_row_sha256": null,
+            "model_catalog_response_sha256": self.grant.catalog_response_sha256,
+            "tool_policy": self.grant.tool_policy,
+            "cli_executable_sha256": self.grant.grader_executable_sha256,
+            "cli_version": "synthetic-host-fixture/1",
+            "output_schema": document["output_schema"],
+        }))
+    }
+
+    fn recovery_binding(&self, output: &Path) -> Result<Vec<u8>> {
+        custody::private_directory(output)?;
+        canonical(&json!({
+            "schema": "slopsearx-o08-frozen-grader-recovery-binding/1",
+            "claim_sha256": digest(&self.claim),
+            "bundle": output,
+        }))
+    }
+
     async fn run(&self, output: &Path) -> Result<Value> {
         crate::linux::verify_synthetic_namespace(self.authority.namespace)?;
         // Every attempt burns the stage phase before a child can receive a packet.
@@ -389,6 +433,11 @@ impl<'a> Prepared<'a> {
         )?;
         custody::fresh_output(output)?;
         custody::write_new(output, "dispatch-claim.json", &self.claim)?;
+        custody::write_new(
+            self.authority.lease_root,
+            &format!("{}.bundle", self.name),
+            &self.recovery_binding(output)?,
+        )?;
         let intents = output.join("intents");
         custody::fresh_output(&intents)?;
         let mut completed = Vec::with_capacity(self.calls.len());
@@ -400,18 +449,8 @@ impl<'a> Prepared<'a> {
                 .filter(|remaining| *remaining != 0)
                 .ok_or("frozen grader deadline reached")?;
             let id = &call.packet_id;
-            let packet = Pin {
-                path: self.queue_root.join("packets").join(format!("{id}.json")),
-                sha256: sha(&row["sha256"])?.into(),
-            };
-            let doc = canonical_document(&packet.read(host::PACKET_CAP)?)?;
-            let expected = json!({
-                "stage_uuid": self.authority.packet_stage,"phase":self.grant.phase,"packet_id":id,
-                "model":"gpt-6.1-sol","model_catalog_row_sha256":null,
-                "model_catalog_response_sha256":self.grant.catalog_response_sha256,
-                "tool_policy":self.grant.tool_policy,"cli_executable_sha256":self.grant.grader_executable_sha256,
-                "cli_version":"synthetic-host-fixture/1","output_schema":doc["output_schema"],
-            });
+            let packet = self.packet(row, call)?;
+            let expected = self.expected(&packet, call)?;
             let child_dir = output.join(id);
             let response_path = pin_json(&call.response.path, &call.response.sha256);
             custody::write_new(&intents, &format!("{id}.json"), &self.intent(row, call)?)?;
@@ -444,12 +483,7 @@ impl<'a> Prepared<'a> {
                 .map_err(|_| "frozen grader completion descriptor is invalid")?,
         )?;
         let receipt = self.receipt(&result, &digest(&completed))?;
-        custody::write_new(output, "batch-results.json", &canonical(&receipt)?)?;
-        custody::write_new(
-            self.authority.lease_root,
-            &format!("{}.sealed", self.name),
-            &canonical(&receipt)?,
-        )?;
+        self.publish(output, &receipt)?;
         Ok(receipt)
     }
 
@@ -460,12 +494,6 @@ impl<'a> Prepared<'a> {
             custody::Mode::Private,
             LIMIT,
         )?)?;
-        for claim in [
-            self.authority.lease_root.join(&self.name),
-            output.join("dispatch-claim.json"),
-        ] {
-            custody::pinned(&claim, &digest(&self.claim), custody::Mode::Private, LIMIT)?;
-        }
         custody::pinned(
             &self
                 .authority
@@ -476,6 +504,28 @@ impl<'a> Prepared<'a> {
             LIMIT,
         )?;
         let completed_pin = sha(&receipt["completed_sha256"])?;
+        let actual =
+            self.verify_completion(output, completed_pin, sha(&receipt["terminal_sha256"])?)?;
+        if actual != receipt {
+            return Err(
+                "frozen grader accounting or closure differs from retained evidence".into(),
+            );
+        }
+        Ok(receipt)
+    }
+
+    fn verify_completion(
+        &self,
+        output: &Path,
+        completed_pin: &str,
+        terminal_pin: &str,
+    ) -> Result<Value> {
+        for claim in [
+            self.authority.lease_root.join(&self.name),
+            output.join("dispatch-claim.json"),
+        ] {
+            custody::pinned(&claim, &digest(&self.claim), custody::Mode::Private, LIMIT)?;
+        }
         let completed = canonical_document(&custody::pinned(
             &output.join("completed.json"),
             completed_pin,
@@ -491,21 +541,24 @@ impl<'a> Prepared<'a> {
         let calls = completed["calls"]
             .as_array()
             .ok_or("retained grader call inventory missing")?;
-        if calls.len() != self.grant.calls.len()
-            || !calls.iter().zip(&self.grant.calls).all(|(row, call)| {
-                row["expected"]["packet_id"] == call.packet_id
-                    && row["response"]["sha256"] == call.response.sha256
-                    && row["expected"]["cli_executable_sha256"]
-                        == self.grant.grader_executable_sha256
-                    && row["expected"]["model_catalog_response_sha256"]
-                        == self.grant.catalog_response_sha256
-                    && row["expected"]["tool_policy"] == self.grant.tool_policy
-                    && row["expected"]["cli_version"] == "synthetic-host-fixture/1"
-            })
-        {
+        if calls.len() != self.grant.calls.len() {
             return Err("retained grader calls differ from signed response authority".into());
         }
-        for (row, call) in self.calls.iter().zip(&self.grant.calls) {
+        for ((row, call), retained) in self.calls.iter().zip(&self.grant.calls).zip(calls) {
+            let packet = self.packet(row, call)?;
+            let transcript = pin_json(
+                &output.join(&call.packet_id).join("transcript.json"),
+                sha(&retained["transcript"]["sha256"])?,
+            );
+            if *retained
+                != json!({
+                    "expected": self.expected(&packet, call)?,
+                    "response": pin_json(&call.response.path, &call.response.sha256),
+                    "transcript": transcript,
+                })
+            {
+                return Err("retained grader calls differ from signed response authority".into());
+            }
             custody::pinned(
                 &output
                     .join("intents")
@@ -517,15 +570,59 @@ impl<'a> Prepared<'a> {
         }
         let result = checkpoint::verify(serde_json::from_value(json!({
             "completed":completed, "terminal":pin_json(
-                &self.queue_root.join("verified-results/verified-results-index.json"),sha(&receipt["terminal_sha256"])?
+                &self.queue_root.join("verified-results/verified-results-index.json"),terminal_pin
             ),
         })).map_err(|_| "retained verifier descriptor is invalid")?)?;
-        if self.receipt(&result, completed_pin)? != receipt {
-            return Err(
-                "frozen grader accounting or closure differs from retained evidence".into(),
-            );
-        }
+        self.receipt(&result, completed_pin)
+    }
+
+    fn recover(&self, output: &Path, completed_pin: &str, terminal_pin: &str) -> Result<Value> {
+        let binding = self.recovery_binding(output)?;
+        custody::pinned(
+            &self
+                .authority
+                .lease_root
+                .join(format!("{}.bundle", self.name)),
+            &digest(&binding),
+            custody::Mode::Private,
+            LIMIT,
+        )?;
+        let receipt = self.verify_completion(output, completed_pin, terminal_pin)?;
+        self.publish(output, &receipt)?;
         Ok(receipt)
+    }
+
+    fn publish(&self, output: &Path, receipt: &Value) -> Result<()> {
+        let bytes = canonical(receipt)?;
+        let sealed = format!("{}.sealed", self.name);
+        let destinations = [
+            (output, "batch-results.json"),
+            (self.authority.lease_root, sealed.as_str()),
+        ];
+        // Check both destinations before publishing either receipt. Never replace existing bytes.
+        for (root, name) in destinations {
+            existing_receipt(&root.join(name), &bytes)?;
+        }
+        for (root, name) in destinations {
+            let path = root.join(name);
+            if !custody::publish_receipt(root, name, &bytes)? && !existing_receipt(&path, &bytes)? {
+                return Err("frozen grader receipt disappeared during publication".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+fn existing_receipt(path: &Path, bytes: &[u8]) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.to_string()),
+        Ok(_) => {
+            if custody::read(path, custody::Mode::Private, LIMIT)? != bytes {
+                return Err("conflicting retained frozen grader receipt".into());
+            }
+            Ok(true)
+        }
     }
 }
 
@@ -534,13 +631,16 @@ pub(crate) async fn execute(
     authority: Authority<'_>,
     grant_digest: &str,
     output: &Path,
-    receipt_pin: Option<&str>,
+    mode: BatchMode<'_>,
 ) -> Result<Vec<u8>> {
     let prepared = Prepared::read(&grant, &authority, grant_digest)?;
-    let receipt = if let Some(pin) = receipt_pin {
-        prepared.verify(output, pin)?
-    } else {
-        prepared.run(output).await?
+    let receipt = match mode {
+        BatchMode::Run => prepared.run(output).await?,
+        BatchMode::Verify(pin) => prepared.verify(output, pin)?,
+        BatchMode::Recover {
+            completed,
+            terminal,
+        } => prepared.recover(output, completed, terminal)?,
     };
     super::canonical(&receipt)
 }

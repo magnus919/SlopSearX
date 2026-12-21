@@ -398,9 +398,9 @@ impl Context {
         &self,
         grant_pin: Pin,
         output: &Path,
-        receipt_pin: Option<&str>,
+        mode: crate::evaluation::frozen_grader::BatchMode<'_>,
     ) -> Result<Vec<u8>> {
-        use crate::evaluation::frozen_grader::{self, Authority, Grant};
+        use crate::evaluation::frozen_grader::{self, Authority, BatchMode, Grant};
         let grant: Grant = signed(&grant_pin, &self.key)?;
         let lease_root = self.root("lease_root")?;
         let claim = self.claim()?;
@@ -508,11 +508,13 @@ impl Context {
         } else {
             (None, None)
         };
-        if receipt_pin.is_none() {
+        if matches!(mode, BatchMode::Run) {
             self.check_live_window()?;
-            if output.starts_with(&self.reservation.checkout) || output.starts_with(lease_root) {
-                return Err("grader outputs overlap source or durable authority".into());
-            }
+        }
+        if !matches!(mode, BatchMode::Verify(_))
+            && (overlap(output, &self.reservation.checkout) || overlap(output, lease_root))
+        {
+            return Err("grader outputs overlap source or durable authority".into());
         }
         frozen_grader::execute(
             grant,
@@ -535,7 +537,7 @@ impl Context {
             },
             &grant_pin.sha256,
             output,
-            receipt_pin,
+            mode,
         )
         .await
     }
@@ -779,7 +781,8 @@ pub(super) async fn dispatch(verb: &str, flags: &BTreeMap<&OsStr, &OsStr>) -> Re
         ("run-frozen-stage", 5)
         | ("verify-frozen-stage", 10)
         | ("run-frozen-grader", 7)
-        | ("verify-frozen-grader", 8) => {}
+        | ("verify-frozen-grader", 8)
+        | ("recover-frozen-grader", 9) => {}
         _ => return Err("unexpected frozen-stage arguments".into()),
     }
     let bundle = Path::new(get("--bundle")?);
@@ -788,19 +791,27 @@ pub(super) async fn dispatch(verb: &str, flags: &BTreeMap<&OsStr, &OsStr>) -> Re
         pin("--issuer-key", "--issuer-key-sha256")?,
     )
     .await?;
-    if matches!(verb, "run-frozen-grader" | "verify-frozen-grader") {
-        let receipt = if verb == "verify-frozen-grader" {
-            Some(
-                get("--results-sha256")?
-                    .to_str()
-                    .filter(|pin| valid_sha256(pin))
-                    .ok_or("invalid grader results pin")?,
-            )
-        } else {
-            None
+    if matches!(
+        verb,
+        "run-frozen-grader" | "verify-frozen-grader" | "recover-frozen-grader"
+    ) {
+        use crate::evaluation::frozen_grader::BatchMode;
+        let digest = |flag| -> Result<&str> {
+            get(flag)?
+                .to_str()
+                .filter(|pin| valid_sha256(pin))
+                .ok_or_else(|| "invalid grader evidence pin".into())
+        };
+        let mode = match verb {
+            "verify-frozen-grader" => BatchMode::Verify(digest("--results-sha256")?),
+            "recover-frozen-grader" => BatchMode::Recover {
+                completed: digest("--completed-sha256")?,
+                terminal: digest("--terminal-sha256")?,
+            },
+            _ => BatchMode::Run,
         };
         context
-            .grader_batch(pin("--grant", "--grant-sha256")?, bundle, receipt)
+            .grader_batch(pin("--grant", "--grant-sha256")?, bundle, mode)
             .await
     } else if verb == "verify-frozen-stage" {
         settlement::verify(
