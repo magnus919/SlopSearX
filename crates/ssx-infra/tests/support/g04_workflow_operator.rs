@@ -1,4 +1,6 @@
 //! Real exclusive disposable generations using the normal saved/staged stores.
+#[path = "g04_saved_tombstone.rs"]
+mod tombstone;
 use super::{
     Binary, LATEST, ROLLBACK, SOURCE_CAPSULE, Store, Workspace, hash, interrupt_after_publish,
 };
