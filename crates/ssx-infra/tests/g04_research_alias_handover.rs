@@ -3,6 +3,8 @@
 
 #[path = "support/g04_research_alias_lifecycle.rs"]
 mod lifecycle;
+#[path = "support/g04_research_alias_window.rs"]
+mod window;
 
 #[allow(dead_code)]
 #[path = "support/g04_persistent_valkey.rs"]
@@ -630,11 +632,12 @@ async fn research_job_and_alias_authority() {
     );
     drop(stale_copy);
     let lifecycle = lifecycle::rehearse(&binary, &workspace, &complete).await;
+    let window = window::rehearse(&binary, &workspace, &complete).await;
 
     println!(
         "G04_RESEARCH_ALIAS_AUTHORITY {}",
         json!({
-            "schema":"g04-research-alias-authority/1","rows":rows,"conflicts":conflicts,"lifecycle":lifecycle,
+            "schema":"g04-research-alias-authority/1","rows":rows,"conflicts":conflicts,"lifecycle":lifecycle,"valid_alias_window":window,
             "generations":[original_generation,native_generation,restarted_generation,rollback_generation,original_replay_generation],
             "original_checkpoint_sha256":workspace.sha("original.rdb"),
             "latest_checkpoint_sha256":hash(&latest),"rollback_capsule_sha256":rollback_digest,
