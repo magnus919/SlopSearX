@@ -299,6 +299,10 @@ fn reject_rebound_answer(
     );
 }
 
+fn proof_root() -> PathBuf {
+    PathBuf::from(std::env::var_os("SSX_O07_EVIDENCE").unwrap()).join("O08-frozen-grading")
+}
+
 pub(super) fn reference(issuer: &custodian::FixtureCustodian) -> Vec<u8> {
     let root = issuer.root.join("frozen-grading");
     let area = root.join("references");
@@ -362,7 +366,8 @@ pub(super) fn reference(issuer: &custodian::FixtureCustodian) -> Vec<u8> {
         .stage_root()
         .join("authority-requests/reference-closure.request.json");
     let receipt = grade(issuer, &area, "references", &request, Value::Null);
-    put(&area.join("receipt.json"), &receipt);
+    private_tree(&proof_root());
+    put(&proof_root().join("reference-batch.json"), &receipt);
     let bytes =
         fs::read(area.join("checkpoint/verified-results/grade-closure-receipt.json")).unwrap();
     assert_eq!(receipt["grade_closure_sha256"], sha256(&bytes));
@@ -379,6 +384,11 @@ pub(super) fn answers(issuer: &custodian::FixtureCustodian) {
         "source_outputs":pin(&results.join("closed-source-outputs.json"))});
     let area = root.join("answers");
     private_tree(&area);
+    let phase = json_at(&issuer.output.join("phase-reference-closure.json"));
+    assert_eq!(
+        phase["reference_grade_receipt_sha256"],
+        reference["receipt"]["sha256"]
+    );
     let answer_root = issuer.root_for("answer_results");
     let terminal = answer_root.join(format!("{}.answer-terminal-inventory.json", issuer.stage()));
     let operations = json_at(&terminal);
@@ -427,12 +437,5 @@ pub(super) fn answers(issuer: &custodian::FixtureCustodian) {
     invoke("prepare-answer-packets", &setup, &area.join("packets"));
     let receipt = grade(issuer, &area, "answers", &terminal, reference);
     assert_eq!(receipt["accounting"]["synthetic_settled"], 32);
-    let evidence =
-        PathBuf::from(std::env::var_os("SSX_O07_EVIDENCE").unwrap()).join("O08-frozen-grading");
-    private_tree(&evidence);
-    put(
-        &evidence.join("reference-batch.json"),
-        &json_at(&root.join("references/receipt.json")),
-    );
-    put(&evidence.join("answer-batch.json"), &receipt);
+    put(&proof_root().join("answer-batch.json"), &receipt);
 }

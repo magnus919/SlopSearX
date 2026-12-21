@@ -106,7 +106,9 @@ fn write_private(path: &Path, raw: &[u8]) -> String {
         .write(true)
         .create_new(true)
         .open(path)
-        .unwrap();
+        .unwrap_or_else(|error| {
+            panic!("cannot create fixture evidence {}: {error}", path.display())
+        });
     file.write_all(raw).unwrap();
     file.sync_all().unwrap();
     sha256(raw)
@@ -241,7 +243,7 @@ fn shipped_operator_executes_complete_registered_stage_with_synthetic_peers() {
             .controller
             .as_ref()
             .expect("measured controller was required");
-        if case.complete() {
+        if case == Case::Complete {
             verify::complete(
                 &issuer,
                 &controller.bundle.join("operator-terminal.json"),
