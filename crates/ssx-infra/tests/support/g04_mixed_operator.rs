@@ -871,7 +871,7 @@ async fn resolved_old_writer_case(binary: &Binary) -> Value {
         &policy,
         workflows::tenant().as_str(),
         reportless_id.as_str(),
-        &json!({"query":"unpublished synthetic run","engines":["wikipedia"],
+        &ssx_json::json!({"query":"unpublished synthetic run","engines":["wikipedia"],
             "interval_seconds":3600,"start_immediately":true,"expires_in_seconds":14400,
             "retention_seconds":7200}),
         stage_epoch,
@@ -879,8 +879,8 @@ async fn resolved_old_writer_case(binary: &Binary) -> Value {
     .unwrap();
     assert!(store.create(&prepared).await.unwrap());
     let before_claim = store.load(&reportless_id).await.unwrap().unwrap();
-    let claim = store.claim_fresh(&reportless_id).await.unwrap().unwrap();
-    assert!(store.release(&claim).await.unwrap());
+    let schedule_claim = store.claim_fresh(&reportless_id).await.unwrap().unwrap();
+    assert!(store.release(&schedule_claim).await.unwrap());
     let reset = store
         .pause(&reportless_id, before_claim.revision, true, &policy)
         .await
