@@ -153,7 +153,7 @@ if test "$(grep -Fxc "test $test_name ... ok" "$evidence/test.log")" = 1; then
   ' "$o08/summary.json" > /dev/null
   cp -R "$o08" "$evidence/"
 fi
-for file in O08-evaluation-cases.json O08-synthetic-finalization.json O08-evaluation-case-files O08-native-profile2 O08-frozen-settlement; do
+for file in O08-evaluation-cases.json O08-synthetic-finalization.json O08-evaluation-case-files O08-native-profile2 O08-frozen-settlement O08-frozen-grading; do
   if test -e "$test_root/retained/$file"; then
     cp -R "$test_root/retained/$file" "$evidence/"
   fi
@@ -173,6 +173,15 @@ jq -e --arg source "$GITHUB_SHA" '
   and .wire_before_sha256 == .wire_after_sha256
   and .request_count > 0 and .authority_created == false and .production_authority == false
 ' "$evidence/O08-frozen-settlement/proof.json" > /dev/null
+for phase in reference answer; do
+  jq -e '
+    .schema == "slopsearx-o08-frozen-grader-result/1"
+    and .accounting.synthetic_dispatched > 1
+    and .accounting.synthetic_dispatched == .accounting.synthetic_settled
+    and (.accounting.synthetic_dispatched + .accounting.no_call) == .accounting.packets_prepared
+    and .accounting.external_provider_calls == 0
+  ' "$evidence/O08-frozen-grading/$phase-batch.json" > /dev/null
+done
 for name in "${live_cases[@]}" "${composed_cases[@]}"; do
   test "$(grep -Fxc "test $name ... ok" "$evidence/test.log")" = 1
 done

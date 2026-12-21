@@ -13,6 +13,7 @@ mod acquisition_evidence;
 mod custodian;
 mod evaluation;
 mod evidence;
+mod frozen_grading;
 mod frozen_settlement;
 mod grader_host;
 mod live_profiles;
@@ -211,7 +212,12 @@ fn stage_clock() -> Vec<u8> {
 fn shipped_operator_executes_complete_registered_stage_with_synthetic_peers() {
     assert_private_network();
     use frozen_settlement::Case;
-    for case in [Case::Complete, Case::HealthFailure, Case::HealthNoAck] {
+    for case in [
+        Case::Complete,
+        Case::HealthFailure,
+        Case::HealthNoAck,
+        Case::Grader,
+    ] {
         let scratch = Scratch::new();
         fs::set_permissions(&scratch.0, fs::Permissions::from_mode(0o700)).unwrap();
         let (config_path, _, artifacts) = registered_frozen_v4_config(&scratch, "development");
@@ -235,7 +241,7 @@ fn shipped_operator_executes_complete_registered_stage_with_synthetic_peers() {
             .controller
             .as_ref()
             .expect("measured controller was required");
-        if case == Case::Complete {
+        if case.complete() {
             verify::complete(
                 &issuer,
                 &controller.bundle.join("operator-terminal.json"),
@@ -245,6 +251,9 @@ fn shipped_operator_executes_complete_registered_stage_with_synthetic_peers() {
         controller.check(&issuer, &stdout, &scenarios);
         if case == Case::Complete {
             native_evaluation::check(&issuer);
+        }
+        if case == Case::Grader {
+            frozen_grading::answers(&issuer);
         }
     }
 }

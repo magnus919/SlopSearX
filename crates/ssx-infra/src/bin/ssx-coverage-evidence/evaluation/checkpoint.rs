@@ -8,8 +8,8 @@ use std::{collections::BTreeSet, path::Path};
 
 const MANIFEST_CAP: usize = 2_000_000;
 pub(super) const PRIVATE_BINDING_CAP: usize = 24_000_000;
-const MAX_REFERENCE_PACKETS: usize = 80;
-const ANSWER_PACKETS: usize = 32;
+pub(super) const MAX_REFERENCE_PACKETS: usize = 80;
+pub(super) const ANSWER_PACKETS: usize = 32;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

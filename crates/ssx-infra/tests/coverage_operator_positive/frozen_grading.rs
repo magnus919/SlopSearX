@@ -1,0 +1,438 @@
+//! Grade the same synthetic frozen stage whose signed controller consumes the reference receipt.
+use super::{native_evaluation::pin, *};
+use std::process::Stdio;
+
+const EVIDENCE_BINARY: &str = env!("CARGO_BIN_EXE_ssx-coverage-evidence");
+
+fn put(path: &Path, doc: &Value) -> Value {
+    write_private(path, &canonical(doc));
+    pin(path)
+}
+
+fn invoke(verb: &str, manifest: &Value, output: &Path) -> Value {
+    accepted_process(
+        Command::new(EVIDENCE_BINARY)
+            .env_clear()
+            .arg(verb)
+            .args(["--manifest", manifest["path"].as_str().unwrap()])
+            .args(["--manifest-sha256", manifest["sha256"].as_str().unwrap()])
+            .arg("--bundle")
+            .arg(output),
+        verb,
+    )
+}
+
+fn items<'a>(value: &'a Value, name: &str) -> &'a [Value] {
+    value[name].as_array().unwrap()
+}
+
+fn reference_output(packet: &Value) -> Value {
+    let input = &packet["model_input"];
+    if packet["role"] == "card" {
+        return json!({"records":items(input,"cards").iter().map(|card| {
+            json!({"card_sha256":card["card_sha256"],"lead":0,"visible":0,"facets":[],
+                "uncertain":[],"rationale":"Synthetic fixture card","anchors":[{
+                    "field":"url","quote":card["url"].as_str().unwrap().chars().take(256).collect::<String>()
+                }],"facet_anchors":{}})
+        }).collect::<Vec<_>>()});
+    }
+    json!({"assessor_id":packet["assessor_id"],"task_id":packet["task_id"],"chunk_id":input["chunk_id"],
+        "source_assessments":items(input,"sources").iter().map(|source| {
+            let facets = items(input,"facets").iter().map(|facet| json!({
+                "facet_id":facet["id"],"disposition":"evidence_available","scope_match":"match",
+                "entailment":"does_not_entail","applicability":"applicable","not_assessable_reason":"",
+                "evidence_ids":source["evidence_ids"],"reason":"Synthetic fixture evidence","limitations":[],
+            })).collect::<Vec<_>>();
+            json!({"source_id":source["source_id"],"facets":facets})
+        }).collect::<Vec<_>>()})
+}
+
+fn answer_output(packet: &Value) -> Value {
+    let facets = items(packet,"answer").iter().map(|facet| {
+        let evidence = items(packet,"pool_source_inventory").iter().map(|source| {
+            json!({"source_id":source["source_id"],"disposition":"available_not_delivered",
+                "not_assessable_reason":"","reason":"Synthetic fixture evidence","evidence_ids":[]})
+        }).collect::<Vec<_>>();
+        json!({"facet_id":facet["facet_id"],"status":"unsupported","not_assessable_reason":"",
+            "conclusion":facet["conclusion"],"claims":facet["claims"],"unsupported_claim_indices":[],
+            "unsupported_material_claims":[],"missed_qualifications":[],"evidence_found_but_unused":[],
+            "evidence_dispositions":evidence,"scope_match":"match","entailment":"does_not_entail",
+            "applicability":"applicable","reason":"Synthetic fixture grade"})
+    }).collect::<Vec<_>>();
+    json!({"schema":"research-usefulness-assessment/1","packet_id":packet["packet_id"],
+        "assessor_id":packet["assessor_id"],"packet_kind":"answer","tasks":[{
+            "task_id":packet["task_id"],"arms":[{"arm_id":packet["blind_arm_id"],
+            "facet_assessments":facets,"limitations":[]}]}]})
+}
+
+fn tool_policy() -> Value {
+    json!({"schema":"coverage-native-tool-policy/1","disabled_features":[
+        "apps","browser_use","browser_use_external","browser_use_full_cdp_access","code_mode",
+        "code_mode_host","computer_use","goals","hooks","image_generation","in_app_browser","memories",
+        "multi_agent","plugins","remote_plugin","shell_snapshot","shell_tool","skill_mcp_dependency_install",
+        "skill_search","tool_call_mcp_elicitation","tool_suggest","unified_exec","workspace_dependencies"
+    ],"disabled_mcp_server_ids":[],"dynamic_tools":[],
+        "config_tool_controls":{"web_search":"disabled","tools.view_image":false}})
+}
+
+fn grade(
+    issuer: &custodian::FixtureCustodian,
+    area: &Path,
+    phase: &str,
+    subject: &Path,
+    reference: Value,
+) -> Value {
+    let prepared = area.join("packets");
+    let manifest_doc = if phase == "references" {
+        prepared.join("preassessment-manifest.json")
+    } else {
+        prepared.join("answer-assessment-manifest.json")
+    };
+    let binding = area
+        .parent()
+        .unwrap()
+        .join("references/packets/private-binding.json");
+    let packets = items(&json_at(&manifest_doc), "packets")
+        .iter()
+        .map(|row| {
+            pin(&prepared
+                .join("packets")
+                .join(format!("{}.json", row["packet_id"].as_str().unwrap())))
+        })
+        .collect::<Vec<_>>();
+    let checkpoint = area.join("checkpoint");
+    invoke(
+        "prepare-grader-handoff",
+        &put(
+            &area.join("prepare.json"),
+            &json!({
+                "schema":"slopsearx-o08-prepared-grader-input/1","prepare_manifest":pin(&manifest_doc),
+                "private_binding":pin(&binding),"packets":packets,
+            }),
+        ),
+        &checkpoint,
+    );
+    let queue = checkpoint.join("grader-queue.json");
+    let call_root = area.join("peer-inputs");
+    private_tree(&call_root);
+    let calls = items(&json_at(&queue), "calls")
+        .iter()
+        .map(|row| {
+            let id = row["packet_id"].as_str().unwrap();
+            let packet = json_at(&checkpoint.join("packets").join(format!("{id}.json")));
+            let response = if phase == "references" {
+                reference_output(&packet)
+            } else {
+                answer_output(&packet)
+            };
+            json!({"packet_id":id,"response":put(&call_root.join(format!("{id}.json")), &response)})
+        })
+        .collect::<Vec<_>>();
+    assert!(calls.len() > 1);
+    let wire = issuer.wire.join("wire.jsonl");
+    let initial_wire = fs::read(&wire).unwrap();
+    let controller = issuer.controller.as_ref().unwrap();
+    let payload = json!({
+        "schema":"slopsearx-o08-frozen-grader-grant/1","phase":phase,
+        "subject_sha256":pin(subject)["sha256"],"queue":pin(&queue),
+        "grader_executable_sha256":sha256(&fs::read(EVIDENCE_BINARY).unwrap()),
+        "tool_policy":tool_policy(),"catalog_response_sha256":sha256(b"synthetic grader fixture catalog"),
+        "calls":calls,"reference":reference,
+    });
+    let grant = controller.authorize_grader(area, "grant.json", payload.clone());
+    if phase == "answers" {
+        let mut different_reference = payload.clone();
+        different_reference["reference"]["receipt"]["sha256"] = json!("0".repeat(64));
+        let wrong = controller.authorize_grader(area, "wrong-reference.json", different_reference);
+        let destination = area.join("wrong-reference-attempt");
+        let rejected = controller
+            .grader_command(&destination, &wrong, None)
+            .output()
+            .unwrap();
+        assert!(
+            !rejected.status.success() && !destination.exists(),
+            "{rejected:?}"
+        );
+        assert!(String::from_utf8_lossy(&rejected.stderr).contains("sealed reference grade"));
+        for field in ["answer_sha256", "answer_input_sha256", "projection"] {
+            reject_rebound_answer(controller, area, field, &binding, &payload);
+        }
+    }
+    let first = area.join("first-attempt");
+    let second = area.join("second-attempt");
+    let spawn = |path: &Path| {
+        controller
+            .grader_command(path, &grant, None)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let one = spawn(&first);
+    let two = spawn(&second);
+    let one = one.wait_with_output().unwrap();
+    let two = two.wait_with_output().unwrap();
+    assert_ne!(
+        one.status.success(),
+        two.status.success(),
+        "{one:?}; {two:?}"
+    );
+    let (output, refused) = if one.status.success() {
+        (first, two)
+    } else {
+        (second, one)
+    };
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("already consumed"));
+    let result_path = output.join("batch-results.json");
+    let receipt = json_at(&result_path);
+    assert_eq!(receipt["accounting"]["synthetic_dispatched"], calls.len());
+    assert_eq!(receipt["accounting"]["synthetic_settled"], calls.len());
+    assert_eq!(receipt["accounting"]["external_provider_calls"], 0);
+    let archive_pin = pin(&output.join("batch-results.json"));
+    let receipt_pin = archive_pin["sha256"].as_str().unwrap();
+    fs::remove_dir_all(call_root).unwrap();
+    for call in &calls {
+        fs::remove_dir_all(output.join(call["packet_id"].as_str().unwrap())).unwrap();
+    }
+    let verify = || controller.grader_command(&output, &grant, Some(receipt_pin));
+    assert_eq!(
+        accepted_process(&mut verify(), "retained grader verification"),
+        receipt
+    );
+    let response_path = checkpoint.join("verified-results").join(format!(
+        "{}.response.json",
+        calls[0]["packet_id"].as_str().unwrap()
+    ));
+    let response = fs::read(&response_path).unwrap();
+    fs::write(&response_path, b"{}").unwrap();
+    assert!(!verify().output().unwrap().status.success());
+    fs::write(response_path, response).unwrap();
+    let withheld = result_path.with_extension("withheld");
+    fs::rename(&result_path, &withheld).unwrap();
+    assert!(!verify().output().unwrap().status.success());
+    assert!(
+        !controller
+            .grader_command(&area.join("third-attempt"), &grant, None)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    fs::rename(withheld, result_path).unwrap();
+    assert_eq!(fs::read(wire).unwrap(), initial_wire);
+    receipt
+}
+
+fn reject_rebound_answer(
+    controller: &frozen_settlement::Controller,
+    area: &Path,
+    field: &str,
+    binding: &Path,
+    payload: &Value,
+) {
+    let original = area.join("packets");
+    let target = area.join(format!("altered-{field}"));
+    private_tree(&target);
+    let mut manifest = json_at(&original.join("answer-assessment-manifest.json"));
+    let packets = manifest["packets"].as_array_mut().unwrap();
+    // The first two packets are the two assessors of the first arm. Swap the
+    // output digest with the other arm, or substitute only the frozen input hash.
+    let replacements = if field == "answer_sha256" {
+        [packets[2][field].clone(), packets[0][field].clone()]
+    } else {
+        [json!("1".repeat(64)), json!("2".repeat(64))]
+    };
+    assert_ne!(packets[0][field], replacements[0]);
+    let pins = packets
+        .iter_mut()
+        .enumerate()
+        .map(|(index, row)| {
+            let file = format!("{}.json", row["packet_id"].as_str().unwrap());
+            let path = original.join("packets").join(&file);
+            if index > 3 {
+                return pin(&path);
+            }
+            let mut packet = json_at(&path);
+            if field == "projection" {
+                packet["answer"][0]["conclusion"] = json!("Altered retained conclusion.");
+            } else {
+                let value = replacements[index / 2].clone();
+                row[field] = value.clone();
+                packet[field] = value;
+            }
+            let raw = canonical(&packet);
+            row["byte_count"] = json!(raw.len());
+            row["sha256"] = json!(write_private(&target.join(&file), &raw));
+            pin(&target.join(file))
+        })
+        .collect::<Vec<_>>();
+    let checkpoint = target.join("checkpoint");
+    invoke(
+        "prepare-grader-handoff",
+        &put(
+            &target.join("prepare.json"),
+            &json!({
+                "schema":"slopsearx-o08-prepared-grader-input/1",
+                "prepare_manifest":put(&target.join("manifest.json"),&manifest),
+                "private_binding":pin(binding),"packets":pins,
+            }),
+        ),
+        &checkpoint,
+    );
+    let mut changed = payload.clone();
+    changed["queue"] = pin(&checkpoint.join("grader-queue.json"));
+    let grant = controller.authorize_grader(&target, "grant.json", changed);
+    let output = target.join("refused-attempt");
+    let result = controller
+        .grader_command(&output, &grant, None)
+        .output()
+        .unwrap();
+    assert!(!result.status.success() && !output.exists(), "{result:?}");
+    let reason = if field == "projection" {
+        "retained frozen answer projection"
+    } else {
+        "exact task, arm, input"
+    };
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains(reason),
+        "{result:?}"
+    );
+}
+
+pub(super) fn reference(issuer: &custodian::FixtureCustodian) -> Vec<u8> {
+    let root = issuer.root.join("frozen-grading");
+    let area = root.join("references");
+    private_tree(&area);
+    let phase = json_at(&issuer.output.join("phase-acquisition.json"));
+    let pipeline = accepted_process(
+        Command::new(BINARY)
+            .env_clear()
+            .arg("prepare-frozen-pipeline-inputs")
+            .arg(issuer.stage_root().join("collection"))
+            .arg(sha256(&fs::read(&issuer.manifest).unwrap()))
+            .arg(phase["admission_sha256"].as_str().unwrap())
+            .arg(phase["frozen_pool_evidence_sha256"].as_str().unwrap()),
+        "retained frozen pipeline",
+    );
+    let capture = issuer.root_for("capture_receipts").join(issuer.stage());
+    let inventory = capture.join("inventory.json");
+    let value = json_at(&inventory);
+    let artifacts = items(&value, "sources")
+        .iter()
+        .filter_map(|row| {
+            let name = row["context_artifact"].as_str()?;
+            Some((name, fs::read_to_string(capture.join(name)).unwrap()))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let setup = put(
+        &area.join("context-input.json"),
+        &json!({
+            "stage_uuid":issuer.stage(),"inventory_json":fs::read_to_string(&inventory).unwrap(),
+            "inventory_sha256":pin(&inventory)["sha256"],"context_artifacts":artifacts,
+        }),
+    );
+    let contexts = accepted_process(
+        Command::new(BINARY).env_clear().args([
+            "project-capture-contexts",
+            setup["path"].as_str().unwrap(),
+            setup["sha256"].as_str().unwrap(),
+        ]),
+        "project frozen capture contexts",
+    );
+    let cases = json_at(&issuer.artifacts["cohorts"]);
+    let cases = items(&cases, "stages")
+        .iter()
+        .find(|row| row["stage"] == issuer.config["stage_kind"])
+        .unwrap();
+    let manifest = put(
+        &area.join("reference-input.json"),
+        &json!({
+            "schema":"slopsearx-o08-reference-packet-input/1","packet_stage_uuid":issuer.config["packet_stage_uuid"],
+            "pipeline":put(&root.join("pipeline.json"),&pipeline),"capture_inventory":pin(&inventory),
+            "research_cases":put(&area.join("cases.json"),&cases["research_cases"]),
+            "task_contexts":put(&area.join("contexts.json"),&contexts["tasks"]),
+        }),
+    );
+    invoke(
+        "prepare-reference-packets",
+        &manifest,
+        &area.join("packets"),
+    );
+    let request = issuer
+        .stage_root()
+        .join("authority-requests/reference-closure.request.json");
+    let receipt = grade(issuer, &area, "references", &request, Value::Null);
+    put(&area.join("receipt.json"), &receipt);
+    let bytes =
+        fs::read(area.join("checkpoint/verified-results/grade-closure-receipt.json")).unwrap();
+    assert_eq!(receipt["grade_closure_sha256"], sha256(&bytes));
+    bytes
+}
+
+pub(super) fn answers(issuer: &custodian::FixtureCustodian) {
+    let root = issuer.root.join("frozen-grading");
+    let references = root.join("references/checkpoint");
+    let results = references.join("verified-results");
+    let reference = json!({"checkpoint":pin(&results.join("verified-results-index.json")),
+        "receipt":pin(&results.join("grade-closure-receipt.json")),
+        "outputs":pin(&results.join("closed-outputs.json")),
+        "source_outputs":pin(&results.join("closed-source-outputs.json"))});
+    let area = root.join("answers");
+    private_tree(&area);
+    let answer_root = issuer.root_for("answer_results");
+    let terminal = answer_root.join(format!("{}.answer-terminal-inventory.json", issuer.stage()));
+    let operations = json_at(&terminal);
+    let material = json_at(&issuer.output.join("answer-task-material.json"));
+    let mut answers = Vec::new();
+    for task in items(&material, "tasks") {
+        for arm in items(task, "answers") {
+            let row = items(&operations, "operations")
+                .iter()
+                .find(|row| row["task_id"] == task["task_id"] && row["arm"] == arm["arm"])
+                .unwrap();
+            let id = row["operation_id"].as_str().unwrap();
+            let request = area.join(format!("{id}.input.json"));
+            write_private(
+                &request,
+                &STANDARD
+                    .decode(arm["body_base64"].as_str().unwrap())
+                    .unwrap(),
+            );
+            answers.push(
+                json!({"task_id":task["task_id"],"arm":arm["arm"],"input":pin(&request),
+                "output":pin(&answer_root.join(format!("{}.{id}.answer.json",issuer.stage())))}),
+            );
+        }
+    }
+    assert!(answers.iter().any(|row| {
+        items(
+            &json_at(Path::new(row["output"]["path"].as_str().unwrap())),
+            "facets",
+        )
+        .iter()
+        .any(|facet| !items(facet, "claims").is_empty())
+    }));
+    let setup = put(
+        &area.join("answer-input.json"),
+        &json!({
+            "schema":"slopsearx-o08-answer-packet-input/1","output_mode":"retained_restored",
+            "reference_manifest":pin(&references.join("preparation-manifest.json")),
+            "private_binding":pin(&references.join("private-binding.json")),
+            "prepared_index":pin(&references.join("prepared-index.json")),
+            "closure_index":reference["checkpoint"],"closure_receipt":reference["receipt"],
+            "closed_source_outputs":reference["source_outputs"],"pipeline":pin(&root.join("pipeline.json")),
+            "answers":answers,
+        }),
+    );
+    invoke("prepare-answer-packets", &setup, &area.join("packets"));
+    let receipt = grade(issuer, &area, "answers", &terminal, reference);
+    assert_eq!(receipt["accounting"]["synthetic_settled"], 32);
+    let evidence =
+        PathBuf::from(std::env::var_os("SSX_O07_EVIDENCE").unwrap()).join("O08-frozen-grading");
+    private_tree(&evidence);
+    put(
+        &evidence.join("reference-batch.json"),
+        &json_at(&root.join("references/receipt.json")),
+    );
+    put(&evidence.join("answer-batch.json"), &receipt);
+}
