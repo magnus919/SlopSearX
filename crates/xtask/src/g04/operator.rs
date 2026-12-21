@@ -60,6 +60,8 @@ const PATHS: &[&str] = &[
     "docs/rust-rewrite/g04/saved-lease-handover-evidence.json",
     "docs/rust-rewrite/g04/saved-report-handover-evidence.json",
     "docs/rust-rewrite/g04/saved-event-handover-evidence.json",
+    "docs/rust-rewrite/g04/saved-tombstone-handover-evidence.json",
+    "crates/ssx-infra/tests/support/g04_saved_tombstone.rs",
     "crates/ssx-infra/tests/g04_saved_events.rs",
     "crates/ssx-infra/tests/support/g04_saved_projection.rs",
     "crates/ssx-infra/src/valkey/saved_scripts/events/common.lua",

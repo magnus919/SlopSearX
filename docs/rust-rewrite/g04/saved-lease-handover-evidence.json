@@ -1,21 +1,21 @@
 {
   "schema": "g04-retained-original-lease-handover/1",
-  "source": "656a2aaa2c5099d1288e4f964197362f0596d958",
-  "source_tree": "964789e81d31e8ef438e7e0fbf1f624422e3de45",
+  "source": "fd45c187d80a6c58101fa7c2771f5671b185ce67",
+  "source_tree": "7007687b576d6456bb909df2c2c61acc9cfb91b1",
   "source_files_sha256": {
     "crates/ssx-infra/tests/g04_saved_workflows.rs": "0ae701cc3bb9156e4026788c2e35ad68fa57b0154d7260db30d001e2682c2c77",
     "crates/ssx-infra/tests/support/g04_saved_lease_handover.rs": "ac4af01921db4904cc414d87a497a571845ef1c1524efd927b601548c9bbc37d",
     "crates/ssx-infra/tests/support/g04_persistent_valkey.rs": "5fa731b1dae3d903f202c0d484f0ec919725c43f294924a23549ab84b2c532cd",
     "crates/ssx-infra/src/valkey/saved.rs": "d943f091387a746dd2b48ec95ef8dec3fded5161852cb8f12bf7ec9b4704e1d4",
-    "crates/ssx-infra/src/valkey/saved_scripts/transition.lua": "06015f31cf52a7c90afc6293246cbfe8c5c497c96095f443872ffbeab06d91ac",
+    "crates/ssx-infra/src/valkey/saved_scripts/transition.lua": "edcb6cdb1b9f03b69ff9aaf102c58c0b2f399fcb65ded17e6bba9165e2a39852",
     "slopsearx/saved_store.py": "9e3d03577d6721a5ef46e19b872b1c8744471e167e305130b48db582bd0006df",
     "slopsearx/saved_models.py": "0a9fc0864b414a0a27b29509e2da3006b44976e94716c56a837559fe553d0593",
     "slopsearx/saved_events.py": "83a389ac5895fa0b9f8311d846e31d01533e639ea73c09f80838dc674da4b4b9"
   },
   "original_baseline": "577973146b9c78c212dc6005a603156eb9cd65d7",
   "original_peer_sha256": "ba77b5671c405b4e7545305d7cbfb1204360e9e87fca0f055910d9b5227cf277",
-  "test_executable_sha256": "4241b9b505d76f25972fb4344ff3c641e2be906ad2a13ac16f75f71cc7a2b3b4",
-  "test_stdout_sha256": "126d0b007c9086f64bfe76337e50c7aa50936339d5e8f59364f22629adfd5294",
+  "test_executable_sha256": "3f5765769164e4bdee397ad6dabf440446f90982daaefa8420387fb359f76fac",
+  "test_stdout_sha256": "b47ab2d38c3881621d29329b08d48a00334e8c851d0dc4d5c1b8d2a7de788c84",
   "valkey_sha256": "810015ba337b8efbd63f1f566715bd509a529d07e154519c17922b41cce2c496",
   "network": {
     "external_ip_connect_denied": {
@@ -29,36 +29,36 @@
   },
   "result": {
     "definitions": {
-      "native_deadline_ms": 1797846526200,
-      "native_restarted_deadline_ms": 1797846526200,
-      "original_deadline_ms": 1797846526785,
-      "original_restored_deadline_ms": 1797846526785
+      "native_deadline_ms": 1797885371968,
+      "native_restarted_deadline_ms": 1797885371968,
+      "original_deadline_ms": 1797885371557,
+      "original_restored_deadline_ms": 1797885371557
     },
     "external_provider_calls": 0,
     "generations": [
-      "fac1e7769a9615db9d6dd418fbc6a08e8d7b75c1",
-      "f06dcc4b464ed6cc1637a700d9e935f1d731a59f",
-      "109386764ed44dca4b9a74c26128254aac809939"
+      "5832696d3062ba07981fe79a5679586fde11a29d",
+      "6e47d313316beab9aef1f3f1b640fef701406b76",
+      "24e1d0430f20dadc0600c0959c58e9f40751f608"
     ],
     "leases": {
-      "native_deadline_ms": 1797839087200,
-      "native_restarted_deadline_ms": 1797839087200,
-      "native_sha256": "907d562189e05da78485119b8bdec9277d8fc78b61bb8998b6ea7f063c0eaece",
-      "original_deadline_ms": 1797839087785,
-      "original_restored_deadline_ms": 1797839087785,
-      "original_sha256": "0068ca48368286c62b8c71d6e165459a56237b6f364e387a97beb7b7b5ace032",
-      "recovered_deadline_ms": 1797839088084,
-      "recovered_sha256": "7b65206031b7c32287601f774472ca618ead50615d7ee69a2bf9e6955ca4e41c"
+      "native_deadline_ms": 1797877932968,
+      "native_restarted_deadline_ms": 1797877932968,
+      "native_sha256": "8fbb8eea4306fd855499878e8cae25cedb765d86ead6032fbf7c8e03e2e7e966",
+      "original_deadline_ms": 1797877933557,
+      "original_restored_deadline_ms": 1797877933557,
+      "original_sha256": "07f92951375310bd8a8d11d65fb4a084ae9846aa0c9d9ea4d3d382ec1c6e7575",
+      "recovered_deadline_ms": 1797877933859,
+      "recovered_sha256": "1e2ca2a11d0ecc16a65d772bb9a7975745f502db76882453b3d298016a9e38e1"
     },
     "live_original_and_native_contenders_refused": true,
-    "native_checkpoint_sha256": "f582e5340b10f5c240b9516ba4b73e46ee273a04e2763c08cb3d7321c7d5e2ad",
+    "native_checkpoint_sha256": "01164dd1b9cd4d46b54710ccd0460b70a20051f2e240c32e2471a9c9732fd836",
     "native_expired_original_single_claim": true,
     "no_stale_report": true,
     "original_expired_native_single_claim": true,
     "production_promotion": false,
     "recovered_native_report_count": 1,
     "revision": 1,
-    "rollback_checkpoint_sha256": "ca291b964f0bfe0a7089367a0e66fd794ba6ef305695f42d1d924f0cefc2c6b4",
+    "rollback_checkpoint_sha256": "7b369a861cb8c216f2993015a7c70b1603eb73c4085eb34b1ea12e093d3fa561",
     "saved_id": "saved-g04-active",
     "schema": "g04-saved-lease-handover/1",
     "stale_native_mutations_refused": true,

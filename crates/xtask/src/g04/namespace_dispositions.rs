@@ -237,7 +237,7 @@ fn binding(id: &str) -> Option<Binding> {
             "saved deleted marker and absolute/persistent lifetime",
             "scoped_fixture_only",
             "original tombstone visibility without legacy writer admission",
-            "Persistent tombstone keeps legacy rollback held until a compatible disposition exists.",
+            "Legacy writer rollback stays held until a pinned writer proves atomic identity denial with retained tombstones.",
         ),
         "state.snapshot" => (
             SEARCH,
@@ -734,9 +734,10 @@ fn saved_lease_writer(bytes: &[u8]) -> Result<Value> {
         &leases["original_sha256"],
         &leases["recovered_sha256"],
     ];
-    if digest(bytes) != "e20c2efc23271406df3465bdbcd45638fde5f699e5686c4245d126f6b8160312"
+    if digest(bytes) != "5980048ddb79f28e34aad716b7de616f77b62308b906cec0e4ff8a52778dc200"
         || receipt["schema"] != "g04-retained-original-lease-handover/1"
-        || receipt["source"] != "656a2aaa2c5099d1288e4f964197362f0596d958"
+        || receipt["source"] != "fd45c187d80a6c58101fa7c2771f5671b185ce67"
+        || receipt["source_tree"] != "7007687b576d6456bb909df2c2c61acc9cfb91b1"
         || receipt["original_baseline"] != "577973146b9c78c212dc6005a603156eb9cd65d7"
         || ![
             "test_executable_sha256",
@@ -930,11 +931,77 @@ fn saved_event_handover(bytes: &[u8]) -> Result<Value> {
     Ok(receipt)
 }
 
+const SAVED_TOMBSTONE_HOLD: &[u8] =
+    include_bytes!("../../../../docs/rust-rewrite/g04/saved-tombstone-handover-evidence.json");
+
+fn saved_tombstone_hold(bytes: &[u8]) -> Result<Value> {
+    use super::saved_events::sha;
+
+    let receipt: Value = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    let result = &receipt["result"];
+    let workflow = &receipt["saved_workflow_requalification"];
+    if digest(bytes) != "b95d4d5ba55344fcdc65f9ae34db2b516508b229a5f6cbebcc3dacd16eec78db"
+        || receipt["schema"] != "g04-retained-saved-tombstone-handover/1"
+        || receipt["source"] != "74d13ff92a8b992dca294efd0520756b2543c6e0"
+        || receipt["source_tree"] != "0c75ed61006b2abe24c928d72b6a854a36f8d12b"
+        || receipt["original_baseline"] != "8843ad958369913092b94f750fc32192f6eeb106"
+        || ![
+            "test_executable_sha256",
+            "test_stdout_sha256",
+            "original_peer_sha256",
+            "valkey_sha256",
+        ]
+        .into_iter()
+        .all(|key| sha(&receipt[key]))
+        || workflow["source"] != "fd45c187d80a6c58101fa7c2771f5671b185ce67"
+        || !sha(&workflow["test_stdout_sha256"])
+        || !sha(&workflow["test_executable_sha256"])
+        || result["schema"] != "g04-saved-tombstone-handover/1"
+        || result["tenant"] != "g04-workflow"
+        || result["saved_id"] != "g04-tombstone-retired"
+        || result["permanent_deadline_ms"] != -1
+        || !result["ordinary_delete_deadline_ms"]
+            .as_u64()
+            .is_some_and(|deadline| deadline > 0)
+        || ![
+            "marker_sha256",
+            "checkpoint_sha256",
+            "capsule_sha256",
+            "expiring_capsule_sha256",
+            "operator_sha256",
+        ]
+        .into_iter()
+        .all(|key| sha(&result[key]))
+        || result["capsule_sha256"] == result["expiring_capsule_sha256"]
+        || result["rollback_refusal"] != "legacy_writer_hold_saved_tombstone"
+        || result["rollback_output_created"] != false
+        || result["original_writer_admitted"] != false
+        || result["external_provider_calls"] != 0
+        || result["production_promotion"] != false
+        || ![
+            "native_create_refused",
+            "native_replay_refused",
+            "foreign_identity_unaffected",
+            "original_read_only_verified",
+            "retained_images_unchanged",
+            "original_create_negative_copy_only",
+            "expiring_create_preserved",
+            "expiring_rollback_held",
+        ]
+        .into_iter()
+        .all(|key| result[key] == true)
+    {
+        return Err("G04 saved tombstone custody or rollback hold differs".into());
+    }
+    Ok(receipt)
+}
+
 pub(super) fn verify_saved_writer_material(pins: &BTreeMap<&str, String>) -> Result<()> {
     for receipt in [
         saved_lease_writer(SAVED_LEASE_WRITER)?,
         saved_report_writer(SAVED_REPORT_WRITER)?,
         saved_event_handover(SAVED_EVENT_HANDOVER)?,
+        saved_tombstone_hold(SAVED_TOMBSTONE_HOLD)?,
     ] {
         let source_files = receipt["source_files_sha256"]
             .as_object()
@@ -1013,6 +1080,11 @@ pub(super) fn bind(census: Value, evidence: &[&Value]) -> Result<Value> {
             row["original_reader"]["reader_evidence"] = saved_event_handover(SAVED_EVENT_HANDOVER)?;
             row["remaining_acceptance"] = Value::Null;
         }
+        if id == "state.saved_tombstone" {
+            row["original_reader"]["current_gate_status"] =
+                json!("original_reader_verified_legacy_writer_held");
+            row["original_reader"]["reader_evidence"] = saved_tombstone_hold(SAVED_TOMBSTONE_HOLD)?;
+        }
         let mut references = serde_json::Map::new();
         references.insert(
             "fixture".into(),
@@ -1052,6 +1124,11 @@ mod tests {
         assert!(saved_report_writer(SAVED_LEASE_WRITER).is_err());
         assert!(saved_event_handover(SAVED_EVENT_HANDOVER).is_ok());
         assert!(saved_event_handover(SAVED_REPORT_WRITER).is_err());
+        assert!(saved_tombstone_hold(SAVED_TOMBSTONE_HOLD).is_ok());
+        assert!(saved_tombstone_hold(SAVED_EVENT_HANDOVER).is_err());
+        let mut changed_tombstone: Value = serde_json::from_slice(SAVED_TOMBSTONE_HOLD).unwrap();
+        changed_tombstone["result"]["original_writer_admitted"] = json!(true);
+        assert!(saved_tombstone_hold(&serde_json::to_vec(&changed_tombstone).unwrap()).is_err());
         let mut changed_event: Value = serde_json::from_slice(SAVED_EVENT_HANDOVER).unwrap();
         changed_event["result"]["cursor"][1] = changed_event["result"]["cursor"][0].clone();
         assert!(saved_event_handover(&serde_json::to_vec(&changed_event).unwrap()).is_err());

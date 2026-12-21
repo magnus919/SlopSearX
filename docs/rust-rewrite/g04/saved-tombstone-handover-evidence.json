@@ -1,0 +1,74 @@
+{
+  "schema": "g04-retained-saved-tombstone-handover/1",
+  "source": "74d13ff92a8b992dca294efd0520756b2543c6e0",
+  "source_tree": "0c75ed61006b2abe24c928d72b6a854a36f8d12b",
+  "source_files_sha256": {
+    "crates/ssx-infra/tests/g04_research.rs": "94810627550568ebf4db3e81c540ee014f9fd1c57950e77e6b977a9f319db49c",
+    "crates/ssx-infra/tests/support/g04_research_operator.rs": "775cb5b308bcb198c0677271d2c449b1c08d218918c4028a0c823a6409deac2d",
+    "crates/ssx-infra/tests/support/g04_workflow_operator.rs": "94029e6f9b71008a9c53140f9e22bc3aee95d4bc712f9669f11e58979b1615ee",
+    "crates/ssx-infra/tests/support/g04_saved_tombstone.rs": "8c79cacf487780a76fd3f9d4f9f79a880f19025027dd65805761a63c7d9904e0",
+    "crates/ssx-infra/tests/support/g04_persistent_valkey.rs": "5fa731b1dae3d903f202c0d484f0ec919725c43f294924a23549ab84b2c532cd",
+    "crates/ssx-infra/src/valkey/saved.rs": "d943f091387a746dd2b48ec95ef8dec3fded5161852cb8f12bf7ec9b4704e1d4",
+    "crates/ssx-infra/src/valkey/saved_scripts/transition.lua": "edcb6cdb1b9f03b69ff9aaf102c58c0b2f399fcb65ded17e6bba9165e2a39852",
+    "crates/ssx-infra/src/bin/ssx-state-migrate/main.rs": "ff8ce238ea14bc79f38ca5fa3df16d49ec7c7aba0def945339c2b12c742b7f10",
+    "crates/ssx-infra/src/bin/ssx-state-migrate/private.rs": "cb2b29ecd049ee70a213cb7dee700fb265ad1d40b1d6915d3344c079bfd5af03",
+    "crates/ssx-infra/src/bin/ssx-state-migrate/workflows.rs": "5f5905c731ed97064413143292710b635c39cee61dd5ed3744ad784f5945efc0",
+    "crates/ssx-infra/src/bin/ssx-state-migrate/workflow_acknowledgements.rs": "e1a5b8d41710afd00d3a47df5a31e247cc5849cc89a9ad5f8793c32afc4e37b3",
+    "slopsearx/saved_store.py": "9e3d03577d6721a5ef46e19b872b1c8744471e167e305130b48db582bd0006df",
+    "slopsearx/saved_models.py": "0a9fc0864b414a0a27b29509e2da3006b44976e94716c56a837559fe553d0593",
+    "slopsearx/saved_events.py": "83a389ac5895fa0b9f8311d846e31d01533e639ea73c09f80838dc674da4b4b9",
+    "slopsearx/artifacts.py": "61aad828f61008623cc23d57b3a51c2c40e591ebfeece8c4065ec9d5a7470678"
+  },
+  "original_baseline": "8843ad958369913092b94f750fc32192f6eeb106",
+  "original_peer_sha256": "38fb821a906cc5d6b7d49fb46f75d0a66064d6774db99fdefacf8306dc169687",
+  "test_executable_sha256": "0f07e4a516b49d21e59aa2d75149fb0cb472771a41cbaec2990f487d51ecc5be",
+  "test_stdout_sha256": "5041e5f7341feb9dcf8f95d9fa1ebd513e376f9bb3016c939e8180cad3763f07",
+  "valkey_sha256": "810015ba337b8efbd63f1f566715bd509a529d07e154519c17922b41cce2c496",
+  "network": {
+    "external_ip_connect_denied": {
+      "192.0.2.1/tcp": "EPERM",
+      "192.0.2.1/udp": "EPERM",
+      "2001:db8::1/tcp": "EPERM",
+      "2001:db8::1/udp": "EPERM"
+    },
+    "loopback_tcp": true,
+    "unix_socket": true
+  },
+  "saved_workflow_requalification": {
+    "source": "fd45c187d80a6c58101fa7c2771f5671b185ce67",
+    "test_executable_sha256": "3f5765769164e4bdee397ad6dabf440446f90982daaefa8420387fb359f76fac",
+    "test_stdout_sha256": "dbcf8e0876adc2dfdf864b7d867099e766fa2edaa09b5d33f67a38074f4a1b68"
+  },
+  "result": {
+    "capsule_sha256": "9158f77b67d4c551d2baf721114fa5c26dd0b24453d4666c696d151463484a53",
+    "checkpoint_sha256": "5c41df7a78eea003c18c0be13a75ee0236065b64b761d0e7f92709034acde65d",
+    "expiring_capsule_sha256": "74d3858427cc341ecaeaeb89b99464cdce3f81ca933c8cf119382048df13b6fe",
+    "expiring_create_preserved": true,
+    "expiring_rollback_held": true,
+    "external_provider_calls": 0,
+    "foreign_identity_unaffected": true,
+    "generations": [
+      "7e31d988b6f55baddd41dda0fe220739ae0ed60c",
+      "71ddf419790471f03646a591aeb01ecff6be8145",
+      "339be289622ceff4ee3769bb18128f4f027a8a7e",
+      "456cbfd3d052b4d59a0019879b328a8a51fea451",
+      "2e384f89de99f232f939fee8c2892ea5372b1aa7"
+    ],
+    "marker_sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b",
+    "native_create_refused": true,
+    "native_replay_refused": true,
+    "operator_sha256": "4175045b8e19ee2ffe0e7cdfd1e13512c4896eb16fcc443414b0a793d19029a5",
+    "ordinary_delete_deadline_ms": 1797885738001,
+    "original_create_negative_copy_only": true,
+    "original_read_only_verified": true,
+    "original_writer_admitted": false,
+    "permanent_deadline_ms": -1,
+    "production_promotion": false,
+    "retained_images_unchanged": true,
+    "rollback_output_created": false,
+    "rollback_refusal": "legacy_writer_hold_saved_tombstone",
+    "saved_id": "g04-tombstone-retired",
+    "schema": "g04-saved-tombstone-handover/1",
+    "tenant": "g04-workflow"
+  }
+}
