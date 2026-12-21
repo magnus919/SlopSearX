@@ -35,9 +35,10 @@ if raw and #raw > 4194304 then return {-5, ''} end
 if #ARGV[5] > 4194304 then return {-5, ''} end
 local retained_path = mode == 'update' or mode == 'delete' or mode == 'renew' or mode == 'release'
 if retained_path and raw and raw ~= ARGV[4] then return {-2, ''} end
--- Duplicate creation publishes no authority. Repair validates this key with all
--- other scanned definitions rather than treating its placeholder ID specially.
-if mode == 'create' and raw then return {0, ''} end
+-- An existing definition or a retained persistent deletion reserves this ID.
+-- Refuse before quota repair or any other write; finite deletions keep their
+-- existing lifetime and creation semantics.
+if mode == 'create' and (raw or redis.call('PTTL', KEYS[8]) == -1) then return {0, ''} end
 local current = mode ~= 'repair' and raw and record(raw, KEYS[1], retained_path and raw == ARGV[4]) or nil
 if mode ~= 'repair' and raw and (not current or current.tenant ~= tenant or current.search_id ~= id) then return {-4, ''} end
 if mode == 'create' or mode == 'repair' then
