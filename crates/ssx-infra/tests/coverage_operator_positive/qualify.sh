@@ -100,8 +100,10 @@ test -x "$node"
 # The Cargo binaries remain under the read-only root. The fixture tree is the
 # only writable bind here and supplies the negative executable-mount control.
 # Root changes only the disposable network before dropping all capabilities.
-fixture_status=0
-timeout --kill-after=10s 25m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
+run_protected_fixtures() {
+  local limit=$1
+  shift
+  timeout --kill-after=10s "$limit" sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
   host_netns=$1
   uid=$2
   gid=$3
@@ -121,8 +123,19 @@ timeout --kill-after=10s 25m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
   for name in "$@"; do
     "$test_bin" --exact "$name" --ignored --test-threads=1 --show-output
   done
-' bash "$test_bin" "${#refusal_cases[@]}" "${refusal_cases[@]}" "$test_name" "${live_cases[@]}" "${composed_cases[@]}" "positive::grader_host::shipped_grader_uses_one_shot_synthetic_host_with_terminal_controls" |
+' bash "$test_bin" "$@"
+}
+
+fixture_status=0
+run_protected_fixtures 25m "${#refusal_cases[@]}" "${refusal_cases[@]}" "$test_name" "${live_cases[@]}" "${composed_cases[@]}" "positive::grader_host::shipped_grader_uses_one_shot_synthetic_host_with_terminal_controls" |
   tee "$evidence/test.log" || fixture_status=$?
+
+# Keep the existing profile suite's cumulative budget and independently bound
+# the new signed-controller grading case.
+frozen_grader_test=positive::shipped_frozen_stage_closes_blinded_grades_with_synthetic_peers
+frozen_grader_status=0
+run_protected_fixtures 15m 0 "$frozen_grader_test" |
+  tee "$evidence/frozen-grader-test.log" || frozen_grader_status=$?
 grader_proof="$test_root/retained/O08-synthetic-grader.json"
 if test -s "$grader_proof"; then
   cp "$grader_proof" "$evidence/"
@@ -161,6 +174,10 @@ done
 if (( fixture_status )); then
   exit "$fixture_status"
 fi
+if (( frozen_grader_status )); then
+  exit "$frozen_grader_status"
+fi
+test "$(grep -Fxc "test $frozen_grader_test ... ok" "$evidence/frozen-grader-test.log")" = 1
 for name in "${refusal_cases[@]}"; do
   test "$(grep -Fxc "test $name ... ok" "$evidence/test.log")" = 1
 done
