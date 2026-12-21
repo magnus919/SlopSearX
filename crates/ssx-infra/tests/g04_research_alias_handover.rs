@@ -1,6 +1,9 @@
 //! Reconcile every fixture alias against original and native research job authority.
 #![cfg(unix)]
 
+#[path = "support/g04_research_alias_lifecycle.rs"]
+mod lifecycle;
+
 #[allow(dead_code)]
 #[path = "support/g04_persistent_valkey.rs"]
 mod persistence;
@@ -206,19 +209,23 @@ impl Case {
 }
 
 fn original(server: &Store<'_>, case: Case, action: &str, proposal: Option<&ResearchJob>) -> Value {
+    let body = proposal.map_or(String::new(), |job| {
+        ssx_json::to_string(&job.to_payload().unwrap()).unwrap()
+    });
+    original_raw(server, case, action, &body)
+}
+
+fn original_raw(server: &Store<'_>, case: Case, action: &str, body: &str) -> Value {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let peer = std::env::var_os("G04_ORIGINAL_RESEARCH_ALIAS_PEER").expect("original peer path");
     let expected = std::env::var("G04_ORIGINAL_RESEARCH_ALIAS_PEER_SHA256").expect("peer digest");
     assert_eq!(hash(&fs::read(&peer).unwrap()), expected);
-    let body = proposal.map_or(String::new(), |job| {
-        ssx_json::to_string(&job.to_payload().unwrap()).unwrap()
-    });
     let output = Command::new(std::env::var_os("G04_ORIGINAL_PYTHON").expect("original Python"))
         .args(["-I", "-B"])
         .arg(peer)
         .arg(root.canonicalize().unwrap())
         .arg(server.socket())
-        .args([case.tenant, case.job, case.alias, action, &body])
+        .args([case.tenant, case.job, case.alias, action, body])
         .output()
         .unwrap();
     assert!(
@@ -618,11 +625,12 @@ async fn research_job_and_alias_authority() {
             .all(|(key, image)| after_probe[key] == *image)
     );
     drop(stale_copy);
+    let lifecycle = lifecycle::rehearse(&binary, &workspace, &complete).await;
 
     println!(
         "G04_RESEARCH_ALIAS_AUTHORITY {}",
         json!({
-            "schema":"g04-research-alias-authority/1","rows":rows,"conflicts":conflicts,
+            "schema":"g04-research-alias-authority/1","rows":rows,"conflicts":conflicts,"lifecycle":lifecycle,
             "generations":[original_generation,native_generation,restarted_generation,rollback_generation,original_replay_generation],
             "original_checkpoint_sha256":workspace.sha("original.rdb"),
             "latest_checkpoint_sha256":hash(&latest),"rollback_capsule_sha256":rollback_digest,
