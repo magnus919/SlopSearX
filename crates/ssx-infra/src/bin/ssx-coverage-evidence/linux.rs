@@ -28,7 +28,7 @@ const RESERVATION_SCHEMA: &str = "slopsearx-o08-selector-reservation/1";
 const BUNDLE_SCHEMA: &str = "slopsearx-o08-selector-receipt-bundle/1";
 const METADATA_LIMIT: usize = 64 * 1024;
 const RECEIPT_LIMIT: usize = 4 * 1024 * 1024;
-const USAGE: &str = "Usage: ssx-coverage-evidence audit-method-locks --checkout PATH\n       ssx-coverage-evidence evaluate-stage --manifest PATH --manifest-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA [--grader-keys PATH --grader-keys-sha256 SHA]\n       ssx-coverage-evidence finalize-evaluation --manifest PATH --manifest-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA\n       ssx-coverage-evidence read-historical-finalization --manifest PATH --manifest-sha256 SHA\n       ssx-coverage-evidence issue --reservation PATH --reservation-sha256 SHA --bundle NEW_DIR\n       ssx-coverage-evidence verify --reservation PATH --reservation-sha256 SHA --bundle DIR --observation-sha256 SHA\n       ssx-coverage-evidence run-acquisition --reservation PATH --reservation-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA --bundle NEW_DIR\n       ssx-coverage-evidence verify-acquisition --reservation PATH --reservation-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA --bundle DIR --observation-sha256 SHA --settlement PATH --settlement-sha256 SHA\n       ssx-coverage-evidence run-frozen-stage --reservation PATH --reservation-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA --bundle NEW_DIR\n       ssx-coverage-evidence verify-frozen-stage --reservation PATH --reservation-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA --bundle DIR --observation-sha256 SHA --observer-key PATH --observer-key-sha256 SHA --settlement PATH --settlement-sha256 SHA";
+const USAGE: &str = "Usage: ssx-coverage-evidence audit-method-locks --checkout PATH\n       ssx-coverage-evidence evaluate-stage --manifest PATH --manifest-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA [--grader-keys PATH --grader-keys-sha256 SHA]\n       ssx-coverage-evidence finalize-evaluation --manifest PATH --manifest-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA\n       ssx-coverage-evidence read-historical-finalization --manifest PATH --manifest-sha256 SHA\n       ssx-coverage-evidence verify-host-transcript --manifest PATH --manifest-sha256 SHA\n       ssx-coverage-evidence prepare-answer-packets --manifest PATH --manifest-sha256 SHA --bundle NEW_DIR\n       ssx-coverage-evidence prepare-reference-packets --manifest PATH --manifest-sha256 SHA --bundle NEW_DIR\n       ssx-coverage-evidence prepare-grader-handoff --manifest PATH --manifest-sha256 SHA --bundle NEW_DIR\n       ssx-coverage-evidence seal-grader-handoff --manifest PATH --manifest-sha256 SHA\n       ssx-coverage-evidence verify-grader-handoff --manifest PATH --manifest-sha256 SHA\n       ssx-coverage-evidence run-synthetic-grader --manifest PATH --manifest-sha256 SHA --bundle NEW_DIR\n       ssx-coverage-evidence issue --reservation PATH --reservation-sha256 SHA --bundle NEW_DIR\n       ssx-coverage-evidence verify --reservation PATH --reservation-sha256 SHA --bundle DIR --observation-sha256 SHA\n       ssx-coverage-evidence run-acquisition --reservation PATH --reservation-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA --bundle NEW_DIR\n       ssx-coverage-evidence verify-acquisition --reservation PATH --reservation-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA --bundle DIR --observation-sha256 SHA --settlement PATH --settlement-sha256 SHA\n       ssx-coverage-evidence run-frozen-stage --reservation PATH --reservation-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA --bundle NEW_DIR\n       ssx-coverage-evidence verify-frozen-stage --reservation PATH --reservation-sha256 SHA --issuer-key PATH --issuer-key-sha256 SHA --bundle DIR --observation-sha256 SHA --observer-key PATH --observer-key-sha256 SHA --settlement PATH --settlement-sha256 SHA";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -370,11 +370,26 @@ async fn verify(context: &Context, root: &Path, observation_pin: &str) -> Result
     }))
 }
 
+pub(crate) fn verify_synthetic_namespace(expected: &str) -> Result<()> {
+    acquisition::loopback_namespace(expected)
+}
+
 pub(super) fn main() -> Result<()> {
     let args = std::env::args_os().skip(1).collect::<Vec<OsString>>();
     if args == ["--help"] {
         println!("{USAGE}");
         return Ok(());
+    }
+    if let [command, mode, response, pin] = args.as_slice()
+        && command == "__synthetic-grader-peer"
+    {
+        return super::evaluation::synthetic_grader_peer(
+            mode.to_str().ok_or(USAGE)?,
+            Pin {
+                path: PathBuf::from(response),
+                sha256: pin.to_str().ok_or(USAGE)?.to_owned(),
+            },
+        );
     }
     let (verb, args) = args.split_first().ok_or(USAGE)?;
     let (options, rest) = args.as_chunks::<2>();
@@ -391,7 +406,14 @@ pub(super) fn main() -> Result<()> {
         command @ ("audit-method-locks"
         | "evaluate-stage"
         | "finalize-evaluation"
-        | "read-historical-finalization"),
+        | "read-historical-finalization"
+        | "verify-host-transcript"
+        | "prepare-answer-packets"
+        | "prepare-reference-packets"
+        | "prepare-grader-handoff"
+        | "seal-grader-handoff"
+        | "verify-grader-handoff"
+        | "run-synthetic-grader"),
     ) = verb.to_str()
     {
         let result = super::evaluation::dispatch(command, &flags)?;

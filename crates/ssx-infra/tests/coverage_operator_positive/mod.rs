@@ -14,6 +14,7 @@ mod custodian;
 mod evaluation;
 mod evidence;
 mod frozen_settlement;
+mod grader_host;
 mod live_profiles;
 mod native_evaluation;
 mod verify;

@@ -121,8 +121,12 @@ timeout --kill-after=10s 25m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
   for name in "$@"; do
     "$test_bin" --exact "$name" --ignored --test-threads=1 --show-output
   done
-' bash "$test_bin" "${#refusal_cases[@]}" "${refusal_cases[@]}" "$test_name" "${live_cases[@]}" "${composed_cases[@]}" |
+' bash "$test_bin" "${#refusal_cases[@]}" "${refusal_cases[@]}" "$test_name" "${live_cases[@]}" "${composed_cases[@]}" "positive::grader_host::shipped_grader_uses_one_shot_synthetic_host_with_terminal_controls" |
   tee "$evidence/test.log" || fixture_status=$?
+grader_proof="$test_root/retained/O08-synthetic-grader.json"
+if test -s "$grader_proof"; then
+  cp "$grader_proof" "$evidence/"
+fi
 # Keep the completed O08 proof even if a later fixture case fails.
 if test "$(grep -Fxc "test $test_name ... ok" "$evidence/test.log")" = 1; then
   o08="$test_root/retained/O08-selector-evidence"
