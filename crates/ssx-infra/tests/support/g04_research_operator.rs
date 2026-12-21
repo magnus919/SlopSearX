@@ -1,6 +1,4 @@
 //! Process-level qualification of the installed-command shape, using only private state.
-#[path = "g04_research_aliases.rs"]
-mod aliases;
 #[path = "g04_mixed_operator.rs"]
 mod mixed;
 #[path = "g04_persistent_valkey.rs"]

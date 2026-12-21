@@ -1,12 +1,139 @@
 //! Reconcile every fixture alias against original and native research job authority.
-use super::{Binary, Store, Tokens, Workspace, fixture_job, hash, retained, server_time, ttl};
+#![cfg(unix)]
+
+#[allow(dead_code)]
+#[path = "support/g04_persistent_valkey.rs"]
+mod persistence;
+#[allow(dead_code)]
+#[path = "support/g04_research_rollback.rs"]
+mod rollback;
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use persistence::{Binary, Store, checkpoint_hex, sha256 as hash};
+use rollback::retained;
 use serde_json::{Value, json};
-use ssx_domain::{AttemptId, JobId, TenantId, research::ResearchJob};
-use ssx_infra::valkey::{
-    Ownership, keys,
-    research::{Error, JobRead, ResearchStore},
+use ssx_domain::{
+    AttemptId, JobId, LeaseToken, TenantId, WallClockTimestamp, research::ResearchJob,
 };
-use std::{collections::BTreeMap, fs, path::Path, process::Command};
+use ssx_infra::valkey::{
+    Ownership, TokenSource, keys,
+    research::{Error, JobRead, NATIVE_RESEARCH_CEILINGS, ResearchStore},
+};
+use std::{
+    collections::BTreeMap,
+    fs::{self, DirBuilder, OpenOptions},
+    io::Write,
+    num::NonZeroU64,
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+struct Workspace(PathBuf);
+
+impl Workspace {
+    fn new() -> Self {
+        let base = PathBuf::from(std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT").unwrap());
+        let mut nonce = [0_u8; 5];
+        aws_lc_rs::rand::fill(&mut nonce).unwrap();
+        let path = base.join(format!("ra-{}", checkpoint_hex(&nonce)));
+        DirBuilder::new().mode(0o700).create(&path).unwrap();
+        Self(path.canonicalize().unwrap())
+    }
+
+    fn read(&self, name: &str) -> Vec<u8> {
+        fs::read(self.0.join(name)).unwrap()
+    }
+
+    fn sha(&self, name: &str) -> String {
+        hash(&self.read(name))
+    }
+
+    fn write(&self, name: &str, bytes: &[u8]) {
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(self.0.join(name))
+            .unwrap()
+            .write_all(bytes)
+            .unwrap();
+    }
+
+    fn invoke(&self, action: &str, input: &str, remaining: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_ssx-state-migrate"))
+            .env_clear()
+            .arg(action)
+            .arg(&self.0)
+            .arg(std::env::var_os("SLOPSEARX_TEST_VALKEY_SERVER").unwrap())
+            .arg(std::env::var("SLOPSEARX_TEST_VALKEY_SERVER_SHA256").unwrap())
+            .arg(input)
+            .arg(self.sha(input))
+            .args(remaining)
+            .output()
+            .unwrap()
+    }
+
+    fn run(&self, action: &str, input: &str, remaining: &[&str]) {
+        let output = self.invoke(action, input, remaining);
+        assert!(
+            output.status.success(),
+            "{action} on {input}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result["authority"], "offline_nonpromoting");
+    }
+
+    fn refused(&self, action: &str, input: &str, remaining: &[&str], reason: &str) {
+        let output = self.invoke(action, input, remaining);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stderr).unwrap(),
+            json!({
+                "status":"refused","reason":reason
+            })
+        );
+    }
+
+    fn reopen<'a>(&self, binary: &'a Binary, name: &str) -> Store<'a> {
+        let capsule: Value = serde_json::from_slice(&self.read(name)).unwrap();
+        let checkpoint = STANDARD
+            .decode(capsule["checkpoint_base64"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(capsule["checkpoint_sha256"], hash(&checkpoint));
+        Store::start(binary, Some(&checkpoint))
+    }
+}
+
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).expect("retire private research alias workspace");
+    }
+}
+
+struct Tokens(&'static str);
+
+impl TokenSource<JobId> for Tokens {
+    fn next_token(&mut self) -> LeaseToken<JobId> {
+        LeaseToken::new(self.0).unwrap()
+    }
+}
+
+fn server_time(connection: &mut redis::Connection) -> WallClockTimestamp {
+    let (seconds, micros): (u64, u64) = redis::cmd("TIME").query(connection).unwrap();
+    WallClockTimestamp::new(seconds as f64 + micros as f64 / 1_000_000.0).unwrap()
+}
+
+fn fixture_job(tenant: &str, id: &str, alias: &str, now: WallClockTimestamp) -> ResearchJob {
+    ResearchJob::from_payload(ssx_json::json!({
+        "job_id":id,"tenant":tenant,"question":"isolated research alias fixture","strategy":"broad",
+        "created_at":now.seconds(),"deadline":now.seconds()+600.0,"idempotency_key":alias,
+        "queries":[{"index":0,"query":"offline fixture","intent":"general","engines":["fixture"]}]
+    }))
+    .unwrap()
+}
 
 const FORBIDDEN: &str = "forbidden.capsule";
 
@@ -219,7 +346,7 @@ async fn research_job_and_alias_authority() {
             .claim(
                 &id,
                 "fixture-before-stop",
-                ttl(60),
+                NonZeroU64::new(60).unwrap(),
                 &mut Tokens("alias-reservation-before-stop"),
                 now,
                 || AttemptId::new("unused-recovery-id").unwrap(),
@@ -229,6 +356,7 @@ async fn research_job_and_alias_authority() {
             .unwrap();
         let reserved = store
             .mutate(&id, &owner.token, |job| {
+                job.initialize_budget(NATIVE_RESEARCH_CEILINGS)?;
                 assert!(job.reserve_attempt(
                     0,
                     AttemptId::new("unknown-alias-reservation")?,
@@ -264,7 +392,7 @@ async fn research_job_and_alias_authority() {
             .claim(
                 &id,
                 "fixture-after-restart",
-                ttl(60),
+                NonZeroU64::new(60).unwrap(),
                 &mut Tokens("alias-reservation-after-restart"),
                 now,
                 || AttemptId::new("unused-recovery-id").unwrap(),
