@@ -878,10 +878,10 @@ fn saved_event_handover(bytes: &[u8]) -> Result<Value> {
     else {
         return Err("G04 saved event handover must retain three ordered cursors".into());
     };
-    if digest(bytes) != "de621943e28f579f460079418bb22c185a351de74bea3360f6d22dcdd48195de"
+    if digest(bytes) != "548100e74abdf1f114992ebc6757336061d4059891a30117ba1d66d67f44bbef"
         || receipt["schema"] != "g04-retained-saved-event-handover/1"
-        || receipt["source"] != "b81e9ca91f601fed7cbbc8a6036513501d5f7b1e"
-        || receipt["source_tree"] != "361c484f554971649a71b94e3bb27ff75671a0aa"
+        || receipt["source"] != "fe531a2ea9fff8e9febf3db2d4c8178a8085f1b0"
+        || receipt["source_tree"] != "2dcfb8f3c92eec33320b2b72b5aee8821fc20b99"
         || receipt["original_baseline"] != "8843ad958369913092b94f750fc32192f6eeb106"
         || ![
             "test_executable_sha256",
@@ -901,9 +901,14 @@ fn saved_event_handover(bytes: &[u8]) -> Result<Value> {
         || !sha(&result["checkpoint_sha256"])
         || !sha(&result["rollback_checkpoint_sha256"])
         || result["checkpoint_sha256"] == result["rollback_checkpoint_sha256"]
-        || !result["ack_deadline_ms"]
+        || result["ack_deadline_ms"]
             .as_u64()
-            .is_some_and(|deadline| deadline > 0)
+            .zip(result["refreshed_ack_deadline_ms"].as_u64())
+            .is_none_or(|(initial, refreshed)| initial == 0 || refreshed <= initial)
+        || result["consumer_horizon_before"]
+            .as_f64()
+            .zip(result["consumer_horizon_after"].as_f64())
+            .is_none_or(|(initial, refreshed)| initial <= 0.0 || refreshed <= initial)
         || result["projection_writes"] != 1
         || result["projection_retry_writes"] != 0
         || result["external_provider_calls"] != 0
@@ -915,6 +920,7 @@ fn saved_event_handover(bytes: &[u8]) -> Result<Value> {
             "lagging_ack_monotonic",
             "expired_ack_refused",
             "foreign_tenant_empty",
+            "foreign_ack_refused",
         ]
         .into_iter()
         .all(|key| result[key] == true)

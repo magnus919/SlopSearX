@@ -204,10 +204,12 @@ A retry of the projection writes nothing.
 
 The original and native readers agree on the resumed event and its public and
 redacted representations. Trimming the oldest entry simulates the retained
-stream boundary. Both readers report the gap, the original writer refuses the
-expired cursor, and a foreign tenant sees an empty stream. Before the trim, an
-original acknowledgement retry at the older cursor keeps the newer position
-while refreshing the legacy expiry and consumer horizon.
+stream boundary. Both readers return the same gap metadata and retained
+events. Both writers refuse the expired cursor. A foreign tenant sees an empty
+stream and cannot acknowledge the source tenant's cursor through either writer.
+Before the trim, the original acknowledgement retry keeps the newer position
+and the native deadline while extending the legacy deadline and consumer
+horizon.
 
 Run the rehearsal after verifying the pinned original Python sources and
 private peer. Supply the peer path and digest as `G04_ORIGINAL_EVENT_PEER`

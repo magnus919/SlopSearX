@@ -1,9 +1,9 @@
 {
   "schema": "g04-retained-saved-event-handover/1",
-  "source": "b81e9ca91f601fed7cbbc8a6036513501d5f7b1e",
-  "source_tree": "361c484f554971649a71b94e3bb27ff75671a0aa",
+  "source": "fe531a2ea9fff8e9febf3db2d4c8178a8085f1b0",
+  "source_tree": "2dcfb8f3c92eec33320b2b72b5aee8821fc20b99",
   "source_files_sha256": {
-    "crates/ssx-infra/tests/g04_saved_events.rs": "78d12096b3b935b35ac60ef090cfbaf3fbd8ca475bf9ce4997b73f5d79bb1bc6",
+    "crates/ssx-infra/tests/g04_saved_events.rs": "9d4ae41cf22d11e6e220822b776a1c72fb9d99df3264b549774ca2d1aca130ab",
     "crates/ssx-infra/tests/support/g04_persistent_valkey.rs": "5fa731b1dae3d903f202c0d484f0ec919725c43f294924a23549ab84b2c532cd",
     "crates/ssx-infra/tests/support/g04_saved_projection.rs": "bd9689837a2f46e2960916cdae477de3fc3371d45ce43c18456915f0b10ca921",
     "crates/ssx-infra/src/valkey/saved.rs": "d943f091387a746dd2b48ec95ef8dec3fded5161852cb8f12bf7ec9b4704e1d4",
@@ -22,8 +22,8 @@
   },
   "original_baseline": "8843ad958369913092b94f750fc32192f6eeb106",
   "original_peer_sha256": "4e52a961aa2ffee1fbd8f320c59198f41d927eb675ddb55c1afb82b7c624d553",
-  "test_executable_sha256": "6cd27cef04e0e97ad4c64c8143e78592e5888c3261393af6fe9be05f45af7c20",
-  "test_stdout_sha256": "ae61d31fa2f2d7bbb42491a4bbf55653e42c6f6cd7419e1674f6b37649afa5b9",
+  "test_executable_sha256": "f9b44741729bbaf3d39c3079a7dfdd158a970a6b7fa5f413fc4b8dc7b22cb31e",
+  "test_stdout_sha256": "47f1ab4f306927ec7da633cd87d1a7d692a3e2237cec9bb31ee935cb72c0c43e",
   "valkey_sha256": "810015ba337b8efbd63f1f566715bd509a529d07e154519c17922b41cce2c496",
   "network": {
     "external_ip_connect_denied": {
@@ -40,25 +40,29 @@
     "tenant": "g04-workspace",
     "consumer": "g04-reader",
     "generations": [
-      "8b776eb5595eceba398022b0d7458f768fd05896",
-      "15f6d23338409361b435deacfb03b66f0fb1ffb1",
-      "95d2835c17a4f4761a5bb4af9bb7ccbacdc69f38",
-      "cc6ed7e8a854a540b8d7de2e52becfe187adb4bb"
+      "2524cb5b73cffb3a796668c9b2097dcda2d3bed4",
+      "bb09c38c240d0c23e10a5d3fa56de2878a04cafa",
+      "e03742bd9363d8e72377be5d244db217a8846f07",
+      "95a9f4deb1bfc60245e44697dd17cee5770963fd"
     ],
-    "checkpoint_sha256": "fecd551faf75e53e0085c5b959012f58813a015a65636358e97ae35a29f75ad8",
-    "rollback_checkpoint_sha256": "ebb7eca240ab94044b1734fe2d856d242fa843b583113256017b310cb4d7934d",
+    "checkpoint_sha256": "8077d80acef030beeefab394c174f5dd4cc87aa5fc4ad5d860f9340220a7a057",
+    "rollback_checkpoint_sha256": "15e7164fee39e97c395096edf2e4107ba25ada621d9ee2937e52fbf73afa7b2b",
     "cursor": [
-      "1797858671968-0",
-      "1797858671974-0",
-      "1797858671979-0"
+      "1797859055872-0",
+      "1797859055878-0",
+      "1797859055883-0"
     ],
-    "ack_deadline_ms": 1798463772335,
+    "ack_deadline_ms": 1798464156189,
+    "refreshed_ack_deadline_ms": 1798464157220,
+    "consumer_horizon_before": 1798464156.189326,
+    "consumer_horizon_after": 1798464157.220541,
     "original_native_replay": true,
     "original_native_redaction": true,
     "original_native_gap": true,
     "lagging_ack_monotonic": true,
     "expired_ack_refused": true,
     "foreign_tenant_empty": true,
+    "foreign_ack_refused": true,
     "projection_writes": 1,
     "projection_retry_writes": 0,
     "external_provider_calls": 0,
