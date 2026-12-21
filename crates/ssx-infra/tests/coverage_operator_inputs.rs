@@ -1711,20 +1711,31 @@ fn offline_stage_process_rejects_pinned_invalid_fixture_before_output_creation()
     fs::write(&fixture_path, fixture).unwrap();
     let fixture_pin = sha256(fixture);
     let output = scratch.0.join("offline-output");
-    let result = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"))
-        .args(["replay-registered-frozen-stage", "--config"])
-        .arg(&config)
-        .args(["--config-sha256", &config_pin, "--checkout"])
-        .arg(repository_root())
-        .args(["--fixture"])
-        .arg(&fixture_path)
-        .args(["--fixture-sha256", &fixture_pin, "--output-directory"])
-        .arg(&output)
-        .output()
-        .unwrap();
+    let command = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ssx-coverage-replay"));
+        command
+            .args(["replay-registered-frozen-stage", "--config"])
+            .arg(&config)
+            .args(["--config-sha256", &config_pin, "--checkout"])
+            .arg(repository_root())
+            .args(["--fixture"])
+            .arg(&fixture_path)
+            .args(["--fixture-sha256", &fixture_pin, "--output-directory"])
+            .arg(&output);
+        command
+    };
+    let result = command().output().unwrap();
     assert!(!result.status.success());
     assert!(
         String::from_utf8_lossy(&result.stderr).contains("offline stage fixture schema invalid")
+    );
+    assert!(!output.exists());
+
+    let result = command().args(["--transport", "live"]).output().unwrap();
+    assert!(!result.status.success());
+    assert!(result.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("usage: replay-registered-frozen-stage")
     );
     assert!(!output.exists());
 }

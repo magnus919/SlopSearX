@@ -99,7 +99,14 @@ test('all reviewed coverage rows preserve the exact A06 assertion spans', () => 
   const original = fixture('a06/source-regression-inventory.json').cross_surface_handoffs
     .filter((row) => row.owner === 'O05');
   assert.equal(original.length, 201);
-  assert.equal(map.reviews.length, 12);
+  assert.equal(map.reviews.length, 44);
+  const o07 = fixture('o07/o07-command-evidence-ledger.json');
+  const registered = read('crates/xtask/src/o07.rs').toString('utf8');
+  for (const selector of Object.values(map.selectors).filter(({ plan }) => plan === 'O07')) {
+    assert.ok(o07.entries.some((entry) => entry.required_o07_tests.some(({ name, source, target }) =>
+      name === selector.name && source === selector.path && target === selector.target)), selector.name);
+    assert.equal(registered.split('"' + selector.name + '"').length, 2, selector.name);
+  }
   assert.equal(new Set(map.reviews.map((row) => row.source)).size, map.reviews.length);
   const sha = (raw) => createHash('sha256').update(raw).digest('hex');
   const gitBlob = (raw) => createHash('sha1').update('blob ' + raw.length + '\0').update(raw).digest('hex');
@@ -110,10 +117,12 @@ test('all reviewed coverage rows preserve the exact A06 assertion spans', () => 
     assert.ok(item);
     const raw = read(item.path);
     assert.equal(gitBlob(raw), row.source_git_blob);
-    assert.equal(originalHandoffDigest(raw, item.line, item.end_line), item.function_sha256);
+    const span = row.source_span ?? { start: item.line, end: item.end_line };
+    assert.equal(span.end - span.start, item.end_line - item.line, row.source);
+    assert.equal(originalHandoffDigest(raw, span.start, span.end), item.function_sha256, row.source);
     const changed = raw.toString('utf8').split('\n');
-    changed[item.line] += ' # changed';
-    assert.notEqual(originalHandoffDigest(Buffer.from(changed.join('\n')), item.line, item.end_line), item.function_sha256);
+    changed[span.start] += ' # changed';
+    assert.notEqual(originalHandoffDigest(Buffer.from(changed.join('\n')), span.start, span.end), item.function_sha256);
     const selector = map.selectors[row.selector];
     const source = read(selector.path);
     assert.equal(sha(source), selector.sha256);
@@ -132,7 +141,7 @@ test('all reviewed coverage rows preserve the exact A06 assertion spans', () => 
 test('coverage joins require the exact command, tested source and selected passing case', () => {
   const sha = (raw) => createHash('sha256').update(raw).digest('hex');
   const file = { sha256: sha('current bytes'), git_blob: '3'.repeat(40) };
-  const selector = { plan: 'O07', name: 'replays_original_classification', path: 'crates/fixture.rs', sha256: file.sha256 };
+  const selector = { plan: 'O07', target: 'integration:coverage_engine_replay', name: 'replays_original_classification', path: 'crates/fixture.rs', sha256: file.sha256 };
   const complete = 'test ' + selector.name + ' ... ok';
   const terminal = 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s';
   const execution = { program: 'cargo', args: ['test', '--locked', '--offline', '-p', 'ssx-infra', '--test', 'coverage_engine_replay'],
@@ -160,6 +169,16 @@ test('coverage joins require the exact command, tested source and selected passi
     assert.throws(() => coverageExecution(changed, selector, file));
   }
   assert.throws(() => coverageExecution(evidence, selector, { ...file, sha256: sha('substitute') }), /source drift/);
+
+  const other = structuredClone(evidence);
+  other.O07.data.commands[0].args[6] = 'ssx-coverage-replay';
+  other.O07.data.commands[0].args[5] = '--bin';
+  other.O07.data.commands[1].O07_selected_test_target.target = 'bin:ssx-coverage-replay';
+  assert.equal(coverageExecution(other, { ...selector, target: 'bin:ssx-coverage-replay' }, file).target,
+    'bin:ssx-coverage-replay');
+  assert.throws(() => coverageExecution(other, selector, file), /coverage cargo command/);
+  assert.throws(() => coverageExecution(other, { ...selector, target: 'bin:../ssx-coverage-replay' }, file),
+    /invalid O07 coverage target/);
 
   const unit = structuredClone(evidence);
   unit.O08 = unit.O07;

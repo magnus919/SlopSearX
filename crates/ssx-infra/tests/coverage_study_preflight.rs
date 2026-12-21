@@ -90,8 +90,167 @@ fn native_study_preflight_checks_pinned_python_fixture_and_resealed_mutations() 
     assert_eq!(prepared["fresh_execution_authorized"], false);
     assert_eq!(prepared["acquisition_calls"], 26);
     assert_eq!(prepared["scraper_calls"], 13);
+    assert_eq!(prepared["health_calls"], 1);
+    assert_eq!(prepared["selector_input_map_required"], false);
+    assert!(prepared.get("clock").is_none());
+    assert!(prepared.get("permit").is_none());
     assert_eq!(prepared["operation_ids"].as_array().unwrap().len(), 39);
     assert!(!run(FIXTURE, &"0".repeat(64)).status.success());
+
+    let operations = prepared["operation_ids"].as_array().unwrap();
+    let repeat_ordinals: std::collections::BTreeSet<_> = operations
+        .iter()
+        .filter_map(|id| id.as_str().unwrap().split_once("-repeat-"))
+        .map(|(prefix, _)| prefix.strip_prefix("research-").unwrap())
+        .collect();
+    assert_eq!(
+        repeat_ordinals,
+        std::collections::BTreeSet::from(["01", "04", "07", "08"])
+    );
+    assert_eq!(
+        operations
+            .iter()
+            .filter(|id| id.as_str().unwrap().starts_with("navigation-"))
+            .count(),
+        5
+    );
+    assert!(operations.len() <= 44);
+
+    let fixture_value: Value = serde_json::from_slice(FIXTURE).unwrap();
+    let check = |input: &Value, expected: &str| {
+        let raw = serde_json::to_vec(input).unwrap();
+        let result = run(&raw, &sha256(&raw));
+        assert!(!result.status.success(), "{expected}");
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(stderr.contains(expected), "expected {expected}: {stderr}");
+    };
+    let edit_material = |input: &mut Value, name: &str, edit: &dyn Fn(&mut Value)| {
+        let raw = STANDARD
+            .decode(input["materials_base64"][name].as_str().unwrap())
+            .unwrap();
+        let mut document: Value = serde_json::from_slice(&raw).unwrap();
+        edit(&mut document);
+        reseal_material(input, name, &serde_json::to_vec(&document).unwrap());
+    };
+
+    let mut skip = fixture_value.clone();
+    skip["navigation_skip_reasons"][0] = json!("native-top1");
+    check(&skip, "invalid registered navigation skip reason");
+
+    let mut changed = fixture_value.clone();
+    changed["materials_base64"]["coverage_source"] = json!(STANDARD.encode(b"changed code bytes"));
+    check(&changed, "material-pin-mismatch:coverage_source");
+    let mut changed = fixture_value.clone();
+    changed["expected_registration_sha256"] = json!("0".repeat(64));
+    check(&changed, "registration-digest-mismatch");
+
+    let mut changed = fixture_value.clone();
+    changed["expected_stage_uuid"] = changed["forbidden_stage_uuids"][0].clone();
+    check(&changed, "stage-uuid-not-fresh");
+    let mut changed = fixture_value.clone();
+    let mut reg = registration(&changed);
+    reg["legacy_clock"] = json!({"stage_uuid": changed["forbidden_stage_uuids"][0]});
+    reseal_registration(&mut changed, reg);
+    check(&changed, "registration-binding-mismatch");
+    let mut changed = fixture_value.clone();
+    let mut reg = registration(&changed);
+    reg["operation_ids"][0] = json!(false);
+    reseal_registration(&mut changed, reg);
+    check(&changed, "registration-binding-mismatch");
+
+    let mut changed = fixture_value.clone();
+    edit_material(&mut changed, "qualified_source_closure", &|closure| {
+        closure["source_revision"] = json!("b".repeat(40));
+    });
+    check(&changed, "qualified-source-closure-schema");
+    let mut changed = fixture_value.clone();
+    edit_material(&mut changed, "qualified_source_closure", &|closure| {
+        closure["material_pins"]["dependency_lock"] = json!("f".repeat(64));
+    });
+    check(&changed, "qualified-source-material-pin-mismatch");
+
+    let mut changed = fixture_value.clone();
+    edit_material(&mut changed, "task_input_manifest", &|manifest| {
+        manifest["research_tasks"][7]["task_id"] = json!("old-research");
+    });
+    check(&changed, "input-research-task-shape");
+    let mut changed = fixture_value.clone();
+    let forbidden_stage = changed["forbidden_stage_uuids"][0].clone();
+    edit_material(&mut changed, "reference_manifest", &|manifest| {
+        manifest["stage_uuid"] = forbidden_stage.clone();
+    });
+    check(&changed, "reference_manifest-stage-mismatch");
+
+    let mut changed = fixture_value.clone();
+    edit_material(&mut changed, "acquisition_plan", &|plan| {
+        let calls = plan["tasks"][0]["engine_calls"].as_object_mut().unwrap();
+        calls.remove("wikipedia").unwrap();
+        calls.insert("wiki".into(), json!(1));
+    });
+    check(&changed, "acquisition-engine-names");
+    let mut changed = fixture_value.clone();
+    edit_material(&mut changed, "acquisition_plan", &|plan| {
+        for task in plan["tasks"].as_array_mut().unwrap() {
+            task["engine_calls"] = json!({"wikipedia": 2, "arxiv": 2, "github": 1, "openalex": 1});
+        }
+    });
+    check(&changed, "plan-stage-limit");
+    edit_material(&mut changed, "acquisition_plan", &|plan| {
+        plan["tasks"].as_array_mut().unwrap().pop().unwrap();
+    });
+    check(&changed, "plan-count");
+
+    let mut changed = fixture_value.clone();
+    edit_material(&mut changed, "capture_plan", &|plan| {
+        for task in plan["tasks"].as_array_mut().unwrap() {
+            task["scraper_calls"] = json!(50);
+        }
+    });
+    check(&changed, "plan-stage-limit");
+    edit_material(&mut changed, "capture_plan", &|plan| {
+        plan["health_calls"] = json!(0);
+    });
+    check(&changed, "plan-schema");
+
+    for schema in [
+        "coverage-selector-input-map/2-draft",
+        "coverage-selector-input-map/2-registered",
+    ] {
+        let mut changed = fixture_value.clone();
+        let protocol = json!({
+            "selector_input_map_schema": schema,
+            "selector_input_map_status": "registered",
+        });
+        reseal_material(
+            &mut changed,
+            "protocol",
+            &serde_json::to_vec(&protocol).unwrap(),
+        );
+        let raw = serde_json::to_vec(&changed).unwrap();
+        let result = run(&raw, &sha256(&raw));
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let output: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(output["selector_input_map_required"], true);
+        assert_eq!(output["selector_input_map_schema"], schema);
+        assert_eq!(output["fresh_execution_authorized"], false);
+    }
+    let mut changed = fixture_value.clone();
+    reseal_material(
+        &mut changed,
+        "protocol",
+        br#"{"selector_input_map_schema":"unsupported-map/99"}"#,
+    );
+    check(&changed, "selector-input-map-schema-unsupported");
+    reseal_material(
+        &mut changed,
+        "protocol",
+        br#"{"selector_input_map_schema":"coverage-selector-input-map/2-registered"}"#,
+    );
+    check(&changed, "selector-input-map-registration-status-required");
 
     #[cfg(unix)]
     {
@@ -236,6 +395,10 @@ fn native_study_preflight_checks_pinned_python_fixture_and_resealed_mutations() 
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
+    let prepared: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(prepared["stage_kind"], "confirmation");
+    assert_eq!(prepared["fresh_execution_authorized"], false);
+
     for (field, expected) in [
         ("expected_stage_uuid", "preflight-envelope-schema"),
         (
@@ -269,16 +432,25 @@ fn native_study_preflight_checks_pinned_python_fixture_and_resealed_mutations() 
     let result = run(&raw, &sha256(&raw));
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("qualified-source-code-pin-mismatch"));
+    for (field, value) in [
+        ("status", json!("inconclusive")),
+        ("source_revision", json!("b".repeat(40))),
+    ] {
+        let mut invalid = confirmation.clone();
+        let mut changed_receipt = receipt.clone();
+        changed_receipt[field] = value;
+        let raw = serde_json::to_vec(&changed_receipt).unwrap();
+        invalid["development_receipt_base64"] = json!(STANDARD.encode(&raw));
+        invalid["expected_development_receipt_sha256"] = json!(sha256(&raw));
+        check(&invalid, "development-receipt-binding-mismatch");
+    }
     let mut invalid = confirmation;
-    let mut failed = receipt;
-    failed["status"] = json!("failed");
-    let failed = serde_json::to_vec(&failed).unwrap();
-    invalid["development_receipt_base64"] = json!(STANDARD.encode(&failed));
-    invalid["expected_development_receipt_sha256"] = json!(sha256(&failed));
-    let raw = serde_json::to_vec(&invalid).unwrap();
-    let result = run(&raw, &sha256(&raw));
-    assert!(!result.status.success());
-    assert!(
-        String::from_utf8_lossy(&result.stderr).contains("development-receipt-binding-mismatch")
-    );
+    let mut old_receipt = receipt;
+    let forbidden = invalid["forbidden_stage_uuids"][0].clone();
+    old_receipt["stage_uuid"] = forbidden.clone();
+    let raw = serde_json::to_vec(&old_receipt).unwrap();
+    invalid["development_receipt_base64"] = json!(STANDARD.encode(&raw));
+    invalid["expected_development_receipt_sha256"] = json!(sha256(&raw));
+    invalid["expected_development_stage_uuid"] = forbidden;
+    check(&invalid, "development-receipt-binding-mismatch");
 }

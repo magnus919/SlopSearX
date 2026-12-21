@@ -36,12 +36,12 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/live_acquisition.rs",
         "pipeline_material",
-        "2d211cd198cc107ef171c258155eed7fffa8d9e8d3982bfbb4bd848f415bac9a",
+        "da7e88f677fbab0709e42772213254e1f2ab1944ce231b67e826cecd3defc71a",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/live_acquisition.rs",
         "run",
-        "2d211cd198cc107ef171c258155eed7fffa8d9e8d3982bfbb4bd848f415bac9a",
+        "da7e88f677fbab0709e42772213254e1f2ab1944ce231b67e826cecd3defc71a",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_stage.rs",
@@ -106,7 +106,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_pipeline.rs",
         "compose_pair_input",
-        "25586df51d1e70a79f6212832f42be1d66ae111c3ac88895be799fed41cb8dc2",
+        "8bb7c40e43397f7396d39a44e3574eaf75d6b34d85e46b4672e638869b2c61e7",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/offline_stage.rs",
@@ -136,17 +136,17 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_pipeline.rs",
         "prepare_consumer",
-        "25586df51d1e70a79f6212832f42be1d66ae111c3ac88895be799fed41cb8dc2",
+        "8bb7c40e43397f7396d39a44e3574eaf75d6b34d85e46b4672e638869b2c61e7",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_pipeline.rs",
         "consumer_cli",
-        "25586df51d1e70a79f6212832f42be1d66ae111c3ac88895be799fed41cb8dc2",
+        "8bb7c40e43397f7396d39a44e3574eaf75d6b34d85e46b4672e638869b2c61e7",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_pipeline.rs",
         "Pipeline::finish",
-        "25586df51d1e70a79f6212832f42be1d66ae111c3ac88895be799fed41cb8dc2",
+        "8bb7c40e43397f7396d39a44e3574eaf75d6b34d85e46b4672e638869b2c61e7",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/frozen_collection_selector.rs",
@@ -311,7 +311,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/operator_inputs.rs",
         "cli",
-        "5c61ef62dff796960d3ab775b252bf2195f5a3f02f2a13fdda8090ef6a4d97e8",
+        "921390feb365b25222050fc4c8755c84758be2f50bcefca6e37c02b85ae5c77d",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_package.rs",
@@ -346,7 +346,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/transport.rs",
         "EngineReplay",
-        "f632cf793a83a227e8a211d1698e1816e023288705b14598631b57eb6a1ac011",
+        "0c7539a6466db6f25b8fb4f64e8b8a353668c87ab7699a8e4b6a98d8d3a6c703",
     ),
     (
         "crates/ssx-infra/src/coverage_guarded_driver.rs",
@@ -396,7 +396,7 @@ const REVIEWED_COMPONENTS: &[(&str, &str, &str)] = &[
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/live_acquisition.rs",
         "rederive_retained",
-        "2d211cd198cc107ef171c258155eed7fffa8d9e8d3982bfbb4bd848f415bac9a",
+        "da7e88f677fbab0709e42772213254e1f2ab1944ce231b67e826cecd3defc71a",
     ),
     (
         "crates/ssx-infra/src/bin/ssx-coverage-replay/saved_import.rs",
