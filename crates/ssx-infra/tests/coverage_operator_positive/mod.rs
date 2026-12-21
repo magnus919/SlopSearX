@@ -13,6 +13,7 @@ mod acquisition_evidence;
 mod custodian;
 mod evaluation;
 mod evidence;
+mod frozen_grading;
 mod frozen_settlement;
 mod grader_host;
 mod live_profiles;
@@ -105,7 +106,9 @@ fn write_private(path: &Path, raw: &[u8]) -> String {
         .write(true)
         .create_new(true)
         .open(path)
-        .unwrap();
+        .unwrap_or_else(|error| {
+            panic!("cannot create fixture evidence {}: {error}", path.display())
+        });
     file.write_all(raw).unwrap();
     file.sync_all().unwrap();
     sha256(raw)
@@ -212,40 +215,54 @@ fn shipped_operator_executes_complete_registered_stage_with_synthetic_peers() {
     assert_private_network();
     use frozen_settlement::Case;
     for case in [Case::Complete, Case::HealthFailure, Case::HealthNoAck] {
-        let scratch = Scratch::new();
-        fs::set_permissions(&scratch.0, fs::Permissions::from_mode(0o700)).unwrap();
-        let (config_path, _, artifacts) = registered_frozen_v4_config(&scratch, "development");
-        let (_, _, offline_fixture) =
-            offline_inconclusive_fixture(&scratch, &config_path, &artifacts);
-        let manifest = offline_fixture.join("acquisition-manifest.json");
-        let plan = offline_fixture.join("acquisition-plan.json");
-        let mut config = json_at(&config_path);
-        config["native_frozen_collection"] =
-            json!({"executable":BINARY,"executable_sha256":sha256(&fs::read(BINARY).unwrap())});
-        let (issuer, stdout, scenarios) = run_fixture(
-            &scratch,
-            &config_path,
-            config,
-            artifacts,
-            manifest,
-            plan,
-            Some(case),
+        exercise_frozen_stage(case);
+    }
+}
+
+#[test]
+#[ignore = "requires the hosted disposable Linux network with verified no egress"]
+fn shipped_frozen_stage_closes_blinded_grades_with_synthetic_peers() {
+    assert_private_network();
+    exercise_frozen_stage(frozen_settlement::Case::Grader);
+}
+
+fn exercise_frozen_stage(case: frozen_settlement::Case) {
+    use frozen_settlement::Case;
+    let scratch = Scratch::new();
+    fs::set_permissions(&scratch.0, fs::Permissions::from_mode(0o700)).unwrap();
+    let (config_path, _, artifacts) = registered_frozen_v4_config(&scratch, "development");
+    let (_, _, offline_fixture) = offline_inconclusive_fixture(&scratch, &config_path, &artifacts);
+    let manifest = offline_fixture.join("acquisition-manifest.json");
+    let plan = offline_fixture.join("acquisition-plan.json");
+    let mut config = json_at(&config_path);
+    config["native_frozen_collection"] =
+        json!({"executable":BINARY,"executable_sha256":sha256(&fs::read(BINARY).unwrap())});
+    let (issuer, stdout, scenarios) = run_fixture(
+        &scratch,
+        &config_path,
+        config,
+        artifacts,
+        manifest,
+        plan,
+        Some(case),
+    );
+    let controller = issuer
+        .controller
+        .as_ref()
+        .expect("measured controller was required");
+    if case == Case::Complete {
+        verify::complete(
+            &issuer,
+            &controller.bundle.join("operator-terminal.json"),
+            &scenarios,
         );
-        let controller = issuer
-            .controller
-            .as_ref()
-            .expect("measured controller was required");
-        if case == Case::Complete {
-            verify::complete(
-                &issuer,
-                &controller.bundle.join("operator-terminal.json"),
-                &scenarios,
-            );
-        }
-        controller.check(&issuer, &stdout, &scenarios);
-        if case == Case::Complete {
-            native_evaluation::check(&issuer);
-        }
+    }
+    controller.check(&issuer, &stdout, &scenarios);
+    if case == Case::Complete {
+        native_evaluation::check(&issuer);
+    }
+    if case == Case::Grader {
+        frozen_grading::answers(&issuer);
     }
 }
 

@@ -352,6 +352,38 @@ impl Context {
     }
 
     fn response(&self, index: usize, approval: &Approval) -> Result<Vec<u8>> {
+        if PHASES[index] == "reference-closure" {
+            let root = self.root("lease_root")?;
+            let name = format!(
+                "o08-frozen-grader-{}-references.json",
+                self.reservation.stage_uuid
+            );
+            match fs::symlink_metadata(root.join(&name)) {
+                Ok(_) => {
+                    let claim = native_json(&custody::read(
+                        &root.join(&name),
+                        Mode::Private,
+                        METADATA_LIMIT,
+                    )?)?;
+                    let receipt = native_json(&custody::read(
+                        &root.join(format!("{name}.sealed")),
+                        Mode::Private,
+                        METADATA_LIMIT,
+                    )?)?;
+                    if claim["subject_sha256"] != approval.request_sha256
+                        || receipt["subject_sha256"] != approval.request_sha256
+                        || receipt["grade_closure_sha256"]
+                            != approval.artifacts["grade-closure-receipt.json"]
+                    {
+                        return Err(
+                            "reference approval differs from the sealed grader handoff".into()
+                        );
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err("cannot inspect frozen reference grader claim".into()),
+            }
+        }
         let pins = RESPONSE_FILES[index]
             .iter()
             .map(|name| (*name, &approval.artifacts[*name]))
@@ -360,6 +392,152 @@ impl Context {
             "schema":"coverage-native-operator-response/1","scope":PHASES[index],
             "stage_uuid":self.reservation.stage_uuid,"request_sha256":approval.request_sha256,"artifacts":pins,
         }))
+    }
+
+    async fn grader_batch(
+        &self,
+        grant_pin: Pin,
+        output: &Path,
+        receipt_pin: Option<&str>,
+    ) -> Result<Vec<u8>> {
+        use crate::evaluation::frozen_grader::{self, Authority, Grant};
+        let grant: Grant = signed(&grant_pin, &self.key)?;
+        let lease_root = self.root("lease_root")?;
+        let claim = self.claim()?;
+        for name in self.claim_names()? {
+            custody::pinned(
+                &lease_root.join(name),
+                &digest(&claim),
+                Mode::Private,
+                METADATA_LIMIT,
+            )?;
+        }
+        let subject_path = match grant.phase.as_str() {
+            "references" => self
+                .stage_root
+                .join("authority-requests/reference-closure.request.json"),
+            "answers" => self.root("answer_results")?.join(format!(
+                "{}.answer-terminal-inventory.json",
+                self.reservation.stage_uuid
+            )),
+            _ => return Err("unknown frozen grading phase".into()),
+        };
+        let subject = custody::read(&subject_path, Mode::Private, DOCUMENT_LIMIT)?;
+        let document = native_json(&subject)?;
+        let packet_stage = text(&self.config, "packet_stage_uuid")?;
+        if document["stage_uuid"] != self.reservation.stage_uuid
+            || document["source_revision"] != self.reservation.source_revision
+            || (grant.phase == "references"
+                && (document["scope"] != "reference-closure"
+                    || document["config_sha256"] != self.reservation.configuration.sha256
+                    || document["clock_sha256"] != self.reservation.stage_clock.sha256
+                    || document["executable_sha256"] != self.build.binary_sha256
+                    || document["bindings"]["packet_stage_uuid"] != packet_stage))
+        {
+            return Err("frozen grading subject differs from stage authority".into());
+        }
+        let (answer_material, approved_reference) = if grant.phase == "answers" {
+            let selector_path = self
+                .reservation
+                .issuer_exchange
+                .join("selector/approval.json");
+            let selector = custody::read(&selector_path, Mode::Private, METADATA_LIMIT)?;
+            let (approval, _) = self.phase_approval(6, Some(&digest(&selector)))?;
+            let permit_pin = &approval.artifacts["permit.receipt"];
+            let permit_raw = custody::pinned(
+                &self
+                    .reservation
+                    .issuer_exchange
+                    .join("answer-execution/permit.receipt"),
+                permit_pin,
+                Mode::Private,
+                METADATA_LIMIT,
+            )?;
+            let permit = native_json(&permit_raw)?;
+            let stage_claim = custody::pinned(
+                &lease_root.join(format!(
+                    "{}.answer-stage.claim.json",
+                    self.reservation.stage_uuid
+                )),
+                text(&document, "stage_claim_sha256")?,
+                Mode::Private,
+                METADATA_LIMIT,
+            )?;
+            let stage_claim = native_json(&stage_claim)?;
+            if document["permit_sha256"] != *permit_pin
+                || document["answer_manifest_sha256"]
+                    != permit["bindings"]["operation_manifest_sha256"]
+                || stage_claim["permit_sha256"] != *permit_pin
+                || stage_claim["operation_manifest_sha256"] != document["answer_manifest_sha256"]
+            {
+                return Err("frozen answer terminal does not match approved execution".into());
+            }
+
+            let request = self
+                .stage_root
+                .join("authority-requests/answer-execution.request.json");
+            let request = native_json(&custody::pinned(
+                &request,
+                &approval.request_sha256,
+                Mode::Private,
+                METADATA_LIMIT,
+            )?)?;
+            let material = self
+                .root("operator_handoff")?
+                .join(&self.reservation.stage_uuid)
+                .join("answer-execution/artifacts/permit/answer-task-material.bin");
+            let raw = custody::pinned(
+                &material,
+                text(&request["bindings"], "answer_task_material_sha256")?,
+                Mode::Private,
+                30_000_000,
+            )?;
+            let capture = custody::read(
+                &self
+                    .reservation
+                    .issuer_exchange
+                    .join("source-capture/approval.json"),
+                Mode::Private,
+                METADATA_LIMIT,
+            )?;
+            let (reference, _) = self.phase_approval(3, Some(&digest(&capture)))?;
+            (
+                Some(native_json(&raw)?),
+                Some(reference.artifacts["grade-closure-receipt.json"].clone()),
+            )
+        } else {
+            (None, None)
+        };
+        if receipt_pin.is_none() {
+            self.check_live_window()?;
+            if output.starts_with(&self.reservation.checkout) || output.starts_with(lease_root) {
+                return Err("grader outputs overlap source or durable authority".into());
+            }
+        }
+        frozen_grader::execute(
+            grant,
+            Authority {
+                reservation: &self.reservation_sha256,
+                subject: &digest(&subject),
+                subject_document: &document,
+                answer_material: answer_material.as_ref(),
+                approved_reference: approved_reference.as_deref(),
+                answer_root: if answer_material.is_some() {
+                    Some(self.root("answer_results")?)
+                } else {
+                    None
+                },
+                source_stage: &self.reservation.stage_uuid,
+                packet_stage,
+                lease_root,
+                namespace: &self.reservation.network_namespace,
+                deadline_ms: self.reservation.deadline_unix_ms,
+            },
+            &grant_pin.sha256,
+            output,
+            receipt_pin,
+        )
+        .await
     }
 
     async fn run(&self, bundle: &Path) -> Result<Vec<u8>> {
@@ -597,18 +775,34 @@ pub(super) async fn dispatch(verb: &str, flags: &BTreeMap<&OsStr, &OsStr>) -> Re
             sha256: sha256.into(),
         })
     };
-    let verify = match (verb, flags.len()) {
-        ("run-frozen-stage", 5) => false,
-        ("verify-frozen-stage", 10) => true,
+    match (verb, flags.len()) {
+        ("run-frozen-stage", 5)
+        | ("verify-frozen-stage", 10)
+        | ("run-frozen-grader", 7)
+        | ("verify-frozen-grader", 8) => {}
         _ => return Err("unexpected frozen-stage arguments".into()),
-    };
+    }
     let bundle = Path::new(get("--bundle")?);
     let context = Context::load(
         pin("--reservation", "--reservation-sha256")?,
         pin("--issuer-key", "--issuer-key-sha256")?,
     )
     .await?;
-    if verify {
+    if matches!(verb, "run-frozen-grader" | "verify-frozen-grader") {
+        let receipt = if verb == "verify-frozen-grader" {
+            Some(
+                get("--results-sha256")?
+                    .to_str()
+                    .filter(|pin| valid_sha256(pin))
+                    .ok_or("invalid grader results pin")?,
+            )
+        } else {
+            None
+        };
+        context
+            .grader_batch(pin("--grant", "--grant-sha256")?, bundle, receipt)
+            .await
+    } else if verb == "verify-frozen-stage" {
         settlement::verify(
             &context,
             bundle,

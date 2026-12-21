@@ -11,14 +11,20 @@ const EVIDENCE_BINARY: &str = env!("CARGO_BIN_EXE_ssx-coverage-evidence");
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Case {
     Complete,
+    Grader,
     HealthFailure,
     HealthNoAck,
 }
 
 impl Case {
+    pub(super) fn complete(self) -> bool {
+        matches!(self, Self::Complete | Self::Grader)
+    }
+
     pub(super) fn name(self) -> &'static str {
         match self {
             Self::Complete => "complete",
+            Self::Grader => "grader",
             Self::HealthFailure => "health-failure",
             Self::HealthNoAck => "health-no-ack",
         }
@@ -112,6 +118,30 @@ impl Controller {
 
     pub(super) fn command(&self) -> Command {
         self.base_command("run-frozen-stage", &self.bundle)
+    }
+
+    pub(super) fn authorize_grader(&self, dir: &Path, pathname: &str, mut payload: Value) -> Value {
+        payload["reservation_sha256"] = self.reservation["sha256"].clone();
+        signed(dir, pathname, &self.issuer, &payload)
+    }
+
+    pub(super) fn grader_command(
+        &self,
+        output: &Path,
+        grant: &Value,
+        receipt: Option<&str>,
+    ) -> Command {
+        let verb = if receipt.is_some() {
+            "verify-frozen-grader"
+        } else {
+            "run-frozen-grader"
+        };
+        let mut command = self.base_command(verb, output);
+        add_pin(&mut command, "grant", grant);
+        if let Some(pin) = receipt {
+            command.args(["--results-sha256", pin]);
+        }
+        command
     }
 
     pub(super) fn approve(
@@ -218,7 +248,7 @@ impl Controller {
         for phase in issuer
             .scopes()
             .iter()
-            .take(if self.case == Case::Complete { 6 } else { 3 })
+            .take(if self.case.complete() { 6 } else { 3 })
         {
             let location = issuer.root.join(phase).join("approval.json");
             write_private(
@@ -263,7 +293,7 @@ impl Controller {
         assert_eq!(report["requests"]["dispatched"], wire.len());
         assert_eq!(report["requests"]["released"], 751 - wire.len());
         assert_eq!(report["production_authority"], false);
-        if self.case != Case::Complete {
+        if !self.case.complete() {
             assert_eq!(wire.last().unwrap()["phase"], "capture");
             assert_eq!(wire.last().unwrap()["id"], "health");
             let known_failure = self.case == Case::HealthFailure;

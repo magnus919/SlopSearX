@@ -18,6 +18,37 @@ const PROMPT: &str = include_str!(concat!(
     "/../../docs/experiments/evidence/EXP-077/answer-assessor-prompt.txt"
 ));
 
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum OutputMode {
+    #[default]
+    ProviderCompact,
+    RetainedRestored,
+}
+
+impl OutputMode {
+    fn citation(
+        self,
+        citation: &str,
+        catalog: &Value,
+        delivered_codes: &BTreeSet<String>,
+    ) -> Result<String> {
+        match self {
+            Self::ProviderCompact if delivered_codes.contains(citation) => {
+                Ok(text(&catalog[citation]["original_evidence_id"])?.to_owned())
+            }
+            Self::RetainedRestored
+                if delivered_codes
+                    .iter()
+                    .any(|code| catalog[code]["original_evidence_id"] == citation) =>
+            {
+                Ok(citation.to_owned())
+            }
+            _ => Err("answer cites evidence outside the delivered inventory".into()),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Answer {
@@ -38,6 +69,8 @@ pub(super) struct AnswerPins {
     closure_receipt: Pin,
     closed_source_outputs: Pin,
     pipeline: Pin,
+    #[serde(default)]
+    output_mode: OutputMode,
     answers: Vec<Answer>,
 }
 
@@ -126,6 +159,35 @@ struct Delivery {
     opening: Vec<Value>,
     contexts: Vec<Value>,
     codes: BTreeSet<String>,
+}
+
+pub(super) fn project_answer(
+    facets: &[Value],
+    citation: impl Fn(&str) -> Result<String>,
+) -> Result<(Value, usize)> {
+    let mut total = 0;
+    let mut frozen = Vec::new();
+    for facet in facets {
+        let id = text(&facet["facet_id"])?;
+        let conclusion = text(&facet["conclusion"])?;
+        total += conclusion.split_whitespace().count();
+        let mut claims = Vec::new();
+        for (index, claim) in list(&facet["claims"])?.iter().enumerate() {
+            let claim_text = text(&claim["text"])?;
+            total += claim_text.split_whitespace().count();
+            let mut citations = Vec::new();
+            for code in list(&claim["evidence_ids"])? {
+                let code = text(code)?;
+                citations.push(citation(code)?);
+            }
+            claims.push(json!({"claim_id":format!("{id}:C{:03}",index+1),"text":claim_text,"evidence_ids":citations}));
+        }
+        frozen.push(json!({"facet_id":id,"conclusion":conclusion,"claims":claims}));
+    }
+    if total > 800 {
+        return Err("answer exceeds frozen word bound".into());
+    }
+    Ok((json!(frozen), total))
 }
 
 impl Task<'_> {
@@ -239,7 +301,12 @@ impl Task<'_> {
         Ok(result)
     }
 
-    fn answer(&self, raw: &[u8], delivery: &Delivery) -> Result<(Value, usize, String)> {
+    fn answer(
+        &self,
+        raw: &[u8],
+        delivery: &Delivery,
+        mode: OutputMode,
+    ) -> Result<(Value, usize, String)> {
         let value = decode(raw)?;
         let checks = list(&self.setup["critical_checks"])?;
         assessment_schema::verify(&value, &answerer_schema(checks))?;
@@ -247,35 +314,21 @@ impl Task<'_> {
         if facets.len() != checks.len() {
             return Err("answer requires complete frozen critical checks".into());
         }
-        let mut total = 0;
-        let mut frozen = Vec::new();
-        for (facet, check) in facets.iter().zip(checks) {
-            let id = text(&check["id"])?;
-            if facet["facet_id"] != id {
-                return Err("answer critical check order differs from frozen setup".into());
-            }
-            let conclusion = text(&facet["conclusion"])?;
-            total += conclusion.split_whitespace().count();
-            let mut claims = Vec::new();
-            for (index, claim) in list(&facet["claims"])?.iter().enumerate() {
-                let claim_text = text(&claim["text"])?;
-                total += claim_text.split_whitespace().count();
-                let mut citations = Vec::new();
-                for code in list(&claim["evidence_ids"])? {
-                    let code = text(code)?;
-                    if !delivery.codes.contains(code) {
-                        return Err("answer cites evidence outside the delivered inventory".into());
-                    }
-                    citations.push(text(&self.catalog[code]["original_evidence_id"])?);
-                }
-                claims.push(json!({"claim_id":format!("{id}:C{:03}",index+1),"text":claim_text,"evidence_ids":citations}));
-            }
-            frozen.push(json!({"facet_id":id,"conclusion":conclusion,"claims":claims}));
+        if !facets
+            .iter()
+            .zip(checks)
+            .all(|(facet, check)| facet["facet_id"] == check["id"])
+        {
+            return Err("answer critical check order differs from frozen setup".into());
         }
-        if total > 800 {
-            return Err("answer exceeds frozen word bound".into());
-        }
-        Ok((json!(frozen), total, digest(&canonical(&value)?)))
+        let (frozen, total) = project_answer(facets, |code| {
+            mode.citation(code, self.catalog, &delivery.codes)
+        })?;
+        let answer_digest = match mode {
+            OutputMode::ProviderCompact => digest(&canonical(&value)?),
+            OutputMode::RetainedRestored => digest(raw),
+        };
+        Ok((frozen, total, answer_digest))
     }
 
     fn source_assessment(&self, assessor: &str) -> Result<Value> {
@@ -400,8 +453,11 @@ pub(super) fn prepare(pins: AnswerPins, output: &Path) -> Result<Value> {
             let raw = row.input.read(host::PACKET_CAP)?;
             let input = canonical_document(&raw)?;
             let delivery = task.delivery(&input)?;
-            let (answer, words, answer_digest) =
-                task.answer(&row.output.read(host::PACKET_CAP)?, &delivery)?;
+            let (answer, words, answer_digest) = task.answer(
+                &row.output.read(host::PACKET_CAP)?,
+                &delivery,
+                pins.output_mode,
+            )?;
             let inventory = list(&setup["source_inventory"])?.iter().map(|source| json!({
                 "source_id":source["source_id"],"state":source["state"],"context_sha256":source["context_sha256"]
             })).collect::<Vec<_>>();

@@ -174,11 +174,17 @@ async function answer(request, response) {
   const raw = await body(request);
   assert.equal(hash(raw), operation.request_body_sha256);
   const wire = JSON.parse(raw);
-  const content = operation.kind === 'readiness' ? { ready: true } : {
-    facets: JSON.parse(wire.messages[1].content).critical_checks.map(
-      ({ id }) => ({ facet_id: id, conclusion: 'Synthetic evidence.', claims: [] }),
-    ),
-  };
+  let content = { ready: true };
+  if (operation.kind !== 'readiness') {
+    const { critical_checks: checks, sources } = JSON.parse(wire.messages[1].content);
+    const evidence = healthControl === 'grader' ? sources?.[0]?.passages?.[0]?.evidence_id : null;
+    content = { facets: checks.map(({ id }, index) => ({
+      facet_id: id,
+      conclusion: healthControl === 'grader' ? `Synthetic evidence for ${operation.arm}.` : 'Synthetic evidence.',
+      claims: index === 0 && evidence
+        ? [{ text: 'A synthetic cited claim.', evidence_ids: [evidence] }] : [],
+    })) };
+  }
   exchange(response, 'answer', operation.operation_id, raw, {
     choices: [{ message: { content: JSON.stringify(content) } }], usage: { prompt_tokens: 12 },
   });

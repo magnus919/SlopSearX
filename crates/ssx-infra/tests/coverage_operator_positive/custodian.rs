@@ -78,7 +78,7 @@ impl FixtureCustodian {
         let approved = if self
             .controller
             .as_ref()
-            .is_some_and(|run| run.case != frozen_settlement::Case::Complete)
+            .is_some_and(|run| !run.case.complete())
         {
             &SCOPES[..3]
         } else {
@@ -401,7 +401,13 @@ impl FixtureCustodian {
             .join(packet)
             .join("closed");
         private_tree(&grade_root);
-        let receipt = if self.o08_evidence.is_some() {
+        let receipt = if self
+            .controller
+            .as_ref()
+            .is_some_and(|run| run.case == frozen_settlement::Case::Grader)
+        {
+            frozen_grading::reference(self)
+        } else if self.o08_evidence.is_some() {
             native_evaluation::reference(self)
         } else {
             canonical(&json!({
