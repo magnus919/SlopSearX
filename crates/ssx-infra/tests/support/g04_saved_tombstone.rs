@@ -15,8 +15,6 @@ use std::{collections::BTreeMap, fs, path::Path, process::Command};
 const LIVE: &str = "g04-tombstone-live";
 const RETIRED: &str = "g04-tombstone-retired";
 const FOREIGN: &str = "g04-tombstone-foreign";
-const CHECKPOINT: &str = "tombstone-latest.rdb";
-const CAPSULE: &str = "tombstone-latest.capsule";
 const FORBIDDEN: &str = "forbidden-rollback.capsule";
 
 fn original(store: &Store<'_>, owner: &TenantId, action: &str, definition: &str) -> Value {
@@ -59,6 +57,23 @@ fn image(store: &Store<'_>) -> BTreeMap<String, (Vec<u8>, i64)> {
     rows.into_iter()
         .map(|(key, bytes, expiry)| (key, (bytes, expiry)))
         .collect()
+}
+
+fn rollback_held(workspace: &Workspace, checkpoint: &[u8], input: &str, capsule: &str) -> String {
+    workspace.write(input, checkpoint);
+    let exported = workspace.run("workflows:export", input, &[capsule]);
+    assert_eq!(exported["observations"]["workflows"]["saved_tombstones"], 1);
+    let capsule_digest = workspace.sha(capsule);
+    workspace.refused(
+        "workflows:migrate",
+        capsule,
+        &["rollback", FORBIDDEN],
+        "legacy_writer_hold_saved_tombstone",
+    );
+    assert!(!workspace.0.join(FORBIDDEN).exists());
+    assert_eq!(workspace.sha(capsule), capsule_digest);
+    assert_eq!(workspace.sha(input), hash(checkpoint));
+    capsule_digest
 }
 
 #[tokio::test]
@@ -108,6 +123,7 @@ async fn persistent_tombstone_holds_rollback() {
     let ordinary = payload_and_deadline(&source, &marker);
     assert_eq!(ordinary.0, b"1");
     assert!(ordinary.1 > 0);
+    let expiring_checkpoint = source.checkpoint();
     // Promote only this synthetic control to a retained permanent marker.
     assert!(
         redis::cmd("PERSIST")
@@ -171,19 +187,12 @@ async fn persistent_tombstone_holds_rollback() {
     );
     assert_eq!(image(&recovered), same_owner_image);
 
-    workspace.write(CHECKPOINT, &checkpoint);
-    let exported = workspace.run("workflows:export", CHECKPOINT, &[CAPSULE]);
-    assert_eq!(exported["observations"]["workflows"]["saved_tombstones"], 1);
-    let capsule_digest = workspace.sha(CAPSULE);
-    workspace.refused(
-        "workflows:migrate",
-        CAPSULE,
-        &["rollback", FORBIDDEN],
-        "legacy_writer_hold_saved_tombstone",
+    let capsule_digest = rollback_held(
+        &workspace,
+        &checkpoint,
+        "tombstone-latest.rdb",
+        "tombstone-latest.capsule",
     );
-    assert!(!workspace.0.join(FORBIDDEN).exists());
-    assert_eq!(workspace.sha(CAPSULE), capsule_digest);
-    assert_eq!(workspace.sha(CHECKPOINT), checkpoint_digest);
     assert_eq!(image(&recovered), same_owner_image);
     assert_eq!(payload_and_deadline(&recovered, &marker), permanent);
     recovered.stop();
@@ -206,14 +215,34 @@ async fn persistent_tombstone_holds_rollback() {
     );
     assert_eq!(payload_and_deadline(&control, &marker), permanent);
     assert!(image(&control).contains_key(&definition));
+    drop(control);
+
+    // The old hold applies to the finite image too, but this new native create
+    // guard must leave that marker's existing behavior and deadline intact.
+    let expiring_capsule_digest = rollback_held(
+        &workspace,
+        &expiring_checkpoint,
+        "tombstone-expiring.rdb",
+        "tombstone-expiring.capsule",
+    );
+    let expiring = Store::start(&binary, Some(&expiring_checkpoint));
+    let expiring_generation = expiring.run_id();
+    assert_ne!(expiring_generation, control_generation);
+    assert_eq!(payload_and_deadline(&expiring, &marker), ordinary);
+    let ordinary_store = SavedStore::new(expiring.native(), owner.clone());
+    assert!(ordinary_store.create(&candidate).await.unwrap());
+    assert!(ordinary_store.load(&retired).await.unwrap().is_some());
+    assert_eq!(payload_and_deadline(&expiring, &marker), ordinary);
+
     println!(
         "G04_SAVED_TOMBSTONE_HANDOVER {}",
         json!({
             "schema":"g04-saved-tombstone-handover/1","tenant":owner.as_str(),"saved_id":RETIRED,
-            "generations":[source_generation,restarted_generation,recovered_generation,control_generation],
+            "generations":[source_generation,restarted_generation,recovered_generation,control_generation,expiring_generation],
             "ordinary_delete_deadline_ms":ordinary.1,"permanent_deadline_ms":permanent.1,
             "marker_sha256":hash(&permanent.0),"checkpoint_sha256":checkpoint_digest,
-            "capsule_sha256":capsule_digest,
+            "capsule_sha256":capsule_digest,"expiring_capsule_sha256":expiring_capsule_digest,
+            "expiring_create_preserved":true,"expiring_rollback_held":true,
             "operator_sha256":hash(&fs::read(env!("CARGO_BIN_EXE_ssx-state-migrate")).unwrap()),
             "native_create_refused":true,"native_replay_refused":true,"foreign_identity_unaffected":true,
             "original_read_only_verified":true,"retained_images_unchanged":true,
