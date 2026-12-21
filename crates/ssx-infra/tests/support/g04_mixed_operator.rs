@@ -13,7 +13,7 @@ use ssx_application::{
     browser_identity::BrowserIdentity,
     cache::{AnswerRepository, CacheEntry, CacheRepository},
     receipts::{CONTRACT, Cancellation, Insert, ReceiptRepository, Replay, Submission},
-    saved::{SavedLimits, SavedPolicy},
+    saved::{SavedLimits, SavedPolicy, prepare_create},
     snapshot::SnapshotResultLookup,
 };
 use ssx_domain::{
@@ -862,6 +862,55 @@ async fn resolved_old_writer_case(binary: &Binary) -> Value {
         "saved_index_score_mismatch",
     );
     drop(bad_expiry);
+
+    // A failed run may rewrite the expiry before any report has been published.
+    let reportless = workspace.reopen(binary, "unknown.capsule");
+    let store = SavedStore::new(reportless.native(), workflows::tenant());
+    let reportless_id = SavedSearchId::new("g04-reportless-reset").unwrap();
+    let prepared = prepare_create(
+        &policy,
+        workflows::tenant().as_str(),
+        reportless_id.as_str(),
+        &json!({"query":"unpublished synthetic run","engines":["wikipedia"],
+            "interval_seconds":3600,"start_immediately":true,"expires_in_seconds":14400,
+            "retention_seconds":7200}),
+        stage_epoch,
+    )
+    .unwrap();
+    assert!(store.create(&prepared).await.unwrap());
+    let before_claim = store.load(&reportless_id).await.unwrap().unwrap();
+    let claim = store.claim_fresh(&reportless_id).await.unwrap().unwrap();
+    assert!(store.release(&claim).await.unwrap());
+    let reset = store
+        .pause(&reportless_id, before_claim.revision, true, &policy)
+        .await
+        .unwrap();
+    assert!(reset.latest_run_id.is_none());
+    assert_ne!(reset.expires_at.get(), before_claim.expires_at.get());
+    let report_index = keys::saved(
+        "reports",
+        &workflows::tenant(),
+        Some(reportless_id.as_str()),
+    )
+    .unwrap();
+    let report_count: usize = redis::cmd("EXISTS")
+        .arg(report_index)
+        .query(&mut reportless.connection())
+        .unwrap();
+    assert_eq!(report_count, 0);
+    let original_score: f64 = redis::cmd("ZSCORE")
+        .arg(&definition_index)
+        .arg(reportless_id.as_str())
+        .query(&mut reportless.connection())
+        .unwrap();
+    assert_eq!(original_score, before_claim.expires_at.get());
+    workspace.write("reportless-reset.rdb", &reportless.checkpoint());
+    workspace.run(
+        "mixed:export",
+        "reportless-reset.rdb",
+        &["reportless-reset.capsule"],
+    );
+    drop(reportless);
     workspace.run(
         "mixed:migrate",
         "unknown.capsule",

@@ -743,30 +743,27 @@ fn validate_saved_index(
                     Kind::DefinitionIndex => {
                         let authority = &census.records[&saved_key("definition", &owner, Some(id))];
                         let expiry = definition.expires_at.get();
-                        // A schedule reset clears latest_run_id without rewriting the
-                        // expiry index. A retained report still proves a prior claim
-                        // could have rounded the durable expiry through cjson.
-                        let has_retained_run = definition.latest_run_id.is_some()
-                            || census
-                                .records
-                                .get(&saved_key("reports", &owner, Some(id)))
-                                .map(Record::members)
-                                .transpose()?
-                                .is_some_and(|members| {
-                                    members.iter().any(|(run, _)| {
-                                        references
-                                            .reports
-                                            .get(&report_key(&owner, id, run))
-                                            .and_then(|report| report["revision"].as_u64())
-                                            .is_some_and(|revision| revision < definition.revision)
-                                    })
-                                });
+                        // Claim rewrites expiry through cjson before any
+                        // report exists. Release leaves those bytes in place.
+                        // A later schedule reset clears the run and lease state
+                        // but leaves the original expiry index score untouched.
+                        let schedule_reset = definition.revision > 1
+                            && definition.latest_run_id.is_none()
+                            && definition.baseline.is_none()
+                            && definition.last_slot == -1
+                            && definition.next_due.get()
+                                == definition.created_at.get() + definition.interval_seconds as f64;
                         expiry_score_is_safe(
                             finite_score(score)?,
                             expiry,
                             census.now_ms,
                             authority.expiry_ms,
-                        ) && producer_score_matches(connection, score, expiry, has_retained_run)?
+                        ) && producer_score_matches(
+                            connection,
+                            score,
+                            expiry,
+                            definition.latest_run_id.is_some() || schedule_reset,
+                        )?
                     }
                     Kind::Recent => producer_score_matches(
                         connection,
