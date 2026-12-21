@@ -1,7 +1,8 @@
 use nix::{
-    fcntl::{OFlag, open, openat},
+    errno::Errno,
+    fcntl::{AtFlags, OFlag, open, openat},
     sys::statvfs::{FsFlags, fstatvfs},
-    unistd::geteuid,
+    unistd::{UnlinkatFlags, geteuid, linkat, unlinkat},
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -9,6 +10,8 @@ use std::{
     io::{Read, Write},
     os::{fd::AsFd, unix::fs::MetadataExt},
     path::{Component, Path},
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 type Result<T> = std::result::Result<T, String>;
@@ -237,6 +240,54 @@ pub(super) fn write_new(root: &Path, name: &str, bytes: &[u8]) -> Result<()> {
     directory
         .sync_all()
         .map_err(|error| io_at("evidence output directory sync failed", error))
+}
+
+// A receipt name is visible only after its complete contents have been synced.
+pub(super) fn publish_receipt(root: &Path, name: &str, bytes: &[u8]) -> Result<bool> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let directory = private_directory(root)?;
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_nanos();
+    let staging = format!(
+        ".pending-{name}-{}-{stamp}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    );
+    let mut file = File::from(
+        openat(
+            &directory,
+            staging.as_str(),
+            OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            nix::sys::stat::Mode::S_IRUSR | nix::sys::stat::Mode::S_IWUSR,
+        )
+        .map_err(|error| format!("evidence receipt staging create failed: {error}"))?,
+    );
+    let result = (|| {
+        file.write_all(bytes)
+            .map_err(|error| io_at("evidence receipt staging write failed", error))?;
+        file.sync_all()
+            .map_err(|error| io_at("evidence receipt staging sync failed", error))?;
+        match linkat(
+            &directory,
+            staging.as_str(),
+            &directory,
+            name,
+            AtFlags::empty(),
+        ) {
+            Ok(()) => Ok(true),
+            Err(Errno::EEXIST) => Ok(false),
+            Err(error) => Err(format!("evidence receipt publication failed: {error}")),
+        }
+    })();
+    let cleanup = unlinkat(&directory, staging.as_str(), UnlinkatFlags::NoRemoveDir);
+    let published = result?;
+    cleanup.map_err(|error| format!("evidence receipt staging cleanup failed: {error}"))?;
+    directory
+        .sync_all()
+        .map_err(|error| io_at("evidence receipt directory sync failed", error))?;
+    Ok(published)
 }
 
 pub(super) fn fresh_output(path: &Path) -> Result<()> {
