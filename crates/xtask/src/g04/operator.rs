@@ -37,6 +37,9 @@ const PATHS: &[&str] = &[
     "docs/rust-rewrite/g04/research-operator.md",
     "docs/rust-rewrite/g04/workflow-operator.md",
     "crates/ssx-infra/src/bin/ssx-state-migrate/mixed.rs",
+    "crates/ssx-infra/src/bin/ssx-state-migrate/old_writer.rs",
+    "crates/xtask/src/g04/namespace_dispositions.rs",
+    "slopsearx/workflow_portal.py",
     "crates/ssx-infra/tests/support/g04_mixed_operator.rs",
     "crates/ssx-infra/tests/support/g04_identity_legacy.rs",
     "crates/ssx-infra/tests/support/g04_final_observations.rs",
@@ -52,6 +55,7 @@ const PATHS: &[&str] = &[
     "slopsearx/portal_rate_limit.py",
     "crates/xtask/src/g04/mixed_operator.rs",
     "docs/rust-rewrite/g04/mixed-operator.md",
+    "docs/rust-rewrite/g04/original-reader-evidence.json",
 ];
 type Pins = BTreeMap<&'static str, String>;
 

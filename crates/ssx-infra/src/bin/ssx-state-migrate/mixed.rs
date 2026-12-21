@@ -28,6 +28,7 @@ pub(super) enum Kind {
     Cooldown,
     PortalMutation,
     NativePortalMutation,
+    SavedControlReceipt,
     PortalAudit,
     QueryAudit,
     EngineStats,
@@ -123,6 +124,7 @@ impl Kind {
             ("answer:v2:", Self::AnswerCache),
             ("suggest:", Self::SuggestionCache),
             ("portal:mutation:v1:", Self::PortalMutation),
+            ("portal:saved-control:v1:", Self::SavedControlReceipt),
         ] {
             if let Some(digest) = key.strip_prefix(prefix) {
                 return hex(digest, 64)
@@ -463,6 +465,11 @@ pub(super) fn validate(
                     return Err(Failure("mixed_mutation_payload_invalid"));
                 }
                 pending_mutations += usize::from(state == Some("pending"));
+            }
+            Kind::SavedControlReceipt => {
+                if !std::str::from_utf8(record.bytes()?).is_ok_and(|value| hex(value, 64)) {
+                    return Err(Failure("mixed_saved_control_receipt_invalid"));
+                }
             }
             Kind::PortalAudit | Kind::QueryAudit => {
                 if !audit(&record.value, kind) {
