@@ -142,3 +142,23 @@ after the original lease expires. The rehearsal checks that stale renewal,
 release and publication leave the current owner, deadline and saved state
 intact in both directions. The mixed operator continues to refuse a checkpoint
 with live or embedded undrained workflow authority.
+
+The retained lease receipt records the successful private execution at
+`656a2aaa2c5099d1288e4f964197362f0596d958`, the compiled test digest, the
+original peer digest, the pinned Python baseline and the Valkey binary digest.
+The independent Python peer stays with the private raw evidence. To repeat the
+rehearsal, recover that peer by its recorded SHA-256, set
+`G04_ORIGINAL_PYTHON` to the pinned environment's absolute interpreter path and
+set `G04_ORIGINAL_LEASE_PEER` and `G04_ORIGINAL_LEASE_PEER_SHA256` to the
+peer's absolute path and verified digest. Use a registered private Valkey
+scratch root and the recorded Valkey binary. Run under a kernel profile that
+permits only loopback and Unix sockets, with no credentials or provider calls.
+
+```bash
+cargo test --locked --offline -p ssx-infra --test g04_saved_workflows \
+  lease_handover::saved_schedule_lease_handover -- \
+  --exact --ignored --show-output --test-threads=1
+```
+
+These two dispositions cover the recorded private fixtures. G04 remains
+incomplete for the unrelated state rows.

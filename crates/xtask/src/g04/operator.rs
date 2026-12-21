@@ -1,7 +1,7 @@
 //! Native command-level proof for the offline G04 migration profiles.
 #[path = "mixed_operator.rs"]
 mod mixed;
-use super::{digest, saved_events::valid_checkpoint};
+use super::{digest, namespace_dispositions, saved_events::valid_checkpoint};
 use crate::{Result, command};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, path::Path};
@@ -57,6 +57,13 @@ const PATHS: &[&str] = &[
     "docs/rust-rewrite/g04/mixed-operator.md",
     "docs/rust-rewrite/g04/original-reader-evidence.json",
     "docs/rust-rewrite/g04/saved-definition-original-writer.json",
+    "docs/rust-rewrite/g04/saved-lease-handover-evidence.json",
+    "crates/ssx-infra/tests/g04_saved_workflows.rs",
+    "crates/ssx-infra/tests/support/g04_saved_lease_handover.rs",
+    "crates/ssx-infra/src/valkey/saved_scripts/transition.lua",
+    "slopsearx/saved_store.py",
+    "slopsearx/saved_models.py",
+    "slopsearx/saved_events.py",
 ];
 type Pins = BTreeMap<&'static str, String>;
 
@@ -73,6 +80,7 @@ fn sources(root: &Path) -> Result<Pins> {
 
 pub(super) fn capture(root: &Path, records: &mut Vec<Value>) -> Result<Pins> {
     let pins = sources(root)?;
+    namespace_dispositions::verify_saved_lease_material(&pins)?;
     records.push(json!({"role":"g04-operator-source-inputs","sha256":pins}));
     Ok(pins)
 }
