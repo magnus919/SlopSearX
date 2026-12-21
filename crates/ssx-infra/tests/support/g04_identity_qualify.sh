@@ -29,6 +29,14 @@ case "${1-identity}" in
     schema=g04-research-operator/1
     scope=private-research-checkpoint-operator
     ;;
+  saved-lease)
+    suffix=saved-lease
+    target=g04_saved_workflows
+    test_name=lease_handover::saved_schedule_lease_handover
+    marker=G04_SAVED_LEASE_HANDOVER
+    schema=g04-saved-lease-handover/1
+    scope=private-saved-lease-handover
+    ;;
   *) exit 2 ;;
 esac
 evidence=target/rust-evidence/partitions/runtime
@@ -66,6 +74,18 @@ if [[ "$suffix" == research-operator ]]; then
   legacy_lua_sha256=$(sha256sum "$legacy_lua" | cut -d ' ' -f 1)
   legacy_python_sha256=$(sha256sum "$legacy_source" | cut -d ' ' -f 1)
 fi
+original_python=
+if [[ "$suffix" == saved-lease ]]; then
+  original_python=${G04_ORIGINAL_PYTHON:?}
+  test -x "$original_python"
+  original_baseline=577973146b9c78c212dc6005a603156eb9cd65d7
+  original_paths=(slopsearx/saved_store.py slopsearx/saved_models.py slopsearx/saved_events.py)
+  for path in "${original_paths[@]}"; do
+    cmp "$path" <(git show "$original_baseline:$path")
+  done
+  legacy_sources=$(sha256sum "${original_paths[@]}" | jq -Rn '[inputs | split("  ") | {(.[1]): .[0]}] | add')
+  original_peer_sha256=$(sha256sum docs/rust-rewrite/g04/saved-lease-original-peer.py | cut -d ' ' -f 1)
+fi
 test_root=$(mktemp -d "$RUNNER_TEMP/g04.XXXXXX")
 trap 'rm -rf -- "$test_root"' EXIT
 trap 'exit 130' INT
@@ -91,6 +111,7 @@ sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
   --new-session --die-with-parent --ro-bind / / \
   --proc /proc --dev /dev --bind "$test_root" "$test_root" --chdir "$PWD" \
   --setenv PATH /usr/bin:/bin --setenv TMPDIR "$test_root" \
+  --setenv G04_ORIGINAL_PYTHON "$original_python" \
   --setenv SLOPSEARX_TEST_TEMP_ROOT "$test_root" \
   --setenv SLOPSEARX_TEST_VALKEY_SERVER "$SLOPSEARX_TEST_VALKEY_SERVER" \
   --setenv SLOPSEARX_TEST_VALKEY_SERVER_SHA256 "$SLOPSEARX_TEST_VALKEY_SERVER_SHA256" \
@@ -196,6 +217,30 @@ if [[ "$suffix" == research-operator ]]; then
       | {source:$source,test_sha256:$test_sha256,valkey_sha256:$valkey_sha256,
          network_namespace:"loopback-interface-only",scope:.scope,result:.}
     ' > "$evidence/G04-mixed-operator.json"
+elif [[ "$suffix" == saved-lease ]]; then
+  for path in "${original_paths[@]}"; do
+    cmp "$path" <(git show "$original_baseline:$path")
+  done
+  test "$(sha256sum docs/rust-rewrite/g04/saved-lease-original-peer.py | cut -d ' ' -f 1)" = "$original_peer_sha256"
+  sed -n "s/^$marker //p" "$evidence/G04-$suffix.log" | jq -e \
+    --arg schema "$schema" --arg scope "$scope" --arg source "$GITHUB_SHA" \
+    --arg test_sha256 "$test_sha256" --arg valkey_sha256 "$SLOPSEARX_TEST_VALKEY_SERVER_SHA256" \
+    --arg original_baseline "$original_baseline" --argjson legacy_sources "$legacy_sources" \
+    --arg original_peer_sha256 "$original_peer_sha256" '
+      select(.schema == $schema and .tenant == "g04:saved" and .saved_id == "saved-g04-active"
+        and .revision == 1 and .external_provider_calls == 0 and .production_promotion == false
+        and (.generations | unique | length) == 3
+        and .leases.native_deadline_ms == .leases.native_restarted_deadline_ms
+        and .leases.original_deadline_ms == .leases.original_restored_deadline_ms
+        and ([.leases.native_sha256,.leases.original_sha256,.leases.recovered_sha256] | unique | length) == 3
+        and .native_expired_original_single_claim and .original_expired_native_single_claim
+        and .live_original_and_native_contenders_refused and .stale_native_mutations_refused
+        and .stale_original_mutations == {renewed:false,released:false,published:false}
+        and .no_stale_report and .recovered_native_report_count == 1)
+      | {source:$source,test_sha256:$test_sha256,valkey_sha256:$valkey_sha256,
+         original_baseline:$original_baseline,legacy_sources:$legacy_sources,original_peer_sha256:$original_peer_sha256,
+         network_namespace:"loopback-interface-only",scope:$scope,result:.}
+    ' > "$evidence/G04-$suffix.json"
 else
   sed -n "s/^$marker //p" "$evidence/G04-$suffix.log" | jq -e \
     --arg schema "$schema" --arg scope "$scope" --arg source "$GITHUB_SHA" --arg test_sha256 "$test_sha256" \

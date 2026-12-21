@@ -1,6 +1,8 @@
 //! G04 saved workflow recovery on disposable, private Valkey.
 #![cfg(unix)]
 
+#[path = "support/g04_saved_lease_handover.rs"]
+mod lease_handover;
 #[path = "support/g04_persistent_valkey.rs"]
 mod persistence;
 

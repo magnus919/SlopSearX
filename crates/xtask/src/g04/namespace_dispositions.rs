@@ -689,6 +689,34 @@ fn historical_reader(id: &str, history: &Value) -> Result<Value> {
     }))
 }
 
+const SAVED_DEFINITION_WRITER: &[u8] =
+    include_bytes!("../../../../docs/rust-rewrite/g04/saved-definition-original-writer.json");
+
+fn saved_definition_writer(bytes: &[u8]) -> Result<Value> {
+    let receipt: Value = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    let receipt_sha256 = digest(bytes);
+    if receipt_sha256 != "8a32ce145f524540e6cb2343c83dbb1bbfc4249bdcad379261f66619143eb7a2"
+        || receipt["status"] != "passed"
+        || receipt["source"] != "ff52685777a0c17452c43911dc9a6641397b5d4a"
+        || receipt["native_receipt_sha256"]
+            != "62fe0af6af08604cf6e6001665683466684717d5c72d8d93dc10b32204429028"
+        || receipt["checkpoint_sha256"]
+            != "a257266db10bc3c81f19d8dd12ff328b45b923fcbf9dfb8d4c2df9322961bbea"
+        || receipt["legacy_writer"]
+            != json!({
+                "fresh_original_revision":3,"legacy_guard_replay":true,
+                "native_command_receipt_unchanged":true,"stale_original_revision_refused":true
+            })
+    {
+        return Err("G04 original saved-definition writer custody or outcome differs".into());
+    }
+    Ok(json!({
+        "source":receipt["source"],"native_receipt_sha256":receipt["native_receipt_sha256"],
+        "checkpoint_sha256":receipt["checkpoint_sha256"],"original_writer_sha256":receipt_sha256,
+        "observations":receipt["legacy_writer"],
+    }))
+}
+
 pub(super) fn bind(census: Value, evidence: &[&Value]) -> Result<Value> {
     let history: Value =
         serde_json::from_str(ORIGINAL_READER_INDEX).map_err(|error| error.to_string())?;
@@ -725,6 +753,14 @@ pub(super) fn bind(census: Value, evidence: &[&Value]) -> Result<Value> {
             "current_gate_status": if recompute { "not_required_for_derived_recompute" } else { "independent_replay_required" },
         });
         row["remaining_acceptance"] = json!(requirement);
+        if id == "state.saved_definition" {
+            row["disposition"] = json!("durable_exact");
+            row["original_reader"]["current_gate_status"] =
+                json!("original_writer_replay_verified");
+            row["original_reader"]["writer_evidence"] =
+                saved_definition_writer(SAVED_DEFINITION_WRITER)?;
+            row["remaining_acceptance"] = Value::Null;
+        }
         let mut references = serde_json::Map::new();
         references.insert(
             "fixture".into(),

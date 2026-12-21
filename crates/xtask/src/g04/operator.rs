@@ -56,6 +56,7 @@ const PATHS: &[&str] = &[
     "crates/xtask/src/g04/mixed_operator.rs",
     "docs/rust-rewrite/g04/mixed-operator.md",
     "docs/rust-rewrite/g04/original-reader-evidence.json",
+    "docs/rust-rewrite/g04/saved-definition-original-writer.json",
 ];
 type Pins = BTreeMap<&'static str, String>;
 
