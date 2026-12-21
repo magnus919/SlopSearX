@@ -163,7 +163,7 @@ pub(super) fn sha(value: &Value) -> bool {
     })
 }
 
-fn cursor(value: &Value) -> Option<(u64, u64)> {
+pub(super) fn cursor(value: &Value) -> Option<(u64, u64)> {
     let raw = value.as_str()?;
     let (a, b) = raw.split_once('-')?;
     let first = a.parse::<u64>().ok()?;
