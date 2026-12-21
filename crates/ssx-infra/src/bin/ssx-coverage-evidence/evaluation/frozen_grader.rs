@@ -542,7 +542,7 @@ impl<'a> Prepared<'a> {
             "queue":pin_json(&self.grant.queue.path, &self.grant.queue.sha256),"calls":completed,
             "close_reference":self.grant.phase=="references","close_answer":self.grant.reference,
         }))?;
-        let (result, mut publications) = checkpoint::plan(
+        let (result, publications) = checkpoint::plan(
             serde_json::from_value(canonical_document(&completed)?)
                 .map_err(|_| "frozen grader completion descriptor is invalid")?,
         )?;
@@ -550,29 +550,34 @@ impl<'a> Prepared<'a> {
         let receipt_bytes = canonical(&receipt)?;
         let sealed = format!("{}.sealed", self.name);
         let verified = self.queue_root.join("verified-results");
-        let mut destinations = vec![(output, "completed.json".to_owned(), completed, LIMIT)];
-        destinations.extend(
-            publications
-                .into_iter()
-                .map(|(name, bytes, cap)| (verified.as_path(), name, bytes, cap)),
-        );
-        // Downstream controller approval trusts the sealed lease receipt as its commit marker.
-        // Publish it only after the verified checkpoint is durable.
-        destinations.extend([
-            (
-                output,
-                "batch-results.json".to_owned(),
-                receipt_bytes.clone(),
-                LIMIT,
-            ),
-            (self.authority.lease_root, sealed, receipt_bytes, LIMIT),
-        ]);
-        for (root, name, bytes, cap) in &destinations {
-            custody::check_publication(&root.join(name), bytes, *cap)?;
+        // Validate every destination before writing any of them. Raw call artifacts
+        // are reread by pin one file at a time rather than held for the whole batch.
+        let receipts = [
+            (output, "batch-results.json"),
+            (self.authority.lease_root, sealed.as_str()),
+        ];
+        custody::check_publication(&output.join("completed.json"), &completed, LIMIT)?;
+        for (name, pin, cap) in &publications.copies {
+            custody::check_publication(&verified.join(name), &pin.read(*cap)?, *cap)?;
+        }
+        for (name, bytes, cap) in &publications.derived {
+            custody::check_publication(&verified.join(name), bytes, *cap)?;
+        }
+        for (root, name) in receipts {
+            custody::check_publication(&root.join(name), &receipt_bytes, LIMIT)?;
         }
         custody::ensure_private_output(&verified)?;
-        for (root, name, bytes, cap) in &destinations {
-            custody::publish_exact(root, name, bytes, *cap)?;
+        custody::publish_exact(output, "completed.json", &completed, LIMIT)?;
+        for (name, pin, cap) in publications.copies {
+            custody::publish_exact(&verified, &name, &pin.read(cap)?, cap)?;
+        }
+        for (name, bytes, cap) in publications.derived {
+            custody::publish_exact(&verified, &name, &bytes, cap)?;
+        }
+        // Downstream controller approval trusts the sealed lease receipt as its commit marker.
+        // Publish it only after the verified checkpoint is durable.
+        for (root, name) in receipts {
+            custody::publish_exact(root, name, &receipt_bytes, LIMIT)?;
         }
         Ok(receipt)
     }

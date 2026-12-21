@@ -1,6 +1,6 @@
 //! Grade the same synthetic frozen stage whose signed controller consumes the reference receipt.
 use super::{native_evaluation::pin, *};
-use std::process::Stdio;
+use std::{os::unix::fs::MetadataExt, process::Stdio};
 
 const EVIDENCE_BINARY: &str = env!("CARGO_BIN_EXE_ssx-coverage-evidence");
 
@@ -252,6 +252,35 @@ fn grade(
         fs::metadata(&marker).unwrap().modified().unwrap(),
         marker_identity.modified().unwrap()
     );
+    assert_eq!(fs::read(&wire).unwrap(), initial_wire);
+
+    // Simulate a restart after the descriptor and a prefix of the archive survived.
+    // The final response copy and every later publication are missing.
+    let verified = terminal_path.parent().unwrap();
+    let retained_path = verified.join(format!(
+        "{}.transcript.json",
+        calls[0]["packet_id"].as_str().unwrap()
+    ));
+    let retained_inode = fs::metadata(&retained_path).unwrap().ino();
+    let missing_path = verified.join(format!("{last_call}.response.json"));
+    let missing_bytes = fs::read(&missing_path).unwrap();
+    let terminal_bytes = fs::read(&terminal_path).unwrap();
+    fs::remove_file(&missing_path).unwrap();
+    fs::remove_file(verified.join("closed-outputs.json")).unwrap();
+    fs::remove_file(verified.join("grade-closure-receipt.json")).unwrap();
+    if phase == "references" {
+        fs::remove_file(verified.join("closed-source-outputs.json")).unwrap();
+    }
+    fs::remove_file(&terminal_path).unwrap();
+    fs::remove_file(&result_path).unwrap();
+    fs::remove_file(&sealed_path).unwrap();
+
+    let resumed = resume().output().unwrap();
+    assert!(resumed.status.success(), "{resumed:?}");
+    assert_eq!(resumed.stdout, first_resume.stdout);
+    assert_eq!(fs::metadata(&retained_path).unwrap().ino(), retained_inode);
+    assert_eq!(fs::read(&missing_path).unwrap(), missing_bytes);
+    assert_eq!(fs::read(&terminal_path).unwrap(), terminal_bytes);
     assert_eq!(fs::read(&wire).unwrap(), initial_wire);
 
     fs::remove_file(&result_path).unwrap();

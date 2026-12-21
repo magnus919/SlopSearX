@@ -195,10 +195,14 @@ pub(super) fn verify(pins: VerificationPins) -> Result<Value> {
     complete(pins.completed, Some(pins.terminal), None)
 }
 
-type Publications = Vec<(String, Vec<u8>, usize)>;
+#[derive(Default)]
+pub(super) struct Publications {
+    pub(super) copies: Vec<(String, Pin, usize)>,
+    pub(super) derived: Vec<(String, Vec<u8>, usize)>,
+}
 
 pub(super) fn plan(pins: CompletedPins) -> Result<(Value, Publications)> {
-    let mut publications = Vec::new();
+    let mut publications = Publications::default();
     let result = complete(pins, None, Some(&mut publications))?;
     Ok((result, publications))
 }
@@ -384,19 +388,6 @@ fn complete(
         }
         None
     };
-    let mut retain = |name: &str, bytes: &[u8], cap: usize| -> Result<()> {
-        if terminal_bytes.is_some() {
-            let stored = custody::pinned(&output.join(name), &digest(bytes), Private, cap)?;
-            if stored != bytes {
-                return Err("grader checkpoint retained bytes differ".into());
-            }
-        } else if let Some(publications) = publications.as_deref_mut() {
-            publications.push((name.to_owned(), bytes.to_vec(), cap));
-        } else {
-            custody::write_new(&output, name, bytes)?;
-        }
-        Ok(())
-    };
     let mut seen = BTreeSet::new();
     let mut turns = BTreeSet::new();
     let mut verified = Vec::with_capacity(calls.len());
@@ -423,7 +414,18 @@ fn complete(
                 custody::pinned(&output.join(name), &pin.sha256, Private, cap)
             } else {
                 let bytes = pin.read(cap)?;
-                retain(name, &bytes, cap)?;
+                if let Some(publications) = publications.as_deref_mut() {
+                    publications.copies.push((
+                        name.to_owned(),
+                        Pin {
+                            path: pin.path.clone(),
+                            sha256: pin.sha256.clone(),
+                        },
+                        cap,
+                    ));
+                } else {
+                    custody::write_new(&output, name, &bytes)?;
+                }
                 Ok(bytes)
             }
         };
@@ -452,31 +454,46 @@ fn complete(
         }
         verified.push(receipt);
     }
+    let mut retain = |name: &str, bytes: Vec<u8>, cap: usize| -> Result<()> {
+        if terminal_bytes.is_some() {
+            let stored = custody::pinned(&output.join(name), &digest(&bytes), Private, cap)?;
+            if stored != bytes {
+                return Err("grader checkpoint retained bytes differ".into());
+            }
+        } else if let Some(publications) = publications.as_deref_mut() {
+            publications.derived.push((name.to_owned(), bytes, cap));
+        } else {
+            custody::write_new(&output, name, &bytes)?;
+        }
+        Ok(())
+    };
     let closed = closure
         .map(super::reference_closure::ReferenceClosure::close)
         .transpose()?;
     let close_digest = if let Some(closed) = closed {
         retain(
             "closed-outputs.json",
-            &closed.outputs,
+            closed.outputs,
             super::reference_closure::CLOSED_DATA_CAP,
         )?;
         retain(
             "closed-source-outputs.json",
-            &closed.source_outputs,
+            closed.source_outputs,
             super::reference_closure::CLOSED_DATA_CAP,
         )?;
-        retain("grade-closure-receipt.json", &closed.receipt, MANIFEST_CAP)?;
-        Some(digest(&closed.receipt))
+        let digest = digest(&closed.receipt);
+        retain("grade-closure-receipt.json", closed.receipt, MANIFEST_CAP)?;
+        Some(digest)
     } else if let Some(answer) = answer {
         let closed = answer.close()?;
         retain(
             "closed-outputs.json",
-            &closed.outputs,
+            closed.outputs,
             super::reference_closure::CLOSED_DATA_CAP,
         )?;
-        retain("grade-closure-receipt.json", &closed.receipt, MANIFEST_CAP)?;
-        Some(digest(&closed.receipt))
+        let digest = digest(&closed.receipt);
+        retain("grade-closure-receipt.json", closed.receipt, MANIFEST_CAP)?;
+        Some(digest)
     } else {
         None
     };
@@ -494,7 +511,7 @@ fn complete(
             );
         }
     } else {
-        retain("verified-results-index.json", &computed, MANIFEST_CAP)?;
+        retain("verified-results-index.json", computed, MANIFEST_CAP)?;
     }
     Ok(result)
 }
