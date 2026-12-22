@@ -37,6 +37,9 @@ impl TokenSource<JobId> for Tokens {
 
 fn original_command(server: &Store<'_>, action: &str, token: &str) -> Command {
     let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let peer = std::env::var_os("G04_ORIGINAL_RESEARCH_CLAIM_PEER").expect("original peer");
+    let expected = std::env::var("G04_ORIGINAL_RESEARCH_CLAIM_PEER_SHA256").expect("peer digest");
+    assert_eq!(sha256(&fs::read(&peer).unwrap()), expected);
     let mut command =
         Command::new(std::env::var_os("G04_ORIGINAL_PYTHON").expect("original Python"));
     command
