@@ -9,6 +9,7 @@ import subprocess
 import sys
 from threading import Thread
 from time import monotonic, sleep
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import ProxyHandler, build_opener
 
@@ -140,7 +141,11 @@ def launch_cases(binary, scratch, valkey, peer):
                     if category:
                         params["categories"] = category
                     before = len(peer.observed)
-                    with http.open(f"http://{address}/search?{urlencode(params)}", timeout=5) as response:
+                    try:
+                        response = http.open(f"http://{address}/search?{urlencode(params)}", timeout=5)
+                    except HTTPError as error:
+                        response = error
+                    with response:
                         data = json.load(response)
                         status = response.status
                     sent = peer.observed[before:]
@@ -156,7 +161,7 @@ def launch_cases(binary, scratch, valkey, peer):
                     rows[query] = {
                         "http": status, "path": sent[0][1], "dispatches": len(sent),
                         "results": len(result), "labels": labels, "outcome": outcome,
-                        "pass": status == 200 and expected_result
+                        "pass": status == (503 if query == "denied" else 200) and expected_result
                         and sent[0][1] == f"/res/v1/{expected_endpoint}/search",
                     }
     return rows
