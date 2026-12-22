@@ -19,6 +19,14 @@ const COVERAGE_REVIEW_SHA256 = '19f945fe4bd4b4e06880daa6a6175088f30b9642f7afb62a
 const RESEARCH_REVIEW_PATH = 'o05/research-handoff-review.json';
 const RESEARCH_REVIEW_SHA256 = 'f4a0ada89673e3ea2bbee1140191ad9343da68349e9f83365f63ba7d595cb453';
 const RESEARCH_SOURCE = 'tests/test_research_coverage.py';
+const MERGER_REVIEW_PATH = 'o05/merger-review.json';
+const MERGER_REVIEW_SHA256 = '2dedfbd526e16775726194505a6bae269f9ce60f881fe8a228563cd7517e3159';
+const MERGER_SOURCE = 'tests/test_merger.py';
+const MERGER_TEST_SOURCE = 'crates/ssx-application/tests/o05_merger.rs';
+const MERGER_TEST = 'original_presence_ranking_predicates';
+const MERGER_MARKER = 'O05_MERGER ';
+const MERGER_ARGV = ['test', '--locked', '-p', 'ssx-application', '--test', 'o05_merger',
+  '--message-format=json-render-diagnostics', '--', '--show-output', '--color=never'];
 const RESEARCH_MARKER = 'W03_O05_RESEARCH ';
 const COVERAGE_REPORT_FILES = {
   O07: 'O07.json',
@@ -508,6 +516,59 @@ function reconcileResearchHandoffs(checkout, identity, receipt, frozen, gaps) {
   return { completed, remaining, review_sha256: review.sha256, receipt_sha256: receipt.sha256, linked_sources: linked, controls };
 }
 
+export function mergerExecution(commands, expected, source) {
+  const { passed, ignored, lines, stdout_sha256 } = exactCoverageTest(commands, MERGER_ARGV, MERGER_TEST);
+  requireValue(passed.length === 1 && ignored.length === 0, 'unexpected O05 merger suite inventory');
+  const header = single(lines.map((line, index) => ({ line, index })),
+    ({ line }) => line === '---- ' + MERGER_TEST + ' stdout ----', 'O05 merger output block').index;
+  const after = lines.findIndex((line, index) => index > header && line === 'successes:');
+  requireValue(after > header, 'unclosed O05 merger output block');
+  const markers = lines.map((line, index) => ({ line, index })).filter(({ line }) => line.startsWith(MERGER_MARKER));
+  const observations = unique(markers.map(({ line, index }) => {
+    requireValue(index > header && index < after && line.length <= 2048, 'misplaced or oversized merger observation');
+    return JSON.parse(line.slice(MERGER_MARKER.length));
+  }), (row) => row.case, 'O05 merger observation');
+  same([...observations.keys()].sort(), [...expected.keys()].sort(), 'O05 merger observation inventory');
+  for (const [name, observed] of expected) {
+    same(observations.get(name), { case: name, observed }, 'O05 merger observed ' + name);
+  }
+  const witness = single(commands, (row) => row.role === 'o05-executed-native-merger', 'O05 merger executable proof');
+  requireValue(witness.stdout_sha256 === stdout_sha256 && /^[a-f0-9]{64}$/.test(witness.test_executable_sha256),
+    'O05 merger test receipt differs');
+  return {
+    execution: { test: MERGER_TEST, program: 'cargo', argv: MERGER_ARGV, stdout_sha256,
+      test_executable_sha256: witness.test_executable_sha256, source: MERGER_TEST_SOURCE,
+      source_git_blob: source.git_blob, source_sha256: source.sha256 },
+    observations,
+  };
+}
+
+function reconcileMerger(checkout, identity, commands, baseline) {
+  const review = identity('O05', SOURCE_DIR + '/' + MERGER_REVIEW_PATH);
+  requireValue(review.sha256 === MERGER_REVIEW_SHA256, 'O05 merger behavior map differs');
+  const map = JSON.parse(review.raw);
+  requireValue(map.schema === 'slopsearx-o05-merger-review/1', 'unknown O05 merger behavior map');
+  const original = checkout.read(MERGER_SOURCE);
+  const native = identity('O05', MERGER_TEST_SOURCE);
+  requireValue(original.git_blob === map.original_git_blob
+    && baseline.current_source_identities[MERGER_SOURCE] === original.git_blob, 'O05 original merger source differs');
+  requireValue(native.sha256 === map.native_source_sha256, 'O05 native merger test differs');
+  const cases = unique(map.cases, (row) => row.case, 'reviewed O05 merger case');
+  unique(map.cases, (row) => row.source, 'reviewed O05 merger source node');
+  requireValue(cases.size === 11, 'O05 merger case inventory differs');
+  const { execution, observations } = mergerExecution(commands, new Map(
+    [...cases].map(([name, row]) => [name, row.expected])), native);
+  return map.cases.map((row) => {
+    requireValue(row.source.startsWith(MERGER_SOURCE + '::') && row.source.endsWith('::' + row.case),
+      'O05 merger source node substitution');
+    exactNativeSpans(original.raw, [row.source_span], row.source);
+    return { source: row.source, source_blob: original.git_blob, source_span: row.source_span,
+      plan: 'O05', status: 'equivalent', execution: [execution],
+      reason: 'Exact original presence-ranking predicates reproduced through native ranking.',
+      observation: observations.get(row.case), source_map_sha256: review.sha256 };
+  });
+}
+
 function normalizePaths(rows) {
   return rows.map((row) => row.path).sort();
 }
@@ -637,7 +698,8 @@ export function reviewedSources(checkout, receipts) {
   requireValue(reviewed.size === 0, 'behavior review contains a source case outside the frozen maps');
   const coverage = reconcileCoverageHandoffs(checkout, identity, receipts, frozenResiduals, a06Gaps);
   const research = reconcileResearchHandoffs(checkout, identity, receipts.W03, frozenResiduals, coverage.remaining);
-  completed.push(...coverage.completed, ...research.completed);
+  requireValue(modules.get(MERGER_SOURCE)?.migration_owner === 'O05', 'O05 merger source ownership differs');
+  completed.push(...coverage.completed, ...research.completed, ...reconcileMerger(checkout, identity, prior, baseline));
   const F11_MODULES = new Set(['tests/test_rank_fusion.py', 'tests/test_retrieval_handoff.py',
     'tests/test_scholarly.py', 'tests/test_scholarly_arxiv_html_identity.py']);
   const moduleRows = [...modules.entries()].map(([path, row]) => {
