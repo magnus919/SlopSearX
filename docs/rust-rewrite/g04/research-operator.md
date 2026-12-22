@@ -92,3 +92,76 @@ cargo xtask check G04 --output "$SLOPSEARX_BUILD_RUN/G04.json"
 `g04-executed-offline-research-operator` records this scoped case only on
 success. Overall G04 remains incomplete while production fencing, mixed
 family validation and integrated rollout timing remain open.
+
+## Research job and alias reconciliation
+
+The private paired rehearsal uses the original Python research store and the
+native store with two tenants. Each tenant has one original-written job and one
+native-written job, and both tenants reuse the same idempotency strings for their
+own jobs. The operator projects the missing aliases in each direction. The
+rehearsal checks every retained legacy and framed alias against the one job
+authorized for that tenant and idempotency string. Job and alias bytes and
+absolute deadlines remain exact across the reconciled checkpoints.
+
+Original jobs retain their terminal attempt and charge. Native reservations are
+interrupted across a private Valkey restart, then recovered without issuing
+another attempt or refunding an existing charge. After rollback, both readers
+resolve identities by job ID and alias. Replaying a valid alias with a different
+proposed ID returns the existing job without issuing a new one. Native
+admission also refuses a new alias for an occupied job ID.
+
+The retained job and alias checks cover authority bytes and deadlines.
+Online replay can refresh derived indexes. The drained operator reconciles
+the complete admitted inventory, including indexes, against its exact expected
+projection.
+
+Each of the eight aliases is retargeted in its own disposable checkpoint.
+Export refuses each divergent mapping and produces no capsule. Native admission
+refuses a corrupted framed mapping. The original online reader can still return
+the wrong same-tenant job for a divergent legacy alias. With a stale legacy-only
+alias, the original admission returns no job, and native online admission can
+issue a replacement on the discarded control. The drained census refuses both
+invalid inputs before handoff. The research idempotency row remains blocked for
+broader admission acceptance. Stale or divergent input keeps writer handoff
+held. Do not use online admission to repair an unverified checkpoint.
+
+A separate forward migration on private Valkey with `noeviction` verifies
+that the legacy and framed aliases share one absolute deadline. Both disappear
+under the server clock while the canonical job and its charges remain exact.
+After the alias window ends, native online admission can accept a new ID.
+That does not make the surviving old job exportable without its alias.
+
+Another copy removes only the target job while both valid aliases remain in
+their window. The surviving framed mapping makes native lookup malformed and
+native admission refuses. Original admission returns neither a job nor a
+creation. The remaining authority is unchanged and the drained operator
+refuses export. These cases apply to the observed private retained window and
+exact forward projection. They provide no production eviction, writer-fencing,
+or arbitrary alias-deletion qualification.
+
+A separate lifecycle copy adds synthetic successful evidence to one job per
+runtime before testing the fenced retry and extension mutations. A live owner
+refuses retry while the prior failed query is still eligible. A retry resets
+only that query, and extension appends one pending query. Both preserve the
+successful query and attempt IDs, cursor, snapshot bytes and deadlines, prior
+attempt history, and charges. Expiry at deadline equality blocks a new
+mutation, and terminal retry leaves the expired job terminal. The evolved
+checkpoint reconciles in reverse and both readers return the retained evidence.
+
+Cancellation is exercised in both runtimes on separately copied state. Each
+terminal cancellation and its original marker survive restart. Retry leaves
+the job cancelled. The operator holds export while the marker remains, with
+no rollback output. The research job proof covers these private storage
+transitions and readback. Retry and extension stop at fenced admission without
+running the public execution path or any provider.
+
+Set `G04_ORIGINAL_RESEARCH_ALIAS_PEER` and
+`G04_ORIGINAL_RESEARCH_ALIAS_PEER_SHA256` from the retained evidence, and supply
+`G04_ORIGINAL_PYTHON`, pinned Valkey, and a short registered private scratch
+root. Apply kernel non-loopback denial before running the test.
+
+```sh
+cargo test --locked --offline -p ssx-infra --test g04_research_alias_handover \
+  research_job_and_alias_authority \
+  -- --exact --ignored --show-output --test-threads=1
+```
