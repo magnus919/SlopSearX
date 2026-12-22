@@ -1,0 +1,155 @@
+{
+  "schema": "slopsearx-o05-merger-review/1",
+  "original_git_blob": "c3f7cf4e10315cc9d80e8818857b1c57e0fee98e",
+  "native_source_sha256": "620b154b40f46d01c82d952c0a3595e110273f0bb4abac1594d31440b7c77e1f",
+  "cases": [
+    {
+      "source": "tests/test_merger.py::TestPresenceRanker::test_empty_results",
+      "case": "test_empty_results",
+      "source_span": {
+        "start": 27,
+        "end": 30,
+        "sha256": "43ac517bbb7c28007394b56a57d93740ef4951064a2f1a1dc33f14303b15dd94"
+      },
+      "expected": []
+    },
+    {
+      "source": "tests/test_merger.py::TestPresenceRanker::test_single_engine",
+      "case": "test_single_engine",
+      "source_span": {
+        "start": 32,
+        "end": 46,
+        "sha256": "72395db96cfb563e9e5ceeb4c25cffc20a043d8b8adee9a71069829c9f756049"
+      },
+      "expected": {
+        "positions": [
+          1,
+          2,
+          3
+        ]
+      }
+    },
+    {
+      "source": "tests/test_merger.py::TestPresenceRanker::test_cross_engine_dedup",
+      "case": "test_cross_engine_dedup",
+      "source_span": {
+        "start": 48,
+        "end": 60,
+        "sha256": "da6b9e4e60ce11fb5b2ccc93f06f1f37d516feb0d2223d11a9cf180734f2cda4"
+      },
+      "expected": {
+        "count": 1,
+        "score": 2.0,
+        "engines": [
+          "brave",
+          "wikipedia"
+        ]
+      }
+    },
+    {
+      "source": "tests/test_merger.py::TestPresenceRanker::test_presence_boost",
+      "case": "test_presence_boost",
+      "source_span": {
+        "start": 62,
+        "end": 80,
+        "sha256": "408cb72eb871e91e764a2f7b0caf3574432ca6d35ad57319e3f3550b13aa9171"
+      },
+      "expected": {
+        "count": 3,
+        "first_url": "https://a.com",
+        "score": 2.0
+      }
+    },
+    {
+      "source": "tests/test_merger.py::TestPresenceRanker::test_multiple_engines_boost",
+      "case": "test_multiple_engines_boost",
+      "source_span": {
+        "start": 82,
+        "end": 93,
+        "sha256": "9593e8130c725bc5f505ed158388d6dc04981eb38d4de09039d6e7208b2d4d29"
+      },
+      "expected": {
+        "count": 1,
+        "score": 3.0
+      }
+    },
+    {
+      "source": "tests/test_merger.py::TestPresenceRanker::test_tracking_params_stripped",
+      "case": "test_tracking_params_stripped",
+      "source_span": {
+        "start": 95,
+        "end": 118,
+        "sha256": "aa503e9f004cde3e7526f909508e576014f7ee972185e1ec381c576b88ffcfef"
+      },
+      "expected": {
+        "count": 1,
+        "score": 2.0,
+        "engines": [
+          "brave",
+          "google"
+        ]
+      }
+    },
+    {
+      "source": "tests/test_merger.py::TestEngineBudget::test_budget_limits_results",
+      "case": "test_budget_limits_results",
+      "source_span": {
+        "start": 132,
+        "end": 138,
+        "sha256": "37c7879b9f160893f7309c63597f7eb3b5d328f370db16cc3968f7852a259023"
+      },
+      "expected": {
+        "count": 2
+      }
+    },
+    {
+      "source": "tests/test_merger.py::TestEngineBudget::test_budget_zero_means_no_limit",
+      "case": "test_budget_zero_means_no_limit",
+      "source_span": {
+        "start": 140,
+        "end": 146,
+        "sha256": "065ce5df50278ed51d90ec348496d0058d9803a3ac3b2346d8b5519514bd8bc3"
+      },
+      "expected": {
+        "count": 10
+      }
+    },
+    {
+      "source": "tests/test_merger.py::TestEngineBudget::test_budget_per_engine_different",
+      "case": "test_budget_per_engine_different",
+      "source_span": {
+        "start": 148,
+        "end": 166,
+        "sha256": "54294921126fcad10a759dca3283c975efcc5d7d3acc40031a92250658953021"
+      },
+      "expected": {
+        "count": 4
+      }
+    },
+    {
+      "source": "tests/test_merger.py::TestMergeResultsWrapper::test_wraps_presence_ranker",
+      "case": "test_wraps_presence_ranker",
+      "source_span": {
+        "start": 348,
+        "end": 357,
+        "sha256": "2f23a110446d08bf0fb9bc785c5bb78997aded0b8023c73f04214d9dc8e4b26f"
+      },
+      "expected": {
+        "count": 1,
+        "score": 2.0
+      }
+    },
+    {
+      "source": "tests/test_merger.py::TestMergeResultsWrapper::test_unknown_strategy_falls_back",
+      "case": "test_unknown_strategy_falls_back",
+      "source_span": {
+        "start": 359,
+        "end": 366,
+        "sha256": "6999f70ba33191d3b98f1085cae9d8612eaf79b7c9028139b5cf4dbbddfd5d23"
+      },
+      "expected": {
+        "count": 1
+      }
+    }
+  ]
+}
