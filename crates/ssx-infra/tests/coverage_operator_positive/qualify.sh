@@ -75,6 +75,11 @@ SSX_O08_EMPTY_ARCHIVE="$test_root/empty-accounting" SSX_O08_TEST_OPERATOR="$oper
   cargo test --locked --offline -p ssx-infra --bin ssx-coverage-evidence "$zero_case" -- --exact --ignored \
   2>&1 | tee "$evidence/O08-sealed-zero.log"
 test "$(grep -Fxc "test $zero_case ... ok" "$evidence/O08-sealed-zero.log")" = 1
+retained_publication_case=custody::tests::exact_retained_publication_does_not_need_a_staging_file
+TMPDIR="$test_root/tmp" \
+  cargo test --locked --offline -p ssx-infra --bin ssx-coverage-evidence "$retained_publication_case" -- --exact \
+  2>&1 | tee "$evidence/O08-retained-publication.log"
+test "$(grep -Fxc "test $retained_publication_case ... ok" "$evidence/O08-retained-publication.log")" = 1
 # This build observation is produced outside the issuing and verifying CLI.
 # The custodian pins its exact bytes when preparing each isolated fixture reservation.
 (
