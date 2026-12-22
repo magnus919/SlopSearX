@@ -553,45 +553,75 @@ async fn paired_budget_handover_and_rollback() {
             );
         }
         let tamper_source = reopened.checkpoint();
-        let mut admitted_undercharges = Vec::new();
-        for (class, undercharged) in [("attempts", 8), ("engine_attempts", 10), ("results", 1)] {
-            let tampered = Store::start(&binary, Some(&tamper_source));
+        for (case, expected_refusal) in [
+            ("attempts", true),
+            ("engine_attempts", true),
+            ("results", true),
+            ("missing_counter", true),
+            ("pre_ledger", false),
+            ("overcharge_after_lowered_ceiling", false),
+        ] {
+            let candidate = Store::start(&binary, Some(&tamper_source));
             let mut substituted: Value = serde_json::from_slice(&drained.bytes).unwrap();
-            substituted["budget_used"][class] = json!(undercharged);
+            match case {
+                "attempts" => substituted["budget_used"][case] = json!(8),
+                "engine_attempts" => substituted["budget_used"][case] = json!(10),
+                "results" => substituted["budget_used"][case] = json!(1),
+                "missing_counter" => {
+                    substituted["budget_used"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("results");
+                }
+                "pre_ledger" => {
+                    let object = substituted.as_object_mut().unwrap();
+                    object.remove("budget_limits");
+                    object.remove("budget_used");
+                    object.remove("seen_lead_ids");
+                    let queries = object["queries"].as_array_mut().unwrap();
+                    queries.truncate(1);
+                    queries[0].as_object_mut().unwrap().remove("attempts");
+                    assert_eq!(queries[0]["state"], "done");
+                }
+                "overcharge_after_lowered_ceiling" => {
+                    substituted["budget_used"]["attempts"] = json!(10);
+                    substituted["budget_limits"]["attempts"] = json!(8);
+                }
+                _ => unreachable!(),
+            }
             let bytes = serde_json::to_vec(&substituted).unwrap();
             redis::cmd("SET")
                 .arg(&key)
-                .arg(bytes)
+                .arg(&bytes)
                 .arg("PXAT")
                 .arg(drained.expiry_ms)
-                .query::<()>(&mut tampered.connection())
+                .query::<()>(&mut candidate.connection())
                 .unwrap();
-            let rdb = format!("undercharged-{class}.rdb");
-            let capsule = format!("undercharged-{class}.capsule");
-            workspace.save(&rdb, &tampered.checkpoint());
+            let rdb = format!("{case}.rdb");
+            let capsule = format!("{case}.capsule");
+            workspace.save(&rdb, &candidate.checkpoint());
             let output = workspace.invoke("export", &rdb, &[&capsule]);
-            let response = if output.status.success() {
-                assert!(workspace.0.join(&capsule).is_file());
-                admitted_undercharges.push(class);
-                "admitted".to_owned()
-            } else {
+            let admission = if expected_refusal {
+                assert!(!output.status.success(), "accepted invalid budget: {case}");
                 assert!(output.stdout.is_empty());
                 assert_eq!(
                     serde_json::from_slice::<Value>(&output.stderr).unwrap(),
                     json!({"status":"refused","reason":"undercharged_research_budget"})
                 );
                 assert!(!workspace.0.join(&capsule).exists());
-                "refused".to_owned()
+                "refused"
+            } else {
+                assert!(output.status.success(), "{case}: {output:?}");
+                let preserved = workspace.reopen(&binary, &capsule);
+                assert_eq!(read(&preserved, &key).bytes, bytes);
+                assert_eq!(read(&preserved, &key).expiry_ms, drained.expiry_ms);
+                "admitted_exact"
             };
             println!(
                 "{}",
-                json!({"budget_tamper":class,"admission":response,"original_first":original_starts})
+                json!({"budget_control":case,"admission":admission,"original_first":original_starts})
             );
         }
-        assert!(
-            admitted_undercharges.is_empty(),
-            "drained Census admitted impossible undercharges: {admitted_undercharges:?}"
-        );
         println!(
             "{}",
             json!({
