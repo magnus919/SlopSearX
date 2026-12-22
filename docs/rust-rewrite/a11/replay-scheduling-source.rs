@@ -28,6 +28,10 @@ const CAPSULE_SHA256: &str = "45b51a9b68c0c6ab405e3942af69a9205c14df42578cd10beb
 const A09_REPAIR: &str = include_str!("../a09/replay-clock-successor-v1.json");
 const A09_REPAIR_SHA: &str = "7b0471e5b48103bd2bb12e1702ffc328ff39bbbf0c8949731e7f9be90eaf5c9f";
 
+const BRAVE_NEWS_SHARED_READER: &str = include_str!("brave-news-shared-reader-afterimage.json");
+const BRAVE_NEWS_SHARED_READER_SHA: &str =
+    "20226940fdfa377cc5ea9fb83f03744c1e340ee40be5798d5714105b23d2b1bc";
+
 fn a09_repair_prior(path: &str, physical: &[u8]) -> Result<Vec<u8>, String> {
     source_afterimage::runtime_prior(A09_REPAIR, A09_REPAIR_SHA, path, physical, 0o644)?
         .ok_or_else(|| "unowned A09 replay repair source".into())
@@ -93,6 +97,15 @@ pub(crate) fn prior(path: &str, current: &[u8]) -> Result<Vec<u8>, String> {
     let rebound;
     let current = if path == NATIVE_READER {
         rebound = a09_repair_prior(path, current)?;
+        rebound.as_slice()
+    } else if path == SHARED_READER {
+        rebound = source_afterimage::prior(
+            BRAVE_NEWS_SHARED_READER,
+            BRAVE_NEWS_SHARED_READER_SHA,
+            path,
+            current,
+            0o644,
+        )?;
         rebound.as_slice()
     } else {
         current

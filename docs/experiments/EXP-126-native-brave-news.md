@@ -50,3 +50,19 @@ The candidate executable SHA-256 was
 `b1b5a57939d1f663bee324209f876068ff79ff6cc84070805302e84b017c2d2a`.
 
 Delivery qualification is pending. See [issue #1494](https://github.com/magnus919/SlopSearX/issues/1494).
+
+## Local delivery qualification
+
+The packaged O04 HTTP process regression passed on macOS with OpenSSL 3.6.4,
+private Valkey, and loopback-only network access. It exercised the News endpoint
+and category from a clean startup environment, then verified the Web result with
+the flag set to `0`. An initial attempt stopped in the existing TLS fixture
+because the system LibreSSL did not accept the fixture bind syntax. The OpenSSL
+retry passed. The A04 source custody controls and the T08A historical custody
+and binding controls also passed. All four new reversible source records
+independently reconstructed the exact baseline Git bytes.
+
+All-files pre-commit passed every hook except Ruff formatting on the unrelated
+baseline file `tests/test_coverage_saved_method_materials.py`. The hook's
+formatting change was left out of the candidate. The native regression and
+source-custody changes preserve the frozen service comparison.

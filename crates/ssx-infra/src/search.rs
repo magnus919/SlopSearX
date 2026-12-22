@@ -257,7 +257,8 @@ impl SearchSettings {
                     "true" | "1" | "yes"
                 )
             }),
-            brave_category_routing: raw_flag("FEATURE_BRAVE_CATEGORY_ROUTING"),
+            brave_category_routing: env.get("FEATURE_BRAVE_CATEGORY_ROUTING").is_none()
+                || raw_flag("FEATURE_BRAVE_CATEGORY_ROUTING"),
         })
     }
 }

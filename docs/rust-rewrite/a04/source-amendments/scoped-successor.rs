@@ -100,7 +100,13 @@ fn read_material(root: &Path, row: &Value, stage: &str) -> Result<Vec<u8>, Strin
         "PR1034 material must be a regular non-symlink file",
     )?;
     let bytes = fs::read(&path).map_err(|e| format!("{stage}: {e}"))?;
-    check_material(row, &bytes, &mode(&path)?, stage)?;
+    let mode = mode(&path)?;
+    let bytes = if row["path"] == a06_source_successor::BRAVE_ADAPTER {
+        a06_source_successor::brave_adapter_prior(&bytes, &mode)?
+    } else {
+        bytes
+    };
+    check_material(row, &bytes, &mode, stage)?;
     Ok(bytes)
 }
 
