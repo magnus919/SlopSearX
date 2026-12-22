@@ -1,7 +1,7 @@
 {
   "schema": "slopsearx-o05-merger-review/1",
   "original_git_blob": "c3f7cf4e10315cc9d80e8818857b1c57e0fee98e",
-  "native_source_sha256": "620b154b40f46d01c82d952c0a3595e110273f0bb4abac1594d31440b7c77e1f",
+  "native_source_sha256": "0ec35033f19e56f8186824b29d0daebb6ce5e7d15518209c1d6aa163befc6103",
   "cases": [
     {
       "source": "tests/test_merger.py::TestPresenceRanker::test_empty_results",

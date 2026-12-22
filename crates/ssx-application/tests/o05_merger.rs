@@ -45,11 +45,11 @@ fn original_presence_ranking_predicates() {
     let c = "https://c.com";
     let d = "https://d.com";
 
-    observe(
-        "test_empty_results",
-        json!(presence(&Feeds::new())),
-        json!([]),
-    );
+    let empty_positions: Vec<_> = presence(&Feeds::new())
+        .into_iter()
+        .map(|result| result.position)
+        .collect();
+    observe("test_empty_results", json!(empty_positions), json!([]));
 
     let single = presence(&Feeds::from_iter([feed(
         "brave",
