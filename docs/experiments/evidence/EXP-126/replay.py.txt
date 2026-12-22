@@ -1,0 +1,186 @@
+"""Compare closed Brave category fixtures through an installed Rust HTTP server."""
+from contextlib import contextmanager
+import errno
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import socket
+import subprocess
+import sys
+from threading import Thread
+from time import monotonic, sleep
+from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.request import ProxyHandler, build_opener
+
+TOKEN = "exp126-fixture"
+CASES = {
+    "news": ("news", "news", "news"),
+    "denied": ("news", "news", None),
+    "general": (None, "web", "general"),
+    "image": ("images", "images", None),
+    "video": ("videos", "videos", None),
+    "opt-out": ("news", "web", "general"),
+}
+
+
+def require_no_egress():
+    addresses = [(socket.AF_INET, ("192.0.2.1", 9)), (socket.AF_INET6, ("2001:db8::1", 9))]
+    for family, address in addresses:
+        with socket.socket(family) as probe:
+            probe.settimeout(1)
+            try:
+                probe.connect(address)
+            except OSError as error:
+                if error.errno not in {errno.EPERM, errno.EACCES}:
+                    raise RuntimeError("OS egress denial was not established") from error
+            else:
+                raise RuntimeError("egress unexpectedly enabled")
+
+
+class Peer(BaseHTTPRequestHandler):
+    def do_GET(self):
+        address = urlsplit(self.path)
+        query = parse_qs(address.query).get("q", [None])[0]
+        endpoint = address.path.rsplit("/", 2)[-2]
+        self.server.observed.append((query, address.path))
+        if (
+            query not in CASES
+            or address.path != f"/res/v1/{endpoint}/search"
+            or endpoint not in {"web", "news", "images", "videos"}
+            or self.headers.get("X-Subscription-Token") != TOKEN
+        ):
+            self.server.unexpected = True
+            self.send_error(400)
+            return
+        if query == "denied" and endpoint == "news":
+            self.send_error(403)
+            return
+        items = [{"url": f"https://example.invalid/{query}", "title": query}]
+        envelope = {"web": {"results": items}} if endpoint == "web" else {"results": items}
+        body = json.dumps(envelope).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+
+@contextmanager
+def managed(command, env, log):
+    with log.open("w") as out, log.with_suffix(".stderr").open("w") as err:
+        child = subprocess.Popen(command, env=env, stdout=out, stderr=err)
+        try:
+            yield child
+        finally:
+            if child.poll() is None:
+                child.terminate()
+            try:
+                child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait(timeout=5)
+
+
+def ready(child, log, match):
+    deadline = monotonic() + 10
+    while monotonic() < deadline and child.poll() is None:
+        for line in log.read_text().splitlines():
+            value = match(line)
+            if value:
+                return value
+        sleep(0.05)
+    raise RuntimeError(f"startup failed. See {log} and its stderr file")
+
+
+def launch_cases(binary, scratch, valkey, peer):
+    env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "TMPDIR": str(scratch)}
+    with socket.socket() as reserve:
+        reserve.bind(("127.0.0.1", 0))
+        valkey_port = reserve.getsockname()[1]
+    config = scratch / "fixture.yml"
+    config.write_text(json.dumps({
+        "enable_suggestions": False,
+        "engines": {"brave": {
+            "enabled": True,
+            "base_url": f"http://127.0.0.1:{peer.server_port}/res/v1/web/search",
+            "categories": ["general", "news", "images", "videos"],
+            "timeout_ms": 2000,
+            "max_results": 1,
+        }},
+    }))
+    valkey_log = scratch / "valkey.log"
+    valkey_args = [valkey, "--bind", "127.0.0.1", "--port", str(valkey_port),
+                   "--save", "", "--appendonly", "no", "--dir", str(scratch)]
+    http = build_opener(ProxyHandler({}))
+    rows = {}
+    with managed(valkey_args, env, valkey_log) as store:
+        ready(store, valkey_log, lambda line: "Ready to accept connections" in line)
+        settings = {
+            **env,
+            "SLOPSEARX_CONFIG": str(config),
+            "VALKEY_URL": f"redis://127.0.0.1:{valkey_port}/0",
+            "ENGINE_BRAVE_API_KEY": TOKEN,
+        }
+        server_args = [binary, "--listen", "127.0.0.1:0", "--engine", "brave"]
+        runs = (("default", list(CASES)[:-1], settings),
+                ("opt-out", ["opt-out"], {**settings, "FEATURE_BRAVE_CATEGORY_ROUTING": "0"}))
+        for run, queries, server_env in runs:
+            log = scratch / f"{run}.log"
+            with managed(server_args, server_env, log) as server:
+                address = ready(server, log, lambda line: json.loads(line)["address"]
+                                if line.startswith('{"address"') else None)
+                if not address.startswith("127.0.0.1:"):
+                    raise RuntimeError("service address is not loopback")
+                for query in queries:
+                    category, expected_endpoint, expected_label = CASES[query]
+                    params = {"q": query, "engines": "brave", "format": "json"}
+                    if category:
+                        params["categories"] = category
+                    before = len(peer.observed)
+                    with http.open(f"http://{address}/search?{urlencode(params)}", timeout=5) as response:
+                        data = json.load(response)
+                        status = response.status
+                    sent = peer.observed[before:]
+                    if peer.unexpected or len(sent) != 1 or sent[0][0] != query:
+                        raise RuntimeError(f"unexpected upstream dispatch for {query}: {sent}")
+                    result = data["results"]
+                    outcome = data.get("meta", {}).get("engine_status", {}).get("brave", {}).get("status")
+                    labels = [item.get("category") for item in result]
+                    expected_result = not result and outcome == "blocked" if query == "denied" else (
+                        len(result) == 1 and result[0]["title"] == query
+                        and (expected_label is None or labels == [expected_label])
+                    )
+                    rows[query] = {
+                        "http": status, "path": sent[0][1], "dispatches": len(sent),
+                        "results": len(result), "labels": labels, "outcome": outcome,
+                        "pass": status == 200 and expected_result
+                        and sent[0][1] == f"/res/v1/{expected_endpoint}/search",
+                    }
+    return rows
+
+
+if __name__ == "__main__":
+    install, scratch, valkey = sys.argv[1:4]
+    require_no_egress()
+    directory = Path(scratch)
+    directory.mkdir()
+    peer = ThreadingHTTPServer(("127.0.0.1", 0), Peer)
+    peer.observed = []
+    peer.unexpected = False
+    thread = Thread(target=peer.serve_forever, daemon=True)
+    thread.start()
+    try:
+        binary = str(Path(install) / "bin" / "ssx-server")
+        rows = launch_cases(binary, directory, valkey, peer)
+        print(json.dumps({
+            "cases": rows,
+            "primary": sum(rows[name]["pass"] for name in ("news", "denied")),
+            "controls": {name: rows[name]["pass"] for name in ("general", "image", "video", "opt-out")},
+        }, indent=2))
+    finally:
+        peer.shutdown()
+        peer.server_close()
+        thread.join(timeout=5)
