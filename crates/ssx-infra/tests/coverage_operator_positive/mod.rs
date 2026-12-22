@@ -237,7 +237,7 @@ fn exercise_frozen_stage(case: frozen_settlement::Case) {
     let mut config = json_at(&config_path);
     config["native_frozen_collection"] =
         json!({"executable":BINARY,"executable_sha256":sha256(&fs::read(BINARY).unwrap())});
-    let (issuer, stdout, scenarios) = run_fixture(
+    let (mut issuer, stdout, scenarios) = run_fixture(
         &scratch,
         &config_path,
         config,
@@ -262,6 +262,11 @@ fn exercise_frozen_stage(case: frozen_settlement::Case) {
         native_evaluation::check(&issuer);
     }
     if case == Case::Grader {
+        let grade = issuer
+            .reference_grade
+            .take()
+            .expect("sealed reference grade");
+        frozen_grading::check_reference_recovery(&issuer, grade);
         frozen_grading::answers(&issuer);
     }
 }
@@ -616,6 +621,7 @@ fn run_fixture(
         config_pin,
         active: None,
         controller,
+        reference_grade: None,
     };
     issuer.respond_to_all(&mut operator.0, &stderr);
     let deadline = Instant::now() + Duration::from_secs(120);

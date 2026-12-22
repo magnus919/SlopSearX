@@ -26,6 +26,7 @@ pub(super) struct FixtureCustodian {
     pub(super) config_pin: String,
     pub(super) active: Option<Value>,
     pub(super) controller: Option<frozen_settlement::Controller>,
+    pub(super) reference_grade: Option<frozen_grading::ReferenceGrade>,
 }
 
 impl FixtureCustodian {
@@ -384,7 +385,7 @@ impl FixtureCustodian {
         ])
     }
 
-    fn reference(&self, dir: &Path, bindings: &Value) -> BTreeMap<&'static str, String> {
+    fn reference(&mut self, dir: &Path, bindings: &Value) -> BTreeMap<&'static str, String> {
         let capture = self
             .root_for("capture_receipts")
             .join(self.stage())
@@ -406,7 +407,9 @@ impl FixtureCustodian {
             .as_ref()
             .is_some_and(|run| run.case == frozen_settlement::Case::Grader)
         {
-            frozen_grading::reference(self)
+            let (receipt, grade) = frozen_grading::reference(self);
+            assert!(self.reference_grade.replace(grade).is_none());
+            receipt
         } else if self.o08_evidence.is_some() {
             native_evaluation::reference(self)
         } else {
