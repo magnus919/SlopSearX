@@ -1167,6 +1167,72 @@ fn research_job_alias_reconciliation(bytes: &[u8]) -> Result<Value> {
     Ok(receipt)
 }
 
+const RESEARCH_LEASE_INDEX_HANDOVER: &[u8] =
+    include_bytes!("../../../../docs/rust-rewrite/g04/research-lease-index-handover-evidence.json");
+
+fn research_lease_index_handover(bytes: &[u8]) -> Result<Value> {
+    let receipt: Value = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    let sha = super::saved_events::sha;
+    let cases = receipt["result"].as_array().map(Vec::as_slice);
+    let positive = |value: &Value| value.as_i64().filter(|millis| *millis > 0);
+    let valid_case = |case: &Value| {
+        let restored = positive(&case["lease_expiry_after_restart"]);
+        let successor = positive(&case["successor_lease_expiry_ms"]);
+        let retention = positive(&case["job_retention_after_restart_ms"]);
+        let deadline = case["deadline"].as_f64();
+        let recent = case["repaired_recent_score"].as_f64();
+        let ready = case["repaired_ready_score"].as_f64();
+        matches!((restored, successor, retention, deadline, recent, ready),
+            (Some(restored), Some(successor), Some(retention), Some(deadline), Some(recent), Some(ready))
+            if restored < successor && successor < retention && deadline > successor as f64 / 1000.0
+                && (deadline - recent - 600.0).abs() < 0.001
+                && (ready - successor as f64 / 1000.0).abs() < 0.010)
+            && case["ready_tenants"]
+                == json!(["research-lease-bystander", "research-lease-fixture"])
+            && case["race_original_won"].is_boolean()
+            && sha(&case["checkpoint_sha256"])
+            && [
+                "losers_fenced_before_and_after_reclaim",
+                "stale_due_hint_refused",
+                "private_race_exactly_one_claimant",
+                "bystander_unchanged",
+            ]
+            .into_iter()
+            .all(|key| case[key] == true)
+    };
+    if digest(bytes) != "bd6bef5913a482b9f7576049ae3b7b554eda525b26d2e481a5d54eb047a0a082"
+        || receipt["schema"] != "g04-retained-research-lease-index-handover/1"
+        || receipt["source"] != "d1f0ec4439cf3b9bd9f9870fad299bda63b2a9b6"
+        || receipt["source_tree"] != "90a4094c739d9cfd93f6d1e6784dab37dfc5dd50"
+        || receipt["original_baseline"] != "577973146b9c78c212dc6005a603156eb9cd65d7"
+        || receipt["production_promotion"] != false
+        || ![
+            "original_peer_sha256",
+            "test_executable_sha256",
+            "test_stdout_sha256",
+            "valkey_sha256",
+        ]
+        .into_iter()
+        .all(|key| sha(&receipt[key]))
+        || receipt["network"]["unix_socket"] != true
+        || ![
+            "192.0.2.1/tcp",
+            "192.0.2.1/udp",
+            "2001:db8::1/tcp",
+            "2001:db8::1/udp",
+        ]
+        .into_iter()
+        .all(|key| receipt["network"]["external_ip_connect_denied"][key] == "EPERM")
+        || !matches!(cases, Some([native_first, original_first])
+            if native_first["original_first"] == false && original_first["original_first"] == true
+                && native_first["checkpoint_sha256"] != original_first["checkpoint_sha256"]
+                && valid_case(native_first) && valid_case(original_first))
+    {
+        return Err("G04 original/native research lease or index handover evidence differs".into());
+    }
+    Ok(receipt)
+}
+
 pub(super) fn verify_retained_material(pins: &BTreeMap<&str, String>) -> Result<()> {
     for receipt in [
         saved_lease_writer(SAVED_LEASE_WRITER)?,
@@ -1174,6 +1240,7 @@ pub(super) fn verify_retained_material(pins: &BTreeMap<&str, String>) -> Result<
         saved_event_handover(SAVED_EVENT_HANDOVER)?,
         saved_tombstone_hold(SAVED_TOMBSTONE_HOLD)?,
         research_job_alias_reconciliation(RESEARCH_JOB_ALIASES)?,
+        research_lease_index_handover(RESEARCH_LEASE_INDEX_HANDOVER)?,
     ] {
         let source_files = receipt["source_files_sha256"]
             .as_object()
@@ -1265,6 +1332,22 @@ pub(super) fn bind(census: Value, evidence: &[&Value]) -> Result<Value> {
                 research_job_alias_reconciliation(RESEARCH_JOB_ALIASES)?;
             row["remaining_acceptance"] = Value::Null;
         }
+        if id == "state.research_lease" {
+            row["disposition"] = json!("exclusive_lease_handover");
+            row["original_reader"]["current_gate_status"] =
+                json!("original_native_private_lease_handover_verified");
+            row["original_reader"]["writer_evidence"] =
+                research_lease_index_handover(RESEARCH_LEASE_INDEX_HANDOVER)?;
+            row["remaining_acceptance"] = Value::Null;
+        }
+        if id == "state.research_indexes" {
+            row["disposition"] = json!("recompute");
+            row["original_reader"]["current_gate_status"] =
+                json!("original_native_private_ready_and_recent_recovery_verified");
+            row["original_reader"]["reader_evidence"] =
+                research_lease_index_handover(RESEARCH_LEASE_INDEX_HANDOVER)?;
+            row["remaining_acceptance"] = Value::Null;
+        }
         if id == "state.research_idempotency" {
             row["original_reader"]["current_gate_status"] =
                 json!("drained_alias_bijection_verified_online_admission_blocked");
@@ -1299,6 +1382,23 @@ pub(super) fn bind(census: Value, evidence: &[&Value]) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn research_lease_and_index_receipt_binds_current_sources() {
+        let mut records = Vec::new();
+        super::super::operator::capture(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .as_path(),
+            &mut records,
+        )
+        .unwrap();
+        assert_eq!(records.len(), 1);
+
+        let mut invalid = research_lease_index_handover(RESEARCH_LEASE_INDEX_HANDOVER).unwrap();
+        invalid["result"][0]["stale_due_hint_refused"] = json!(false);
+        assert!(research_lease_index_handover(&serde_json::to_vec(&invalid).unwrap()).is_err());
+    }
 
     #[test]
     fn research_authority_proof_rejects_alias_and_charge_substitutions() {
