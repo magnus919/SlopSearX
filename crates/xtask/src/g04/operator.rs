@@ -44,6 +44,8 @@ const PATHS: &[&str] = &[
     "crates/ssx-infra/src/valkey/scripts/research_ready_refresh_script.lua",
     "crates/ssx-infra/src/valkey/scripts/research_recent_record_script.lua",
     "crates/ssx-infra/tests/g04_research_lease_indexes.rs",
+    "crates/ssx-infra/tests/g04_research_budget.rs",
+    "docs/rust-rewrite/g04/research-budget-handover-evidence.json",
     "docs/rust-rewrite/g04/research-lease-index-handover-evidence.json",
     "docs/rust-rewrite/g04/research-operator.md",
     "docs/rust-rewrite/g04/research-job-alias-reconciliation-evidence.json",
