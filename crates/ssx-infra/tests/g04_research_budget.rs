@@ -9,7 +9,7 @@ mod persistence;
 mod rollback;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use persistence::{Binary, Store, server_ms, sha256};
+use persistence::{Binary, Store, checkpoint_hex, server_ms, sha256};
 use rollback::{Retained, retained};
 use serde_json::{Value, json};
 use ssx_application::snapshot::{SnapshotRepository, SnapshotWrite};
@@ -57,10 +57,10 @@ struct Workspace(PathBuf);
 
 impl Workspace {
     fn new() -> Self {
-        let mut nonce = [0_u8; 8];
+        let mut nonce = [0_u8; 5];
         aws_lc_rs::rand::fill(&mut nonce).unwrap();
         let root = PathBuf::from(std::env::var_os("SLOPSEARX_TEST_TEMP_ROOT").unwrap());
-        let path = root.join(format!("budget-{}", u64::from_ne_bytes(nonce)));
+        let path = root.join(format!("rb-{}", checkpoint_hex(&nonce)));
         DirBuilder::new().mode(0o700).create(&path).unwrap();
         Self(path)
     }
