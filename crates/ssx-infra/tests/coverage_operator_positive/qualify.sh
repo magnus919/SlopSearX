@@ -23,13 +23,6 @@ live_cases=(
   positive::live_profiles::nonfrozen_acquisition_refuses_wrong_permit_reused_lease_and_stale_clock_without_dispatch
   positive::live_profiles::accounted_profile_one_distinguishes_known_failure_and_unresolved_dispatch
 )
-# The synthetic grader hashes the exact executable for each child under the
-# signed stage deadline. Keep the qualification image and the private full-gate
-# image on the same package-only profile without rebuilding dependencies.
-ssx_infra_profile=(
-  --config 'profile.test.package.ssx-infra.debug=0'
-  --config 'profile.test.package.ssx-infra.strip="debuginfo"'
-)
 target_debug="$PWD/target/debug"
 test -d "$target_debug"
 test "$(realpath -e -- "$target_debug")" = "$target_debug"
@@ -60,6 +53,18 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+# Synthetic grading repeatedly verifies retained bytes under a fixed deadline.
+# Optimize only ssx-infra and keep its test assertions. Strip linked debuginfo
+# to stay within the executable custody bound. Reuse this config in the
+# private full gate so Cargo can reuse compatible package artifacts.
+ssx_infra_profile="$test_root/ssx-infra-profile.toml"
+cat > "$ssx_infra_profile" <<'TOML'
+[profile.test.package.ssx-infra]
+opt-level = 1
+debug = 0
+debug-assertions = true
+strip = "debuginfo"
+TOML
 # This runner step is the only writer to this target during qualification.
 # Preserve pre-existing files, pinned tools, and native build directories.
 # Build scripts can use a directory as a marker that extraction is complete.
@@ -122,7 +127,7 @@ retire_gate_outputs() {
 printf '%s\n' $'phase\ttarget_debug_kib\tfilesystem_available_kib\tprivate_incremental_kib' > "$evidence/O07-full-storage.tsv"
 record_gate_storage before_qualifier
 inventory_gate_outputs > "$test_root/before-qualifier.z"
-cargo test "${ssx_infra_profile[@]}" --locked -p ssx-infra --test coverage_operator_inputs --no-run \
+cargo test --config "$ssx_infra_profile" --locked -p ssx-infra --test coverage_operator_inputs --no-run \
   --message-format=json-render-diagnostics > "$evidence/build.jsonl"
 test_bin=$(jq -ser '
   [.[] | select(.reason == "compiler-artifact" and .target.name == "coverage_operator_inputs"
@@ -151,21 +156,22 @@ jq -se --arg source "$GITHUB_SHA" --arg path "$verifier" \
     and (.target.kind | index("bin") != null) and .profile.test == false and .executable == $path)]
   | if length == 1 and (.[0].profile | has("debuginfo"))
       and (.[0].profile.debuginfo == 0 or .[0].profile.debuginfo == null)
+      and .[0].profile.opt_level == "1" and .[0].profile.debug_assertions == true
       and $bytes > 0 and $bytes <= 268435456
     then {source_revision:$source, executable:$path, executable_sha256:$sha256,
       executable_bytes:$bytes, profile:.[0].profile}
-    else error("expected one stripped O08 verifier image within its custody size limit")
+    else error("expected one optimized, stripped O08 verifier image with assertions within its custody size limit")
     end
 ' "$evidence/build.jsonl" > "$evidence/O08-verifier-image.json"
 mkdir -m 700 "$test_root/tmp" "$test_root/retained" "$test_root/empty-accounting"
 zero_case=linux::acquisition::accounting::tests::sealed_zero_dispatch_distinguishes_empty_from_missing_private_payload
 SSX_O08_EMPTY_ARCHIVE="$test_root/empty-accounting" SSX_O08_TEST_OPERATOR="$operator" \
-  cargo test "${ssx_infra_profile[@]}" --locked --offline -p ssx-infra --bin ssx-coverage-evidence "$zero_case" -- --exact --ignored \
+  cargo test --config "$ssx_infra_profile" --locked --offline -p ssx-infra --bin ssx-coverage-evidence "$zero_case" -- --exact --ignored \
   2>&1 | tee "$evidence/O08-sealed-zero.log"
 test "$(grep -Fxc "test $zero_case ... ok" "$evidence/O08-sealed-zero.log")" = 1
 retained_publication_case=custody::tests::exact_retained_publication_does_not_need_a_staging_file
 TMPDIR="$test_root/tmp" \
-  cargo test "${ssx_infra_profile[@]}" --locked --offline -p ssx-infra --bin ssx-coverage-evidence "$retained_publication_case" -- --exact \
+  cargo test --config "$ssx_infra_profile" --locked --offline -p ssx-infra --bin ssx-coverage-evidence "$retained_publication_case" -- --exact \
   2>&1 | tee "$evidence/O08-retained-publication.log"
 test "$(grep -Fxc "test $retained_publication_case ... ok" "$evidence/O08-retained-publication.log")" = 1
 # This build observation is produced outside the issuing and verifying CLI.
@@ -429,11 +435,7 @@ target_dir=$(realpath "$(dirname "$binary_dir")")
 gate_root="$test_root/full-gate"
 mkdir -m 700 "$gate_root"
 mkdir -m 700 "$gate_root/home" "$gate_root/cargo" "$gate_root/cargo/registry" "$gate_root/tmp" "$gate_root/incremental"
-# The Linux unit-test harness contains every replay module. Omit its package
-# debuginfo and strip linked debuginfo from this package's test images so
-# identity tests exercise the same executable-size bound as production.
-# Dependency compilation and later workflow jobs keep their ordinary profiles.
-printf '%s\n' '[profile.test.package.ssx-infra]' 'debug = 0' 'strip = "debuginfo"' > "$gate_root/cargo/config.toml"
+cp "$ssx_infra_profile" "$gate_root/cargo/config.toml"
 cp "$gate_root/cargo/config.toml" "$evidence/O07-full-cargo.toml"
 test -d "$cargo_home/registry" && test -x "$toolchain_bin/rustc"
 test -z "$(git --no-optional-locks status --porcelain=v1 --untracked-files=all)"
@@ -497,6 +499,8 @@ timeout --kill-after=10s 25m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
         and (.target.kind | index("bin") != null) and .profile.test and .executable != null)]
       | if length == 1 then .[0] else error("expected one exact O07 test executable") end
     '"'"' "$output_dir/test-build.jsonl")
+    jq -e '"'"'.profile.opt_level == "1" and .profile.debug_assertions == true'"'"'  \
+      <<< "$test_image" > /dev/null
     test_executable=$(jq -er .executable <<< "$test_image")
     test -x "$test_executable"
     test_bytes=$(stat -c %s "$test_executable")
