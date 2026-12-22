@@ -223,6 +223,7 @@ fn shipped_operator_executes_complete_registered_stage_with_synthetic_peers() {
 #[ignore = "requires the hosted disposable Linux network with verified no egress"]
 fn shipped_frozen_stage_closes_blinded_grades_with_synthetic_peers() {
     assert_private_network();
+    frozen_settlement::check_failure_diagnostics();
     exercise_frozen_stage(frozen_settlement::Case::Grader);
 }
 
@@ -627,7 +628,18 @@ fn run_fixture(
     let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         if let Some(status) = operator.0.try_wait().unwrap() {
-            assert!(status.success(), "{}", fs::read_to_string(&stderr).unwrap());
+            if !status.success() {
+                if let Some(controller) = &issuer.controller {
+                    panic!(
+                        "{}",
+                        frozen_settlement::failure_message(
+                            &controller.bundle,
+                            "synthetic answer execution failed",
+                        )
+                    );
+                }
+                panic!("{}", fs::read_to_string(&stderr).unwrap());
+            }
             break;
         }
         assert!(
