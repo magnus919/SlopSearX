@@ -91,9 +91,11 @@ record_gate_storage() {
 
 retire_gate_outputs() {
   gate_retirement_attempted=1
-  # Source-bound pins include the newly linked integration test executable.
-  # The other pinned tools are outside the inventory's two build directories.
-  sha256sum --check "$evidence/binary-pins.txt" || return
+  # The integration harness must still match its original pin. Cargo can
+  # relink the root tool aliases during the full gate. Pin their current
+  # bytes across retirement without replacing the early qualifier receipt.
+  head -n 1 "$evidence/binary-pins.txt" | sha256sum --check - || return
+  sha256sum "$test_bin" "$operator" "$parser" "$verifier" > "$gate_root/retirement-pins.txt" || return
   {
     cat "$test_root/before-qualifier.z" || return
     printf '%s\0' "$test_bin"
@@ -113,7 +115,7 @@ retire_gate_outputs() {
   fi
   inventory_gate_outputs > "$gate_root/retired.z" || return
   cmp "$gate_root/keep.z" "$gate_root/retired.z" || return
-  sha256sum --check "$evidence/binary-pins.txt" || return
+  sha256sum --check "$gate_root/retirement-pins.txt" || return
   record_gate_storage after_retirement
 }
 
