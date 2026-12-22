@@ -30,39 +30,9 @@ ssx_infra_profile=(
   --config 'profile.test.package.ssx-infra.debug=0'
   --config 'profile.test.package.ssx-infra.strip="debuginfo"'
 )
-cargo test "${ssx_infra_profile[@]}" --locked -p ssx-infra --test coverage_operator_inputs --no-run \
-  --message-format=json-render-diagnostics > "$evidence/build.jsonl"
-test_bin=$(jq -ser '
-  [.[] | select(.reason == "compiler-artifact" and .target.name == "coverage_operator_inputs"
-    and (.target.kind | index("test") != null) and .executable != null) | .executable]
-  | if length == 1 then .[0] else error("expected one exact coverage operator test binary") end
-' "$evidence/build.jsonl")
-binary_dir=$(dirname "$(dirname "$test_bin")")
-operator="$binary_dir/ssx-coverage-replay"
-parser="$binary_dir/ssx-atom-parser"
-verifier="$binary_dir/ssx-coverage-evidence"
-test -x "$operator" && test -x "$parser" && test -x "$verifier"
-for product in "$operator" "$verifier"; do
-  jq -se --arg path "$product" --arg name "${product##*/}" '
-    [.[] | select(.reason == "compiler-artifact" and .target.name == $name
-      and (.target.kind | index("bin") != null) and .profile.test == false
-      and .executable == $path)] | length == 1
-  ' "$evidence/build.jsonl" > /dev/null
-done
-sha256sum "$test_bin" "$operator" "$parser" "$verifier" > "$evidence/binary-pins.txt"
-jq -se --arg source "$GITHUB_SHA" --arg path "$verifier" \
-  --arg sha256 "$(sha256sum "$verifier" | cut -d ' ' -f 1)" \
-  --argjson bytes "$(stat -c '%s' "$verifier")" '
-  [.[] | select(.reason == "compiler-artifact" and .target.name == "ssx-coverage-evidence"
-    and (.target.kind | index("bin") != null) and .profile.test == false and .executable == $path)]
-  | if length == 1 and (.[0].profile | has("debuginfo"))
-      and (.[0].profile.debuginfo == 0 or .[0].profile.debuginfo == null)
-      and $bytes > 0 and $bytes <= 268435456
-    then {source_revision:$source, executable:$path, executable_sha256:$sha256,
-      executable_bytes:$bytes, profile:.[0].profile}
-    else error("expected one stripped O08 verifier image within its custody size limit")
-    end
-' "$evidence/build.jsonl" > "$evidence/O08-verifier-image.json"
+target_debug="$PWD/target/debug"
+test -d "$target_debug"
+test "$(realpath -e -- "$target_debug")" = "$target_debug"
 test_root=$(mktemp -d "$RUNNER_TEMP/o07-operator.XXXXXX")
 gate_started=0
 gate_finished=0
@@ -90,6 +60,101 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+# This runner step is the only writer to this target during qualification.
+# Preserve pre-existing files, pinned tools, and native build directories.
+# Build scripts can use a directory as a marker that extraction is complete.
+# The isolated compilation also retires its private incremental cache.
+inventory_gate_outputs() {
+  {
+    for directory in .fingerprint deps; do
+      path="$target_debug/$directory"
+      test ! -L "$path" || exit 1
+      if test -e "$path"; then
+        test -d "$path" || exit 1
+        find "$path" -xdev -type f -print0 || exit 1
+      fi
+    done
+  } | LC_ALL=C sort -z
+}
+
+record_gate_storage() {
+  local allocated available private_incremental=0
+  allocated=$(du -skx "$target_debug" | cut -f1) || return
+  available=$(df -Pk "$target_debug" | awk 'NR == 2 { print $4 }') || return
+  if test -d "$test_root/full-gate/incremental"; then
+    private_incremental=$(du -skx "$test_root/full-gate/incremental" | cut -f1) || return
+  fi
+  [[ "$allocated" =~ ^[0-9]+$ && "$available" =~ ^[0-9]+$ && "$private_incremental" =~ ^[0-9]+$ ]] || return 1
+  printf '%s\t%s\t%s\t%s\n' "$1" "$allocated" "$available" "$private_incremental" |
+    tee -a "$evidence/O07-full-storage.tsv"
+}
+
+retire_gate_outputs() {
+  gate_retirement_attempted=1
+  # Source-bound pins include the newly linked integration test executable.
+  # The other pinned tools are outside the inventory's two build directories.
+  sha256sum --check "$evidence/binary-pins.txt" || return
+  {
+    cat "$test_root/before-qualifier.z" || return
+    printf '%s\0' "$test_bin"
+  } | LC_ALL=C sort -zu > "$gate_root/qualifier-keep.z" || return
+  record_gate_storage after_gate || return
+  inventory_gate_outputs > "$gate_root/after.z" || return
+  LC_ALL=C comm -z -13 "$gate_root/qualifier-keep.z" "$gate_root/after.z" > "$gate_root/new.z" || return
+  LC_ALL=C comm -z -12 "$gate_root/qualifier-keep.z" "$gate_root/after.z" > "$gate_root/keep.z" || return
+  if test -s "$gate_root/new.z"; then
+    # Refuse paths whose ancestry changed or which resolve through symlinks.
+    xargs -0 realpath -ez -- < "$gate_root/new.z" | LC_ALL=C sort -z > "$gate_root/resolved.z" || return
+    cmp "$gate_root/new.z" "$gate_root/resolved.z" || return
+  fi
+  gzip -cn "$gate_root/new.z" > "$evidence/O07-full-retired-paths.z.gz" || return
+  if test -s "$gate_root/new.z"; then
+    xargs -0 rm -- < "$gate_root/new.z" || return
+  fi
+  inventory_gate_outputs > "$gate_root/retired.z" || return
+  cmp "$gate_root/keep.z" "$gate_root/retired.z" || return
+  sha256sum --check "$evidence/binary-pins.txt" || return
+  record_gate_storage after_retirement
+}
+
+printf '%s\n' $'phase\ttarget_debug_kib\tfilesystem_available_kib\tprivate_incremental_kib' > "$evidence/O07-full-storage.tsv"
+record_gate_storage before_qualifier
+inventory_gate_outputs > "$test_root/before-qualifier.z"
+cargo test "${ssx_infra_profile[@]}" --locked -p ssx-infra --test coverage_operator_inputs --no-run \
+  --message-format=json-render-diagnostics > "$evidence/build.jsonl"
+test_bin=$(jq -ser '
+  [.[] | select(.reason == "compiler-artifact" and .target.name == "coverage_operator_inputs"
+    and (.target.kind | index("test") != null) and .executable != null) | .executable]
+  | if length == 1 then .[0] else error("expected one exact coverage operator test binary") end
+' "$evidence/build.jsonl")
+binary_dir=$(dirname "$(dirname "$test_bin")")
+test "$binary_dir" = "$target_debug"
+test "$(realpath -e -- "$test_bin")" = "$test_bin"
+operator="$binary_dir/ssx-coverage-replay"
+parser="$binary_dir/ssx-atom-parser"
+verifier="$binary_dir/ssx-coverage-evidence"
+test -x "$operator" && test -x "$parser" && test -x "$verifier"
+for product in "$operator" "$verifier"; do
+  jq -se --arg path "$product" --arg name "${product##*/}" '
+    [.[] | select(.reason == "compiler-artifact" and .target.name == $name
+      and (.target.kind | index("bin") != null) and .profile.test == false
+      and .executable == $path)] | length == 1
+  ' "$evidence/build.jsonl" > /dev/null
+done
+sha256sum "$test_bin" "$operator" "$parser" "$verifier" > "$evidence/binary-pins.txt"
+jq -se --arg source "$GITHUB_SHA" --arg path "$verifier" \
+  --arg sha256 "$(sha256sum "$verifier" | cut -d ' ' -f 1)" \
+  --argjson bytes "$(stat -c '%s' "$verifier")" '
+  [.[] | select(.reason == "compiler-artifact" and .target.name == "ssx-coverage-evidence"
+    and (.target.kind | index("bin") != null) and .profile.test == false and .executable == $path)]
+  | if length == 1 and (.[0].profile | has("debuginfo"))
+      and (.[0].profile.debuginfo == 0 or .[0].profile.debuginfo == null)
+      and $bytes > 0 and $bytes <= 268435456
+    then {source_revision:$source, executable:$path, executable_sha256:$sha256,
+      executable_bytes:$bytes, profile:.[0].profile}
+    else error("expected one stripped O08 verifier image within its custody size limit")
+    end
+' "$evidence/build.jsonl" > "$evidence/O08-verifier-image.json"
 mkdir -m 700 "$test_root/tmp" "$test_root/retained" "$test_root/empty-accounting"
 zero_case=linux::acquisition::accounting::tests::sealed_zero_dispatch_distinguishes_empty_from_missing_private_payload
 SSX_O08_EMPTY_ARCHIVE="$test_root/empty-accounting" SSX_O08_TEST_OPERATOR="$operator" \
@@ -371,66 +436,12 @@ cp "$gate_root/cargo/config.toml" "$evidence/O07-full-cargo.toml"
 test -d "$cargo_home/registry" && test -x "$toolchain_bin/rustc"
 test -z "$(git --no-optional-locks status --porcelain=v1 --untracked-files=all)"
 test "$target_dir" = "$PWD/target"
-target_debug="$target_dir/debug"
-test "$binary_dir" = "$target_debug"
 test "$(realpath -e -- "$target_debug")" = "$target_debug"
 test ! -L "$target_debug/incremental"
 mkdir -p "$target_debug/incremental"
 shared_incremental_id=$(stat -c '%d:%i' "$target_debug/incremental")
 
-# This runner step is the only writer to this target while the isolated
-# Cargo child runs. Later steps build with the ordinary profile. Keep all
-# existing output paths, root-level tools and evidence. Do not partially
-# empty native build trees: build scripts may use directory presence as a
-# marker that extraction is complete. Incremental caches are private to
-# the isolated compilation and are retired with its owned scratch.
-inventory_gate_outputs() {
-  {
-    for directory in .fingerprint deps; do
-      path="$target_debug/$directory"
-      test ! -L "$path" || exit 1
-      if test -e "$path"; then
-        test -d "$path" || exit 1
-        find "$path" -xdev -type f -print0 || exit 1
-      fi
-    done
-  } | LC_ALL=C sort -z
-}
-
-record_gate_storage() {
-  local allocated available private_incremental=0
-  allocated=$(du -skx "$target_debug" | cut -f1) || return
-  available=$(df -Pk "$target_debug" | awk 'NR == 2 { print $4 }') || return
-  if test -d "$gate_root/incremental"; then
-    private_incremental=$(du -skx "$gate_root/incremental" | cut -f1) || return
-  fi
-  [[ "$allocated" =~ ^[0-9]+$ && "$available" =~ ^[0-9]+$ && "$private_incremental" =~ ^[0-9]+$ ]] || return 1
-  printf '%s\t%s\t%s\t%s\n' "$1" "$allocated" "$available" "$private_incremental" >> "$evidence/O07-full-storage.tsv"
-}
-
-retire_gate_outputs() {
-  gate_retirement_attempted=1
-  record_gate_storage after_gate || return
-  inventory_gate_outputs > "$gate_root/after.z" || return
-  LC_ALL=C comm -z -13 "$gate_root/before.z" "$gate_root/after.z" > "$gate_root/new.z" || return
-  LC_ALL=C comm -z -12 "$gate_root/before.z" "$gate_root/after.z" > "$gate_root/keep.z" || return
-  if test -s "$gate_root/new.z"; then
-    # Refuse paths whose ancestry changed or which resolve through symlinks.
-    xargs -0 realpath -ez -- < "$gate_root/new.z" | LC_ALL=C sort -z > "$gate_root/resolved.z" || return
-    cmp "$gate_root/new.z" "$gate_root/resolved.z" || return
-  fi
-  gzip -cn "$gate_root/new.z" > "$evidence/O07-full-retired-paths.z.gz" || return
-  if test -s "$gate_root/new.z"; then
-    xargs -0 rm -- < "$gate_root/new.z" || return
-  fi
-  inventory_gate_outputs > "$gate_root/retired.z" || return
-  cmp "$gate_root/keep.z" "$gate_root/retired.z" || return
-  record_gate_storage after_retirement
-}
-
-printf '%s\n' $'phase\ttarget_debug_kib\tfilesystem_available_kib\tprivate_incremental_kib' > "$evidence/O07-full-storage.tsv"
 record_gate_storage before_gate
-inventory_gate_outputs > "$gate_root/before.z"
 gate_started=1
 gate_status=0
 timeout --kill-after=10s 25m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
