@@ -165,3 +165,43 @@ cargo test --locked --offline -p ssx-infra --test g04_research_alias_handover \
   research_job_and_alias_authority \
   -- --exact --ignored --show-output --test-threads=1
 ```
+
+## Research lease and index handover rehearsal
+
+The paired private Valkey test uses the retained Python research store and
+the native store against the same storage contract. Each runtime starts with
+the lease in one case. A private RDB checkpoint and restart preserve the
+lease token and absolute expiry, and the job bytes and retention deadline.
+The test inserts a due ready score while that lease remains live. It holds
+the reconcile lock so both readers must check the candidate against the
+actual lease and return it to the future ready score.
+
+After Valkey physically expires the lease, both runtimes reject a stale
+charge or write. The other runtime reclaims the job, and the stale token
+cannot write, renew, or release the reclaimer's lease. A separate deliberate
+two-writer control synchronizes both claimants in the disposable fixture.
+Exactly one claim succeeds. The previously released token cannot charge or
+publish against the winning lease.
+
+The native repair reconstructs the target's ready and recent members with
+their expected scores. Both readers recover the same recent job, and the
+shared ready tenant set includes the untouched bystander. The two tenants
+use the same job identifier. The bystander's job bytes, deadline, and indexes
+remain exact. The independently pinned [lease and index receipt](research-lease-index-handover-evidence.json)
+records the two observed directions and source bindings.
+
+Use the private pinned Valkey, registered short socket root, and kernel egress
+guard described above. Set `G04_ORIGINAL_PYTHON` to the verified Python
+interpreter with the Valkey client installed. Set
+`G04_ORIGINAL_RESEARCH_CLAIM_PEER` to the retained external peer and
+`G04_ORIGINAL_RESEARCH_CLAIM_PEER_SHA256` to the digest in the receipt. Match
+the original source pins before running either fixture process.
+
+```sh
+cargo test --locked -p ssx-infra --test g04_research_lease_indexes -- --exact paired_lease_restart_and_index_repair --ignored --show-output --test-threads=1
+```
+
+The resulting G04 dispositions cover representative private lease handover
+and index recomputation. The production writer drain, exact checkpoint
+review, and rollback procedure in [ADR 004](../../adr/004-rust-valkey-authority-and-migration.md)
+remain required before an operational handoff.
