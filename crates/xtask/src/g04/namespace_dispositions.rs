@@ -1320,7 +1320,29 @@ fn staged_record_index_cases(result: &Value) -> bool {
             "tampered_plan_refused",
             "authoritative_images_unchanged",
         ];
+        let valid_settlement = |settlement: &Value, expected_runtime| {
+            settlement
+                .as_object()
+                .is_some_and(|evidence| evidence.len() == 4)
+                && settlement["runtime"] == expected_runtime
+                && settlement["successor_lease_present"] == true
+                && super::saved_events::sha(&settlement["inventory_before_sha256"])
+                && settlement["inventory_before_sha256"] == settlement["inventory_after_sha256"]
+        };
+        let settlements_valid = match (
+            original_first,
+            case["stale_settlements"].as_array().map(Vec::as_slice),
+        ) {
+            (false, Some([original, native])) => {
+                valid_settlement(original, "original_python")
+                    && valid_settlement(native, "native_rust")
+                    && original["inventory_after_sha256"] == native["inventory_before_sha256"]
+            }
+            (true, Some([original])) => valid_settlement(original, "original_python"),
+            _ => false,
+        };
         case["original_first"] == original_first
+            && settlements_valid
             && case["provider_calls"] == 0
             && case["index_members"] == 32
             && ["record_expiry_ms", "idempotency_expiry_ms"]
@@ -1353,10 +1375,10 @@ fn staged_record_index_cases(result: &Value) -> bool {
 
 fn staged_record_index_handover(bytes: &[u8]) -> Result<Value> {
     let receipt: Value = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-    if digest(bytes) != "559ab1397cee67b97aeb45fe21b915036282a6915ae0040153487edacd8be281"
-        || receipt["schema"] != "g04-retained-staged-record-index-handover/1"
-        || receipt["source"] != "0fd5300a12285bde7203efbd65c72f203f7a40b6"
-        || receipt["source_tree"] != "eee06f3eb08cc8466a3df99d33a55a73daed6230"
+    if digest(bytes) != "fff05c96214a913199869a40babcf69e126e6b576d1c213688dcb90a78fa2cb2"
+        || receipt["schema"] != "g04-retained-staged-record-index-handover/2"
+        || receipt["source"] != "289699250898252eb76056cb8ded34b787bd7bc8"
+        || receipt["source_tree"] != "0660b44b533521959dbc2b45fa51c218e6ad3949"
         || receipt["original_baseline"] != "b3b03de7408e678489ff7f9535d1b9bf38160099"
         || receipt["production_promotion"] != false
         || ![
@@ -1598,6 +1620,53 @@ mod tests {
         receipt["result"][0]["controls"]["quota_preserved"] = json!(false);
         assert!(!staged_record_index_cases(&receipt["result"]));
         assert!(staged_record_index_handover(&serde_json::to_vec(&receipt).unwrap()).is_err());
+    }
+
+    #[test]
+    fn staged_receipt_requires_each_stale_runtime_and_unchanged_authority() {
+        let receipt = staged_record_index_handover(STAGED_RECORD_INDEX_HANDOVER).unwrap();
+        let result = receipt["result"].clone();
+        for (row, settlement, wrong_runtime) in [
+            (0, 0, "native_rust"),
+            (0, 1, "original_python"),
+            (1, 0, "native_rust"),
+        ] {
+            for (field, invalid) in [
+                ("runtime", json!(wrong_runtime)),
+                ("successor_lease_present", json!(false)),
+                ("inventory_after_sha256", json!("0".repeat(64))),
+            ] {
+                let mut altered = result.clone();
+                altered[row]["stale_settlements"][settlement][field] = invalid;
+                assert!(
+                    !staged_record_index_cases(&altered),
+                    "row {row}, settlement {settlement}: {field}"
+                );
+            }
+
+            let mut altered = result.clone();
+            altered[row]["stale_settlements"]
+                .as_array_mut()
+                .unwrap()
+                .remove(settlement);
+            assert!(
+                !staged_record_index_cases(&altered),
+                "row {row}: missing settlement"
+            );
+        }
+
+        let mut altered = result.clone();
+        for field in ["inventory_before_sha256", "inventory_after_sha256"] {
+            altered[0]["stale_settlements"][1][field] = json!("0".repeat(64));
+        }
+        assert!(
+            !staged_record_index_cases(&altered),
+            "disconnected inventory images"
+        );
+
+        let mut altered = result.clone();
+        altered[0]["controls"]["stale_save_refused"] = json!(false);
+        assert!(!staged_record_index_cases(&altered), "accepted stale save");
     }
 
     #[test]

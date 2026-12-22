@@ -42,9 +42,14 @@ two private Valkey runs. Each runtime admits and claims first in one run.
 After an RDB restart, the other runtime recovers the interrupted attempt,
 requests an explicit retry, and completes it. The fixture checks the exact
 original attempt identity and unknown observation, the distinct terminal
-attempt identity, and the unchanged canonical plan digest. A stale settlement
-cannot modify the retained image. Both runtimes read the terminal record
-through its original admission mapping.
+attempt identity, and the unchanged canonical plan digest. While the successor
+holds the live lease, the fixture submits stale settlement through original
+Python in both directions. The native-first run also attempts settlement with
+the retained Rust ownership handle. Each call returns refusal. The fixture
+compares the entire staged key inventory before and after each attempt,
+including exact bytes, sorted-set scores, and absolute expiries, and records
+both matching digests. The successor then completes the retry, and both
+runtimes read the terminal record through its original admission mapping.
 
 After a second RDB restore, the fixture removes the tenant admission index
 and a queued ready hint. The original and native stores each demonstrate
