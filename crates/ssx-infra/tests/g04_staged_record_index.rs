@@ -8,13 +8,16 @@ mod fixture;
 #[path = "support/g04_persistent_valkey.rs"]
 mod persistence;
 
-use fixture::{Draft, QUERY, complete, get, inventory, now, read, reconcile, score, tenant, token};
+use fixture::{
+    Draft, QUERY, complete, get, inventory, inventory_digest, now, read, reconcile, score, tenant,
+    token,
+};
 use persistence::{Binary, Store, server_ms, sha256};
 use serde_json::{Value, json};
 use ssx_infra::valkey::{
     keys,
     scripts::Staged,
-    staged::{RecordRead, StagedStore},
+    staged::{OwnedStage, RecordRead, StagedStore},
 };
 use std::{
     fs,
@@ -95,6 +98,63 @@ async fn admit(
     }
 }
 
+enum StaleOwner {
+    Native(OwnedStage),
+    Original(Value),
+}
+
+impl StaleOwner {
+    fn attempt_id(&self) -> &str {
+        match self {
+            Self::Native(owner) => owner.record().value()["stages"][0]["attempts"][0]["attempt_id"]
+                .as_str()
+                .unwrap(),
+            Self::Original(payload) => payload[0]["stages"][0]["attempts"][0]["attempt_id"]
+                .as_str()
+                .unwrap(),
+        }
+    }
+
+    async fn assert_refused(
+        &self,
+        server: &Store<'_>,
+        store: &StagedStore<'_>,
+        draft: &Draft,
+    ) -> Value {
+        let keys = draft.keys(IDEM);
+        let before = inventory(server);
+        assert!(
+            before.contains_key(&keys.lease),
+            "successor must own a live lease"
+        );
+        assert!(score(server, keys::STAGED_RUNNING, &keys.record).is_some());
+        let runtime = match self {
+            Self::Native(owner) => {
+                let epoch = clock(server);
+                assert!(
+                    !store
+                        .save_owned(owner, &complete(owner, epoch), now(epoch))
+                        .await
+                        .unwrap()
+                );
+                "native_rust"
+            }
+            Self::Original(payload) => {
+                assert_eq!(original(server, draft, IDEM, "complete", payload), false);
+                "original_python"
+            }
+        };
+        let after = inventory(server);
+        assert_eq!(after, before);
+        json!({
+            "runtime": runtime,
+            "successor_lease_present": true,
+            "inventory_before_sha256": inventory_digest(&before),
+            "inventory_after_sha256": inventory_digest(&after),
+        })
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires pinned private Valkey and external original staged peer"]
 async fn paired_staged_record_and_index_handover() {
@@ -110,7 +170,7 @@ async fn paired_staged_record_and_index_handover() {
         let admitted = inventory(&source);
         assert_eq!(read(&store, &draft, clock(&source)).await, draft.record);
         let stale = if original_starts {
-            original(&source, &draft, IDEM, "claim", &Value::Null)
+            StaleOwner::Original(original(&source, &draft, IDEM, "claim", &Value::Null))
         } else {
             let owner = store
                 .claim(
@@ -123,11 +183,7 @@ async fn paired_staged_record_and_index_handover() {
                 .await
                 .unwrap()
                 .unwrap();
-            json!([
-                serde_json::from_slice::<Value>(&ssx_json::to_vec(owner.record().value()).unwrap())
-                    .unwrap(),
-                owner.record().value()["owner_token"].as_str().unwrap()
-            ])
+            StaleOwner::Native(owner)
         };
         let running = inventory(&source);
         let checkpoint = source.checkpoint();
@@ -173,21 +229,11 @@ async fn paired_staged_record_and_index_handover() {
         let interrupted = read(&store, &draft, clock(&restarted)).await;
         assert_eq!(interrupted.state(), "interrupted");
         let unknown = &interrupted.value()["stages"][0]["attempts"][0];
-        assert_eq!(
-            unknown["attempt_id"].as_str(),
-            stale[0]["stages"][0]["attempts"][0]["attempt_id"].as_str()
-        );
+        assert_eq!(unknown["attempt_id"].as_str(), Some(stale.attempt_id()));
         assert!(unknown["observed_engine_calls"].is_null());
         assert!(unknown["query_id"].is_null() && unknown["cursor"].is_null());
-        let image = inventory(&restarted);
-        assert_eq!(
-            original(&restarted, &draft, IDEM, "complete", &stale),
-            false
-        );
-        assert_eq!(inventory(&restarted), image);
-
         let retry = "exact-retry";
-        if original_starts {
+        let stale_settlement = if original_starts {
             assert_eq!(
                 store
                     .request_retry(&tenant(), &draft.record.id(), retry, now(clock(&restarted)))
@@ -207,6 +253,7 @@ async fn paired_staged_record_and_index_handover() {
                 .await
                 .unwrap()
                 .unwrap();
+            let refusal = stale.assert_refused(&restarted, &store, &draft).await;
             assert!(
                 store
                     .save_owned(
@@ -217,14 +264,17 @@ async fn paired_staged_record_and_index_handover() {
                     .await
                     .unwrap()
             );
+            refusal
         } else {
             assert_eq!(
                 original(&restarted, &draft, retry, "retry", &Value::Null),
                 "queued"
             );
             let owner = original(&restarted, &draft, IDEM, "claim", &Value::Null);
+            let refusal = stale.assert_refused(&restarted, &store, &draft).await;
             assert_eq!(original(&restarted, &draft, IDEM, "complete", &owner), true);
-        }
+            refusal
+        };
         let terminal = read(&store, &draft, clock(&restarted)).await;
         assert_eq!(terminal.state(), "completed");
         assert_eq!(
@@ -394,6 +444,7 @@ async fn paired_staged_record_and_index_handover() {
                 "plan_digest":terminal.value()["plan_digest"].as_str().unwrap(),
                 "interrupted_attempt_id":unknown["attempt_id"].as_str().unwrap(),
                 "terminal_attempt_id":terminal.value()["stages"][0]["attempts"][1]["attempt_id"].as_str().unwrap(),
+                "stale_settlement":stale_settlement,
                 "controls":{"live_image_restored":true,"terminal_image_restored":true,"stale_save_refused":true,
                 "exact_interrupted_history":true,"terminal_cross_read":true,"tenant_index_rebuilt":true,
                 "ready_hint_rebuilt":true,"identity_collisions_refused":true,"quota_preserved":true,
