@@ -332,3 +332,5 @@ EXP-119 readout:not-supported at development. Metadata-conditioned selector nP@5
 - [PREREQ-1137 baseline](PREREQ-1137-baseline.md), 2026-11-19: normal offline search/snapshot/read replay exposes1/2 retained source markers on merged fresh/cache reads versus1/1 single-source. Disclosure defect reproduced; no candidate implemented or product uplift measured.
 
 - [EXP-124](EXP-124-scholarly-member-disclosure.md): supported for the registered disclosure defect. Fresh and cached merged reads exposed 2 of 2 retained contributors versus 1 of 2 on baseline. No added cache dispatch. [Implementation #1169](https://github.com/magnus919/SlopSearX/pull/1169) merged as `af0c64a7`. Post-merge offline replay reproduced the result. Release status unverified.
+
+- [EXP-126](EXP-126-native-brave-news.md): native Brave News replay passed 2/2 versus 0/2 on baseline. General, Images, Videos, and explicit opt-out controls passed. Fixed-case evidence, zero paid calls. Delivery qualification pending.

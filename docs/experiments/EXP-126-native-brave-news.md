@@ -9,3 +9,44 @@
 - Primary is the count of two fixed default-configuration News cases with the expected endpoint and public result or outcome. The successful case must use /res/v1/news/search once and return the fixture result as news. The denial case must use the same News endpoint once, return no result and expose a blocked or non-successful Brave outcome. Minimum useful effect is 2/2 on candidate with at least one observed baseline failure. There is no sampling uncertainty estimate for these fixed cases.
 - Guardrails require one dispatch per query, ordinary General via Web with general classification, explicit Image via Images, explicit Video via Videos, and explicit false plus News via Web with general classification. Both provider peers and private Valkey use IPv4 loopback, with processes under the repository's OS-level egress restriction. Synthetic credential only, zero paid/provider requests. Unique fixture queries prevent the cache from substituting prior measurements. Keep existing portal and policy behavior outside the changed category contract.
 - Run the same frozen local HTTP probe once per binary using scripts/tests/run-native-release-smoke.sh to inherit the macOS restriction. Use one owned disposable Valkey for each arm. Record request paths, status, category, and result count without credential material. Stop on an unexpected peer request, setup failure beyond one retry, failed guardrail, or the 45-minute cycle ceiling. A failed baseline setup is inconclusive. A completed candidate missing any requirement is unsupported. Record the probe, both outcomes and any setup failure in the experiment evidence.
+
+## Measured outcome
+
+The native HTTP candidate satisfied 2 of 2 News cases, up from 0 of 2.
+With the environment flag absent, a successful request used
+`/res/v1/news/search` once and returned the result under `news`. The provider
+denial used the same endpoint once and returned HTTP 503, a `blocked` Brave
+outcome, and zero results. Both cases used Web and returned `general` on
+baseline. The General, Images, Videos, and explicit opt-out controls all passed.
+Images and Videos had used Web on baseline. Each candidate case dispatched once.
+
+This fixed six-case replay measures native HTTP contract behavior against a
+controlled loopback provider. No sampling interval was calculated. Live
+provider availability, traffic prevalence, ranking, and release status were
+unmeasured. The operator observation concerned Python, whose behavior is
+outside the candidate.
+
+[Baseline output](evidence/EXP-126/baseline.json) and
+[candidate output](evidence/EXP-126/candidate.json) come from isolated Valkey
+instances and the same [frozen probe](evidence/EXP-126/replay.py.txt). Both
+candidate and baseline ran under the repository's macOS Seatbelt archive smoke
+wrapper. Reading the normal HTTP 503 body required a probe transport correction
+before running the candidate. The repeated baseline was byte-identical.
+One candidate invocation rejected a relative script argument before starting
+processes. Its absolute-path retry completed. Total measured traffic was 18
+local SlopSearX search requests and 18 loopback fixture requests, including
+the baseline retry. Zero live provider requests and zero provider charges.
+Subscription usage was unavailable.
+
+The baseline archive is from [CI run 50464312484](https://github.com/magnus919/SlopSearX/actions/runs/50464312484)
+at `8ee1c06ab8e284b165e340ff79a67dd24fb078cc`. Archive tar SHA-256 was
+`97854bd362e3b41b7f23f375fcedbf6592fe85f5c778ec7048df227283bcd5f8`.
+The verified baseline executable SHA-256 was
+`6fad708ed85faa890a9a6f360337ba9b22cd8c27f183f33138dd2a4c3244782d`.
+The candidate was built from the registered main revision plus the
+[measured patch](evidence/EXP-126/candidate.patch.txt) using Rust 1.99.0,
+`cargo build --locked -p ssx-server --bin ssx-server`, on Apple Silicon.
+The candidate executable SHA-256 was
+`b1b5a57939d1f663bee324209f876068ff79ff6cc84070805302e84b017c2d2a`.
+
+Delivery qualification is pending. See [issue #1494](https://github.com/magnus919/SlopSearX/issues/1494).
