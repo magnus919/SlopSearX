@@ -16,6 +16,7 @@ const F01_DISPOSITIONS: &str = "docs/rust-rewrite/inventory/python-disposition.j
 const F01_CONTRACTS: &str = "docs/rust-rewrite/inventory/core-contracts.json";
 const A06_HANDOFFS: &str = "docs/rust-rewrite/a06/source-regression-inventory.json";
 const W00_COVERAGE: &str = "docs/rust-rewrite/w00/coverage.json";
+const MERGER_SOURCE: &str = "tests/test_merger.py";
 const SAVED_SOURCE: &str = "tests/test_workflow_recent_indexes.py";
 const SAVED_SOURCE_CASE: &str = "tests/test_workflow_recent_indexes.py::test_console_real_store_fills_past_fifty_policy_revoked_definitions";
 pub(super) const REVOKED_SAVED_CASE: &str =
@@ -539,6 +540,7 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
             A06_HANDOFFS,
             W00_COVERAGE,
             SAVED_SOURCE,
+            MERGER_SOURCE,
             "ssx",
             "tests/test_native_html_theme_browser.py",
         ]
@@ -563,6 +565,25 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
 
     no_python_path(records)?;
     let http_receipt = http::check(root, records)?;
+    let merger = command(
+        root,
+        "cargo",
+        &[
+            "test",
+            "--locked",
+            "-p",
+            "ssx-application",
+            "--test",
+            "o05_merger",
+            "--message-format=json-render-diagnostics",
+            "--",
+            "--show-output",
+            "--color=never",
+        ],
+        records,
+    )?;
+    let merger_image = artifact(&merger, "o05_merger", "test")?;
+    t08a::runtime_audit(root, &merger_image, records)?;
     let stdout = command(
         root,
         "cargo",
@@ -606,6 +627,11 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     crate::partial_evidence::defer_all(
         [
             http_receipt,
+            json!({
+                "role":"o05-executed-native-merger",
+                "test_executable_sha256":sha(&merger_image)?,
+                "stdout_sha256":sha256(merger.as_bytes()),
+            }),
             json!({
                 "role":"o05-executed-native-replacement",
                 "source_case":SAVED_SOURCE_CASE, "native_case":REVOKED_SAVED_CASE,
