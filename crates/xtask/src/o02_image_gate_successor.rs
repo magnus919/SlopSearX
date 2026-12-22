@@ -671,6 +671,23 @@ fn reverse_integration_edits(
     Ok(raw)
 }
 
+// Restore the reviewed CLI runner label before applying the earlier inverses.
+const CLI_MACOS_RUNNER_CATALOG_SHA: &str =
+    "b9ddede01314dfe41b5c575c296143c65a26fd185e9fd4c0bf47808e625fa868";
+const CLI_MACOS_RUNNER_OFFSET: usize = 262787;
+
+fn cli_macos_runner_catalog_prior(mut raw: Vec<u8>) -> Result<Vec<u8>> {
+    if raw.len() != G02_RECOVERY_CATALOG_BYTES || hash(&raw) != CLI_MACOS_RUNNER_CATALOG_SHA {
+        return Err("O02 CI successor: exact CLI macOS runner catalog required".into());
+    }
+    let label = &mut raw[CLI_MACOS_RUNNER_OFFSET..CLI_MACOS_RUNNER_OFFSET + b"macos-26".len()];
+    if label != b"macos-26" {
+        return Err("O02 CI successor: exact CLI macOS runner span required".into());
+    }
+    label.copy_from_slice(b"macos-15");
+    Ok(raw)
+}
+
 // Restore the F08/F10 order before reversing the earlier T09 retirement change.
 const PRE_HTTP_STORAGE_CATALOG_SHA: &str =
     "dd23fb10925865474581d7ac91e8c20056953ae83ea724e9cc1ef25b37cb7b50";
@@ -1339,7 +1356,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
-    let raw = pre_http_storage_catalog_prior(raw)?;
+    let raw = pre_http_storage_catalog_prior(cli_macos_runner_catalog_prior(raw)?)?;
     let raw = g02_recovery_catalog_prior(early_storage_catalog_prior(raw)?)?;
     let raw = o05_reconciliation_catalog_prior(raw)?;
     let raw = w10_storage_catalog_prior(raw)?;
@@ -1490,6 +1507,15 @@ pub(super) fn controls(root: &std::path::Path) {
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
     let current_width = raw.len();
+    let before_cli_runner = cli_macos_runner_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_cli_runner), PRE_HTTP_STORAGE_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_cli_runner.clone()).is_err());
+    for position in [0, CLI_MACOS_RUNNER_OFFSET] {
+        let mut drift = raw.clone();
+        drift[position] ^= 1;
+        assert!(cli_macos_runner_catalog_prior(drift).is_err());
+    }
+    let raw = before_cli_runner;
     let before_http_storage = pre_http_storage_catalog_prior(raw.clone()).unwrap();
     assert_eq!(hash(&before_http_storage), EARLY_STORAGE_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_http_storage.clone()).is_err());
