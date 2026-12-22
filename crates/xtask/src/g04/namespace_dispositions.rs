@@ -1081,10 +1081,10 @@ fn research_job_alias_reconciliation(bytes: &[u8]) -> Result<Value> {
         .as_array()
         .map(Vec::as_slice);
     let cancellations = lifecycle["cancellations"].as_array().map(Vec::as_slice);
-    if digest(bytes) != "988af214a1c0e8efacc401a93083a3b66987513f7aeeab4f8a497206f1c8c69e"
+    if digest(bytes) != "a0e5669e21d36c921dc5e22cacf4323ff21fad4a89dd28621197fe200c99a320"
         || receipt["schema"] != "g04-retained-research-job-alias-reconciliation/1"
-        || receipt["source"] != "49b1b3ec3c21219995a9ef073263fc2b24703322"
-        || receipt["source_tree"] != "d88603520323a874b6c7915933940c985eb0ac47"
+        || receipt["source"] != "457325fae4dcedc45d3eb2d32f4d9e4a988f5c8f"
+        || receipt["source_tree"] != "0ff678670aec99f99a1f8864450d06be5b165ea5"
         || receipt["original_baseline"] != "577973146b9c78c212dc6005a603156eb9cd65d7"
         || ![
             "test_executable_sha256",
@@ -1233,6 +1233,75 @@ fn research_lease_index_handover(bytes: &[u8]) -> Result<Value> {
     Ok(receipt)
 }
 
+const RESEARCH_BUDGET_HANDOVER: &[u8] =
+    include_bytes!("../../../../docs/rust-rewrite/g04/research-budget-handover-evidence.json");
+
+fn research_budget_cases(result: &Value) -> bool {
+    let valid_case = |case: &Value, original_first| {
+        case["original_first"] == original_first
+            && case["attempts"] == 9
+            && case["engine_attempts"] == 11
+            && case["results"] == 2
+            && case["queries"] == 8
+            && case["distinct_leads"] == 1
+            && case["attempts_exhausted_no_redrive"] == true
+            && case["unknown_attempt_id"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty())
+            && case["unknown_error"]
+                == "Previous dispatch outcome is unknown after worker recovery; reservation retained"
+            && case["job_retention_expiry_ms"]
+                .as_i64()
+                .is_some_and(|expiry| expiry > 0)
+            && super::saved_events::sha(&case["rollback_capsule_sha256"])
+            && case["controls"]
+                == json!({
+                    "attempts":"refused",
+                    "engine_attempts":"refused",
+                    "results":"refused",
+                    "missing_counter":"refused",
+                    "pre_ledger":"admitted_exact",
+                    "overcharge_after_lowered_ceiling":"admitted_exact",
+                })
+    };
+    matches!(result.as_array().map(Vec::as_slice), Some([native_first, original_first])
+        if valid_case(native_first, false) && valid_case(original_first, true)
+            && native_first["rollback_capsule_sha256"] != original_first["rollback_capsule_sha256"])
+}
+
+fn research_budget_handover(bytes: &[u8]) -> Result<Value> {
+    let receipt: Value = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    if digest(bytes) != "a8c6d7392b4b3617ccf74b53df8ebf924b25bca588a0e918b67fd0504482c85c"
+        || receipt["schema"] != "g04-retained-research-budget-handover/1"
+        || receipt["source"] != "457325fae4dcedc45d3eb2d32f4d9e4a988f5c8f"
+        || receipt["source_tree"] != "0ff678670aec99f99a1f8864450d06be5b165ea5"
+        || receipt["original_baseline"] != "577973146b9c78c212dc6005a603156eb9cd65d7"
+        || receipt["external_provider_calls"] != 0
+        || receipt["production_promotion"] != false
+        || ![
+            "original_peer_sha256",
+            "test_executable_sha256",
+            "test_stdout_sha256",
+            "valkey_sha256",
+        ]
+        .into_iter()
+        .all(|key| super::saved_events::sha(&receipt[key]))
+        || receipt["network"]["unix_socket"] != true
+        || ![
+            "192.0.2.1/tcp",
+            "192.0.2.1/udp",
+            "2001:db8::1/tcp",
+            "2001:db8::1/udp",
+        ]
+        .into_iter()
+        .all(|key| receipt["network"]["external_ip_connect_denied"][key] == "EPERM")
+        || !research_budget_cases(&receipt["result"])
+    {
+        return Err("G04 private research budget handover evidence differs".into());
+    }
+    Ok(receipt)
+}
+
 pub(super) fn verify_retained_material(pins: &BTreeMap<&str, String>) -> Result<()> {
     for receipt in [
         saved_lease_writer(SAVED_LEASE_WRITER)?,
@@ -1241,6 +1310,7 @@ pub(super) fn verify_retained_material(pins: &BTreeMap<&str, String>) -> Result<
         saved_tombstone_hold(SAVED_TOMBSTONE_HOLD)?,
         research_job_alias_reconciliation(RESEARCH_JOB_ALIASES)?,
         research_lease_index_handover(RESEARCH_LEASE_INDEX_HANDOVER)?,
+        research_budget_handover(RESEARCH_BUDGET_HANDOVER)?,
     ] {
         let source_files = receipt["source_files_sha256"]
             .as_object()
@@ -1332,6 +1402,14 @@ pub(super) fn bind(census: Value, evidence: &[&Value]) -> Result<Value> {
                 research_job_alias_reconciliation(RESEARCH_JOB_ALIASES)?;
             row["remaining_acceptance"] = Value::Null;
         }
+        if id == "state.research_budget" {
+            row["disposition"] = json!("durable_exact");
+            row["original_reader"]["current_gate_status"] =
+                json!("original_native_private_budget_conservation_verified");
+            row["original_reader"]["reader_evidence"] =
+                research_budget_handover(RESEARCH_BUDGET_HANDOVER)?;
+            row["remaining_acceptance"] = Value::Null;
+        }
         if id == "state.research_lease" {
             row["disposition"] = json!("exclusive_lease_handover");
             row["original_reader"]["current_gate_status"] =
@@ -1398,6 +1476,13 @@ mod tests {
         let mut invalid = research_lease_index_handover(RESEARCH_LEASE_INDEX_HANDOVER).unwrap();
         invalid["result"][0]["stale_due_hint_refused"] = json!(false);
         assert!(research_lease_index_handover(&serde_json::to_vec(&invalid).unwrap()).is_err());
+    }
+
+    #[test]
+    fn research_budget_receipt_rejects_changed_charge_evidence() {
+        let mut receipt = research_budget_handover(RESEARCH_BUDGET_HANDOVER).unwrap();
+        receipt["result"][0]["engine_attempts"] = json!(10);
+        assert!(!research_budget_cases(&receipt["result"]));
     }
 
     #[test]

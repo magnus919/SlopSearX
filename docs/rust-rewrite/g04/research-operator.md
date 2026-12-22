@@ -205,3 +205,39 @@ The resulting G04 dispositions cover representative private lease handover
 and index recomputation. The production writer drain, exact checkpoint
 review, and rollback procedure in [ADR 004](../../adr/004-rust-valkey-authority-and-migration.md)
 remain required before an operational handoff.
+
+## Research budget handover rehearsal
+
+The paired private Valkey test starts once in the original Python research
+store and once in the native store. It preserves the attempt history, budget
+counters, and absolute job retention through restart, ownership change,
+and rollback. The fixture covers planned attempts, a bounded retry, an
+interrupted attempt with unknown outcomes, and caller, original, decomposition,
+terminology, and evidence follow-up queries. Two admitted results with the same
+lead identity still consume two result slots. Exhausted budgets prevent a new
+attempt, and the old owner cannot settle the interrupted attempt.
+
+The drained migration census refuses initialized ledgers that lack a required
+counter or undercharge retained attempts, reserved engine slots, or admitted
+results. The export/reopen controls preserve the bytes and retention of an
+uninitialized legacy record and of a conservatively charged record above a
+later lowered ceiling. A refusal creates no capsule. The
+[budget handover receipt](research-budget-handover-evidence.json) records both
+directions and all six census controls. The job and alias proof was rerun with
+this census check. Its original receipt remains available at commit `acca1f58`
+at the same path.
+
+Use the pinned private Valkey, short socket root, and kernel egress guard from
+the preceding rehearsals. Set `G04_ORIGINAL_PYTHON` to the verified interpreter
+with its Valkey client. Set `G04_ORIGINAL_RESEARCH_BUDGET_PEER` to the retained
+private peer and `G04_ORIGINAL_RESEARCH_BUDGET_PEER_SHA256` to the digest in the
+receipt. Match the original source pins before launching the fixture.
+
+```sh
+cargo test --locked --offline -p ssx-infra --test g04_research_budget \
+  -- --exact paired_budget_handover_and_rollback --ignored --show-output --test-threads=1
+```
+
+This disposition covers the private drained checkpoint rehearsal. The
+operational handoff still requires the production writer drain, exact checkpoint
+review, and rollback procedure in ADR 004.
