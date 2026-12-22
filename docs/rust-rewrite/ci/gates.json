@@ -4192,7 +4192,7 @@
                   "target": "aarch64-unknown-linux-gnu"
                 },
                 {
-                  "runner": "macos-15",
+                  "runner": "macos-26",
                   "target": "aarch64-apple-darwin"
                 }
               ]
