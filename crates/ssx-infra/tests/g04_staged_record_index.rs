@@ -120,7 +120,7 @@ impl StaleOwner {
         server: &Store<'_>,
         store: &StagedStore<'_>,
         draft: &Draft,
-    ) -> Value {
+    ) -> Vec<Value> {
         let keys = draft.keys(IDEM);
         let before = inventory(server);
         assert!(
@@ -128,30 +128,42 @@ impl StaleOwner {
             "successor must own a live lease"
         );
         assert!(score(server, keys::STAGED_RUNNING, &keys.record).is_some());
-        let runtime = match self {
-            Self::Native(owner) => {
-                let epoch = clock(server);
-                assert!(
-                    !store
-                        .save_owned(owner, &complete(owner, epoch), now(epoch))
-                        .await
-                        .unwrap()
-                );
-                "native_rust"
-            }
-            Self::Original(payload) => {
-                assert_eq!(original(server, draft, IDEM, "complete", payload), false);
-                "original_python"
-            }
+        let payload = match self {
+            Self::Native(owner) => json!([
+                serde_json::from_slice::<Value>(&ssx_json::to_vec(owner.record().value()).unwrap())
+                    .unwrap(),
+                owner.token().as_str()
+            ]),
+            Self::Original(payload) => payload.clone(),
         };
-        let after = inventory(server);
-        assert_eq!(after, before);
-        json!({
-            "runtime": runtime,
+        assert_eq!(original(server, draft, IDEM, "complete", &payload), false);
+        let after_original = inventory(server);
+        assert_eq!(after_original, before);
+        let digest = inventory_digest(&before);
+        let mut evidence = vec![json!({
+            "runtime": "original_python",
             "successor_lease_present": true,
-            "inventory_before_sha256": inventory_digest(&before),
-            "inventory_after_sha256": inventory_digest(&after),
-        })
+            "inventory_before_sha256": digest,
+            "inventory_after_sha256": inventory_digest(&after_original),
+        })];
+        if let Self::Native(owner) = self {
+            let epoch = clock(server);
+            assert!(
+                !store
+                    .save_owned(owner, &complete(owner, epoch), now(epoch))
+                    .await
+                    .unwrap()
+            );
+            let after_native = inventory(server);
+            assert_eq!(after_native, after_original);
+            evidence.push(json!({
+                "runtime": "native_rust",
+                "successor_lease_present": true,
+                "inventory_before_sha256": digest,
+                "inventory_after_sha256": inventory_digest(&after_native),
+            }));
+        }
+        evidence
     }
 }
 
@@ -233,7 +245,7 @@ async fn paired_staged_record_and_index_handover() {
         assert!(unknown["observed_engine_calls"].is_null());
         assert!(unknown["query_id"].is_null() && unknown["cursor"].is_null());
         let retry = "exact-retry";
-        let stale_settlement = if original_starts {
+        let stale_settlements = if original_starts {
             assert_eq!(
                 store
                     .request_retry(&tenant(), &draft.record.id(), retry, now(clock(&restarted)))
@@ -444,7 +456,7 @@ async fn paired_staged_record_and_index_handover() {
                 "plan_digest":terminal.value()["plan_digest"].as_str().unwrap(),
                 "interrupted_attempt_id":unknown["attempt_id"].as_str().unwrap(),
                 "terminal_attempt_id":terminal.value()["stages"][0]["attempts"][1]["attempt_id"].as_str().unwrap(),
-                "stale_settlement":stale_settlement,
+                "stale_settlements":stale_settlements,
                 "controls":{"live_image_restored":true,"terminal_image_restored":true,"stale_save_refused":true,
                 "exact_interrupted_history":true,"terminal_cross_read":true,"tenant_index_rebuilt":true,
                 "ready_hint_rebuilt":true,"identity_collisions_refused":true,"quota_preserved":true,
