@@ -77,7 +77,7 @@ fn tool_policy() -> Value {
 
 struct GradeBatch {
     phase: &'static str,
-    checkpoint: PathBuf,
+    area: PathBuf,
     calls: Vec<Value>,
     output: PathBuf,
     grant: Value,
@@ -225,7 +225,7 @@ fn start_grade(
     assert_eq!(fs::read(wire).unwrap(), initial_wire);
     GradeBatch {
         phase,
-        checkpoint,
+        area: area.to_path_buf(),
         calls,
         output: output.to_path_buf(),
         grant,
@@ -239,12 +239,13 @@ fn check_grade_recovery(
 ) -> Value {
     let GradeBatch {
         phase,
-        checkpoint,
+        area,
         calls,
         output,
         grant,
     } = batch;
     let output = output.as_path();
+    let checkpoint = area.join("checkpoint");
     let controller = issuer.controller.as_ref().unwrap();
     let wire = issuer.wire.join("wire.jsonl");
     let initial_wire = fs::read(&wire).unwrap();
@@ -433,7 +434,7 @@ fn check_grade_recovery(
     assert_eq!(receipt["accounting"]["external_provider_calls"], 0);
     let archive_pin = pin(&output.join("batch-results.json"));
     let receipt_pin = archive_pin["sha256"].as_str().unwrap();
-    fs::remove_dir_all(call_root).unwrap();
+    fs::remove_dir_all(area.join("peer-inputs")).unwrap();
     for call in &calls {
         fs::remove_dir_all(output.join(call["packet_id"].as_str().unwrap())).unwrap();
     }
@@ -658,7 +659,7 @@ pub(super) fn reference(issuer: &custodian::FixtureCustodian) -> (Vec<u8>, Refer
     let wire = issuer.wire.join("wire.jsonl");
     let initial_wire = fs::read(&wire).unwrap();
     let batch = start_grade(issuer, &area, "references", &request, Value::Null);
-    let verified = batch.checkpoint.join("verified-results");
+    let verified = batch.area.join("checkpoint/verified-results");
     assert!(!verified.join("verified-results-index.json").exists());
     assert!(!batch.output.join("completed.json").exists());
     fs::remove_file(batch.output.join("batch-results.json")).unwrap();
