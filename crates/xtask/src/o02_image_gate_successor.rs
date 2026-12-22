@@ -671,6 +671,21 @@ fn reverse_integration_edits(
     Ok(raw)
 }
 
+// Restore the F08/F10 order before reversing the earlier T09 retirement change.
+const PRE_HTTP_STORAGE_CATALOG_SHA: &str =
+    "dd23fb10925865474581d7ac91e8c20056953ae83ea724e9cc1ef25b37cb7b50";
+const STORAGE_AND_HTTP_QUOTA_OFFSET: usize = 241606;
+const HTTP_QUOTA_STEP_BYTES: usize = 375;
+
+fn pre_http_storage_catalog_prior(mut raw: Vec<u8>) -> Result<Vec<u8>> {
+    if raw.len() != G02_RECOVERY_CATALOG_BYTES || hash(&raw) != PRE_HTTP_STORAGE_CATALOG_SHA {
+        return Err("O02 CI successor: exact pre-HTTP storage catalog required".into());
+    }
+    let end = STORAGE_AND_HTTP_QUOTA_OFFSET + STORAGE_STEP_BYTES + HTTP_QUOTA_STEP_BYTES;
+    raw[STORAGE_AND_HTTP_QUOTA_OFFSET..end].rotate_left(STORAGE_STEP_BYTES);
+    Ok(raw)
+}
+
 // Restore the audited order before reversing the G02 integration.
 const EARLY_STORAGE_CATALOG_SHA: &str =
     "735ccc47dc745afc8381518ebc1e2a0b7eb8f69458f1f7e352d9a231f9b3777b";
@@ -1324,6 +1339,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
+    let raw = pre_http_storage_catalog_prior(raw)?;
     let raw = g02_recovery_catalog_prior(early_storage_catalog_prior(raw)?)?;
     let raw = o05_reconciliation_catalog_prior(raw)?;
     let raw = w10_storage_catalog_prior(raw)?;
@@ -1474,6 +1490,13 @@ pub(super) fn controls(root: &std::path::Path) {
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
     let current_width = raw.len();
+    let before_http_storage = pre_http_storage_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_http_storage), EARLY_STORAGE_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_http_storage.clone()).is_err());
+    let mut drift = raw.clone();
+    drift[STORAGE_AND_HTTP_QUOTA_OFFSET] ^= 1;
+    assert!(pre_http_storage_catalog_prior(drift).is_err());
+    let raw = before_http_storage;
     let before_storage_reorder = early_storage_catalog_prior(raw.clone()).unwrap();
     assert_eq!(hash(&before_storage_reorder), G02_RECOVERY_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_storage_reorder.clone()).is_err());

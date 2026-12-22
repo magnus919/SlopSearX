@@ -1021,17 +1021,17 @@ jobs:
         env:
           SLOPSEARX_TEST_VALKEY_SERVER: ${{ runner.temp }}/ssx-valkey/bin/valkey-server
 
+      - name: Retire completed x64 workspace build outputs for W10
+        id: w10_storage
+        if: runner.arch == 'X64'
+        shell: bash
+        run: bash scripts/tests/retire-w10-workspace-build.sh retire
       - name: Native pooled HTTP session evidence
         run: cargo xtask check F08 --output target/rust-evidence/F08.json
 
       - name: Native distributed quota cooldown and observed health evidence
         run: cargo xtask check F10 --output target/rust-evidence/F10.json
 
-      - name: Retire completed x64 workspace build outputs for W10
-        id: w10_storage
-        if: runner.arch == 'X64'
-        shell: bash
-        run: bash scripts/tests/retire-w10-workspace-build.sh retire
       - name: Browser OIDC sessions and tenant authority evidence
         run: cargo xtask check T09 --output target/rust-evidence/T09.json
       - name: Set up pinned Node major for protected browser evidence

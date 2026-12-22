@@ -1,0 +1,84 @@
+{
+  "network": {
+    "external_ip_connect_denied": {
+      "192.0.2.1/tcp": "EPERM",
+      "192.0.2.1/udp": "EPERM",
+      "2001:db8::1/tcp": "EPERM",
+      "2001:db8::1/udp": "EPERM"
+    },
+    "loopback_tcp": true,
+    "unix_socket": true
+  },
+  "original_baseline": "577973146b9c78c212dc6005a603156eb9cd65d7",
+  "original_peer_sha256": "e8be3e356e78601874a76fc937068e4e3dc3310b27d61c8a044f0a4af76b264c",
+  "production_promotion": false,
+  "result": [
+    {
+      "bystander_unchanged": true,
+      "checkpoint_sha256": "448e17cebf109755a180bc98f2b908771799f2e743d038927fc560f3d10f9227",
+      "deadline": 1797908747.212,
+      "job_retention_after_restart_ms": 1797994547217,
+      "lease_expiry_after_restart": 1797908155216,
+      "losers_fenced_before_and_after_reclaim": true,
+      "original_first": false,
+      "private_race_exactly_one_claimant": true,
+      "race_original_won": true,
+      "ready_tenants": [
+        "research-lease-bystander",
+        "research-lease-fixture"
+      ],
+      "repaired_ready_score": 1797908215.521729,
+      "repaired_recent_score": 1797908147.212,
+      "stale_due_hint_refused": true,
+      "successor_lease_expiry_ms": 1797908215521
+    },
+    {
+      "bystander_unchanged": true,
+      "checkpoint_sha256": "890413dc6f4a8245936b7ccdab306223bc9c91cc0540791d5627521cd50260ed",
+      "deadline": 1797908756.326,
+      "job_retention_after_restart_ms": 1797994556466,
+      "lease_expiry_after_restart": 1797908164466,
+      "losers_fenced_before_and_after_reclaim": true,
+      "original_first": true,
+      "private_race_exactly_one_claimant": true,
+      "race_original_won": true,
+      "ready_tenants": [
+        "research-lease-bystander",
+        "research-lease-fixture"
+      ],
+      "repaired_ready_score": 1797908224.636293,
+      "repaired_recent_score": 1797908156.326,
+      "stale_due_hint_refused": true,
+      "successor_lease_expiry_ms": 1797908224636
+    }
+  ],
+  "schema": "g04-retained-research-lease-index-handover/1",
+  "source": "d1f0ec4439cf3b9bd9f9870fad299bda63b2a9b6",
+  "source_files_sha256": {
+    "Cargo.lock": "aed62f7ae54f874e6b272ccd15bc7032bf36f97916a4794d9af799fd6079c292",
+    "crates/ssx-domain/src/research.rs": "0a58734f27d37860d99a26dcd8750ecec763594f9835930d96e95e527271866b",
+    "crates/ssx-infra/src/valkey/keys.rs": "1c3bb323df4bd2c6c6816f0e0df237710d050b0544869d1a8182149017e110d4",
+    "crates/ssx-infra/src/valkey/mod.rs": "6841243fa31f17d929e2daeec67a1720f001bac32fdac5c18dcac60cefdb3fb6",
+    "crates/ssx-infra/src/valkey/research.rs": "da039e84a040c27dc081064212666b59e82b33f014002ffac4b4c346c26b34b3",
+    "crates/ssx-infra/src/valkey/research_scripts/ready_scoped.lua": "0624dd0e4c1a8ae0c94ed8238b1855ccd8a59e76307f868add3d97f2a1b22479",
+    "crates/ssx-infra/src/valkey/scripts.rs": "8d9ab94a6c7bb8d834bb411b8f348a10391d80854e455a85fb3889a53577572e",
+    "crates/ssx-infra/src/valkey/scripts/research_idempotent_create_script.lua": "060b9d73f546ecec80a90addf61b78b3f6d9fa21e7036b17726a3ec7f53f7565",
+    "crates/ssx-infra/src/valkey/scripts/research_lease_release_script.lua": "757aa3e8650c3e3adb20ba2fc56d08a21ba502092188573a0c0fc964a5da1910",
+    "crates/ssx-infra/src/valkey/scripts/research_lease_renew_script.lua": "26c261d7d0a7ecfe28664acb652365562889ba58d4a6829f0aef4e66aca9a53b",
+    "crates/ssx-infra/src/valkey/scripts/research_lease_save_script.lua": "b3e87271493fcea6209b71db66221b5d72c0259e5cad0d656506edaa50d12d66",
+    "crates/ssx-infra/src/valkey/scripts/research_ready_refresh_script.lua": "6bdbc4ad88239a475e13057923697d05bdf21dce230ea5180e0b227beba6c6b9",
+    "crates/ssx-infra/src/valkey/scripts/research_recent_record_script.lua": "7972fada68a5eb27d4577302459cbc21b870259aa65b9a8c0a124f2828b6b8c9",
+    "crates/ssx-infra/tests/g04_research_lease_indexes.rs": "27fa5defc817aea785ba51d64a672addd5fbae6bc07f2ebc2bcf6cb58c81e6a0",
+    "crates/ssx-infra/tests/support/g04_persistent_valkey.rs": "5fa731b1dae3d903f202c0d484f0ec919725c43f294924a23549ab84b2c532cd",
+    "slopsearx/capabilities.py": "ed4e332a4df1de32d83b9dd2b62dddb622082ab4c236c0c9cef8d8d23336fd6f",
+    "slopsearx/research.py": "f19757296ab9b7878b05c61df904dea201faa2af6b13167949bb9706a41c63bb",
+    "slopsearx/research_budget.py": "574f0d4098917adf9ce5265453d21b384a536687602a27d42a3b27cb32e32721",
+    "slopsearx/research_models.py": "48fe3f399746d584b98fa688285ca0c4f5807c9d63dfa8676a17bbe056e6820b",
+    "slopsearx/research_store.py": "8b6528f76463bdbec2677ac5aa9673cc4b5e5ed9747fdd8c472d3394f21622c9",
+    "slopsearx/snapshot.py": "85c88b483635003a4a395f40cf48eb83a564b8dd3965ed8a139ba65c1ea88377"
+  },
+  "source_tree": "90a4094c739d9cfd93f6d1e6784dab37dfc5dd50",
+  "test_executable_sha256": "c48201135bbd83f02cdcc6a843f349e4cc1437949e7902f19838b8ee1aa253cd",
+  "test_stdout_sha256": "6556db6089b1600a25056e48c8ce480b9201c8688ea97bb8420a001a877fdd64",
+  "valkey_sha256": "810015ba337b8efbd63f1f566715bd509a529d07e154519c17922b41cce2c496"
+}

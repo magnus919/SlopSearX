@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   compareCase, completeTest, coverageExecution, coverageObservations, coverageProducer, expectedIdentity,
-  joinPartitionReports, originalHandoffDigest, researchExecution,
+  joinPartitionReports, mergerExecution, originalHandoffDigest, researchExecution,
 } from '../o05-reconciliation.mjs';
 
 const expected = { sourceRevision: 'a'.repeat(40), target: 'x86_64-unknown-linux-gnu', runId: '42', runAttempt: 3 };
@@ -290,4 +290,28 @@ test('research evidence rejects missing, changed, duplicated, misplaced and part
     { ...command, stdout: stdout + marker },
   ]) assert.throws(() => execute(changed));
   assert.throws(() => execute(command, { ...file, sha256: 'f'.repeat(64) }), /source drift/);
+});
+
+test('merger credit requires exact observed values and test completion', () => {
+  const name = 'original_presence_ranking_predicates';
+  const args = ['test', '--locked', '-p', 'ssx-application', '--test', 'o05_merger',
+    '--message-format=json-render-diagnostics', '--', '--show-output', '--color=never'];
+  const marker = 'O05_MERGER {"case":"dedup","observed":{"count":1}}';
+  const stdout = ['test ' + name + ' ... ok', '---- ' + name + ' stdout ----', marker, 'successes:',
+    'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s'].join('\n');
+  const command = { program: 'cargo', args, exit_code: 0, stdout };
+  const source = { git_blob: 'a'.repeat(40), sha256: 'b'.repeat(64) };
+  const witness = (out) => ({ role: 'o05-executed-native-merger',
+    stdout_sha256: createHash('sha256').update(out).digest('hex'), test_executable_sha256: 'c'.repeat(64) });
+  const expected = new Map([['dedup', { count: 1 }]]);
+  assert.deepEqual(mergerExecution([command, witness(stdout)], expected, source).observations.get('dedup'),
+    { case: 'dedup', observed: { count: 1 } });
+  for (const altered of [
+    stdout.replace(marker, ''),
+    stdout.replace(marker, marker + '\n' + marker),
+    stdout.replace(marker, marker.replace('"count":1', '"count":2')),
+    stdout.replace(marker, '') + '\n' + marker,
+    stdout.replace('0 filtered out', '1 filtered out'),
+  ]) assert.throws(() => mergerExecution([{ ...command, stdout: altered }, witness(altered)], expected, source));
+  assert.throws(() => mergerExecution([command, witness('different run')], expected, source));
 });

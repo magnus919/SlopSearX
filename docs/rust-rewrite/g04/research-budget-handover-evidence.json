@@ -1,0 +1,82 @@
+{
+  "external_provider_calls": 0,
+  "network": {
+    "external_ip_connect_denied": {
+      "192.0.2.1/tcp": "EPERM",
+      "192.0.2.1/udp": "EPERM",
+      "2001:db8::1/tcp": "EPERM",
+      "2001:db8::1/udp": "EPERM"
+    },
+    "loopback_tcp": true,
+    "unix_socket": true
+  },
+  "original_baseline": "577973146b9c78c212dc6005a603156eb9cd65d7",
+  "original_peer_sha256": "c70eae32535c679b8be44307218bd5df72fa5d082f8a72e068f0c8fef344393a",
+  "production_promotion": false,
+  "result": [
+    {
+      "attempts": 9,
+      "attempts_exhausted_no_redrive": true,
+      "controls": {
+        "attempts": "refused",
+        "engine_attempts": "refused",
+        "missing_counter": "refused",
+        "overcharge_after_lowered_ceiling": "admitted_exact",
+        "pre_ledger": "admitted_exact",
+        "results": "refused"
+      },
+      "distinct_leads": 1,
+      "engine_attempts": 11,
+      "job_retention_expiry_ms": 1798009885682,
+      "original_first": false,
+      "queries": 8,
+      "results": 2,
+      "rollback_capsule_sha256": "f8dcddef12fd8fd639312b71b4ad393088a72e1ba06a32848c8340999d4c3c87",
+      "unknown_attempt_id": "native-unknown",
+      "unknown_error": "Previous dispatch outcome is unknown after worker recovery; reservation retained"
+    },
+    {
+      "attempts": 9,
+      "attempts_exhausted_no_redrive": true,
+      "controls": {
+        "attempts": "refused",
+        "engine_attempts": "refused",
+        "missing_counter": "refused",
+        "overcharge_after_lowered_ceiling": "admitted_exact",
+        "pre_ledger": "admitted_exact",
+        "results": "refused"
+      },
+      "distinct_leads": 1,
+      "engine_attempts": 11,
+      "job_retention_expiry_ms": 1798009888220,
+      "original_first": true,
+      "queries": 8,
+      "results": 2,
+      "rollback_capsule_sha256": "d6666de4037c8cb4798ed9196c4e7fccbdf4645ceba2105bd754d6b7bc1ac842",
+      "unknown_attempt_id": "attempt-2aa006d0d62849829e84d331cd16ab05",
+      "unknown_error": "Previous dispatch outcome is unknown after worker recovery; reservation retained"
+    }
+  ],
+  "schema": "g04-retained-research-budget-handover/1",
+  "source": "457325fae4dcedc45d3eb2d32f4d9e4a988f5c8f",
+  "source_files_sha256": {
+    "Cargo.lock": "aed62f7ae54f874e6b272ccd15bc7032bf36f97916a4794d9af799fd6079c292",
+    "crates/ssx-domain/src/research.rs": "0a58734f27d37860d99a26dcd8750ecec763594f9835930d96e95e527271866b",
+    "crates/ssx-infra/src/bin/ssx-state-migrate/main.rs": "ff8ce238ea14bc79f38ca5fa3df16d49ec7c7aba0def945339c2b12c742b7f10",
+    "crates/ssx-infra/src/bin/ssx-state-migrate/research.rs": "bd574874cadde86526c7b6cd7d8eac775c00d9b56f49f48e58d8648a300c182e",
+    "crates/ssx-infra/src/valkey/keys.rs": "1c3bb323df4bd2c6c6816f0e0df237710d050b0544869d1a8182149017e110d4",
+    "crates/ssx-infra/src/valkey/research.rs": "da039e84a040c27dc081064212666b59e82b33f014002ffac4b4c346c26b34b3",
+    "crates/ssx-infra/tests/g04_research_budget.rs": "86e15570c7496e082f7bff62dcf263fd64f9dc078f0ad71f95378f1c4ff21dca",
+    "crates/ssx-infra/tests/support/g04_persistent_valkey.rs": "5fa731b1dae3d903f202c0d484f0ec919725c43f294924a23549ab84b2c532cd",
+    "slopsearx/capabilities.py": "ed4e332a4df1de32d83b9dd2b62dddb622082ab4c236c0c9cef8d8d23336fd6f",
+    "slopsearx/research.py": "f19757296ab9b7878b05c61df904dea201faa2af6b13167949bb9706a41c63bb",
+    "slopsearx/research_budget.py": "574f0d4098917adf9ce5265453d21b384a536687602a27d42a3b27cb32e32721",
+    "slopsearx/research_models.py": "48fe3f399746d584b98fa688285ca0c4f5807c9d63dfa8676a17bbe056e6820b",
+    "slopsearx/research_store.py": "8b6528f76463bdbec2677ac5aa9673cc4b5e5ed9747fdd8c472d3394f21622c9",
+    "slopsearx/snapshot.py": "85c88b483635003a4a395f40cf48eb83a564b8dd3965ed8a139ba65c1ea88377"
+  },
+  "source_tree": "0ff678670aec99f99a1f8864450d06be5b165ea5",
+  "test_executable_sha256": "1c4a4459aeecf56d5266e32c75ee388e81aa07a4e734a6c1875245ea008e65bb",
+  "test_stdout_sha256": "1e49ead48d6a219e9294f4fb5cd07bc6ea95b37cc0f4429d65975e35bcb627e7",
+  "valkey_sha256": "810015ba337b8efbd63f1f566715bd509a529d07e154519c17922b41cce2c496"
+}

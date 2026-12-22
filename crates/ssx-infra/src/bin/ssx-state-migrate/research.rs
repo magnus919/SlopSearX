@@ -444,6 +444,13 @@ impl Census {
                     {
                         return Err(Failure("undrained_research_authority"));
                     }
+                    // Initialized ledgers must cover their retained evidence. A
+                    // zero-delta transition preserves legacy records and allows
+                    // conservative charges above the evidence or a lowered ceiling.
+                    if !data.budget_limits.is_empty() {
+                        data.validate_transition(&data)
+                            .map_err(|_| Failure("undercharged_research_budget"))?;
+                    }
                     jobs.insert(key.clone(), Job { tenant, data });
                 }
                 Kind::Snapshot => {

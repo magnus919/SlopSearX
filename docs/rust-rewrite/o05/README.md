@@ -252,3 +252,10 @@ Continue with the remaining native replacements and reviews of partial
 portal mappings. Legacy reference jobs and their existing coverage policies
 remain available during migration. O09 owns switching required gates. G08
 owns the later repository-wide cleanup.
+
+The [merger review](merger-review.json) maps eleven original presence-ranking
+cases to the pure native ranking entry point. The O05 runtime executes the
+successor and records its executable and stdout digests. The aggregate checks
+the original source and assertion spans, the native test source, the exact
+passing test terminal, and each observed value. Metadata and standalone URL
+helper cases in the same Python module remain open.

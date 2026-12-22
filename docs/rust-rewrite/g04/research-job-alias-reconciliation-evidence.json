@@ -1,0 +1,308 @@
+{
+  "network": {
+    "external_ip_connect_denied": {
+      "192.0.2.1/tcp": "EPERM",
+      "192.0.2.1/udp": "EPERM",
+      "2001:db8::1/tcp": "EPERM",
+      "2001:db8::1/udp": "EPERM"
+    },
+    "loopback_tcp": true,
+    "unix_socket": true
+  },
+  "original_baseline": "577973146b9c78c212dc6005a603156eb9cd65d7",
+  "original_peer_sha256": "54254d9e0a15ae09aa7461f0b8942471a9ad7a5bf10049e3841ddfad90554ee2",
+  "result": {
+    "all_retained_authority_images_preserved": true,
+    "conflicts": [
+      {
+        "alias": "original-intent",
+        "authority_unchanged": true,
+        "created": false,
+        "namespace": "legacy",
+        "online_refused": false,
+        "operator_refused": true,
+        "tenant": "research-alpha"
+      },
+      {
+        "alias": "original-intent",
+        "authority_unchanged": true,
+        "created": false,
+        "namespace": "framed",
+        "online_refused": true,
+        "operator_refused": true,
+        "tenant": "research-alpha"
+      },
+      {
+        "alias": "original-intent",
+        "authority_unchanged": true,
+        "created": false,
+        "namespace": "legacy",
+        "online_refused": false,
+        "operator_refused": true,
+        "tenant": "research-beta"
+      },
+      {
+        "alias": "original-intent",
+        "authority_unchanged": true,
+        "created": false,
+        "namespace": "framed",
+        "online_refused": true,
+        "operator_refused": true,
+        "tenant": "research-beta"
+      },
+      {
+        "alias": "native-intent",
+        "authority_unchanged": true,
+        "created": false,
+        "namespace": "legacy",
+        "online_refused": false,
+        "operator_refused": true,
+        "tenant": "research-alpha"
+      },
+      {
+        "alias": "native-intent",
+        "authority_unchanged": true,
+        "created": false,
+        "namespace": "framed",
+        "online_refused": true,
+        "operator_refused": true,
+        "tenant": "research-alpha"
+      },
+      {
+        "alias": "native-intent",
+        "authority_unchanged": true,
+        "created": false,
+        "namespace": "legacy",
+        "online_refused": false,
+        "operator_refused": true,
+        "tenant": "research-beta"
+      },
+      {
+        "alias": "native-intent",
+        "authority_unchanged": true,
+        "created": false,
+        "namespace": "framed",
+        "online_refused": true,
+        "operator_refused": true,
+        "tenant": "research-beta"
+      }
+    ],
+    "cross_tenant_jobs_refused": true,
+    "external_provider_calls": 0,
+    "generations": [
+      "6775fccaf9d72ab3b6ebd015379a0abfe999db7d",
+      "c464fa48945e0aff2685a4611b9f1a7219d65c69",
+      "01a1d36927ef37ced709a167cce6d22e322a776f",
+      "231695a0b9f6bfeffd1e5745a8c437e6ccd472be",
+      "55535e1e17989fef7deedb01d7525f0da76db9d0"
+    ],
+    "latest_checkpoint_sha256": "51c8e63ae660e865a494ba753fca64410461b718df36b554e55910496e75bbbd",
+    "lifecycle": {
+      "cancellations": [
+        {
+          "job": "original-alpha",
+          "marker_expiry_ms": 1798009897230,
+          "marker_sha256": "0d5b5d557dd73ddeb998aa9bee53fd057665c6d36b659c8e1679990b242251c9",
+          "operator_hold": "undrained_research_authority",
+          "terminal_replay_preserved": true
+        },
+        {
+          "job": "native-alpha",
+          "marker_expiry_ms": 1798009897651,
+          "marker_sha256": "b6279d318649b184b1ee926a4c565fc34d465445fa276759b1989f4dc2d5ee29",
+          "operator_hold": "undrained_research_authority",
+          "terminal_replay_preserved": true
+        }
+      ],
+      "charges_and_attempt_history_preserved": true,
+      "native_retry_and_extend_prepared": true,
+      "original_and_native_expiry_preserved": true,
+      "original_and_native_live_retry_refused": true,
+      "original_retry_and_extend_prepared": true,
+      "provider_calls": 0,
+      "reconciled_capsule_sha256": "c6d15c03b37ea501d35f2204322f7b5ad61fc6273f96579af798e48404473b06",
+      "successful_snapshots": [
+        {
+          "cursor": "snap-510024800001",
+          "expiry_ms": 1797924395925,
+          "sha256": "40e78046de33144f95c7f222dd7072c4d2a2faf4354e985f92296be8d18d8caa"
+        },
+        {
+          "cursor": "snap-510024800002",
+          "expiry_ms": 1797924395925,
+          "sha256": "0e9cd0ee796a766e55206867836f522583d3ee609f9a51b1f475483ef5baa384"
+        }
+      ],
+      "terminal_non_resurrection": true
+    },
+    "lost_charges": 0,
+    "occupied_native_id_refused": true,
+    "operator_sha256": "32705c8c1f91f82c75931434f0be5e2f6e18b997b60787560f6e4cd2df15e02e",
+    "original_checkpoint_sha256": "0bec46c2cf172bf34169120e2eaa572b50d5083f02f89a7fa649b7958d1a25ed",
+    "production_promotion": false,
+    "replay_reissued_jobs": 0,
+    "rollback_capsule_sha256": "821919a8a9fa39676575bc874a6b0f58e48eb66c9242de6ac9061f166cdb04d9",
+    "rows": [
+      {
+        "accounting": {
+          "attempts": [
+            [
+              "attempt-ae0f70027df74c8ab15f3cfcf61391e5",
+              "failed"
+            ]
+          ],
+          "budget": {
+            "attempts": 1,
+            "engine_attempts": 1,
+            "results": 0
+          },
+          "id": "original-alpha",
+          "state": "failed",
+          "successful_queries": [],
+          "tenant": "research-alpha"
+        },
+        "alias": "original-intent",
+        "alias_expiry_ms": 1798009890752,
+        "alias_sha256": "e5dbaffee44cc09a6e9dbae4433e6cc35020a55103ee2a378d71afdb02d49588",
+        "job": "original-alpha",
+        "job_expiry_ms": 1798009890754,
+        "job_sha256": "ab8c60ba5467365dff12080489f57352cae848f606c840308197848229a532b3",
+        "tenant": "research-alpha"
+      },
+      {
+        "accounting": {
+          "attempts": [
+            [
+              "attempt-8f1b96e1274647e2b1e3511d534b303c",
+              "failed"
+            ]
+          ],
+          "budget": {
+            "attempts": 1,
+            "engine_attempts": 1,
+            "results": 0
+          },
+          "id": "original-beta",
+          "state": "failed",
+          "successful_queries": [],
+          "tenant": "research-beta"
+        },
+        "alias": "original-intent",
+        "alias_expiry_ms": 1798009890917,
+        "alias_sha256": "9b9ff257f39163e3d45ed2b712750f6b5fcc81958696121941e0a20ccecc2c04",
+        "job": "original-beta",
+        "job_expiry_ms": 1798009890918,
+        "job_sha256": "298b0bfb55132abbd863662c61d516b785c7efb728c5ca27de50a548711f3c3e",
+        "tenant": "research-beta"
+      },
+      {
+        "accounting": {
+          "attempts": [
+            [
+              "unknown-alias-reservation",
+              "interrupted"
+            ]
+          ],
+          "budget": {
+            "attempts": 1,
+            "engine_attempts": 1,
+            "results": 0
+          },
+          "id": "native-alpha",
+          "state": "failed",
+          "successful_queries": [],
+          "tenant": "research-alpha"
+        },
+        "alias": "native-intent",
+        "alias_expiry_ms": 1798009891369,
+        "alias_sha256": "6596ad0ecb0e30544e6ce04039c98bad724378e9868b0bf2ec34ab3ac8ec43ec",
+        "job": "native-alpha",
+        "job_expiry_ms": 1798009891405,
+        "job_sha256": "29ae280618b7a67f98212c3fc01ef00c87b3ebed4fe758e3b16804ee8c7e7f8e",
+        "tenant": "research-alpha"
+      },
+      {
+        "accounting": {
+          "attempts": [
+            [
+              "unknown-alias-reservation",
+              "interrupted"
+            ]
+          ],
+          "budget": {
+            "attempts": 1,
+            "engine_attempts": 1,
+            "results": 0
+          },
+          "id": "native-beta",
+          "state": "failed",
+          "successful_queries": [],
+          "tenant": "research-beta"
+        },
+        "alias": "native-intent",
+        "alias_expiry_ms": 1798009891374,
+        "alias_sha256": "e5d0fa38dc79ab8fadd14b9b145d95d8b69ef4a89aa975bd033b947e25421323",
+        "job": "native-beta",
+        "job_expiry_ms": 1798009891413,
+        "job_sha256": "840802e675a40e38e384286809be04a30ee958b7cee54555cca94aabbe974dba",
+        "tenant": "research-beta"
+      }
+    ],
+    "schema": "g04-research-alias-authority/1",
+    "stale_legacy_native_negative_copy_reissued": true,
+    "stale_legacy_operator_refused": true,
+    "stale_legacy_original_refused": true,
+    "valid_alias_window": {
+      "fixture_eviction_policy": "noeviction",
+      "forward_pair_expiry": {
+        "canonical_history_preserved": true,
+        "canonical_job_expiry_ms": 1798009890754,
+        "forward_capsule_sha256": "c02e3cf1e85e43be2abb44a20cd9114c27d09fce76be0b39c5654be11eb56f00",
+        "native_new_job_after_window": true,
+        "observed_absent_ms": 1797923505973,
+        "paired_alias_deadline_ms": 1797923505956,
+        "post_expiry_operator_refusal": "job_alias_missing"
+      },
+      "production_fencing_verified": false,
+      "target_only_loss": {
+        "alias_deadline_ms": 1798009890752,
+        "native_create_refused": true,
+        "native_read_malformed": true,
+        "new_jobs": 0,
+        "operator_refusal": "alias_authority_missing",
+        "original_no_job_no_create": true,
+        "paired_alias_images_preserved": true,
+        "remaining_authority_changed": false,
+        "rollback_output_created": false
+      }
+    }
+  },
+  "schema": "g04-retained-research-job-alias-reconciliation/1",
+  "source": "457325fae4dcedc45d3eb2d32f4d9e4a988f5c8f",
+  "source_files_sha256": {
+    "crates/ssx-domain/src/research.rs": "0a58734f27d37860d99a26dcd8750ecec763594f9835930d96e95e527271866b",
+    "crates/ssx-domain/src/storage/snapshot.rs": "eb6eb43e8853b223eb75adcfd22bd28338244c7d04dbd15bebfcabb2237395d0",
+    "crates/ssx-infra/src/bin/ssx-state-migrate/main.rs": "ff8ce238ea14bc79f38ca5fa3df16d49ec7c7aba0def945339c2b12c742b7f10",
+    "crates/ssx-infra/src/bin/ssx-state-migrate/private.rs": "cb2b29ecd049ee70a213cb7dee700fb265ad1d40b1d6915d3344c079bfd5af03",
+    "crates/ssx-infra/src/bin/ssx-state-migrate/research.rs": "bd574874cadde86526c7b6cd7d8eac775c00d9b56f49f48e58d8648a300c182e",
+    "crates/ssx-infra/src/valkey/keys.rs": "1c3bb323df4bd2c6c6816f0e0df237710d050b0544869d1a8182149017e110d4",
+    "crates/ssx-infra/src/valkey/research.rs": "da039e84a040c27dc081064212666b59e82b33f014002ffac4b4c346c26b34b3",
+    "crates/ssx-infra/src/valkey/research_scripts/legacy_idempotency_lookup.lua": "4d2aa60261dc5457f782dd90ef14fc81b765a16499d85b550b9cd15bfba4acb3",
+    "crates/ssx-infra/src/valkey/snapshot.rs": "8a807be2b40f16de37bc60e35c306aeff9d6ef1d2fcc583e411f0b0fb5b40016",
+    "crates/ssx-infra/tests/g04_research_alias_handover.rs": "3be30bd2402c31d54b9311b21a3fca61690e56d864c2109545d40711770faf7c",
+    "crates/ssx-infra/tests/support/g04_persistent_valkey.rs": "5fa731b1dae3d903f202c0d484f0ec919725c43f294924a23549ab84b2c532cd",
+    "crates/ssx-infra/tests/support/g04_research_alias_lifecycle.rs": "519ac87f126868290836c2d904791b3f4c55bf8b1efa0d603685cff775371cd0",
+    "crates/ssx-infra/tests/support/g04_research_alias_window.rs": "d54454dc6a3e4de10714a343599a0c79ae06bf57e752913ea32901dde6e85119",
+    "crates/ssx-infra/tests/support/g04_research_rollback.rs": "97f24c77ac1dbfef57daf552e4be7efd994dd3a36c3069d962c18349c71c77ff",
+    "slopsearx/capabilities.py": "ed4e332a4df1de32d83b9dd2b62dddb622082ab4c236c0c9cef8d8d23336fd6f",
+    "slopsearx/research.py": "f19757296ab9b7878b05c61df904dea201faa2af6b13167949bb9706a41c63bb",
+    "slopsearx/research_budget.py": "574f0d4098917adf9ce5265453d21b384a536687602a27d42a3b27cb32e32721",
+    "slopsearx/research_models.py": "48fe3f399746d584b98fa688285ca0c4f5807c9d63dfa8676a17bbe056e6820b",
+    "slopsearx/research_store.py": "8b6528f76463bdbec2677ac5aa9673cc4b5e5ed9747fdd8c472d3394f21622c9",
+    "slopsearx/snapshot.py": "85c88b483635003a4a395f40cf48eb83a564b8dd3965ed8a139ba65c1ea88377"
+  },
+  "source_tree": "0ff678670aec99f99a1f8864450d06be5b165ea5",
+  "test_executable_sha256": "3db291936bbd6b233115a2f4115353ea3faad0686a9a2812fe19469d7aa17e4c",
+  "test_stdout_sha256": "e457ef62104c0e3e8d4bf0fdd4cacfafd045ec039b8a31204dcfecea32945abb",
+  "valkey_sha256": "810015ba337b8efbd63f1f566715bd509a529d07e154519c17922b41cce2c496"
+}

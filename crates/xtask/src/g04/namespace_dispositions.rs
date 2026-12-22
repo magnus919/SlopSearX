@@ -2,7 +2,7 @@
 use super::digest;
 use crate::Result;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const SEARCH: &str = "g04-executed-search-state-rehearsal";
 const IDENTITY: &str = "g04-executed-identity-rehearsal";
@@ -165,7 +165,7 @@ fn binding(id: &str) -> Option<Binding> {
             "legacy delimiter key to native framed alias",
             "scoped_fixture_only",
             "original alias resolves the same durable job",
-            "Require an attributable bijection and conflict refusal on every retained alias.",
+            "Prove online admission cannot reissue or misattribute a job from a stale or divergent retained alias.",
         ),
         "state.research_indexes" => (
             MIXED,
@@ -996,19 +996,328 @@ fn saved_tombstone_hold(bytes: &[u8]) -> Result<Value> {
     Ok(receipt)
 }
 
-pub(super) fn verify_saved_writer_material(pins: &BTreeMap<&str, String>) -> Result<()> {
+const RESEARCH_JOB_ALIASES: &[u8] = include_bytes!(
+    "../../../../docs/rust-rewrite/g04/research-job-alias-reconciliation-evidence.json"
+);
+
+fn research_job_alias_reconciliation(bytes: &[u8]) -> Result<Value> {
+    use super::saved_events::sha;
+
+    const ROWS: [(&str, &str, &str); 4] = [
+        ("research-alpha", "original-intent", "original-alpha"),
+        ("research-beta", "original-intent", "original-beta"),
+        ("research-alpha", "native-intent", "native-alpha"),
+        ("research-beta", "native-intent", "native-beta"),
+    ];
+
+    let receipt: Value = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    let result = &receipt["result"];
+    let lifecycle = &result["lifecycle"];
+    let window = &result["valid_alias_window"];
+    let expiry = &window["forward_pair_expiry"];
+    let target_loss = &window["target_only_loss"];
+    let mut expected_rows = BTreeSet::from(ROWS);
+    let mut expected_conflicts: BTreeSet<_> = ROWS
+        .iter()
+        .flat_map(|&(tenant, alias, _)| [(tenant, alias, "legacy"), (tenant, alias, "framed")])
+        .collect();
+    let positive_expiry = |value: &Value| value.as_u64().filter(|expiry| *expiry > 0);
+    for row in result["rows"]
+        .as_array()
+        .ok_or("G04 research authority rows missing")?
+    {
+        let (Some(tenant), Some(alias), Some(job)) = (
+            row["tenant"].as_str(),
+            row["alias"].as_str(),
+            row["job"].as_str(),
+        ) else {
+            return Err("G04 research authority identity missing".into());
+        };
+        let attempt_state = if alias == "original-intent" {
+            "failed"
+        } else {
+            "interrupted"
+        };
+        let accounting = &row["accounting"];
+        if !expected_rows.remove(&(tenant, alias, job))
+            || accounting["id"] != job
+            || accounting["tenant"] != tenant
+            || accounting["state"] != "failed"
+            || accounting["budget"] != json!({"attempts":1,"engine_attempts":1,"results":0})
+            || accounting["attempts"]
+                .as_array()
+                .is_none_or(|attempts| attempts.len() != 1)
+            || accounting["attempts"][0][1] != attempt_state
+            || !sha(&row["job_sha256"])
+            || !sha(&row["alias_sha256"])
+            || positive_expiry(&row["job_expiry_ms"])
+                .zip(positive_expiry(&row["alias_expiry_ms"]))
+                .is_none_or(|(job, alias)| job < alias)
+        {
+            return Err("G04 research job or alias image differs".into());
+        }
+    }
+    for case in result["conflicts"]
+        .as_array()
+        .ok_or("G04 research alias conflicts missing")?
+    {
+        let (Some(tenant), Some(alias), Some(namespace)) = (
+            case["tenant"].as_str(),
+            case["alias"].as_str(),
+            case["namespace"].as_str(),
+        ) else {
+            return Err("G04 research alias conflict attribution missing".into());
+        };
+        if !expected_conflicts.remove(&(tenant, alias, namespace))
+            || case["operator_refused"] != true
+            || case["created"] != false
+            || case["authority_unchanged"] != true
+            || case["online_refused"] != (namespace == "framed")
+        {
+            return Err("G04 research alias conflict result differs".into());
+        }
+    }
+    let snapshots = lifecycle["successful_snapshots"]
+        .as_array()
+        .map(Vec::as_slice);
+    let cancellations = lifecycle["cancellations"].as_array().map(Vec::as_slice);
+    if digest(bytes) != "a0e5669e21d36c921dc5e22cacf4323ff21fad4a89dd28621197fe200c99a320"
+        || receipt["schema"] != "g04-retained-research-job-alias-reconciliation/1"
+        || receipt["source"] != "457325fae4dcedc45d3eb2d32f4d9e4a988f5c8f"
+        || receipt["source_tree"] != "0ff678670aec99f99a1f8864450d06be5b165ea5"
+        || receipt["original_baseline"] != "577973146b9c78c212dc6005a603156eb9cd65d7"
+        || ![
+            "test_executable_sha256",
+            "test_stdout_sha256",
+            "original_peer_sha256",
+            "valkey_sha256",
+        ]
+        .into_iter()
+        .all(|key| sha(&receipt[key]))
+        || result["schema"] != "g04-research-alias-authority/1"
+        || !expected_rows.is_empty()
+        || !expected_conflicts.is_empty()
+        || ![
+            "original_checkpoint_sha256",
+            "latest_checkpoint_sha256",
+            "rollback_capsule_sha256",
+            "operator_sha256",
+        ]
+        .into_iter()
+        .all(|key| sha(&result[key]))
+        || result["replay_reissued_jobs"] != 0
+        || result["lost_charges"] != 0
+        || result["external_provider_calls"] != 0
+        || result["production_promotion"] != false
+        || ![
+            "all_retained_authority_images_preserved",
+            "cross_tenant_jobs_refused",
+            "occupied_native_id_refused",
+            "stale_legacy_operator_refused",
+            "stale_legacy_original_refused",
+            "stale_legacy_native_negative_copy_reissued",
+        ]
+        .into_iter()
+        .all(|key| result[key] == true)
+        || ![
+            "original_retry_and_extend_prepared",
+            "native_retry_and_extend_prepared",
+            "original_and_native_live_retry_refused",
+            "original_and_native_expiry_preserved",
+            "charges_and_attempt_history_preserved",
+            "terminal_non_resurrection",
+        ]
+        .into_iter()
+        .all(|key| lifecycle[key] == true)
+        || window["fixture_eviction_policy"] != "noeviction"
+        || window["production_fencing_verified"] != false
+        || !sha(&expiry["forward_capsule_sha256"])
+        || positive_expiry(&expiry["paired_alias_deadline_ms"])
+            .zip(positive_expiry(&expiry["observed_absent_ms"]))
+            .zip(positive_expiry(&expiry["canonical_job_expiry_ms"]))
+            .is_none_or(|((alias, observed), job)| observed < alias || observed >= job)
+        || expiry["canonical_history_preserved"] != true
+        || expiry["native_new_job_after_window"] != true
+        || expiry["post_expiry_operator_refusal"] != "job_alias_missing"
+        || positive_expiry(&target_loss["alias_deadline_ms"]).is_none()
+        || target_loss["paired_alias_images_preserved"] != true
+        || target_loss["native_read_malformed"] != true
+        || target_loss["native_create_refused"] != true
+        || target_loss["original_no_job_no_create"] != true
+        || target_loss["new_jobs"] != 0
+        || target_loss["remaining_authority_changed"] != false
+        || target_loss["operator_refusal"] != "alias_authority_missing"
+        || target_loss["rollback_output_created"] != false
+        || !sha(&lifecycle["reconciled_capsule_sha256"])
+        || lifecycle["provider_calls"] != 0
+        || !matches!(snapshots, Some([left, right])
+            if left["cursor"] == "snap-510024800001" && right["cursor"] == "snap-510024800002"
+                && [left, right].into_iter().all(|snapshot|
+                    sha(&snapshot["sha256"]) && positive_expiry(&snapshot["expiry_ms"]).is_some()))
+        || !matches!(cancellations, Some([left, right])
+            if left["job"] == "original-alpha" && right["job"] == "native-alpha"
+                && [left, right].into_iter().all(|cancel|
+                    cancel["operator_hold"] == "undrained_research_authority"
+                        && cancel["terminal_replay_preserved"] == true
+                        && sha(&cancel["marker_sha256"])
+                        && positive_expiry(&cancel["marker_expiry_ms"]).is_some()))
+    {
+        return Err("G04 research lifecycle or alias reconciliation evidence differs".into());
+    }
+    Ok(receipt)
+}
+
+const RESEARCH_LEASE_INDEX_HANDOVER: &[u8] =
+    include_bytes!("../../../../docs/rust-rewrite/g04/research-lease-index-handover-evidence.json");
+
+fn research_lease_index_handover(bytes: &[u8]) -> Result<Value> {
+    let receipt: Value = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    let sha = super::saved_events::sha;
+    let cases = receipt["result"].as_array().map(Vec::as_slice);
+    let positive = |value: &Value| value.as_i64().filter(|millis| *millis > 0);
+    let valid_case = |case: &Value| {
+        let restored = positive(&case["lease_expiry_after_restart"]);
+        let successor = positive(&case["successor_lease_expiry_ms"]);
+        let retention = positive(&case["job_retention_after_restart_ms"]);
+        let deadline = case["deadline"].as_f64();
+        let recent = case["repaired_recent_score"].as_f64();
+        let ready = case["repaired_ready_score"].as_f64();
+        matches!((restored, successor, retention, deadline, recent, ready),
+            (Some(restored), Some(successor), Some(retention), Some(deadline), Some(recent), Some(ready))
+            if restored < successor && successor < retention && deadline > successor as f64 / 1000.0
+                && (deadline - recent - 600.0).abs() < 0.001
+                && (ready - successor as f64 / 1000.0).abs() < 0.010)
+            && case["ready_tenants"]
+                == json!(["research-lease-bystander", "research-lease-fixture"])
+            && case["race_original_won"].is_boolean()
+            && sha(&case["checkpoint_sha256"])
+            && [
+                "losers_fenced_before_and_after_reclaim",
+                "stale_due_hint_refused",
+                "private_race_exactly_one_claimant",
+                "bystander_unchanged",
+            ]
+            .into_iter()
+            .all(|key| case[key] == true)
+    };
+    if digest(bytes) != "bd6bef5913a482b9f7576049ae3b7b554eda525b26d2e481a5d54eb047a0a082"
+        || receipt["schema"] != "g04-retained-research-lease-index-handover/1"
+        || receipt["source"] != "d1f0ec4439cf3b9bd9f9870fad299bda63b2a9b6"
+        || receipt["source_tree"] != "90a4094c739d9cfd93f6d1e6784dab37dfc5dd50"
+        || receipt["original_baseline"] != "577973146b9c78c212dc6005a603156eb9cd65d7"
+        || receipt["production_promotion"] != false
+        || ![
+            "original_peer_sha256",
+            "test_executable_sha256",
+            "test_stdout_sha256",
+            "valkey_sha256",
+        ]
+        .into_iter()
+        .all(|key| sha(&receipt[key]))
+        || receipt["network"]["unix_socket"] != true
+        || ![
+            "192.0.2.1/tcp",
+            "192.0.2.1/udp",
+            "2001:db8::1/tcp",
+            "2001:db8::1/udp",
+        ]
+        .into_iter()
+        .all(|key| receipt["network"]["external_ip_connect_denied"][key] == "EPERM")
+        || !matches!(cases, Some([native_first, original_first])
+            if native_first["original_first"] == false && original_first["original_first"] == true
+                && native_first["checkpoint_sha256"] != original_first["checkpoint_sha256"]
+                && valid_case(native_first) && valid_case(original_first))
+    {
+        return Err("G04 original/native research lease or index handover evidence differs".into());
+    }
+    Ok(receipt)
+}
+
+const RESEARCH_BUDGET_HANDOVER: &[u8] =
+    include_bytes!("../../../../docs/rust-rewrite/g04/research-budget-handover-evidence.json");
+
+fn research_budget_cases(result: &Value) -> bool {
+    let valid_case = |case: &Value, original_first| {
+        case["original_first"] == original_first
+            && case["attempts"] == 9
+            && case["engine_attempts"] == 11
+            && case["results"] == 2
+            && case["queries"] == 8
+            && case["distinct_leads"] == 1
+            && case["attempts_exhausted_no_redrive"] == true
+            && case["unknown_attempt_id"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty())
+            && case["unknown_error"]
+                == "Previous dispatch outcome is unknown after worker recovery; reservation retained"
+            && case["job_retention_expiry_ms"]
+                .as_i64()
+                .is_some_and(|expiry| expiry > 0)
+            && super::saved_events::sha(&case["rollback_capsule_sha256"])
+            && case["controls"]
+                == json!({
+                    "attempts":"refused",
+                    "engine_attempts":"refused",
+                    "results":"refused",
+                    "missing_counter":"refused",
+                    "pre_ledger":"admitted_exact",
+                    "overcharge_after_lowered_ceiling":"admitted_exact",
+                })
+    };
+    matches!(result.as_array().map(Vec::as_slice), Some([native_first, original_first])
+        if valid_case(native_first, false) && valid_case(original_first, true)
+            && native_first["rollback_capsule_sha256"] != original_first["rollback_capsule_sha256"])
+}
+
+fn research_budget_handover(bytes: &[u8]) -> Result<Value> {
+    let receipt: Value = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    if digest(bytes) != "a8c6d7392b4b3617ccf74b53df8ebf924b25bca588a0e918b67fd0504482c85c"
+        || receipt["schema"] != "g04-retained-research-budget-handover/1"
+        || receipt["source"] != "457325fae4dcedc45d3eb2d32f4d9e4a988f5c8f"
+        || receipt["source_tree"] != "0ff678670aec99f99a1f8864450d06be5b165ea5"
+        || receipt["original_baseline"] != "577973146b9c78c212dc6005a603156eb9cd65d7"
+        || receipt["external_provider_calls"] != 0
+        || receipt["production_promotion"] != false
+        || ![
+            "original_peer_sha256",
+            "test_executable_sha256",
+            "test_stdout_sha256",
+            "valkey_sha256",
+        ]
+        .into_iter()
+        .all(|key| super::saved_events::sha(&receipt[key]))
+        || receipt["network"]["unix_socket"] != true
+        || ![
+            "192.0.2.1/tcp",
+            "192.0.2.1/udp",
+            "2001:db8::1/tcp",
+            "2001:db8::1/udp",
+        ]
+        .into_iter()
+        .all(|key| receipt["network"]["external_ip_connect_denied"][key] == "EPERM")
+        || !research_budget_cases(&receipt["result"])
+    {
+        return Err("G04 private research budget handover evidence differs".into());
+    }
+    Ok(receipt)
+}
+
+pub(super) fn verify_retained_material(pins: &BTreeMap<&str, String>) -> Result<()> {
     for receipt in [
         saved_lease_writer(SAVED_LEASE_WRITER)?,
         saved_report_writer(SAVED_REPORT_WRITER)?,
         saved_event_handover(SAVED_EVENT_HANDOVER)?,
         saved_tombstone_hold(SAVED_TOMBSTONE_HOLD)?,
+        research_job_alias_reconciliation(RESEARCH_JOB_ALIASES)?,
+        research_lease_index_handover(RESEARCH_LEASE_INDEX_HANDOVER)?,
+        research_budget_handover(RESEARCH_BUDGET_HANDOVER)?,
     ] {
         let source_files = receipt["source_files_sha256"]
             .as_object()
-            .ok_or("G04 saved writer source bindings missing")?;
+            .ok_or("G04 retained proof source bindings missing")?;
         for (path, expected) in source_files {
             if pins.get(path.as_str()).map(String::as_str) != expected.as_str() {
-                return Err(format!("G04 saved writer source changed: {path}"));
+                return Err(format!("G04 retained proof source changed: {path}"));
             }
         }
     }
@@ -1085,6 +1394,44 @@ pub(super) fn bind(census: Value, evidence: &[&Value]) -> Result<Value> {
                 json!("original_reader_verified_legacy_writer_held");
             row["original_reader"]["reader_evidence"] = saved_tombstone_hold(SAVED_TOMBSTONE_HOLD)?;
         }
+        if id == "state.research_job" {
+            row["disposition"] = json!("durable_exact");
+            row["original_reader"]["current_gate_status"] =
+                json!("original_native_private_job_lifecycle_verified");
+            row["original_reader"]["reader_evidence"] =
+                research_job_alias_reconciliation(RESEARCH_JOB_ALIASES)?;
+            row["remaining_acceptance"] = Value::Null;
+        }
+        if id == "state.research_budget" {
+            row["disposition"] = json!("durable_exact");
+            row["original_reader"]["current_gate_status"] =
+                json!("original_native_private_budget_conservation_verified");
+            row["original_reader"]["reader_evidence"] =
+                research_budget_handover(RESEARCH_BUDGET_HANDOVER)?;
+            row["remaining_acceptance"] = Value::Null;
+        }
+        if id == "state.research_lease" {
+            row["disposition"] = json!("exclusive_lease_handover");
+            row["original_reader"]["current_gate_status"] =
+                json!("original_native_private_lease_handover_verified");
+            row["original_reader"]["writer_evidence"] =
+                research_lease_index_handover(RESEARCH_LEASE_INDEX_HANDOVER)?;
+            row["remaining_acceptance"] = Value::Null;
+        }
+        if id == "state.research_indexes" {
+            row["disposition"] = json!("recompute");
+            row["original_reader"]["current_gate_status"] =
+                json!("original_native_private_ready_and_recent_recovery_verified");
+            row["original_reader"]["reader_evidence"] =
+                research_lease_index_handover(RESEARCH_LEASE_INDEX_HANDOVER)?;
+            row["remaining_acceptance"] = Value::Null;
+        }
+        if id == "state.research_idempotency" {
+            row["original_reader"]["current_gate_status"] =
+                json!("drained_alias_bijection_verified_online_admission_blocked");
+            row["original_reader"]["reader_evidence"] =
+                research_job_alias_reconciliation(RESEARCH_JOB_ALIASES)?;
+        }
         let mut references = serde_json::Map::new();
         references.insert(
             "fixture".into(),
@@ -1113,6 +1460,44 @@ pub(super) fn bind(census: Value, evidence: &[&Value]) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn research_lease_and_index_receipt_binds_current_sources() {
+        let mut records = Vec::new();
+        super::super::operator::capture(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .as_path(),
+            &mut records,
+        )
+        .unwrap();
+        assert_eq!(records.len(), 1);
+
+        let mut invalid = research_lease_index_handover(RESEARCH_LEASE_INDEX_HANDOVER).unwrap();
+        invalid["result"][0]["stale_due_hint_refused"] = json!(false);
+        assert!(research_lease_index_handover(&serde_json::to_vec(&invalid).unwrap()).is_err());
+    }
+
+    #[test]
+    fn research_budget_receipt_rejects_changed_charge_evidence() {
+        let mut receipt = research_budget_handover(RESEARCH_BUDGET_HANDOVER).unwrap();
+        receipt["result"][0]["engine_attempts"] = json!(10);
+        assert!(!research_budget_cases(&receipt["result"]));
+    }
+
+    #[test]
+    fn research_authority_proof_rejects_alias_and_charge_substitutions() {
+        assert!(research_job_alias_reconciliation(RESEARCH_JOB_ALIASES).is_ok());
+        let mut altered: Value = serde_json::from_slice(RESEARCH_JOB_ALIASES).unwrap();
+        altered["result"]["rows"][0]["accounting"]["budget"]["attempts"] = json!(0);
+        assert!(research_job_alias_reconciliation(&serde_json::to_vec(&altered).unwrap()).is_err());
+        let mut altered: Value = serde_json::from_slice(RESEARCH_JOB_ALIASES).unwrap();
+        altered["result"]["conflicts"][0]["operator_refused"] = json!(false);
+        assert!(research_job_alias_reconciliation(&serde_json::to_vec(&altered).unwrap()).is_err());
+        let mut altered: Value = serde_json::from_slice(RESEARCH_JOB_ALIASES).unwrap();
+        altered["result"]["valid_alias_window"]["production_fencing_verified"] = json!(true);
+        assert!(research_job_alias_reconciliation(&serde_json::to_vec(&altered).unwrap()).is_err());
+    }
 
     #[test]
     fn saved_writer_proofs_reject_substituted_receipts() {

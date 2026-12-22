@@ -3914,19 +3914,19 @@
               }
             },
             {
+              "name": "Retire completed x64 workspace build outputs for W10",
+              "id": "w10_storage",
+              "if": "runner.arch == 'X64'",
+              "shell": "bash",
+              "run": "bash scripts/tests/retire-w10-workspace-build.sh retire"
+            },
+            {
               "name": "Native pooled HTTP session evidence",
               "run": "cargo xtask check F08 --output target/rust-evidence/F08.json"
             },
             {
               "name": "Native distributed quota cooldown and observed health evidence",
               "run": "cargo xtask check F10 --output target/rust-evidence/F10.json"
-            },
-            {
-              "name": "Retire completed x64 workspace build outputs for W10",
-              "id": "w10_storage",
-              "if": "runner.arch == 'X64'",
-              "shell": "bash",
-              "run": "bash scripts/tests/retire-w10-workspace-build.sh retire"
             },
             {
               "name": "Browser OIDC sessions and tenant authority evidence",
