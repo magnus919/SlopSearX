@@ -232,14 +232,16 @@ and build tools, Git, `jq`, and the disposable Valkey executable and its
 build digest from the [Foundation runtime setup](../../../.github/workflows/rust.yml).
 Set `SLOPSEARX_TEST_VALKEY_SERVER` to the executable's absolute path outside
 `/tmp`, and `SLOPSEARX_TEST_VALKEY_SERVER_SHA256` to its recorded SHA-256.
-Use a dedicated Cargo cache without credentials and
-[registered build and temp roots](../../RUST_BUILD_FOOTPRINT.md) outside the
-checkout and `/tmp`.
+Use a dedicated Cargo cache without credentials and an absolute, canonical
+[registered build root](../../RUST_BUILD_FOOTPRINT.md) that you own, outside
+the checkout and `/tmp`. The wrapper accepts only its exact `target` child
+as an external Cargo target; symlinks and overlapping paths are rejected.
 
 ```bash
 : "${SLOPSEARX_BUILD_RUN:?Set the registered absolute build root}"
 : "${SLOPSEARX_TEST_VALKEY_SERVER:?Set the absolute path to the pinned test binary}"
 : "${SLOPSEARX_TEST_VALKEY_SERVER_SHA256:?Set the pinned test binary digest}"
+export SLOPSEARX_BUILD_RUN
 export CARGO_TARGET_DIR="$SLOPSEARX_BUILD_RUN/target"
 export CARGO_HOME="$SLOPSEARX_BUILD_RUN/cargo"
 export RUNNER_TEMP="$SLOPSEARX_BUILD_RUN/tmp"
