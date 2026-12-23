@@ -1,7 +1,7 @@
 {
   "schema": "slopsearx-o05-config-review/1",
   "original_git_blob": "ab1b85cb9ee446f99e87dedfcbb3c8babb41686b",
-  "native_source_sha256": "90f73c42c2d8fa34f65dee0d76ddf3b1f2f6b5d8e7bb57494142966ad7d70080",
+  "native_source_sha256": "31d49d89218766039c9d5696d9ca3065e55fcefc2b850ce5fbe8729ad3007c77",
   "cases": [
     {
       "source": "tests/test_config.py::TestEngineEntry::test_defaults",
@@ -80,13 +80,22 @@
         "end": 68,
         "sha256": "6362d68333d1e9e25494b86b072646316f12547c0c9286a558a869e2c06da498"
       },
-      "expected": [
-        true,
-        20,
-        "https://api.search.brave.com/res/v1/web/search",
-        300
-      ],
-      "reason": "Brave exists with its default limit and endpoint, and the cache TTL is 300 seconds."
+      "expected": {
+        "missing": {
+          "input": "no-argument-default-file-absent",
+          "value": [
+            true,
+            20,
+            "https://api.search.brave.com/res/v1/web/search",
+            300
+          ]
+        },
+        "known_file_control": {
+          "input": "no-argument-default-file-present",
+          "value": 731
+        }
+      },
+      "reason": "With no argument and no default file, Brave retains its default limit and endpoint and the cache TTL is 300 seconds. A file at the legacy default path changes the TTL to distinguish an incorrect path from a missing file."
     },
     {
       "source": "tests/test_config.py::TestLoadConfig::test_config_file_overrides_defaults",
@@ -155,18 +164,21 @@
         "end": 159,
         "sha256": "34b86c21d28f9e1f3f152d4fffc170a2411e82bb1322c6ece8772fec9575218d"
       },
-      "expected": [
-        900,
-        "DEBUG",
-        [
-          "wikipedia",
-          "brave"
-        ],
-        [
-          "html",
-          "json"
+      "expected": {
+        "input": "no-argument-default-file-absent",
+        "value": [
+          900,
+          "DEBUG",
+          [
+            "wikipedia",
+            "brave"
+          ],
+          [
+            "html",
+            "json"
+          ]
         ]
-      ],
+      },
       "reason": "Global environment overrides apply the original TTL, log level, and ordered engine and format lists."
     },
     {
@@ -177,7 +189,10 @@
         "end": 169,
         "sha256": "78665ea2289a22f7aaf7faaf83d34ba5b05209e3ed24ac0e7173506bf57dcdde"
       },
-      "expected": true,
+      "expected": {
+        "input": "no-argument-default-file-absent",
+        "value": true
+      },
       "reason": "The Brave key exactly matches the synthetic environment input."
     },
     {
@@ -188,7 +203,10 @@
         "end": 178,
         "sha256": "38d8f5054a88155c4edbde66a58bf87fecfe437614732fc50ba780a96662d371"
       },
-      "expected": true,
+      "expected": {
+        "input": "no-argument-default-file-absent",
+        "value": true
+      },
       "reason": "HF_TOKEN alone sets the exact synthetic HuggingFace key."
     },
     {
@@ -199,10 +217,13 @@
         "end": 188,
         "sha256": "269e286d9116e1eddb2b5db4706560645c014216ac20603b096c785f62013083"
       },
-      "expected": [
-        true,
-        true
-      ],
+      "expected": {
+        "input": "no-argument-default-file-absent",
+        "value": [
+          true,
+          true
+        ]
+      },
       "reason": "The Censys configuration retains both exact synthetic credential values."
     }
   ]

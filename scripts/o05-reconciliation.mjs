@@ -20,7 +20,7 @@ const RESEARCH_REVIEW_PATH = 'o05/research-handoff-review.json';
 const RESEARCH_REVIEW_SHA256 = 'f4a0ada89673e3ea2bbee1140191ad9343da68349e9f83365f63ba7d595cb453';
 const RESEARCH_SOURCE = 'tests/test_research_coverage.py';
 const CONFIG_REVIEW_PATH = 'o05/config-review.json';
-const CONFIG_REVIEW_SHA256 = '10d4cd5030ea75c28c55253b20b67b5a344b750298dd7e0ea96f50ed548e1ef7';
+const CONFIG_REVIEW_SHA256 = '687566f9373489c85d705f262a8c86d6389ff92eae00b750a63033a23fd32e96';
 const CONFIG_SOURCE = 'tests/test_config.py';
 const CONFIG_TEST_SOURCE = 'crates/ssx-config/tests/o05_config.rs';
 const CONFIG_TEST = 'original_layered_configuration_predicates';
@@ -591,6 +591,32 @@ export function reconcileConfig(checkout, identity, commands, baseline) {
   });
 }
 
+function configSourceIdentity(source) {
+  const prefix = CONFIG_SOURCE + '::';
+  if (!source.startsWith(prefix)) return null;
+  const method = /^(Test\w+)(?:::|\.)(test_\w+)$/.exec(source.slice(prefix.length));
+  requireValue(method, 'invalid O05 configuration source identity: ' + source);
+  return prefix + method[1] + '::' + method[2];
+}
+
+export function reconcileConfigAliases(proved, earlierPartial) {
+  const bySource = unique(proved, (row) => configSourceIdentity(row.source), 'proved configuration source method');
+  const partial = [];
+  const superseded = [];
+  for (const row of earlierPartial) {
+    const current = bySource.get(configSourceIdentity(row.source));
+    if (!current) {
+      partial.push(row);
+      continue;
+    }
+    requireValue(row.status === 'partial' && current.status === 'equivalent'
+      && row.source_blob === current.source_blob && isDeepStrictEqual(row.source_span, current.source_span),
+    'historical configuration alias source differs: ' + row.source);
+    superseded.push({ ...row, superseded_by: current.source });
+  }
+  return { partial, superseded };
+}
+
 function reconcileMerger(checkout, identity, commands, baseline) {
   const review = identity('O05', SOURCE_DIR + '/' + MERGER_REVIEW_PATH);
   requireValue(review.sha256 === MERGER_REVIEW_SHA256, 'O05 merger behavior map differs');
@@ -748,26 +774,30 @@ export function reviewedSources(checkout, receipts) {
   const research = reconcileResearchHandoffs(checkout, identity, receipts.W03, frozenResiduals, coverage.remaining);
   requireValue(modules.get(MERGER_SOURCE)?.migration_owner === 'O05', 'O05 merger source ownership differs');
   requireValue(modules.get(CONFIG_SOURCE)?.migration_owner === 'O05', 'O05 configuration source ownership differs');
+  const config = reconcileConfig(checkout, identity, prior, baseline);
+  const configAliases = reconcileConfigAliases(config, deferred);
   completed.push(...coverage.completed, ...research.completed, ...reconcileMerger(checkout, identity, prior, baseline),
-    ...reconcileConfig(checkout, identity, prior, baseline));
+    ...config);
   const F11_MODULES = new Set(['tests/test_rank_fusion.py', 'tests/test_retrieval_handoff.py',
     'tests/test_scholarly.py', 'tests/test_scholarly_arxiv_html_identity.py']);
   const moduleRows = [...modules.entries()].map(([path, row]) => {
     const inPath = (proof) => proof.source.startsWith(path + '::');
     const executed = completed.filter(inPath).map((proof) => proof.source);
-    const partial = deferred.filter(inPath).map((proof) => proof.source);
+    const partial = configAliases.partial.filter(inPath).map((proof) => proof.source);
     const residual = research.remaining.filter(inPath).map((proof) => proof.source);
+    const configReconciled = path === CONFIG_SOURCE && executed.length === config.length
+      && partial.length === 0 && residual.length === 0;
     const replacement = ['tests/test_server.py', 'tests/test_searxng_api_contract.py'].includes(path) ? 'separate native HTTP case receipts'
       : ['tests/test_native_html_theme_browser.py', 'tests/test_portal_browser.py'].includes(path) ? 'separate hosted T03 browser receipts'
         : path === 'tests/test_workflow_recent_indexes.py' ? 'separate existing W10 saved-index proof' : null;
     const status = f01.client_only_files.includes(path) ? 'retained-wire-client'
-      : path === CONFIG_SOURCE ? 'reconciled'
+      : configReconciled ? 'reconciled'
         : executed.length > 0 || partial.length > 0 ? 'partially-reconciled'
         : replacement ? 'separate-coverage' : 'unresolved';
     return { path, classification: row.classification, disposition: row.disposition, status, owner: row.migration_owner,
       verified_cases: executed,
       partially_joined_cases: partial, a06_handoffs: residual, accepted_separate_scope: replacement,
-      reason: path === CONFIG_SOURCE ? 'all thirteen original configuration source cases have verified successors'
+      reason: configReconciled ? 'all thirteen original configuration source cases have verified successors'
         : executed.length > 0 ? 'the approved source-node subset is proved; remaining module assertions have no closure here'
         : partial.length > 0 ? 'the listed native witnesses lack at least one original predicate'
           : replacement ? 'the separate gate keeps case-level custody; this join grants no new credit'
@@ -776,7 +806,8 @@ export function reviewedSources(checkout, receipts) {
                 : 'requires original predicates and qualifying current native evidence from ' + row.migration_owner };
   });
   return {
-    review_sha256: review.sha256, modules: moduleRows, proved: completed, partial: deferred,
+    review_sha256: review.sha256, modules: moduleRows, proved: completed, partial: configAliases.partial,
+    superseded_partial: configAliases.superseded,
     remaining_handoffs: research.remaining,
     coverage_handoffs: { review_sha256: coverage.review_sha256, proved: coverage.completed.length + research.completed.length,
       inventory: frozenResiduals.size, unresolved: research.remaining.length },

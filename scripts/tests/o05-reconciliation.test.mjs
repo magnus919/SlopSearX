@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   compareCase, completeTest, coverageExecution, coverageObservations, coverageProducer, expectedIdentity,
-  joinPartitionReports, mergerExecution, originalHandoffDigest, reconcileConfig, researchExecution,
+  joinPartitionReports, mergerExecution, originalHandoffDigest, reconcileConfig, reconcileConfigAliases, researchExecution,
 } from '../o05-reconciliation.mjs';
 
 const expected = { sourceRevision: 'a'.repeat(40), target: 'x86_64-unknown-linux-gnu', runId: '42', runAttempt: 3 };
@@ -337,12 +337,29 @@ test('configuration review joins all original methods only to the exact native r
   const run = (out, attestation = witness(out), identity = (_, path) => read(path), checkout = { read }) =>
     reconcileConfig(checkout, identity, [{ program: 'cargo', args, exit_code: 0, stdout: out }, attestation], baseline);
   assert.equal(run(stdout).length, 13);
+  const defaultPathCases = [
+    'test_defaults_only', 'test_env_var_global_settings', 'test_engine_api_key_from_env',
+    'test_huggingface_token_alias_from_env', 'test_censys_api_secret_from_env',
+  ];
+  const absent = (expected) => expected?.missing ?? expected;
+  assert.deepEqual(review.cases.filter((row) => absent(row.expected)?.input === 'no-argument-default-file-absent')
+    .map((row) => row.case), defaultPathCases);
+  for (const row of review.cases.filter((row) => defaultPathCases.includes(row.case))) {
+    const wrongPath = { ...absent(row.expected), input: 'explicit-missing-file' };
+    const observed = row.expected.missing ? { ...row.expected, missing: wrongPath } : wrongPath;
+    const rejected = stdout.replace(
+      'O05_CONFIG ' + JSON.stringify({ case: row.case, observed: row.expected }),
+      'O05_CONFIG ' + JSON.stringify({ case: row.case, observed }),
+    );
+    assert.throws(() => run(rejected), /O05 observed/);
+  }
   for (const altered of [
     stdout.replace(markers[0], ''),
     stdout.replace(markers[0], markers[0] + '\n' + markers[0]),
     stdout.replace(markers[0], markers[0].replace('5000', '4999')),
     stdout.replace(markers[0], '') + '\n' + markers[0],
     stdout.replace('0 ignored', '1 ignored'),
+    stdout.replace('"value":731', '"value":300'),
   ]) assert.throws(() => run(altered));
   assert.throws(() => run(stdout, witness('a different execution')), /receipt differs/);
   assert.throws(() => run(stdout, witness(stdout), (_, path) => (
@@ -352,4 +369,26 @@ test('configuration review joins all original methods only to the exact native r
     const original = read(path);
     return { ...original, raw: Buffer.from(original.raw.toString().replace('5_000', '4_000')) };
   } }), /assertion span changed/);
+});
+
+test('the proved configuration method supersedes the same historical partial alias only', () => {
+  const directory = new URL('../../', import.meta.url);
+  const from = (path) => JSON.parse(readFileSync(new URL(`docs/rust-rewrite/o05/${path}`, directory)));
+  const old = from('native-behavior-review.json').reviews.find((row) =>
+    row.source === 'tests/test_config.py::TestLoadConfig.test_huggingface_token_alias_from_env');
+  const map = from('config-review.json');
+  const row = map.cases.find((item) => item.case === 'test_huggingface_token_alias_from_env');
+  const proved = [{ ...row, status: 'equivalent', plan: 'O05', source_blob: map.original_git_blob }];
+  const prior = { ...old, source_blob: map.original_git_blob };
+  assert.equal(prior.plan, 'A03');
+  const unrelated = { ...prior, source: 'tests/test_adapters.py::TestFoo.test_other' };
+  const remainingConfig = { ...prior, source: 'tests/test_config.py::TestLoadConfig.test_other' };
+  assert.deepEqual(reconcileConfigAliases(proved, [prior, unrelated, remainingConfig]), {
+    partial: [unrelated, remainingConfig],
+    superseded: [{ ...prior, superseded_by: row.source }],
+  });
+  assert.throws(() => reconcileConfigAliases(proved, [{ ...prior, source_blob: 'drift' }]), /alias source differs/);
+  assert.throws(() => reconcileConfigAliases(proved, [{
+    ...prior, source_span: { ...prior.source_span, end: prior.source_span.end - 1 },
+  }]), /alias source differs/);
 });

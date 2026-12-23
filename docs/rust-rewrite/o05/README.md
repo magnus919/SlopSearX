@@ -235,7 +235,10 @@ client described in the [W10 handoff](../w10/README.md).
 ```sh
 : "${SLOPSEARX_BUILD_RUN:?Set the registered absolute build root}"
 export CARGO_TARGET_DIR="$SLOPSEARX_BUILD_RUN/target"
+export SLOPSEARX_TEST_TEMP_ROOT="$SLOPSEARX_BUILD_RUN/tmp"
+mkdir -p "$SLOPSEARX_TEST_TEMP_ROOT"
 cargo test --locked -p xtask o05::tests::
+# Run the gate inside the isolated filesystem described below.
 cargo xtask check O05 --output "$SLOPSEARX_BUILD_RUN/O05.json"
 ```
 
@@ -262,13 +265,22 @@ passing test terminal, and each observed value. Metadata and standalone URL
 helper cases in the same Python module remain open.
 
 The [configuration review](config-review.json) maps all 13 original
-configuration cases to the native configuration types and loader. The
-loader uses real fixture files and an injected environment map. The suite
-checks built-in defaults, missing-file fallback, partial YAML overrides,
-new engine entries, file and environment precedence, ordered global
-settings, and the original Brave, HuggingFace and Censys credential inputs.
-Credential observations record exact comparisons as booleans. The protected
-runtime runs the suite inside the existing network namespace and records
-its executable and stdout digests. The aggregate checks the exact original
-function spans, the committed native test, the complete observation
-inventory, and the passing test terminal.
+configuration cases to the native configuration types and loader. Four
+explicit-path cases use real YAML fixture files or an explicitly absent
+path, with an injected environment map. The five no-argument cases run the
+public loader in separate native child processes with a private working
+directory and only the case's environment settings. The gate requires
+`SLOPSEARX_TEST_TEMP_ROOT` and an empty private directory beneath it,
+named by `SSX_O05_CONFIG_DEFAULT_DIR` and bind-mounted at `/etc/slopsearx`
+in the isolated filesystem. The protected Linux wrapper sets these up;
+local runs must use the same private mount, never the host directory.
+The defaults case observes both an absent `/etc/slopsearx/config.yaml`
+and a block YAML file at that path with a distinctive TTL, which fails
+if the loader chooses the wrong path. The explicit missing-path case is
+separate. Credential observations record exact comparisons as booleans.
+The protected runtime records its executable and stdout digests inside the
+existing network namespace. The aggregate checks the exact original function
+spans, the committed native test, the complete observation inventory, and
+the passing test terminal. It retains the earlier A03 HuggingFace partial
+review in `superseded_partial`, without counting the same source method
+twice in the current disposition.
