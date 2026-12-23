@@ -1,7 +1,7 @@
 {
   "schema": "slopsearx-o05-config-review/1",
   "original_git_blob": "ab1b85cb9ee446f99e87dedfcbb3c8babb41686b",
-  "native_source_sha256": "31d49d89218766039c9d5696d9ca3065e55fcefc2b850ce5fbe8729ad3007c77",
+  "native_source_sha256": "80c77dd8f8773a3014cdb4b08569a0d0cbc98ee1a008c7434db5e386c60d9315",
   "cases": [
     {
       "source": "tests/test_config.py::TestEngineEntry::test_defaults",

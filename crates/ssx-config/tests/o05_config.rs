@@ -58,7 +58,9 @@ impl Fixtures {
             .args([
                 "--exact",
                 "original_layered_configuration_predicates",
-                "--nocapture",
+                "--include-ignored",
+                "--show-output",
+                "--test-threads=1",
             ])
             .current_dir(&self.0)
             .env_clear()
@@ -203,6 +205,7 @@ fn observe_default(case: &str) {
 }
 
 #[test]
+#[ignore = "requires the O05 sandbox and private absolute default configuration mount"]
 fn original_layered_configuration_predicates() {
     if let Ok(case) = std::env::var(CHILD_CASE) {
         observe_default(&case);

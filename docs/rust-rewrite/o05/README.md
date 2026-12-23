@@ -274,6 +274,10 @@ directory and only the case's environment settings. The gate requires
 named by `SSX_O05_CONFIG_DEFAULT_DIR` and bind-mounted at `/etc/slopsearx`
 in the isolated filesystem. The protected Linux wrapper sets these up;
 local runs must use the same private mount, never the host directory.
+Ordinary package and workspace test runs skip this sandbox-only test.
+O05 opts in with `--include-ignored` and requires its exact passing test
+terminal and all thirteen parent observations before granting evidence
+credit. It rejects an inherited child selector.
 The defaults case observes both an absent `/etc/slopsearx/config.yaml`
 and a block YAML file at that path with a distinctive TTL, which fails
 if the loader chooses the wrong path. The explicit missing-path case is

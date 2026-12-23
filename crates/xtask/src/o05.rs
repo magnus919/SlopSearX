@@ -18,6 +18,8 @@ const A06_HANDOFFS: &str = "docs/rust-rewrite/a06/source-regression-inventory.js
 const W00_COVERAGE: &str = "docs/rust-rewrite/w00/coverage.json";
 const CONFIG_SOURCE: &str = "tests/test_config.py";
 const CONFIG_NATIVE_CASE: &str = "original_layered_configuration_predicates";
+const CONFIG_CHILD_CASE: &str = "SSX_O05_CONFIG_CHILD_CASE";
+const CONFIG_CASE_COUNT: usize = 13;
 const MERGER_SOURCE: &str = "tests/test_merger.py";
 const SAVED_SOURCE: &str = "tests/test_workflow_recent_indexes.py";
 const SAVED_SOURCE_CASE: &str = "tests/test_workflow_recent_indexes.py::test_console_real_store_fills_past_fifty_policy_revoked_definitions";
@@ -503,6 +505,17 @@ fn config_receipt(stdout: &str, image: &Path) -> Result<Value> {
     {
         return Err("O05 configuration requires the exact passing native test and terminal".into());
     }
+    if stdout
+        .lines()
+        .filter(|line| line.starts_with("O05_CONFIG "))
+        .count()
+        != CONFIG_CASE_COUNT
+        || stdout
+            .lines()
+            .any(|line| line.starts_with("O05_CONFIG_CHILD "))
+    {
+        return Err("O05 configuration requires thirteen parent test observations".into());
+    }
     Ok(json!({
         "role":"o05-executed-native-config",
         "test_executable_sha256":sha(image)?,
@@ -542,6 +555,11 @@ pub(super) const INCOMPLETE: &str =
     "O05 remains incomplete. The scoped native replacement passed and unresolved rows remain.";
 
 pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
+    if env::var_os(CONFIG_CHILD_CASE).is_some() {
+        return Err(format!(
+            "O05 cannot inherit the child-only selector {CONFIG_CHILD_CASE}"
+        ));
+    }
     let inventory = |records: &mut Vec<Value>| {
         test_inventory(
             root,
@@ -632,6 +650,7 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
             "o05_config",
             "--message-format=json-render-diagnostics",
             "--",
+            "--include-ignored",
             "--show-output",
             "--color=never",
         ],
@@ -710,7 +729,10 @@ mod tests {
         let image = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
         let actual = "test original_layered_configuration_predicates ... ok";
         let terminal = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s";
-        let good = format!("running 1 test\n{actual}\n{terminal}\n");
+        let observations: String = (0..CONFIG_CASE_COUNT)
+            .map(|i| format!("O05_CONFIG {{\"case\":{i}}}\n"))
+            .collect();
+        let good = format!("running 1 test\n{actual}\n{observations}{terminal}\n");
         let receipt = config_receipt(&good, &image).unwrap();
         assert_eq!(receipt["role"], "o05-executed-native-config");
         for invalid in [
@@ -727,6 +749,10 @@ mod tests {
             format!("{terminal}\n{actual}\n"),
             format!("{good}{terminal}\n"),
             format!("{good}{actual}\n"),
+            good.replace(&observations, "O05_CONFIG_CHILD {}\n"),
+            good.replace(&observations, ""),
+            good.replace("O05_CONFIG {\"case\":0}\n", ""),
+            good.replace(terminal, &format!("O05_CONFIG_CHILD {{}}\n{terminal}")),
         ] {
             assert!(config_receipt(&invalid, &image).is_err(), "{invalid}");
         }

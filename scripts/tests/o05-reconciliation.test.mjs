@@ -327,16 +327,18 @@ test('configuration review joins all original methods only to the exact native r
   const review = JSON.parse(read(reviewPath).raw);
   const baseline = { current_source_identities: { 'tests/test_config.py': review.original_git_blob } };
   const args = ['test', '--locked', '-p', 'ssx-config', '--test', 'o05_config',
-    '--message-format=json-render-diagnostics', '--', '--show-output', '--color=never'];
+    '--message-format=json-render-diagnostics', '--', '--include-ignored', '--show-output', '--color=never'];
   const markers = review.cases.map((row) => 'O05_CONFIG ' + JSON.stringify({ case: row.case, observed: row.expected }));
   const name = 'original_layered_configuration_predicates';
   const stdout = ['test ' + name + ' ... ok', '---- ' + name + ' stdout ----', ...markers, 'successes:',
     'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s'].join('\n');
   const witness = (out) => ({ role: 'o05-executed-native-config',
     stdout_sha256: createHash('sha256').update(out).digest('hex'), test_executable_sha256: 'a'.repeat(64) });
-  const run = (out, attestation = witness(out), identity = (_, path) => read(path), checkout = { read }) =>
-    reconcileConfig(checkout, identity, [{ program: 'cargo', args, exit_code: 0, stdout: out }, attestation], baseline);
+  const run = (out, attestation = witness(out), identity = (_, path) => read(path), checkout = { read }, argv = args) =>
+    reconcileConfig(checkout, identity, [{ program: 'cargo', args: argv, exit_code: 0, stdout: out }, attestation], baseline);
   assert.equal(run(stdout).length, 13);
+  assert.throws(() => run(stdout, undefined, undefined, undefined, args.filter((arg) => arg !== '--include-ignored')),
+    /expected exactly one coverage cargo command original_layered_configuration_predicates/);
   const defaultPathCases = [
     'test_defaults_only', 'test_env_var_global_settings', 'test_engine_api_key_from_env',
     'test_huggingface_token_alias_from_env', 'test_censys_api_secret_from_env',

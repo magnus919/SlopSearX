@@ -20,12 +20,12 @@ const RESEARCH_REVIEW_PATH = 'o05/research-handoff-review.json';
 const RESEARCH_REVIEW_SHA256 = 'f4a0ada89673e3ea2bbee1140191ad9343da68349e9f83365f63ba7d595cb453';
 const RESEARCH_SOURCE = 'tests/test_research_coverage.py';
 const CONFIG_REVIEW_PATH = 'o05/config-review.json';
-const CONFIG_REVIEW_SHA256 = '687566f9373489c85d705f262a8c86d6389ff92eae00b750a63033a23fd32e96';
+const CONFIG_REVIEW_SHA256 = 'fe0e93229c7c243cf426277ec2177043154e071b73a0d6d069be078ca74f4c6b';
 const CONFIG_SOURCE = 'tests/test_config.py';
 const CONFIG_TEST_SOURCE = 'crates/ssx-config/tests/o05_config.rs';
 const CONFIG_TEST = 'original_layered_configuration_predicates';
 const CONFIG_ARGV = ['test', '--locked', '-p', 'ssx-config', '--test', 'o05_config',
-  '--message-format=json-render-diagnostics', '--', '--show-output', '--color=never'];
+  '--message-format=json-render-diagnostics', '--', '--include-ignored', '--show-output', '--color=never'];
 const MERGER_REVIEW_PATH = 'o05/merger-review.json';
 const MERGER_REVIEW_SHA256 = '2dedfbd526e16775726194505a6bae269f9ce60f881fe8a228563cd7517e3159';
 const MERGER_SOURCE = 'tests/test_merger.py';
