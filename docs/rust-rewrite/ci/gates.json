@@ -803,7 +803,7 @@
               },
               "if": "github.event_name == 'push'",
               "name": "Push tested architecture image",
-              "run": "docker push \"$IMAGE_REF\"\nmkdir -p digests\ndocker inspect --format '{{index .RepoDigests 0}}' \"$IMAGE_REF\" > \"digests/${{ matrix.arch }}\"\n"
+              "run": "log=$(mktemp)\ntrap 'rm -f \"$log\"' EXIT\nif docker push \"$IMAGE_REF\" >\"$log\" 2>&1; then\n  cat \"$log\"\nelse\n  status=$?\n  cat \"$log\"\n  if ! grep -Fxq 'unknown blob' \"$log\"; then\n    exit \"$status\"\n  fi\n  # Reuse the tested local image instead of rerunning the build.\n  echo 'Registry reported an unknown blob; retrying the same image once.'\n  sleep 2\n  docker push \"$IMAGE_REF\"\nfi\nmkdir -p digests\ndocker inspect --format '{{index .RepoDigests 0}}' \"$IMAGE_REF\" > \"digests/${{ matrix.arch }}\"\n"
             },
             {
               "if": "github.event_name == 'push'",
