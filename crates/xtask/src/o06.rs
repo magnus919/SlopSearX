@@ -1438,6 +1438,88 @@ mod tests {
     }
     #[test]
     #[cfg(unix)]
+    fn architecture_push_retries_only_unknown_blob_once() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let workflow = yaml(&root.join(".github/workflows/docker.yml")).unwrap();
+        let step = workflow["jobs"]["build-and-push"]["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|step| step["name"] == "Push tested architecture image")
+            .unwrap();
+        assert_eq!(step["if"], "github.event_name == 'push'");
+        let command = step["run"]
+            .as_str()
+            .unwrap()
+            .replace("${{ matrix.arch }}", "amd64");
+        let script = format!(
+            r#"
+docker() {{
+  case "$1" in
+    push)
+      test "$#" = 2 && test "$2" = "$IMAGE_REF" || exit 91
+      printf 'push\n' >> calls
+      case "$SCENARIO" in
+        ok) return 0 ;;
+        recover) test "$(grep -c '^push$' calls)" = 1 || return 0 ;;
+        permanent) echo 'denied: unknown blob is not a stand-alone response' >&2; return 19 ;;
+      esac
+      echo 'unknown blob' >&2
+      return 17
+      ;;
+    inspect)
+      test "$#" = 4 && test "$4" = "$IMAGE_REF" || exit 92
+      printf 'inspect\n' >> calls
+      printf '%s\n' "$DIGEST"
+      ;;
+    *) exit 93 ;;
+  esac
+}}
+sleep() {{
+  test "$*" = 2 || exit 94
+  printf 'sleep\n' >> calls
+}}
+{command}
+"#,
+        );
+        let digest = format!("ghcr.io/example/slopsearx@sha256:{}", "a".repeat(64));
+        for (scenario, code, calls) in [
+            ("ok", 0, "push\ninspect\n"),
+            ("recover", 0, "push\nsleep\npush\ninspect\n"),
+            ("persistent", 17, "push\nsleep\npush\n"),
+            ("permanent", 19, "push\n"),
+        ] {
+            let fixture = AssetFixture::new();
+            let output = Command::new("/bin/bash")
+                .args(["-ec", &script])
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("TMPDIR", &fixture.0)
+                .env("IMAGE_REF", "ghcr.io/example/slopsearx:fixture-amd64")
+                .env("DIGEST", &digest)
+                .env("SCENARIO", scenario)
+                .current_dir(&fixture.0)
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(code), "{scenario}: {output:?}");
+            assert_eq!(
+                std::fs::read_to_string(fixture.0.join("calls")).unwrap(),
+                calls,
+                "{scenario}"
+            );
+            let receipt = fixture.0.join("digests/amd64");
+            if code == 0 {
+                assert_eq!(
+                    std::fs::read_to_string(receipt).unwrap(),
+                    format!("{digest}\n")
+                );
+            } else {
+                assert!(!receipt.exists(), "{scenario}");
+            }
+        }
+    }
+    #[test]
+    #[cfg(unix)]
     fn publication_workflow_rejects_invalid_tested_image_refs() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let workflow = yaml(&root.join(".github/workflows/docker.yml")).unwrap();
