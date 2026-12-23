@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Foundation runtime owns this earlier explicit-target build until the W10 boundary.
+# Retire the completed explicit-target build after O03 and before O01.
+# Keep the follow-up measurement after W10.
 set -euo pipefail
 umask 077
 
