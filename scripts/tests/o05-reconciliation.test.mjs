@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   compareCase, completeTest, coverageExecution, coverageObservations, coverageProducer, expectedIdentity,
-  joinPartitionReports, mergerExecution, originalHandoffDigest, researchExecution,
+  joinPartitionReports, mergerExecution, originalHandoffDigest, reconcileConfig, researchExecution,
 } from '../o05-reconciliation.mjs';
 
 const expected = { sourceRevision: 'a'.repeat(40), target: 'x86_64-unknown-linux-gnu', runId: '42', runAttempt: 3 };
@@ -314,4 +314,42 @@ test('merger credit requires exact observed values and test completion', () => {
     stdout.replace('0 filtered out', '1 filtered out'),
   ]) assert.throws(() => mergerExecution([{ ...command, stdout: altered }, witness(altered)], expected, source));
   assert.throws(() => mergerExecution([command, witness('different run')], expected, source));
+});
+
+test('configuration review joins all original methods only to the exact native runtime evidence', () => {
+  const directory = new URL('../../', import.meta.url);
+  const read = (path) => {
+    const raw = readFileSync(new URL(path, directory));
+    return { raw, sha256: createHash('sha256').update(raw).digest('hex'),
+      git_blob: createHash('sha1').update('blob ' + raw.length + '\0').update(raw).digest('hex') };
+  };
+  const reviewPath = 'docs/rust-rewrite/o05/config-review.json';
+  const review = JSON.parse(read(reviewPath).raw);
+  const baseline = { current_source_identities: { 'tests/test_config.py': review.original_git_blob } };
+  const args = ['test', '--locked', '-p', 'ssx-config', '--test', 'o05_config',
+    '--message-format=json-render-diagnostics', '--', '--show-output', '--color=never'];
+  const markers = review.cases.map((row) => 'O05_CONFIG ' + JSON.stringify({ case: row.case, observed: row.expected }));
+  const name = 'original_layered_configuration_predicates';
+  const stdout = ['test ' + name + ' ... ok', '---- ' + name + ' stdout ----', ...markers, 'successes:',
+    'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s'].join('\n');
+  const witness = (out) => ({ role: 'o05-executed-native-config',
+    stdout_sha256: createHash('sha256').update(out).digest('hex'), test_executable_sha256: 'a'.repeat(64) });
+  const run = (out, attestation = witness(out), identity = (_, path) => read(path), checkout = { read }) =>
+    reconcileConfig(checkout, identity, [{ program: 'cargo', args, exit_code: 0, stdout: out }, attestation], baseline);
+  assert.equal(run(stdout).length, 13);
+  for (const altered of [
+    stdout.replace(markers[0], ''),
+    stdout.replace(markers[0], markers[0] + '\n' + markers[0]),
+    stdout.replace(markers[0], markers[0].replace('5000', '4999')),
+    stdout.replace(markers[0], '') + '\n' + markers[0],
+    stdout.replace('0 ignored', '1 ignored'),
+  ]) assert.throws(() => run(altered));
+  assert.throws(() => run(stdout, witness('a different execution')), /receipt differs/);
+  assert.throws(() => run(stdout, witness(stdout), (_, path) => (
+    path.endsWith('o05_config.rs') ? { ...read(path), sha256: '0'.repeat(64) } : read(path)
+  )), /native configuration test differs/);
+  assert.throws(() => run(stdout, witness(stdout), undefined, { read: (path) => {
+    const original = read(path);
+    return { ...original, raw: Buffer.from(original.raw.toString().replace('5_000', '4_000')) };
+  } }), /assertion span changed/);
 });

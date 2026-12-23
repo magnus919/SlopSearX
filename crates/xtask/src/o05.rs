@@ -16,6 +16,7 @@ const F01_DISPOSITIONS: &str = "docs/rust-rewrite/inventory/python-disposition.j
 const F01_CONTRACTS: &str = "docs/rust-rewrite/inventory/core-contracts.json";
 const A06_HANDOFFS: &str = "docs/rust-rewrite/a06/source-regression-inventory.json";
 const W00_COVERAGE: &str = "docs/rust-rewrite/w00/coverage.json";
+const CONFIG_SOURCE: &str = "tests/test_config.py";
 const MERGER_SOURCE: &str = "tests/test_merger.py";
 const SAVED_SOURCE: &str = "tests/test_workflow_recent_indexes.py";
 const SAVED_SOURCE_CASE: &str = "tests/test_workflow_recent_indexes.py::test_console_real_store_fills_past_fifty_policy_revoked_definitions";
@@ -541,6 +542,7 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
             W00_COVERAGE,
             SAVED_SOURCE,
             MERGER_SOURCE,
+            CONFIG_SOURCE,
             "ssx",
             "tests/test_native_html_theme_browser.py",
         ]
@@ -584,6 +586,25 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     )?;
     let merger_image = artifact(&merger, "o05_merger", "test")?;
     t08a::runtime_audit(root, &merger_image, records)?;
+    let config = command(
+        root,
+        "cargo",
+        &[
+            "test",
+            "--locked",
+            "-p",
+            "ssx-config",
+            "--test",
+            "o05_config",
+            "--message-format=json-render-diagnostics",
+            "--",
+            "--show-output",
+            "--color=never",
+        ],
+        records,
+    )?;
+    let config_image = artifact(&config, "o05_config", "test")?;
+    t08a::runtime_audit(root, &config_image, records)?;
     let stdout = command(
         root,
         "cargo",
@@ -627,6 +648,11 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     crate::partial_evidence::defer_all(
         [
             http_receipt,
+            json!({
+                "role":"o05-executed-native-config",
+                "test_executable_sha256":sha(&config_image)?,
+                "stdout_sha256":sha256(config.as_bytes()),
+            }),
             json!({
                 "role":"o05-executed-native-merger",
                 "test_executable_sha256":sha(&merger_image)?,

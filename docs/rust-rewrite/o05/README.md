@@ -4,7 +4,7 @@
 successors for the backend-coupled Python tests and the isolation of any
 remaining optional Python wire client. The Rust gate uses the accepted test
 inventory at `80a39718041c9a47b722ca626af3f10fbd53e8da`. It runs reviewed
-HTTP successors and one saved-search successor. The protected x64 Foundation
+HTTP, presence-ranking, configuration, and saved-search successors. The protected x64 Foundation
 aggregate also joins previously executed adapter and saved-store evidence. The
 protected T03 job produces separate browser evidence. Full O05 remains incomplete.
 
@@ -239,8 +239,9 @@ cargo test --locked -p xtask o05::tests::
 cargo xtask check O05 --output "$SLOPSEARX_BUILD_RUN/O05.json"
 ```
 
-A successful scoped execution produces `o05-executed-native-http-replacements`
-and `o05-executed-native-replacement`. The receipts include the exact case
+A successful scoped execution produces `o05-executed-native-http-replacements`,
+`o05-executed-native-merger`, `o05-executed-native-config`, and
+`o05-executed-native-replacement`. The receipts include the exact case
 identities and SHA-256 hashes of the native server and test executables. O05 revalidates the Python test inventory, source identities and
 the shared source snapshot after execution before publishing that receipt.
 The check returns a nonzero exit while the closure-blocking
@@ -259,3 +260,15 @@ successor and records its executable and stdout digests. The aggregate checks
 the original source and assertion spans, the native test source, the exact
 passing test terminal, and each observed value. Metadata and standalone URL
 helper cases in the same Python module remain open.
+
+The [configuration review](config-review.json) maps all 13 original
+configuration cases to the native configuration types and loader. The
+loader uses real fixture files and an injected environment map. The suite
+checks built-in defaults, missing-file fallback, partial YAML overrides,
+new engine entries, file and environment precedence, ordered global
+settings, and the original Brave, HuggingFace and Censys credential inputs.
+Credential observations record exact comparisons as booleans. The protected
+runtime runs the suite inside the existing network namespace and records
+its executable and stdout digests. The aggregate checks the exact original
+function spans, the committed native test, the complete observation
+inventory, and the passing test terminal.
