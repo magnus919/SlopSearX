@@ -11,6 +11,13 @@ use w07_t02_joint::w08_source_successor;
 mod a11_replay_source;
 #[path = "a13-header-layout-successor.rs"]
 mod a13_header_layout_successor;
+#[allow(
+    dead_code,
+    clippy::duplicate_mod,
+    reason = "The Brave contract projection shares the exact source inverse"
+)]
+#[path = "../../t08a/rmcp-source-afterimage.rs"]
+mod brave_news_source_afterimage;
 #[path = "post-a06-generation.rs"]
 mod post_a06_generation;
 pub(crate) use post_a06_generation::native_search;
@@ -729,7 +736,9 @@ fn read_exact(root: &Path, row: &Value) -> Result<Vec<u8>, String> {
     };
     let mode = permissions(&path)?;
     let name = text(row, "path")?;
-    let raw = if name.starts_with("crates/ssx-infra/") {
+    let raw = if name == BRAVE_ADAPTER {
+        brave_adapter_prior(&raw, &mode)?
+    } else if name.starts_with("crates/ssx-infra/") {
         w07_t02_joint::cli_source_custody::rmcp_historical_operand(name, &raw, &mode)?
             .unwrap_or(raw)
     } else {
@@ -738,6 +747,18 @@ fn read_exact(root: &Path, row: &Value) -> Result<Vec<u8>, String> {
     material(row, &raw, &mode)?;
     Ok(raw)
 }
+pub(crate) const BRAVE_ADAPTER: &str = "crates/ssx-infra/src/adapters/brave.rs";
+pub(crate) fn brave_adapter_prior(actual: &[u8], mode: &str) -> Result<Vec<u8>, String> {
+    let mode = u32::from_str_radix(mode, 8).map_err(|err| err.to_string())?;
+    brave_news_source_afterimage::prior(
+        include_str!("../../a04/source-amendments/brave-news-adapter-afterimage.json"),
+        "c95fa3e874bcd40eb062a85e760fb6ce08fc229095381b8e1af70eba7bfabb1b",
+        BRAVE_ADAPTER,
+        actual,
+        mode,
+    )
+}
+
 fn edits(before: &[u8], changes: &Value) -> Result<Vec<u8>, String> {
     let rows = changes.as_array().ok_or("A06 ordered edits absent")?;
     need(!rows.is_empty(), "A06 ordered edits absent")?;

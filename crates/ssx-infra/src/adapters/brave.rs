@@ -249,6 +249,9 @@ impl BraveAdapter {
                     thumbnail: thumb.clone(),
                     ..SearchResult::default()
                 };
+                if endpoint == "news" {
+                    result.category = "news".into();
+                }
                 if endpoint == "images" {
                     let image = item.get("image").and_then(Value::as_object);
                     result.url = text(item.get("page_url").or_else(|| item.get("url")));

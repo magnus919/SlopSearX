@@ -78,6 +78,9 @@ const OAUTH_MCP_SHA: &str = "0d5fc70fe07b34019f0a0aeffd9843bafd1c5e5ea831a922f89
 const T07_IDNA_EDGE: usize = 70349;
 const T07_TEXT_EDGE: usize = 70373;
 const T03_READER_PATH: &str = "docs/rust-rewrite/t03/source-successor-v1.rs";
+const BRAVE_NEWS_T03_READER_SOURCE: &str = include_str!("brave-news-t03-reader-afterimage.json");
+const BRAVE_NEWS_T03_READER_SHA: &str =
+    "1d1b35eb1128f128579e9763ceed72445b9830cff7dc660e504ccc259e1b25de";
 const O05_RESEARCH_T03_READER_SOURCE: &str =
     include_str!("o05-research-t03-reader-afterimage.json");
 const O05_RESEARCH_T03_READER_SHA: &str =
@@ -482,11 +485,18 @@ fn project_row(row: &Row, current: &[u8]) -> Result<Vec<u8>> {
             Some(a11_replay_source::prior(&row.path, current)?)
         }
         T03_READER_PATH => {
+            let pre_brave_news = source_afterimage::prior(
+                BRAVE_NEWS_T03_READER_SOURCE,
+                BRAVE_NEWS_T03_READER_SHA,
+                &row.path,
+                current,
+                0o644,
+            )?;
             let pre_o05 = source_afterimage::prior(
                 O05_RESEARCH_T03_READER_SOURCE,
                 O05_RESEARCH_T03_READER_SHA,
                 &row.path,
-                current,
+                &pre_brave_news,
                 0o644,
             )?;
             let pre_release = source_afterimage::prior(

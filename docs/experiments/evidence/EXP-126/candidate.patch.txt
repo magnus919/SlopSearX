@@ -1,0 +1,28 @@
+diff --git a/crates/ssx-infra/src/adapters/brave.rs b/crates/ssx-infra/src/adapters/brave.rs
+index 407839e5..9c25f4f6 100644
+--- a/crates/ssx-infra/src/adapters/brave.rs
++++ b/crates/ssx-infra/src/adapters/brave.rs
+@@ -249,6 +249,9 @@ impl BraveAdapter {
+                     thumbnail: thumb.clone(),
+                     ..SearchResult::default()
+                 };
++                if endpoint == "news" {
++                    result.category = "news".into();
++                }
+                 if endpoint == "images" {
+                     let image = item.get("image").and_then(Value::as_object);
+                     result.url = text(item.get("page_url").or_else(|| item.get("url")));
+diff --git a/crates/ssx-infra/src/search.rs b/crates/ssx-infra/src/search.rs
+index 2bfaa3f5..9ad9489e 100644
+--- a/crates/ssx-infra/src/search.rs
++++ b/crates/ssx-infra/src/search.rs
+@@ -257,7 +257,8 @@ impl SearchSettings {
+                     "true" | "1" | "yes"
+                 )
+             }),
+-            brave_category_routing: raw_flag("FEATURE_BRAVE_CATEGORY_ROUTING"),
++            brave_category_routing: env.get("FEATURE_BRAVE_CATEGORY_ROUTING").is_none()
++                || raw_flag("FEATURE_BRAVE_CATEGORY_ROUTING"),
+         })
+     }
+ }
