@@ -244,6 +244,12 @@ fn protected(
         &sealed_zero,
         "linux::acquisition::accounting::tests::sealed_zero_dispatch_distinguishes_empty_from_missing_private_payload",
     )?;
+    let retained_publication = read_file(&directory.join("O08-retained-publication.log"), 256_000)?;
+    exact_pass(
+        std::str::from_utf8(&retained_publication)
+            .map_err(|_| "retained publication log is not UTF-8")?,
+        "custody::tests::exact_retained_publication_does_not_need_a_staging_file",
+    )?;
     let evaluation = read_json(&directory.join("O08-evaluation-cases.json"), 64 * 1024)?;
     if evaluation["schema"] != "slopsearx-o08-synthetic-evaluation-proof/1"
         || evaluation["source_revision"] != source
@@ -423,6 +429,7 @@ fn protected(
     Ok(
         json!({"evaluation":evaluation,"native_profile2":profile2,"acquisition_cases":accounting,
         "frozen_stage_settlement":frozen,"frozen_stage_failure_cases":frozen_failure_cases,
+        "retained_publication_log_sha256":super::o07::sha256_hex(&retained_publication),
         "o07_target_counts":observed,"selector_binary_sha256":selection["binary_sha256"]}),
     )
 }

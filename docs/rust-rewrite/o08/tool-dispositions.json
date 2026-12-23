@@ -63,7 +63,7 @@
       "legacy_path": "scripts/coverage_grade_closure.py",
       "native_evidence": "ssx-coverage-evidence evaluate-stage; pinned complete reference and answer outputs with original receipt linkage",
       "original_blob": "e5220971c7001d21aeaa31e88feeae1ad5867c33",
-      "remaining": "The retained profile-2 evaluator verifies separately signed complete A/B and R1/R2 closures against native archives. Historical blinded packet preparation, submission format parity and resumable closeout remain uncovered.",
+      "remaining": "The retained profile-2 evaluator verifies separately signed complete A/B and R1/R2 closures against native archives. Historical blinded packet preparation, submission format parity and resumable human assessor closeout remain uncovered.",
       "status": "partial"
     },
     {
@@ -82,9 +82,9 @@
     },
     {
       "legacy_path": "scripts/coverage_native_grader_handoff.py",
-      "native_evidence": "Frozen synthetic grader grants consume a durable claim, close ordered reference and answer queues, and verify the retained call artifacts and closure independently. Completed synthetic checkpoints can republish missing receipts with recover-frozen-grader without dispatching children.",
+      "native_evidence": "Frozen synthetic grader grants consume a durable claim, close ordered reference and answer queues, and verify the retained call artifacts and closure independently. Completed synthetic checkpoints can republish missing receipts with recover-frozen-grader. The resume-frozen-grader path also reconstructs preterminal checkpoints when all original synthetic child evidence is durable.",
       "original_blob": "6e78cc628364b92768fd1b2242c9fe96b65b5c23",
-      "remaining": "Production grader authority and provider handoff remain open. An interrupted synthetic claim cannot be reissued. Recovery before the complete verified checkpoint terminal is unavailable.",
+      "remaining": "Production grader authority and provider handoff remain open. Incomplete or conflicting child evidence remains unresolved and cannot authorize reissue.",
       "status": "partial"
     },
     {
