@@ -1,0 +1,29 @@
+{
+  "path": "docs/rust-rewrite/t03/source-successor-v1.rs",
+  "current_bytes": 58575,
+  "current_sha256": "454d338cfa73cf1c6223faf78287ec65cee71501d3a0fa169e87d74e3e288d59",
+  "prior_bytes": 58167,
+  "prior_sha256": "5074bfc013ead29d7a983cb6c10dd5435d8a46d75af1390755450e38cd02b327",
+  "spans": [
+    {
+      "at": 1697,
+      "current": "const BRAVE_NEWS_SEARCH_BYTES: usize = 92134;\nconst BRAVE_NEWS_SEARCH_SOURCE: &str = include_str!(\"brave-news-settings-afterimage.json\");\nconst BRAVE_NEWS_SEARCH_SHA: &str =\n    \"443dc1862bacf2d0cb7da0eecaf827df3cd0aac1c2f17197378e9902891b3b71\";\n",
+      "prior": "const O04_SEARCH_BYTES: usize = 92063;\n"
+    },
+    {
+      "at": 19369,
+      "current": "    let pre_brave_news = rmcp_source_afterimage::prior(\n        BRAVE_NEWS_SEARCH_SOURCE,\n        BRAVE_NEWS_SEARCH_SHA,\n        RMCP_SEARCH_PATH,\n        physical,\n        mode,\n    )?;\n",
+      "prior": ""
+    },
+    {
+      "at": 19668,
+      "current": "        &pre_brave_news,\n",
+      "prior": "        physical,\n"
+    },
+    {
+      "at": 20950,
+      "current": "        RMCP_SEARCH_PATH => BRAVE_NEWS_SEARCH_BYTES,\n",
+      "prior": "        RMCP_SEARCH_PATH => O04_SEARCH_BYTES,\n"
+    }
+  ]
+}

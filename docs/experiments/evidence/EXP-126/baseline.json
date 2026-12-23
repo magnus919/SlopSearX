@@ -1,0 +1,77 @@
+{
+  "cases": {
+    "news": {
+      "http": 200,
+      "path": "/res/v1/web/search",
+      "dispatches": 1,
+      "results": 1,
+      "labels": [
+        "general"
+      ],
+      "outcome": "ok",
+      "pass": false
+    },
+    "denied": {
+      "http": 200,
+      "path": "/res/v1/web/search",
+      "dispatches": 1,
+      "results": 1,
+      "labels": [
+        "general"
+      ],
+      "outcome": "ok",
+      "pass": false
+    },
+    "general": {
+      "http": 200,
+      "path": "/res/v1/web/search",
+      "dispatches": 1,
+      "results": 1,
+      "labels": [
+        "general"
+      ],
+      "outcome": "ok",
+      "pass": true
+    },
+    "image": {
+      "http": 200,
+      "path": "/res/v1/web/search",
+      "dispatches": 1,
+      "results": 1,
+      "labels": [
+        "general"
+      ],
+      "outcome": "ok",
+      "pass": false
+    },
+    "video": {
+      "http": 200,
+      "path": "/res/v1/web/search",
+      "dispatches": 1,
+      "results": 1,
+      "labels": [
+        "general"
+      ],
+      "outcome": "ok",
+      "pass": false
+    },
+    "opt-out": {
+      "http": 200,
+      "path": "/res/v1/web/search",
+      "dispatches": 1,
+      "results": 1,
+      "labels": [
+        "general"
+      ],
+      "outcome": "ok",
+      "pass": true
+    }
+  },
+  "primary": 0,
+  "controls": {
+    "general": true,
+    "image": false,
+    "video": false,
+    "opt-out": true
+  }
+}
