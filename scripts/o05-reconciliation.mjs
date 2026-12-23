@@ -19,6 +19,13 @@ const COVERAGE_REVIEW_SHA256 = '19f945fe4bd4b4e06880daa6a6175088f30b9642f7afb62a
 const RESEARCH_REVIEW_PATH = 'o05/research-handoff-review.json';
 const RESEARCH_REVIEW_SHA256 = 'f4a0ada89673e3ea2bbee1140191ad9343da68349e9f83365f63ba7d595cb453';
 const RESEARCH_SOURCE = 'tests/test_research_coverage.py';
+const CONFIG_REVIEW_PATH = 'o05/config-review.json';
+const CONFIG_REVIEW_SHA256 = 'fe0e93229c7c243cf426277ec2177043154e071b73a0d6d069be078ca74f4c6b';
+const CONFIG_SOURCE = 'tests/test_config.py';
+const CONFIG_TEST_SOURCE = 'crates/ssx-config/tests/o05_config.rs';
+const CONFIG_TEST = 'original_layered_configuration_predicates';
+const CONFIG_ARGV = ['test', '--locked', '-p', 'ssx-config', '--test', 'o05_config',
+  '--message-format=json-render-diagnostics', '--', '--include-ignored', '--show-output', '--color=never'];
 const MERGER_REVIEW_PATH = 'o05/merger-review.json';
 const MERGER_REVIEW_SHA256 = '2dedfbd526e16775726194505a6bae269f9ce60f881fe8a228563cd7517e3159';
 const MERGER_SOURCE = 'tests/test_merger.py';
@@ -516,31 +523,98 @@ function reconcileResearchHandoffs(checkout, identity, receipt, frozen, gaps) {
   return { completed, remaining, review_sha256: review.sha256, receipt_sha256: receipt.sha256, linked_sources: linked, controls };
 }
 
-export function mergerExecution(commands, expected, source) {
-  const { passed, ignored, lines, stdout_sha256 } = exactCoverageTest(commands, MERGER_ARGV, MERGER_TEST);
-  requireValue(passed.length === 1 && ignored.length === 0, 'unexpected O05 merger suite inventory');
+function nativeObservationExecution(commands, expected, source, { test, path, argv, marker, role }) {
+  const { passed, ignored, lines, stdout_sha256 } = exactCoverageTest(commands, argv, test);
+  requireValue(passed.length === 1 && ignored.length === 0, 'unexpected O05 native observation suite inventory');
   const header = single(lines.map((line, index) => ({ line, index })),
-    ({ line }) => line === '---- ' + MERGER_TEST + ' stdout ----', 'O05 merger output block').index;
+    ({ line }) => line === '---- ' + test + ' stdout ----', 'O05 native observation output block').index;
   const after = lines.findIndex((line, index) => index > header && line === 'successes:');
-  requireValue(after > header, 'unclosed O05 merger output block');
-  const markers = lines.map((line, index) => ({ line, index })).filter(({ line }) => line.startsWith(MERGER_MARKER));
+  requireValue(after > header, 'unclosed O05 native observation output block');
+  const markers = lines.map((line, index) => ({ line, index })).filter(({ line }) => line.startsWith(marker));
   const observations = unique(markers.map(({ line, index }) => {
-    requireValue(index > header && index < after && line.length <= 2048, 'misplaced or oversized merger observation');
-    return JSON.parse(line.slice(MERGER_MARKER.length));
-  }), (row) => row.case, 'O05 merger observation');
-  same([...observations.keys()].sort(), [...expected.keys()].sort(), 'O05 merger observation inventory');
+    requireValue(index > header && index < after && line.length <= 2048, 'misplaced or oversized native observation');
+    return JSON.parse(line.slice(marker.length));
+  }), (row) => row.case, 'O05 native observation observation');
+  same([...observations.keys()].sort(), [...expected.keys()].sort(), 'O05 native observation observation inventory');
   for (const [name, observed] of expected) {
-    same(observations.get(name), { case: name, observed }, 'O05 merger observed ' + name);
+    same(observations.get(name), { case: name, observed }, 'O05 observed ' + name);
   }
-  const witness = single(commands, (row) => row.role === 'o05-executed-native-merger', 'O05 merger executable proof');
+  const witness = single(commands, (row) => row.role === role, 'O05 native observation executable proof');
   requireValue(witness.stdout_sha256 === stdout_sha256 && /^[a-f0-9]{64}$/.test(witness.test_executable_sha256),
-    'O05 merger test receipt differs');
+    'O05 native observation test receipt differs');
   return {
-    execution: { test: MERGER_TEST, program: 'cargo', argv: MERGER_ARGV, stdout_sha256,
-      test_executable_sha256: witness.test_executable_sha256, source: MERGER_TEST_SOURCE,
+    execution: { test: test, program: 'cargo', argv: argv, stdout_sha256,
+      test_executable_sha256: witness.test_executable_sha256, source: path,
       source_git_blob: source.git_blob, source_sha256: source.sha256 },
     observations,
   };
+}
+
+export function mergerExecution(commands, expected, source) {
+  return nativeObservationExecution(commands, expected, source, { test: MERGER_TEST, path: MERGER_TEST_SOURCE,
+    argv: MERGER_ARGV, marker: MERGER_MARKER, role: 'o05-executed-native-merger' });
+}
+
+export function configExecution(commands, expected, source) {
+  return nativeObservationExecution(commands, expected, source, { test: CONFIG_TEST, path: CONFIG_TEST_SOURCE,
+    argv: CONFIG_ARGV, marker: 'O05_CONFIG ', role: 'o05-executed-native-config' });
+}
+
+export function reconcileConfig(checkout, identity, commands, baseline) {
+  const review = identity('O05', SOURCE_DIR + '/' + CONFIG_REVIEW_PATH);
+  requireValue(review.sha256 === CONFIG_REVIEW_SHA256, 'O05 configuration behavior map differs');
+  const map = JSON.parse(review.raw);
+  requireValue(map.schema === 'slopsearx-o05-config-review/1', 'unknown O05 configuration review');
+  const original = checkout.read(CONFIG_SOURCE);
+  const native = identity('O05', CONFIG_TEST_SOURCE);
+  requireValue(original.git_blob === map.original_git_blob
+    && baseline.current_source_identities[CONFIG_SOURCE] === original.git_blob, 'O05 original configuration source differs');
+  requireValue(native.sha256 === map.native_source_sha256, 'O05 native configuration test differs');
+  const cases = unique(map.cases, (row) => row.case, 'reviewed O05 configuration case');
+  unique(map.cases, (row) => row.source, 'reviewed O05 configuration source node');
+  requireValue(cases.size === 13, 'O05 configuration case inventory differs');
+  const { execution, observations } = configExecution(commands, new Map(
+    [...cases].map(([name, row]) => [name, row.expected])), native);
+  const lines = original.raw.toString('utf8').split('\n');
+  return map.cases.map((row) => {
+    const [path, className, method] = row.source.split('::');
+    requireValue(row.source === [CONFIG_SOURCE, className, row.case].join('::')
+      && path === CONFIG_SOURCE && method === row.case, 'O05 configuration source node substitution');
+    exactNativeSpans(original.raw, [row.source_span], row.source);
+    const declaration = lines.slice(0, row.source_span.start - 1).findLast((line) => line.startsWith('class '));
+    requireValue(declaration === 'class ' + className + ':'
+      && lines[row.source_span.start - 1].startsWith('    def ' + method + '('),
+    'O05 configuration span belongs to a different source node');
+    return { source: row.source, source_blob: original.git_blob, source_span: row.source_span,
+      plan: 'O05', status: 'equivalent', execution: [execution], reason: row.reason,
+      observation: observations.get(row.case), source_map_sha256: review.sha256 };
+  });
+}
+
+function configSourceIdentity(source) {
+  const prefix = CONFIG_SOURCE + '::';
+  if (!source.startsWith(prefix)) return null;
+  const method = /^(Test\w+)(?:::|\.)(test_\w+)$/.exec(source.slice(prefix.length));
+  requireValue(method, 'invalid O05 configuration source identity: ' + source);
+  return prefix + method[1] + '::' + method[2];
+}
+
+export function reconcileConfigAliases(proved, earlierPartial) {
+  const bySource = unique(proved, (row) => configSourceIdentity(row.source), 'proved configuration source method');
+  const partial = [];
+  const superseded = [];
+  for (const row of earlierPartial) {
+    const current = bySource.get(configSourceIdentity(row.source));
+    if (!current) {
+      partial.push(row);
+      continue;
+    }
+    requireValue(row.status === 'partial' && current.status === 'equivalent'
+      && row.source_blob === current.source_blob && isDeepStrictEqual(row.source_span, current.source_span),
+    'historical configuration alias source differs: ' + row.source);
+    superseded.push({ ...row, superseded_by: current.source });
+  }
+  return { partial, superseded };
 }
 
 function reconcileMerger(checkout, identity, commands, baseline) {
@@ -699,24 +773,32 @@ export function reviewedSources(checkout, receipts) {
   const coverage = reconcileCoverageHandoffs(checkout, identity, receipts, frozenResiduals, a06Gaps);
   const research = reconcileResearchHandoffs(checkout, identity, receipts.W03, frozenResiduals, coverage.remaining);
   requireValue(modules.get(MERGER_SOURCE)?.migration_owner === 'O05', 'O05 merger source ownership differs');
-  completed.push(...coverage.completed, ...research.completed, ...reconcileMerger(checkout, identity, prior, baseline));
+  requireValue(modules.get(CONFIG_SOURCE)?.migration_owner === 'O05', 'O05 configuration source ownership differs');
+  const config = reconcileConfig(checkout, identity, prior, baseline);
+  const configAliases = reconcileConfigAliases(config, deferred);
+  completed.push(...coverage.completed, ...research.completed, ...reconcileMerger(checkout, identity, prior, baseline),
+    ...config);
   const F11_MODULES = new Set(['tests/test_rank_fusion.py', 'tests/test_retrieval_handoff.py',
     'tests/test_scholarly.py', 'tests/test_scholarly_arxiv_html_identity.py']);
   const moduleRows = [...modules.entries()].map(([path, row]) => {
     const inPath = (proof) => proof.source.startsWith(path + '::');
     const executed = completed.filter(inPath).map((proof) => proof.source);
-    const partial = deferred.filter(inPath).map((proof) => proof.source);
+    const partial = configAliases.partial.filter(inPath).map((proof) => proof.source);
     const residual = research.remaining.filter(inPath).map((proof) => proof.source);
+    const configReconciled = path === CONFIG_SOURCE && executed.length === config.length
+      && partial.length === 0 && residual.length === 0;
     const replacement = ['tests/test_server.py', 'tests/test_searxng_api_contract.py'].includes(path) ? 'separate native HTTP case receipts'
       : ['tests/test_native_html_theme_browser.py', 'tests/test_portal_browser.py'].includes(path) ? 'separate hosted T03 browser receipts'
         : path === 'tests/test_workflow_recent_indexes.py' ? 'separate existing W10 saved-index proof' : null;
     const status = f01.client_only_files.includes(path) ? 'retained-wire-client'
-      : executed.length > 0 || partial.length > 0 ? 'partially-reconciled'
+      : configReconciled ? 'reconciled'
+        : executed.length > 0 || partial.length > 0 ? 'partially-reconciled'
         : replacement ? 'separate-coverage' : 'unresolved';
     return { path, classification: row.classification, disposition: row.disposition, status, owner: row.migration_owner,
       verified_cases: executed,
       partially_joined_cases: partial, a06_handoffs: residual, accepted_separate_scope: replacement,
-      reason: executed.length > 0 ? 'the approved source-node subset is proved; remaining module assertions have no closure here'
+      reason: configReconciled ? 'all thirteen original configuration source cases have verified successors'
+        : executed.length > 0 ? 'the approved source-node subset is proved; remaining module assertions have no closure here'
         : partial.length > 0 ? 'the listed native witnesses lack at least one original predicate'
           : replacement ? 'the separate gate keeps case-level custody; this join grants no new credit'
             : residual.length > 0 ? COVERAGE_GAPS[path.split('/').at(-1)]
@@ -724,7 +806,8 @@ export function reviewedSources(checkout, receipts) {
                 : 'requires original predicates and qualifying current native evidence from ' + row.migration_owner };
   });
   return {
-    review_sha256: review.sha256, modules: moduleRows, proved: completed, partial: deferred,
+    review_sha256: review.sha256, modules: moduleRows, proved: completed, partial: configAliases.partial,
+    superseded_partial: configAliases.superseded,
     remaining_handoffs: research.remaining,
     coverage_handoffs: { review_sha256: coverage.review_sha256, proved: coverage.completed.length + research.completed.length,
       inventory: frozenResiduals.size, unresolved: research.remaining.length },

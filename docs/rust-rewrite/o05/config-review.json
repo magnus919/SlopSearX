@@ -1,0 +1,230 @@
+{
+  "schema": "slopsearx-o05-config-review/1",
+  "original_git_blob": "ab1b85cb9ee446f99e87dedfcbb3c8babb41686b",
+  "native_source_sha256": "80c77dd8f8773a3014cdb4b08569a0d0cbc98ee1a008c7434db5e386c60d9315",
+  "cases": [
+    {
+      "source": "tests/test_config.py::TestEngineEntry::test_defaults",
+      "case": "test_defaults",
+      "source_span": {
+        "start": 21,
+        "end": 26,
+        "sha256": "220a81477d51c4e88283ba3d482b7e8e424b6ca72b48275bf74d6acd92af5eb0"
+      },
+      "expected": [
+        true,
+        5000,
+        10,
+        1.0
+      ],
+      "reason": "Engine entry enabled flag, timeout, maximum results, and initial weight."
+    },
+    {
+      "source": "tests/test_config.py::TestEngineEntry::test_override_timeout",
+      "case": "test_override_timeout",
+      "source_span": {
+        "start": 28,
+        "end": 30,
+        "sha256": "a8c75715fcf709ee2eb55df24ccaccdab27a7eebdf38d12f45fefb11acdaef56"
+      },
+      "expected": 15000,
+      "reason": "Explicit constructor timeout in milliseconds."
+    },
+    {
+      "source": "tests/test_config.py::TestConfigDataclass::test_empty_config",
+      "case": "test_empty_config",
+      "source_span": {
+        "start": 34,
+        "end": 39,
+        "sha256": "759839f9643d24ff070b1fe9feff23f687346b1bbec0fea6620d374d93f10db7"
+      },
+      "expected": [
+        300,
+        "presence",
+        [
+          "html",
+          "csv",
+          "json",
+          "rss"
+        ],
+        [
+          "brave",
+          "wikipedia"
+        ]
+      ],
+      "reason": "Default cache TTL, ranking strategy, format order, and default engine order."
+    },
+    {
+      "source": "tests/test_config.py::TestConfigDataclass::test_custom_config",
+      "case": "test_custom_config",
+      "source_span": {
+        "start": 41,
+        "end": 56,
+        "sha256": "215f5631507fefe81487444465d3065c064f2e0a78153735e700c13bc8f3bc15"
+      },
+      "expected": [
+        3000,
+        600,
+        "weighted_fusion",
+        [
+          "brave"
+        ]
+      ],
+      "reason": "Explicit Brave timeout, cache TTL, ranking strategy, and default engines."
+    },
+    {
+      "source": "tests/test_config.py::TestLoadConfig::test_defaults_only",
+      "case": "test_defaults_only",
+      "source_span": {
+        "start": 62,
+        "end": 68,
+        "sha256": "6362d68333d1e9e25494b86b072646316f12547c0c9286a558a869e2c06da498"
+      },
+      "expected": {
+        "missing": {
+          "input": "no-argument-default-file-absent",
+          "value": [
+            true,
+            20,
+            "https://api.search.brave.com/res/v1/web/search",
+            300
+          ]
+        },
+        "known_file_control": {
+          "input": "no-argument-default-file-present",
+          "value": 731
+        }
+      },
+      "reason": "With no argument and no default file, Brave retains its default limit and endpoint and the cache TTL is 300 seconds. A file at the legacy default path changes the TTL to distinguish an incorrect path from a missing file."
+    },
+    {
+      "source": "tests/test_config.py::TestLoadConfig::test_config_file_overrides_defaults",
+      "case": "test_config_file_overrides_defaults",
+      "source_span": {
+        "start": 70,
+        "end": 93,
+        "sha256": "b49a3fb396bafdea44193d33e7b9a20a2bbc758ebc956d2b9a9bec99a5a784b4"
+      },
+      "expected": [
+        2000,
+        5,
+        "https://api.search.brave.com/res/v1/web/search",
+        600,
+        [
+          "html",
+          "json"
+        ]
+      ],
+      "reason": "YAML overrides engine timeout, limit, cache TTL, and formats while preserving the Brave endpoint."
+    },
+    {
+      "source": "tests/test_config.py::TestLoadConfig::test_config_file_adds_new_engine",
+      "case": "test_config_file_adds_new_engine",
+      "source_span": {
+        "start": 95,
+        "end": 115,
+        "sha256": "bd10a5e240eaafc11ad9fe27b89599e090ce02bce32db70657211fcd7c914878"
+      },
+      "expected": [
+        true,
+        "https://custom.api/search"
+      ],
+      "reason": "YAML adds the named custom engine and preserves its endpoint."
+    },
+    {
+      "source": "tests/test_config.py::TestLoadConfig::test_env_var_overrides_config_file",
+      "case": "test_env_var_overrides_config_file",
+      "source_span": {
+        "start": 117,
+        "end": 135,
+        "sha256": "231861985927694951f640db27b83447813588b29cc31bfae47747f9e8bb965b"
+      },
+      "expected": 1,
+      "reason": "The engine environment variable overrides the timeout from YAML."
+    },
+    {
+      "source": "tests/test_config.py::TestLoadConfig::test_missing_config_file_is_not_error",
+      "case": "test_missing_config_file_is_not_error",
+      "source_span": {
+        "start": 137,
+        "end": 141,
+        "sha256": "1063b0dc32a16b6277c8c7324cc5c9aa82d6950c08adb5c0e23fea879f532597"
+      },
+      "expected": [
+        true,
+        300
+      ],
+      "reason": "An explicitly missing file retains the Brave default entry and cache TTL."
+    },
+    {
+      "source": "tests/test_config.py::TestLoadConfig::test_env_var_global_settings",
+      "case": "test_env_var_global_settings",
+      "source_span": {
+        "start": 143,
+        "end": 159,
+        "sha256": "34b86c21d28f9e1f3f152d4fffc170a2411e82bb1322c6ece8772fec9575218d"
+      },
+      "expected": {
+        "input": "no-argument-default-file-absent",
+        "value": [
+          900,
+          "DEBUG",
+          [
+            "wikipedia",
+            "brave"
+          ],
+          [
+            "html",
+            "json"
+          ]
+        ]
+      },
+      "reason": "Global environment overrides apply the original TTL, log level, and ordered engine and format lists."
+    },
+    {
+      "source": "tests/test_config.py::TestLoadConfig::test_engine_api_key_from_env",
+      "case": "test_engine_api_key_from_env",
+      "source_span": {
+        "start": 161,
+        "end": 169,
+        "sha256": "78665ea2289a22f7aaf7faaf83d34ba5b05209e3ed24ac0e7173506bf57dcdde"
+      },
+      "expected": {
+        "input": "no-argument-default-file-absent",
+        "value": true
+      },
+      "reason": "The Brave key exactly matches the synthetic environment input."
+    },
+    {
+      "source": "tests/test_config.py::TestLoadConfig::test_huggingface_token_alias_from_env",
+      "case": "test_huggingface_token_alias_from_env",
+      "source_span": {
+        "start": 171,
+        "end": 178,
+        "sha256": "38d8f5054a88155c4edbde66a58bf87fecfe437614732fc50ba780a96662d371"
+      },
+      "expected": {
+        "input": "no-argument-default-file-absent",
+        "value": true
+      },
+      "reason": "HF_TOKEN alone sets the exact synthetic HuggingFace key."
+    },
+    {
+      "source": "tests/test_config.py::TestLoadConfig::test_censys_api_secret_from_env",
+      "case": "test_censys_api_secret_from_env",
+      "source_span": {
+        "start": 180,
+        "end": 188,
+        "sha256": "269e286d9116e1eddb2b5db4706560645c014216ac20603b096c785f62013083"
+      },
+      "expected": {
+        "input": "no-argument-default-file-absent",
+        "value": [
+          true,
+          true
+        ]
+      },
+      "reason": "The Censys configuration retains both exact synthetic credential values."
+    }
+  ]
+}
