@@ -244,9 +244,10 @@ as an external Cargo target; symlinks and overlapping paths are rejected.
 export SLOPSEARX_BUILD_RUN
 export CARGO_TARGET_DIR="$SLOPSEARX_BUILD_RUN/target"
 export CARGO_HOME="$SLOPSEARX_BUILD_RUN/cargo"
+export XDG_CACHE_HOME="$SLOPSEARX_BUILD_RUN/xdg-cache"
 export RUNNER_TEMP="$SLOPSEARX_BUILD_RUN/tmp"
 export SLOPSEARX_TEST_VALKEY_SERVER SLOPSEARX_TEST_VALKEY_SERVER_SHA256
-mkdir -p "$CARGO_TARGET_DIR" "$CARGO_HOME" "$RUNNER_TEMP"
+mkdir -p "$CARGO_TARGET_DIR" "$CARGO_HOME" "$XDG_CACHE_HOME" "$RUNNER_TEMP"
 export TMPDIR="$RUNNER_TEMP" TMP="$RUNNER_TEMP" TEMP="$RUNNER_TEMP"
 export GITHUB_SHA="$(git rev-parse HEAD)"
 bash scripts/tests/run-o05-http.sh
