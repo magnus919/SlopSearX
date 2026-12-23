@@ -6,8 +6,8 @@ use nix::{
 };
 use sha2::{Digest, Sha256};
 use std::{
-    fs::{File, Metadata},
-    io::{Read, Write},
+    fs::{self, File, Metadata},
+    io::{ErrorKind, Read, Write},
     os::{fd::AsFd, unix::fs::MetadataExt},
     path::{Component, Path},
     sync::atomic::{AtomicU64, Ordering},
@@ -324,6 +324,50 @@ pub(super) fn publish_receipt(root: &Path, name: &str, bytes: &[u8]) -> Result<b
     Ok(published)
 }
 
+fn retained_publication(path: &Path, bytes: &[u8], cap: usize) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(io_at("evidence publication destination unavailable", error)),
+        Ok(_) if read(path, Mode::Private, cap)? == bytes => Ok(true),
+        Ok(_) => Err("conflicting retained evidence publication".into()),
+    }
+}
+
+pub(super) fn check_publication(path: &Path, bytes: &[u8], cap: usize) -> Result<()> {
+    retained_publication(path, bytes, cap).map(|_| ())
+}
+
+pub(super) fn publish_exact(root: &Path, name: &str, bytes: &[u8], cap: usize) -> Result<()> {
+    let path = root.join(name);
+    let directory = private_directory(root)?;
+    if retained_publication(&path, bytes, cap)? {
+        return directory
+            .sync_all()
+            .map_err(|error| io_at("evidence receipt directory sync failed", error));
+    }
+    if !publish_receipt(root, name, bytes)? && read(&path, Mode::Private, cap)? != bytes {
+        return Err("conflicting retained evidence publication".into());
+    }
+    Ok(())
+}
+
+pub(super) fn ensure_private_output(path: &Path) -> Result<()> {
+    let parent = path.parent().ok_or("output has no parent")?;
+    let name = path.file_name().ok_or("output has no filename")?;
+    if parent.join(name).as_os_str() != path.as_os_str() {
+        return Err("output must use a canonical absolute path".into());
+    }
+    let parent = private_directory(parent)?;
+    match nix::sys::stat::mkdirat(&parent, name, nix::sys::stat::Mode::S_IRWXU) {
+        Ok(()) | Err(Errno::EEXIST) => {}
+        Err(error) => return Err(format!("evidence output directory create failed: {error}")),
+    }
+    private_directory(path)?;
+    parent
+        .sync_all()
+        .map_err(|error| io_at("evidence output parent sync failed", error))
+}
+
 pub(super) fn fresh_output(path: &Path) -> Result<()> {
     let parent = path.parent().ok_or("output has no parent")?;
     let name = path.file_name().ok_or("output has no filename")?;
@@ -346,6 +390,27 @@ pub(super) fn open_image(path: &Path, limit: u64) -> Result<(File, Metadata)> {
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::DirBuilderExt, sync::Barrier, thread};
+
+    #[test]
+    fn exact_retained_publication_does_not_need_a_staging_file() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("o08-retained-{}-{nonce}", std::process::id()));
+        fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+        // A 255-byte Linux filename is valid, but the same name with the staging
+        // prefix and suffix exceeds NAME_MAX.
+        let name = "r".repeat(255);
+        let raw = b"synthetic-receipt";
+        write_new(&root, &name, raw).unwrap();
+        assert!(publish_receipt(&root, &name, raw).is_err());
+        publish_exact(&root, &name, raw, 128).unwrap();
+        assert!(publish_exact(&root, &name, b"conflict", 128).is_err());
+        assert_eq!(read(&root.join(&name), Mode::Private, 128).unwrap(), raw);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn simultaneous_synced_receipts_publish_one_stable_inode() {

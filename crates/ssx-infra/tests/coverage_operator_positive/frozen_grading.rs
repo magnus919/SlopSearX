@@ -1,6 +1,6 @@
 //! Grade the same synthetic frozen stage whose signed controller consumes the reference receipt.
 use super::{native_evaluation::pin, *};
-use std::process::Stdio;
+use std::{os::unix::fs::MetadataExt, process::Stdio};
 
 const EVIDENCE_BINARY: &str = env!("CARGO_BIN_EXE_ssx-coverage-evidence");
 
@@ -75,13 +75,26 @@ fn tool_policy() -> Value {
         "config_tool_controls":{"web_search":"disabled","tools.view_image":false}})
 }
 
-fn grade(
+struct GradeBatch {
+    phase: &'static str,
+    area: PathBuf,
+    calls: Vec<Value>,
+    output: PathBuf,
+    grant: Value,
+}
+
+pub(super) struct ReferenceGrade {
+    batch: GradeBatch,
+    receipt: Value,
+}
+
+fn start_grade(
     issuer: &custodian::FixtureCustodian,
     area: &Path,
-    phase: &str,
+    phase: &'static str,
     subject: &Path,
     reference: Value,
-) -> Value {
+) -> GradeBatch {
     let prepared = area.join("packets");
     let manifest_doc = if phase == "references" {
         prepared.join("preassessment-manifest.json")
@@ -206,11 +219,131 @@ fn grade(
     assert!(
         errors
             .iter()
-            .any(|error| error.contains("conflicting retained frozen grader receipt")),
+            .any(|error| error.contains("conflicting retained evidence publication")),
         "{errors:?}"
     );
-    let terminal_path = checkpoint.join("verified-results/verified-results-index.json");
+    assert_eq!(fs::read(wire).unwrap(), initial_wire);
+    GradeBatch {
+        phase,
+        area: area.to_path_buf(),
+        calls,
+        output: output.to_path_buf(),
+        grant,
+    }
+}
+
+fn check_grade_recovery(
+    issuer: &custodian::FixtureCustodian,
+    batch: GradeBatch,
+    published: Option<Value>,
+) -> Value {
+    let GradeBatch {
+        phase,
+        area,
+        calls,
+        output,
+        grant,
+    } = batch;
+    let output = output.as_path();
+    let checkpoint = area.join("checkpoint");
+    let controller = issuer.controller.as_ref().unwrap();
+    let wire = issuer.wire.join("wire.jsonl");
+    let initial_wire = fs::read(&wire).unwrap();
+    let result_path = output.join("batch-results.json");
+    let verified = checkpoint.join("verified-results");
+    let terminal_path = verified.join("verified-results-index.json");
     let completed_path = output.join("completed.json");
+    let resume = || controller.resume_grader_command(output, &grant);
+    let sealed_path = issuer.root_for("lease_root").join(format!(
+        "o08-frozen-grader-{}-{phase}.json.sealed",
+        issuer.stage()
+    ));
+    if let Some(receipt) = &published {
+        // Recreate interrupted publication after the measured controller consumed
+        // the reference grade, using the same immutable child evidence.
+        assert_eq!(&json_at(&result_path), receipt);
+        assert_eq!(
+            fs::read(&result_path).unwrap(),
+            fs::read(&sealed_path).unwrap()
+        );
+        assert_eq!(pin(&terminal_path)["sha256"], receipt["terminal_sha256"]);
+        assert_eq!(pin(&completed_path)["sha256"], receipt["completed_sha256"]);
+        fs::remove_dir_all(&verified).unwrap();
+        fs::remove_file(&completed_path).unwrap();
+        fs::remove_file(&result_path).unwrap();
+        fs::remove_file(&sealed_path).unwrap();
+        write_private(&result_path, b"{}");
+    }
+    assert!(!completed_path.exists() && !terminal_path.exists());
+    assert!(!resume().output().unwrap().status.success());
+    fs::remove_file(&result_path).unwrap();
+    let last_call = calls.last().unwrap()["packet_id"].as_str().unwrap();
+    let marker = output.join(last_call).join("result.json");
+    let saved_marker = marker.with_extension("withheld");
+    fs::rename(&marker, &saved_marker).unwrap();
+    assert!(!resume().output().unwrap().status.success());
+    assert!(!completed_path.exists() && !terminal_path.exists() && !result_path.exists());
+    write_private(&marker, b"{}");
+    assert!(!resume().output().unwrap().status.success());
+    assert!(!completed_path.exists() && !terminal_path.exists() && !result_path.exists());
+    fs::remove_file(&marker).unwrap();
+    fs::rename(saved_marker, &marker).unwrap();
+
+    let marker_identity = fs::metadata(&marker).unwrap();
+    let spawn_resume = || {
+        resume()
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let first_resume = spawn_resume();
+    let second_resume = spawn_resume();
+    let first_resume = first_resume.wait_with_output().unwrap();
+    let second_resume = second_resume.wait_with_output().unwrap();
+    assert!(
+        first_resume.status.success() && second_resume.status.success(),
+        "{first_resume:?}; {second_resume:?}"
+    );
+    assert_eq!(first_resume.stdout, second_resume.stdout);
+    assert_eq!(
+        fs::metadata(&marker).unwrap().modified().unwrap(),
+        marker_identity.modified().unwrap()
+    );
+    assert_eq!(fs::read(&wire).unwrap(), initial_wire);
+
+    // Simulate a restart after the descriptor and a prefix of the archive survived.
+    // The final response copy and every later publication are missing.
+    let verified = terminal_path.parent().unwrap();
+    let retained_path = verified.join(format!(
+        "{}.transcript.json",
+        calls[0]["packet_id"].as_str().unwrap()
+    ));
+    let retained_inode = fs::metadata(&retained_path).unwrap().ino();
+    let missing_path = verified.join(format!("{last_call}.response.json"));
+    let missing_bytes = fs::read(&missing_path).unwrap();
+    let terminal_bytes = fs::read(&terminal_path).unwrap();
+    fs::remove_file(&missing_path).unwrap();
+    fs::remove_file(verified.join("closed-outputs.json")).unwrap();
+    fs::remove_file(verified.join("grade-closure-receipt.json")).unwrap();
+    if phase == "references" {
+        fs::remove_file(verified.join("closed-source-outputs.json")).unwrap();
+    }
+    fs::remove_file(&terminal_path).unwrap();
+    fs::remove_file(&result_path).unwrap();
+    fs::remove_file(&sealed_path).unwrap();
+
+    let resumed = resume().output().unwrap();
+    assert!(resumed.status.success(), "{resumed:?}");
+    assert_eq!(resumed.stdout, first_resume.stdout);
+    assert_eq!(fs::metadata(&retained_path).unwrap().ino(), retained_inode);
+    assert_eq!(fs::read(&missing_path).unwrap(), missing_bytes);
+    assert_eq!(fs::read(&terminal_path).unwrap(), terminal_bytes);
+    assert_eq!(fs::read(&wire).unwrap(), initial_wire);
+
+    fs::remove_file(&result_path).unwrap();
+    fs::remove_file(&sealed_path).unwrap();
+    write_private(&result_path, b"{}");
     let completed_pin = pin(&completed_path);
     let terminal_pin = pin(&terminal_path);
     let recovery = || {
@@ -221,10 +354,6 @@ fn grade(
             terminal_pin["sha256"].as_str().unwrap(),
         )
     };
-    let sealed_path = issuer.root_for("lease_root").join(format!(
-        "o08-frozen-grader-{}-{phase}.json.sealed",
-        issuer.stage()
-    ));
     assert!(!recovery().output().unwrap().status.success());
     assert!(
         !sealed_path.exists(),
@@ -294,12 +423,18 @@ fn grade(
     assert_eq!(fs::read(&sealed_path).unwrap(), result_bytes);
     assert_eq!(fs::read(abandoned).unwrap(), b"{");
     let receipt = json_at(&result_path);
+    if let Some(published) = published {
+        assert_eq!(receipt, published);
+        assert_eq!(result_bytes, canonical(&published));
+        assert_eq!(pin(&terminal_path)["sha256"], receipt["terminal_sha256"]);
+        assert_eq!(pin(&completed_path)["sha256"], receipt["completed_sha256"]);
+    }
     assert_eq!(receipt["accounting"]["synthetic_dispatched"], calls.len());
     assert_eq!(receipt["accounting"]["synthetic_settled"], calls.len());
     assert_eq!(receipt["accounting"]["external_provider_calls"], 0);
     let archive_pin = pin(&output.join("batch-results.json"));
     let receipt_pin = archive_pin["sha256"].as_str().unwrap();
-    fs::remove_dir_all(call_root).unwrap();
+    fs::remove_dir_all(area.join("peer-inputs")).unwrap();
     for call in &calls {
         fs::remove_dir_all(output.join(call["packet_id"].as_str().unwrap())).unwrap();
     }
@@ -459,7 +594,7 @@ fn proof_root() -> PathBuf {
     PathBuf::from(std::env::var_os("SSX_O07_EVIDENCE").unwrap()).join("O08-frozen-grading")
 }
 
-pub(super) fn reference(issuer: &custodian::FixtureCustodian) -> Vec<u8> {
+pub(super) fn reference(issuer: &custodian::FixtureCustodian) -> (Vec<u8>, ReferenceGrade) {
     let root = issuer.root.join("frozen-grading");
     let area = root.join("references");
     private_tree(&area);
@@ -521,13 +656,34 @@ pub(super) fn reference(issuer: &custodian::FixtureCustodian) -> Vec<u8> {
     let request = issuer
         .stage_root()
         .join("authority-requests/reference-closure.request.json");
-    let receipt = grade(issuer, &area, "references", &request, Value::Null);
+    let wire = issuer.wire.join("wire.jsonl");
+    let initial_wire = fs::read(&wire).unwrap();
+    let batch = start_grade(issuer, &area, "references", &request, Value::Null);
+    let verified = batch.area.join("checkpoint/verified-results");
+    assert!(!verified.join("verified-results-index.json").exists());
+    assert!(!batch.output.join("completed.json").exists());
+    fs::remove_file(batch.output.join("batch-results.json")).unwrap();
+    let receipt = accepted_process(
+        &mut issuer
+            .controller
+            .as_ref()
+            .unwrap()
+            .resume_grader_command(&batch.output, &batch.grant),
+        "recover reference grade for the live controller",
+    );
+    assert_eq!(fs::read(wire).unwrap(), initial_wire);
+    let bytes = fs::read(verified.join("grade-closure-receipt.json")).unwrap();
+    assert_eq!(receipt["grade_closure_sha256"], sha256(&bytes));
+    (bytes, ReferenceGrade { batch, receipt })
+}
+
+pub(super) fn check_reference_recovery(
+    issuer: &custodian::FixtureCustodian,
+    grade: ReferenceGrade,
+) {
+    let receipt = check_grade_recovery(issuer, grade.batch, Some(grade.receipt));
     private_tree(&proof_root());
     put(&proof_root().join("reference-batch.json"), &receipt);
-    let bytes =
-        fs::read(area.join("checkpoint/verified-results/grade-closure-receipt.json")).unwrap();
-    assert_eq!(receipt["grade_closure_sha256"], sha256(&bytes));
-    bytes
 }
 
 pub(super) fn answers(issuer: &custodian::FixtureCustodian) {
@@ -591,7 +747,8 @@ pub(super) fn answers(issuer: &custodian::FixtureCustodian) {
         }),
     );
     invoke("prepare-answer-packets", &setup, &area.join("packets"));
-    let receipt = grade(issuer, &area, "answers", &terminal, reference);
+    let batch = start_grade(issuer, &area, "answers", &terminal, reference);
+    let receipt = check_grade_recovery(issuer, batch, None);
     assert_eq!(receipt["accounting"]["synthetic_settled"], 32);
     put(&proof_root().join("answer-batch.json"), &receipt);
 }

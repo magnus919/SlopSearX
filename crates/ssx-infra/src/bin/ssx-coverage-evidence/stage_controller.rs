@@ -782,6 +782,7 @@ pub(super) async fn dispatch(verb: &str, flags: &BTreeMap<&OsStr, &OsStr>) -> Re
         | ("verify-frozen-stage", 10)
         | ("run-frozen-grader", 7)
         | ("verify-frozen-grader", 8)
+        | ("resume-frozen-grader", 7)
         | ("recover-frozen-grader", 9) => {}
         _ => return Err("unexpected frozen-stage arguments".into()),
     }
@@ -793,7 +794,10 @@ pub(super) async fn dispatch(verb: &str, flags: &BTreeMap<&OsStr, &OsStr>) -> Re
     .await?;
     if matches!(
         verb,
-        "run-frozen-grader" | "verify-frozen-grader" | "recover-frozen-grader"
+        "run-frozen-grader"
+            | "verify-frozen-grader"
+            | "recover-frozen-grader"
+            | "resume-frozen-grader"
     ) {
         use crate::evaluation::frozen_grader::BatchMode;
         let digest = |flag| -> Result<&str> {
@@ -804,6 +808,7 @@ pub(super) async fn dispatch(verb: &str, flags: &BTreeMap<&OsStr, &OsStr>) -> Re
         };
         let mode = match verb {
             "verify-frozen-grader" => BatchMode::Verify(digest("--results-sha256")?),
+            "resume-frozen-grader" => BatchMode::Resume,
             "recover-frozen-grader" => BatchMode::Recover {
                 completed: digest("--completed-sha256")?,
                 terminal: digest("--terminal-sha256")?,
