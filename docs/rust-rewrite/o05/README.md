@@ -224,30 +224,49 @@ packet by exact digest.
 
 ## Running the scoped gate
 
-Use the pinned Rust toolchain, disposable Valkey, and
-[registered build and temp roots](../../RUST_BUILD_FOOTPRINT.md). Provide an explicit
-tool PATH without Python or PyPy, with the Rust build tools and Git needed
-by the host. The O05 transport fixtures require an inherited OS network
-boundary that denies IPv4 and IPv6 outside loopback. The selected W10
-protocol case uses TLS and Valkey without launching a browser. The full W10 gate still uses the lock-matched browser
-client described in the [W10 handoff](../w10/README.md).
+Run [`scripts/tests/run-o05-http.sh`](../../../scripts/tests/run-o05-http.sh)
+from a clean checkout at the exact revision to test. This is the wrapper
+used by the x64 Foundation runtime. It requires Linux x86-64 with
+`/usr/bin/bwrap` and unprivileged user namespaces, the pinned Rust toolchain
+and build tools, Git, `jq`, and the disposable Valkey executable and its
+build digest from the [Foundation runtime setup](../../../.github/workflows/rust.yml).
+Set `SLOPSEARX_TEST_VALKEY_SERVER` to the executable's absolute path outside
+`/tmp`, and `SLOPSEARX_TEST_VALKEY_SERVER_SHA256` to its recorded SHA-256.
+Use a dedicated Cargo cache without credentials and
+[registered build and temp roots](../../RUST_BUILD_FOOTPRINT.md) outside the
+checkout and `/tmp`.
 
-```sh
+```bash
 : "${SLOPSEARX_BUILD_RUN:?Set the registered absolute build root}"
+: "${SLOPSEARX_TEST_VALKEY_SERVER:?Set the absolute path to the pinned test binary}"
+: "${SLOPSEARX_TEST_VALKEY_SERVER_SHA256:?Set the pinned test binary digest}"
 export CARGO_TARGET_DIR="$SLOPSEARX_BUILD_RUN/target"
-export SLOPSEARX_TEST_TEMP_ROOT="$SLOPSEARX_BUILD_RUN/tmp"
-mkdir -p "$SLOPSEARX_TEST_TEMP_ROOT"
-cargo test --locked -p xtask o05::tests::
-# Run the gate inside the isolated filesystem described below.
-cargo xtask check O05 --output "$SLOPSEARX_BUILD_RUN/O05.json"
+export CARGO_HOME="$SLOPSEARX_BUILD_RUN/cargo"
+export RUNNER_TEMP="$SLOPSEARX_BUILD_RUN/tmp"
+export SLOPSEARX_TEST_VALKEY_SERVER SLOPSEARX_TEST_VALKEY_SERVER_SHA256
+mkdir -p "$CARGO_TARGET_DIR" "$CARGO_HOME" "$RUNNER_TEMP"
+export TMPDIR="$RUNNER_TEMP" TMP="$RUNNER_TEMP" TEMP="$RUNNER_TEMP"
+export GITHUB_SHA="$(git rev-parse HEAD)"
+bash scripts/tests/run-o05-http.sh
 ```
+
+The wrapper supplies the Python-free tool path and a network namespace.
+It sets `SLOPSEARX_TEST_TEMP_ROOT` and `SSX_O05_CONFIG_DEFAULT_DIR` inside the
+namespace and bind-mounts its disposable fixture directory at `/etc/slopsearx`.
+Do not create that mount or write a configuration file in the host's `/etc`.
+Do not run bare `cargo xtask check O05` on the host. The selected W10 protocol
+case uses TLS and Valkey without a browser; the full W10 gate still uses the
+lock-matched browser client described in the [W10 handoff](../w10/README.md).
 
 A successful scoped execution produces `o05-executed-native-http-replacements`,
 `o05-executed-native-merger`, `o05-executed-native-config`, and
 `o05-executed-native-replacement`. The receipts include the exact case
 identities and SHA-256 hashes of the native server and test executables. O05 revalidates the Python test inventory, source identities and
 the shared source snapshot after execution before publishing that receipt.
-The check returns a nonzero exit while the closure-blocking
+The wrapper verifies the expected incomplete terminal in
+`$CARGO_TARGET_DIR/rust-evidence/O05.json` and succeeds only if the scoped
+replacements passed. Use a fresh run directory so there is no receipt from
+an earlier run. The inner check returns nonzero while the closure-blocking
 items in `o05-coverage-reconciliation` remain. A missing Valkey prerequisite,
 changed source inventory, detected interpreter, build failure or missing test
 completion produces its own failure before the gate issues successful replacement evidence.

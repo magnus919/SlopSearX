@@ -49,8 +49,10 @@ cargo_home="$(realpath "${CARGO_HOME:-$HOME/.cargo}")"
 rustup_home="$(realpath "${RUSTUP_HOME:-$HOME/.rustup}")"
 test ! -e "$cargo_home/credentials"
 test ! -e "$cargo_home/credentials.toml"
-target="$(realpath target)"
-evidence="target/rust-evidence/O05.json"
+target_dir="${CARGO_TARGET_DIR:-target}"
+target="$(realpath -- "$target_dir")"
+test -d "$target"
+evidence="$target_dir/rust-evidence/O05.json"
 test ! -e "$evidence"
 status=0
 /usr/bin/bwrap --unshare-user --unshare-net --unshare-pid --disable-userns     --cap-drop ALL --new-session --die-with-parent --ro-bind / /     --proc /proc --dev /dev --bind "$run" /tmp     --bind "$cargo_home" "$cargo_home" --bind "$target" "$target" --chdir "$PWD"     --clearenv --setenv HOME /tmp/home --setenv LANG C.UTF-8 \
