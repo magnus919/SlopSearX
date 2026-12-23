@@ -8,6 +8,127 @@ use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 
 const EVIDENCE_BINARY: &str = env!("CARGO_BIN_EXE_ssx-coverage-evidence");
 
+const FAILURE_RECEIPT: &str = "unsealed-failure.json";
+const FAILURE_RECEIPT_LIMIT: u64 = 4096;
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnsealedFailure {
+    reason: String,
+    reaped: bool,
+}
+
+fn read_unsealed_failure(bundle: &Path) -> Option<UnsealedFailure> {
+    use std::io::Read as _;
+
+    // This is a private fixture diagnostic, not a source of recovery authority.
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
+        .open(bundle.join(FAILURE_RECEIPT))
+        .ok()?;
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() || metadata.permissions().mode() & 0o7777 != 0o600 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(FAILURE_RECEIPT_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > FAILURE_RECEIPT_LIMIT {
+        return None;
+    }
+    serde_json::from_slice(&bytes).ok()
+}
+
+pub(super) fn failure_message(bundle: &Path, context: &str) -> String {
+    let (category, reaped) = match read_unsealed_failure(bundle) {
+        Some(failure) => {
+            let category = match failure.reason.as_str() {
+                "native stage timed out" => "stage-timeout",
+                "frozen-stage reservation outside its dispatch window"
+                | "frozen collection dispatch window closed"
+                | "frozen collection finalization window closed"
+                | "frozen collection stage clock expired or inconsistent" => "stage-window",
+                "frozen collection clock origin mismatch"
+                | "frozen collection clock origin unavailable"
+                | "frozen collection monotonic clock unavailable" => "stage-clock",
+                "unsealed native operator terminal" => "unsealed-terminal",
+                "cannot poll native operator" | "native stage child wait failed" => "child-wait",
+                "native stage stdout unavailable"
+                | "native stage terminal stdout unreadable"
+                | "native stage terminal exceeds byte limit" => "terminal-output",
+                "invalid or substituted native authority request"
+                | "cannot inspect independent phase approval"
+                | "independent approval does not authorize this exact ordered phase and artifact set"
+                | "reference approval differs from the sealed grader handoff"
+                | "cannot inspect frozen reference grader claim" => "phase-approval",
+                "operator PID unavailable"
+                | "operator process is not the launched child"
+                | "operator executable inode or mount differs from the pinned image"
+                | "running operator image measurement failed"
+                | "running operator image digest differs from the pinned image" => "running-image",
+                _ => "unknown",
+            };
+            (category, if failure.reaped { "true" } else { "false" })
+        }
+        None => ("unknown", "unknown"),
+    };
+    format!("{context}: frozen controller failure category={category} reaped={reaped}")
+}
+
+pub(super) fn check_failure_diagnostics() {
+    let scratch = Scratch::new();
+    fs::set_permissions(&scratch.0, fs::Permissions::from_mode(0o700)).unwrap();
+    let receipt = scratch.0.join(FAILURE_RECEIPT);
+    let waiting = "no reference-closure request";
+    let terminal = "synthetic answer execution failed";
+    let unavailable =
+        "no reference-closure request: frozen controller failure category=unknown reaped=unknown";
+    assert_eq!(failure_message(&scratch.0, waiting), unavailable);
+
+    for (bytes, expected) in [
+        (
+            br#"{"reason":"native stage timed out","reaped":true}"#.as_slice(),
+            "synthetic answer execution failed: frozen controller failure category=stage-timeout reaped=true",
+        ),
+        (
+            br#"{"reason":"unsealed native operator terminal","reaped":false}"#.as_slice(),
+            "synthetic answer execution failed: frozen controller failure category=unsealed-terminal reaped=false",
+        ),
+        (
+            br#"{"reason":"native stage timed out: /private/detail\ncredential=do-not-print","reaped":true}"#
+                .as_slice(),
+            "synthetic answer execution failed: frozen controller failure category=unknown reaped=true",
+        ),
+    ] {
+        write_private(&receipt, bytes);
+        assert_eq!(failure_message(&scratch.0, terminal), expected);
+        assert_eq!(fs::read(&receipt).unwrap(), bytes);
+        fs::remove_file(&receipt).unwrap();
+    }
+
+    for bytes in [
+        br#"{"reason":"native stage timed out","reaped":"true"}"#.to_vec(),
+        [
+            br#"{"reason":"native stage timed out","reaped":true}"#.as_slice(),
+            &vec![b' '; FAILURE_RECEIPT_LIMIT as usize],
+        ]
+        .concat(),
+    ] {
+        write_private(&receipt, &bytes);
+        assert_eq!(failure_message(&scratch.0, waiting), unavailable);
+        fs::remove_file(&receipt).unwrap();
+    }
+    let other = scratch.0.join("other.json");
+    write_private(
+        &other,
+        br#"{"reason":"native stage timed out","reaped":true}"#,
+    );
+    std::os::unix::fs::symlink(&other, &receipt).unwrap();
+    assert_eq!(failure_message(&scratch.0, waiting), unavailable);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Case {
     Complete,
@@ -141,6 +262,12 @@ impl Controller {
         if let Some(pin) = receipt {
             command.args(["--results-sha256", pin]);
         }
+        command
+    }
+
+    pub(super) fn resume_grader_command(&self, output: &Path, grant: &Value) -> Command {
+        let mut command = self.base_command("resume-frozen-grader", output);
+        add_pin(&mut command, "grant", grant);
         command
     }
 

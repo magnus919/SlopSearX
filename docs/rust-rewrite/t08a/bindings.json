@@ -61,7 +61,7 @@
     {
       "path": ".github/workflows/rust-cli.yml",
       "bytes": 1310,
-      "sha256": "81fbfc99224535de220cc23bcafa9a1e3c8c95e34e5ec98b29f2adac03af0ae0",
+      "sha256": "b1e5c2b59e38319890506dd08bc42e0047cbf7dcef70e0bc37b10182ce3ab2b3",
       "mode": 420,
       "unix_modes": [
         420
@@ -69,8 +69,8 @@
     },
     {
       "path": ".github/workflows/rust.yml",
-      "bytes": 82167,
-      "sha256": "33d3662851d3adc5dfb22ebca972fa4fd4b360a89f302322d39bd7e97a649990",
+      "bytes": 82246,
+      "sha256": "879f091905b85d831a9f8d3d37577a71d550603375fae2830e513431f9edca99",
       "mode": 420,
       "unix_modes": [
         420
@@ -411,8 +411,8 @@
     },
     {
       "path": "crates/xtask/src/o02_image_gate_successor.rs",
-      "bytes": 95056,
-      "sha256": "e0f8174b1769ee87f3bcfda5a0f46e14429838a08141d2fa2ac09134d0d0f2fe",
+      "bytes": 98935,
+      "sha256": "21473dd1a45a35fc7f4aeded3fc5390a57983620ee6a10dde83c5646f3b17b6d",
       "mode": 420,
       "unix_modes": [
         420
@@ -600,8 +600,8 @@
     },
     {
       "path": "docs/rust-rewrite/a04/source-amendments/scoped-successor.rs",
-      "bytes": 81686,
-      "sha256": "bb7bc9e48086678925914a41f844eb981670436455b1ea3c6e4a4fb7cd36aebf",
+      "bytes": 82270,
+      "sha256": "48ecea7b283b3a2f800aab2715c81c24a4c8cef95509752b8122043e2eb68c98",
       "mode": 420,
       "unix_modes": [
         420
@@ -681,8 +681,8 @@
     },
     {
       "path": "docs/rust-rewrite/ci/gates.json",
-      "bytes": 306038,
-      "sha256": "dd23fb10925865474581d7ac91e8c20056953ae83ea724e9cc1ef25b37cb7b50",
+      "bytes": 306418,
+      "sha256": "a45835b4711461ca15e6e65336ca5c1fe2fd06c774b30d364665466759b70f92",
       "mode": 420,
       "unix_modes": [
         420
@@ -3987,6 +3987,15 @@
       "path": "docs/rust-rewrite/a11/brave-news-shared-reader-afterimage.json",
       "bytes": 1488,
       "sha256": "20226940fdfa377cc5ea9fb83f03744c1e340ee40be5798d5714105b23d2b1bc",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ]
+    },
+    {
+      "path": "docs/rust-rewrite/a04/source-amendments/brave-news-a04-replay-afterimage.json",
+      "bytes": 829,
+      "sha256": "27842b80c303e92144433e0cbeca648156581a531855ec207892dc5526d523bb",
       "mode": 420,
       "unix_modes": [
         420

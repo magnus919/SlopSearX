@@ -26,6 +26,7 @@ pub(super) struct FixtureCustodian {
     pub(super) config_pin: String,
     pub(super) active: Option<Value>,
     pub(super) controller: Option<frozen_settlement::Controller>,
+    pub(super) reference_grade: Option<frozen_grading::ReferenceGrade>,
 }
 
 impl FixtureCustodian {
@@ -91,11 +92,21 @@ impl FixtureCustodian {
                 if let Ok(bytes) = fs::read(&request_path) {
                     break bytes;
                 }
-                assert!(
-                    child.try_wait().unwrap().is_none() && Instant::now() < deadline,
-                    "no {scope} request: {}",
-                    fs::read_to_string(stderr).unwrap()
-                );
+                if child.try_wait().unwrap().is_some() || Instant::now() >= deadline {
+                    if let Some(controller) = &self.controller {
+                        panic!(
+                            "{}",
+                            frozen_settlement::failure_message(
+                                &controller.bundle,
+                                &format!("no {scope} request"),
+                            )
+                        );
+                    }
+                    panic!(
+                        "no {scope} request: {}",
+                        fs::read_to_string(stderr).unwrap()
+                    );
+                }
                 std::thread::sleep(Duration::from_millis(20));
             };
             let request: Value = serde_json::from_slice(&bytes).unwrap();
@@ -384,7 +395,7 @@ impl FixtureCustodian {
         ])
     }
 
-    fn reference(&self, dir: &Path, bindings: &Value) -> BTreeMap<&'static str, String> {
+    fn reference(&mut self, dir: &Path, bindings: &Value) -> BTreeMap<&'static str, String> {
         let capture = self
             .root_for("capture_receipts")
             .join(self.stage())
@@ -406,7 +417,9 @@ impl FixtureCustodian {
             .as_ref()
             .is_some_and(|run| run.case == frozen_settlement::Case::Grader)
         {
-            frozen_grading::reference(self)
+            let (receipt, grade) = frozen_grading::reference(self);
+            assert!(self.reference_grade.replace(grade).is_none());
+            receipt
         } else if self.o08_evidence.is_some() {
             native_evaluation::reference(self)
         } else {

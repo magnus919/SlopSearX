@@ -803,7 +803,7 @@
               },
               "if": "github.event_name == 'push'",
               "name": "Push tested architecture image",
-              "run": "docker push \"$IMAGE_REF\"\nmkdir -p digests\ndocker inspect --format '{{index .RepoDigests 0}}' \"$IMAGE_REF\" > \"digests/${{ matrix.arch }}\"\n"
+              "run": "log=$(mktemp)\ntrap 'rm -f \"$log\"' EXIT\nif docker push \"$IMAGE_REF\" >\"$log\" 2>&1; then\n  cat \"$log\"\nelse\n  status=$?\n  cat \"$log\"\n  if ! grep -Fxq 'unknown blob' \"$log\"; then\n    exit \"$status\"\n  fi\n  # Reuse the tested local image instead of rerunning the build.\n  echo 'Registry reported an unknown blob; retrying the same image once.'\n  sleep 2\n  docker push \"$IMAGE_REF\"\nfi\nmkdir -p digests\ndocker inspect --format '{{index .RepoDigests 0}}' \"$IMAGE_REF\" > \"digests/${{ matrix.arch }}\"\n"
             },
             {
               "if": "github.event_name == 'push'",
@@ -3907,18 +3907,18 @@
               "run": "cargo xtask check O03 --output target/rust-evidence/O03.json"
             },
             {
-              "name": "Native bounded observability and supervision evidence",
-              "run": "cargo xtask check O01 --output target/rust-evidence/O01.json",
-              "env": {
-                "SLOPSEARX_TEST_VALKEY_SERVER": "${{ runner.temp }}/ssx-valkey/bin/valkey-server"
-              }
-            },
-            {
               "name": "Retire completed x64 workspace build outputs for W10",
               "id": "w10_storage",
               "if": "runner.arch == 'X64'",
               "shell": "bash",
               "run": "bash scripts/tests/retire-w10-workspace-build.sh retire"
+            },
+            {
+              "name": "Native bounded observability and supervision evidence",
+              "run": "cargo xtask check O01 --output target/rust-evidence/O01.json",
+              "env": {
+                "SLOPSEARX_TEST_VALKEY_SERVER": "${{ runner.temp }}/ssx-valkey/bin/valkey-server"
+              }
             },
             {
               "name": "Native pooled HTTP session evidence",
@@ -4192,7 +4192,7 @@
                   "target": "aarch64-unknown-linux-gnu"
                 },
                 {
-                  "runner": "macos-15",
+                  "runner": "macos-26",
                   "target": "aarch64-apple-darwin"
                 }
               ]

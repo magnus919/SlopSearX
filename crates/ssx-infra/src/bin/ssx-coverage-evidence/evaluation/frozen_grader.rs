@@ -48,6 +48,7 @@ pub(crate) struct Authority<'a> {
 
 pub(crate) enum BatchMode<'a> {
     Run,
+    Resume,
     Verify(&'a str),
     Recover {
         completed: &'a str,
@@ -440,7 +441,6 @@ impl<'a> Prepared<'a> {
         )?;
         let intents = output.join("intents");
         custody::fresh_output(&intents)?;
-        let mut completed = Vec::with_capacity(self.calls.len());
         for (row, call) in self.calls.iter().zip(&self.grant.calls) {
             let remaining = self
                 .authority
@@ -452,9 +452,8 @@ impl<'a> Prepared<'a> {
             let packet = self.packet(row, call)?;
             let expected = self.expected(&packet, call)?;
             let child_dir = output.join(id);
-            let response_path = pin_json(&call.response.path, &call.response.sha256);
             custody::write_new(&intents, &format!("{id}.json"), &self.intent(row, call)?)?;
-            let result = synthetic_host::run(
+            synthetic_host::run(
                 synthetic_host::Fixture::complete(
                     serde_json::from_value(expected.clone())
                         .map_err(|_| "invalid frozen grader expectations")?,
@@ -469,21 +468,117 @@ impl<'a> Prepared<'a> {
                 &child_dir,
             )
             .await?;
-            completed.push(json!({"expected":expected,"response":response_path,
-                "transcript":pin_json(&child_dir.join("transcript.json"), sha(&result["transcript_sha256"])?)}));
+        }
+        self.resume(output)
+    }
+
+    fn resume(&self, output: &Path) -> Result<Value> {
+        let binding = self.recovery_binding(output)?;
+        for (path, bytes) in [
+            (
+                self.authority.lease_root.join(&self.name),
+                self.claim.as_slice(),
+            ),
+            (output.join("dispatch-claim.json"), self.claim.as_slice()),
+            (
+                self.authority
+                    .lease_root
+                    .join(format!("{}.bundle", self.name)),
+                binding.as_slice(),
+            ),
+        ] {
+            custody::pinned(&path, &digest(bytes), custody::Mode::Private, LIMIT)?;
+        }
+        let mut completed = Vec::with_capacity(self.calls.len());
+        for (row, call) in self.calls.iter().zip(&self.grant.calls) {
+            let id = &call.packet_id;
+            let child = output.join(id);
+            custody::pinned(
+                &output.join("intents").join(format!("{id}.json")),
+                &digest(&self.intent(row, call)?),
+                custody::Mode::Private,
+                LIMIT,
+            )?;
+            let packet = self.packet(row, call)?;
+            let expected_json = self.expected(&packet, call)?;
+            let expected = serde_json::from_value(expected_json.clone())
+                .map_err(|_| "invalid frozen grader expectations")?;
+            custody::pinned(
+                &child.join("dispatch-claim.json"),
+                &digest(&synthetic_host::claim(&expected, &packet)?),
+                custody::Mode::Private,
+                LIMIT,
+            )?;
+            let result = custody::read(&child.join("result.json"), custody::Mode::Private, LIMIT)?;
+            let marker = canonical_document(&result)?;
+            let transcript_pin = sha(&marker["transcript_sha256"])?;
+            let transcript_path = child.join("transcript.json");
+            let transcript = custody::pinned(
+                &transcript_path,
+                transcript_pin,
+                custody::Mode::Private,
+                host::TRANSCRIPT_CAP,
+            )?;
+            let response = call.response.read(host::RESPONSE_CAP)?;
+            let verified = host::verify(
+                &transcript,
+                &packet.read(host::PACKET_CAP)?,
+                &response,
+                &expected,
+            )?;
+            if verified["host_reported_provider"] != "synthetic-host"
+                || canonical(&verified)? != result
+            {
+                return Err("synthetic child result differs from retained evidence".into());
+            }
+            completed.push(json!({
+                "expected": expected_json,
+                "response": pin_json(&call.response.path, &call.response.sha256),
+                "transcript": pin_json(&transcript_path, transcript_pin),
+            }));
         }
         let completed = canonical(&json!({
             "schema":"slopsearx-o08-native-grader-results-input/1",
             "queue":pin_json(&self.grant.queue.path, &self.grant.queue.sha256),"calls":completed,
             "close_reference":self.grant.phase=="references","close_answer":self.grant.reference,
         }))?;
-        custody::write_new(output, "completed.json", &completed)?;
-        let result = checkpoint::seal(
+        let (result, publications) = checkpoint::plan(
             serde_json::from_value(canonical_document(&completed)?)
                 .map_err(|_| "frozen grader completion descriptor is invalid")?,
         )?;
         let receipt = self.receipt(&result, &digest(&completed))?;
-        self.publish(output, &receipt)?;
+        let receipt_bytes = canonical(&receipt)?;
+        let sealed = format!("{}.sealed", self.name);
+        let verified = self.queue_root.join("verified-results");
+        // Validate every destination before writing any of them. Raw call artifacts
+        // are reread by pin one file at a time rather than held for the whole batch.
+        let receipts = [
+            (output, "batch-results.json"),
+            (self.authority.lease_root, sealed.as_str()),
+        ];
+        custody::check_publication(&output.join("completed.json"), &completed, LIMIT)?;
+        for (name, pin, cap) in &publications.copies {
+            custody::check_publication(&verified.join(name), &pin.read(*cap)?, *cap)?;
+        }
+        for (name, bytes, cap) in &publications.derived {
+            custody::check_publication(&verified.join(name), bytes, *cap)?;
+        }
+        for (root, name) in receipts {
+            custody::check_publication(&root.join(name), &receipt_bytes, LIMIT)?;
+        }
+        custody::ensure_private_output(&verified)?;
+        custody::publish_exact(output, "completed.json", &completed, LIMIT)?;
+        for (name, pin, cap) in publications.copies {
+            custody::publish_exact(&verified, &name, &pin.read(cap)?, cap)?;
+        }
+        for (name, bytes, cap) in publications.derived {
+            custody::publish_exact(&verified, &name, &bytes, cap)?;
+        }
+        // Downstream controller approval trusts the sealed lease receipt as its commit marker.
+        // Publish it only after the verified checkpoint is durable.
+        for (root, name) in receipts {
+            custody::publish_exact(root, name, &receipt_bytes, LIMIT)?;
+        }
         Ok(receipt)
     }
 
@@ -636,6 +731,7 @@ pub(crate) async fn execute(
     let prepared = Prepared::read(&grant, &authority, grant_digest)?;
     let receipt = match mode {
         BatchMode::Run => prepared.run(output).await?,
+        BatchMode::Resume => prepared.resume(output)?,
         BatchMode::Verify(pin) => prepared.verify(output, pin)?,
         BatchMode::Recover {
             completed,

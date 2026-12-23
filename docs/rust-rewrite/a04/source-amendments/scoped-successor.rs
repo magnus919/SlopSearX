@@ -3,6 +3,12 @@
 pub(crate) mod a06_source_successor;
 #[path = "issue984-policy-successor.rs"]
 mod issue984_policy_successor;
+#[allow(
+    clippy::duplicate_mod,
+    reason = "The A04 replay projection shares the exact source inverse"
+)]
+#[path = "../../t08a/rmcp-source-afterimage.rs"]
+mod source_afterimage;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
@@ -103,6 +109,14 @@ fn read_material(root: &Path, row: &Value, stage: &str) -> Result<Vec<u8>, Strin
     let mode = mode(&path)?;
     let bytes = if row["path"] == a06_source_successor::BRAVE_ADAPTER {
         a06_source_successor::brave_adapter_prior(&bytes, &mode)?
+    } else if row["path"] == "crates/ssx-infra/tests/support/a04_broad_api.rs" {
+        source_afterimage::prior(
+            include_str!("brave-news-a04-replay-afterimage.json"),
+            "27842b80c303e92144433e0cbeca648156581a531855ec207892dc5526d523bb",
+            text(row, "path")?,
+            &bytes,
+            u32::from_str_radix(&mode, 8).map_err(|err| err.to_string())?,
+        )?
     } else {
         bytes
     };

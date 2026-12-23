@@ -138,7 +138,21 @@ jobs:
         env:
           IMAGE_REF: ${{ steps.tag.outputs.ref }}
         run: |
-          docker push "$IMAGE_REF"
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          if docker push "$IMAGE_REF" >"$log" 2>&1; then
+            cat "$log"
+          else
+            status=$?
+            cat "$log"
+            if ! grep -Fxq 'unknown blob' "$log"; then
+              exit "$status"
+            fi
+            # Reuse the tested local image instead of rerunning the build.
+            echo 'Registry reported an unknown blob; retrying the same image once.'
+            sleep 2
+            docker push "$IMAGE_REF"
+          fi
           mkdir -p digests
           docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE_REF" > "digests/${{ matrix.arch }}"
 

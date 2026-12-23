@@ -66,3 +66,33 @@ All-files pre-commit passed every hook except Ruff formatting on the unrelated
 baseline file `tests/test_coverage_saved_method_materials.py`. The hook's
 formatting change was left out of the candidate. The native regression and
 source-custody changes preserve the frozen service comparison.
+
+## December 23 integration follow-up
+
+[Hosted Rust run 51080923385](https://github.com/magnus919/SlopSearX/actions/runs/51080923385)
+found that the full A04 differential still expected the frozen Python
+`general` category for `brave.news.route`. Both architectures exposed the
+same mismatch. That assertion also failed in the F03 and F15 workspace
+or adapter-library runs. A04 initially passed 22 of 23 tests.
+
+The native comparison now expects `news` for that one result and still
+compares the entire normalized output and ordered requests. It asserts the
+historical value before applying the expectation. The Python source capture
+is byte-identical, and an exact source record reconstructs the earlier test
+file for the custody checks. The production patch is unchanged.
+
+The preceding PR run also lost its macOS native CLI matrix job. Current
+main uses a newer macOS runner, and its [latest CLI run](https://github.com/magnus919/SlopSearX/actions/runs/51342517046)
+also classified that job as abandoned. Fresh CLI acceptance is still required.
+
+On the integrated candidate, A04 passed all 23 adapter replay tests.
+The A04 and T08A source-custody controls also passed, including the new test
+source record. A broader local macOS library attempt passed 364 tests and
+encountered 20 failures in fixture setup and helper-process checks, including
+missing helper binaries, a Unix socket path-length limit, and process
+inspection denied by the sandbox. Hosted Linux F03 and F15 remain required.
+
+A fresh native server build on main `805c6444` reproduced the earlier
+candidate output byte for byte. The two News cases and all four controls
+passed again under Seatbelt. This follow-up used six local searches and six
+loopback provider requests. It made zero live provider calls.

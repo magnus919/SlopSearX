@@ -223,6 +223,7 @@ fn shipped_operator_executes_complete_registered_stage_with_synthetic_peers() {
 #[ignore = "requires the hosted disposable Linux network with verified no egress"]
 fn shipped_frozen_stage_closes_blinded_grades_with_synthetic_peers() {
     assert_private_network();
+    frozen_settlement::check_failure_diagnostics();
     exercise_frozen_stage(frozen_settlement::Case::Grader);
 }
 
@@ -237,7 +238,7 @@ fn exercise_frozen_stage(case: frozen_settlement::Case) {
     let mut config = json_at(&config_path);
     config["native_frozen_collection"] =
         json!({"executable":BINARY,"executable_sha256":sha256(&fs::read(BINARY).unwrap())});
-    let (issuer, stdout, scenarios) = run_fixture(
+    let (mut issuer, stdout, scenarios) = run_fixture(
         &scratch,
         &config_path,
         config,
@@ -262,6 +263,11 @@ fn exercise_frozen_stage(case: frozen_settlement::Case) {
         native_evaluation::check(&issuer);
     }
     if case == Case::Grader {
+        let grade = issuer
+            .reference_grade
+            .take()
+            .expect("sealed reference grade");
+        frozen_grading::check_reference_recovery(&issuer, grade);
         frozen_grading::answers(&issuer);
     }
 }
@@ -616,12 +622,24 @@ fn run_fixture(
         config_pin,
         active: None,
         controller,
+        reference_grade: None,
     };
     issuer.respond_to_all(&mut operator.0, &stderr);
     let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         if let Some(status) = operator.0.try_wait().unwrap() {
-            assert!(status.success(), "{}", fs::read_to_string(&stderr).unwrap());
+            if !status.success() {
+                if let Some(controller) = &issuer.controller {
+                    panic!(
+                        "{}",
+                        frozen_settlement::failure_message(
+                            &controller.bundle,
+                            "synthetic answer execution failed",
+                        )
+                    );
+                }
+                panic!("{}", fs::read_to_string(&stderr).unwrap());
+            }
             break;
         }
         assert!(
