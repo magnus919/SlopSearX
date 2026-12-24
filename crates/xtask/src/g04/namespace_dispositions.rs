@@ -1302,6 +1302,109 @@ fn research_budget_handover(bytes: &[u8]) -> Result<Value> {
     Ok(receipt)
 }
 
+const STAGED_RECORD_INDEX_HANDOVER: &[u8] =
+    include_bytes!("../../../../docs/rust-rewrite/g04/staged-record-index-handover-evidence.json");
+
+fn staged_record_index_cases(result: &Value) -> bool {
+    let valid = |case: &Value, original_first| {
+        let required = [
+            "live_image_restored",
+            "terminal_image_restored",
+            "stale_save_refused",
+            "exact_interrupted_history",
+            "terminal_cross_read",
+            "tenant_index_rebuilt",
+            "ready_hint_rebuilt",
+            "identity_collisions_refused",
+            "quota_preserved",
+            "tampered_plan_refused",
+            "authoritative_images_unchanged",
+        ];
+        let valid_settlement = |settlement: &Value, expected_runtime| {
+            settlement
+                .as_object()
+                .is_some_and(|evidence| evidence.len() == 4)
+                && settlement["runtime"] == expected_runtime
+                && settlement["successor_lease_present"] == true
+                && super::saved_events::sha(&settlement["inventory_before_sha256"])
+                && settlement["inventory_before_sha256"] == settlement["inventory_after_sha256"]
+        };
+        let settlements_valid = match (
+            original_first,
+            case["stale_settlements"].as_array().map(Vec::as_slice),
+        ) {
+            (false, Some([original, native])) => {
+                valid_settlement(original, "original_python")
+                    && valid_settlement(native, "native_rust")
+                    && original["inventory_after_sha256"] == native["inventory_before_sha256"]
+            }
+            (true, Some([original])) => valid_settlement(original, "original_python"),
+            _ => false,
+        };
+        case["original_first"] == original_first
+            && settlements_valid
+            && case["provider_calls"] == 0
+            && case["index_members"] == 32
+            && ["record_expiry_ms", "idempotency_expiry_ms"]
+                .into_iter()
+                .all(|key| case[key].as_i64().is_some_and(|deadline| deadline > 0))
+            && [
+                "checkpoint_sha256",
+                "terminal_checkpoint_sha256",
+                "record_sha256",
+                "plan_digest",
+            ]
+            .into_iter()
+            .all(|key| super::saved_events::sha(&case[key]))
+            && case["checkpoint_sha256"] != case["terminal_checkpoint_sha256"]
+            && ["interrupted_attempt_id", "terminal_attempt_id"]
+                .into_iter()
+                .all(|key| case[key].as_str().is_some_and(|id| !id.is_empty()))
+            && case["interrupted_attempt_id"] != case["terminal_attempt_id"]
+            && case["controls"]
+                .as_object()
+                .is_some_and(|controls| controls.len() == required.len())
+            && required
+                .into_iter()
+                .all(|key| case["controls"][key] == true)
+    };
+    matches!(result.as_array().map(Vec::as_slice), Some([native_first, original_first])
+        if valid(native_first, false) && valid(original_first, true)
+            && native_first["terminal_checkpoint_sha256"] != original_first["terminal_checkpoint_sha256"])
+}
+
+fn staged_record_index_handover(bytes: &[u8]) -> Result<Value> {
+    let receipt: Value = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    if digest(bytes) != "fff05c96214a913199869a40babcf69e126e6b576d1c213688dcb90a78fa2cb2"
+        || receipt["schema"] != "g04-retained-staged-record-index-handover/2"
+        || receipt["source"] != "289699250898252eb76056cb8ded34b787bd7bc8"
+        || receipt["source_tree"] != "0660b44b533521959dbc2b45fa51c218e6ad3949"
+        || receipt["original_baseline"] != "b3b03de7408e678489ff7f9535d1b9bf38160099"
+        || receipt["production_promotion"] != false
+        || ![
+            "original_peer_sha256",
+            "test_executable_sha256",
+            "test_stdout_sha256",
+            "valkey_sha256",
+        ]
+        .into_iter()
+        .all(|key| super::saved_events::sha(&receipt[key]))
+        || receipt["network"]["unix_socket"] != true
+        || ![
+            "192.0.2.1/tcp",
+            "192.0.2.1/udp",
+            "2001:db8::1/tcp",
+            "2001:db8::1/udp",
+        ]
+        .into_iter()
+        .all(|key| receipt["network"]["external_ip_connect_denied"][key] == "EPERM")
+        || !staged_record_index_cases(&receipt["result"])
+    {
+        return Err("G04 private staged record and admission index evidence differs".into());
+    }
+    Ok(receipt)
+}
+
 pub(super) fn verify_retained_material(pins: &BTreeMap<&str, String>) -> Result<()> {
     for receipt in [
         saved_lease_writer(SAVED_LEASE_WRITER)?,
@@ -1311,6 +1414,7 @@ pub(super) fn verify_retained_material(pins: &BTreeMap<&str, String>) -> Result<
         research_job_alias_reconciliation(RESEARCH_JOB_ALIASES)?,
         research_lease_index_handover(RESEARCH_LEASE_INDEX_HANDOVER)?,
         research_budget_handover(RESEARCH_BUDGET_HANDOVER)?,
+        staged_record_index_handover(STAGED_RECORD_INDEX_HANDOVER)?,
     ] {
         let source_files = receipt["source_files_sha256"]
             .as_object()
@@ -1432,6 +1536,21 @@ pub(super) fn bind(census: Value, evidence: &[&Value]) -> Result<Value> {
             row["original_reader"]["reader_evidence"] =
                 research_job_alias_reconciliation(RESEARCH_JOB_ALIASES)?;
         }
+        if matches!(id, "state.staged_record" | "state.staged_admission_index") {
+            let lineage =
+                &row["original_reader"]["historical_evidence"]["observations"]["saved_and_staged"];
+            if lineage["saved_to_staged_link"] != "same-tenant-source-report-and-revision"
+                || lineage["status"] != "passed"
+            {
+                return Err("G04 original staged lineage evidence differs".into());
+            }
+            row["disposition"] = json!("durable_exact");
+            row["original_reader"]["current_gate_status"] =
+                json!("original_native_private_staged_record_index_verified");
+            row["original_reader"]["writer_evidence"] =
+                staged_record_index_handover(STAGED_RECORD_INDEX_HANDOVER)?;
+            row["remaining_acceptance"] = Value::Null;
+        }
         let mut references = serde_json::Map::new();
         references.insert(
             "fixture".into(),
@@ -1439,6 +1558,17 @@ pub(super) fn bind(census: Value, evidence: &[&Value]) -> Result<Value> {
         );
         for (label, role, path) in detail_bindings(id) {
             references.insert((*label).into(), evidence_binding(evidence, role, path, id)?);
+        }
+        if id == "state.staged_record" {
+            references.insert(
+                "saved_source_lineage".into(),
+                evidence_binding(
+                    evidence,
+                    MIXED,
+                    "/receipt/legacy_reader_input/staged_payload_sha256",
+                    id,
+                )?,
+            );
         }
         if references.len() < 3 {
             return Err(format!(
@@ -1476,6 +1606,67 @@ mod tests {
         let mut invalid = research_lease_index_handover(RESEARCH_LEASE_INDEX_HANDOVER).unwrap();
         invalid["result"][0]["stale_due_hint_refused"] = json!(false);
         assert!(research_lease_index_handover(&serde_json::to_vec(&invalid).unwrap()).is_err());
+    }
+
+    #[test]
+    fn staged_receipt_binds_authority_and_index_controls() {
+        let mut records = Vec::new();
+        super::super::operator::capture(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+            &mut records,
+        )
+        .unwrap();
+        let mut receipt = staged_record_index_handover(STAGED_RECORD_INDEX_HANDOVER).unwrap();
+        receipt["result"][0]["controls"]["quota_preserved"] = json!(false);
+        assert!(!staged_record_index_cases(&receipt["result"]));
+        assert!(staged_record_index_handover(&serde_json::to_vec(&receipt).unwrap()).is_err());
+    }
+
+    #[test]
+    fn staged_receipt_requires_each_stale_runtime_and_unchanged_authority() {
+        let receipt = staged_record_index_handover(STAGED_RECORD_INDEX_HANDOVER).unwrap();
+        let result = receipt["result"].clone();
+        for (row, settlement, wrong_runtime) in [
+            (0, 0, "native_rust"),
+            (0, 1, "original_python"),
+            (1, 0, "native_rust"),
+        ] {
+            for (field, invalid) in [
+                ("runtime", json!(wrong_runtime)),
+                ("successor_lease_present", json!(false)),
+                ("inventory_after_sha256", json!("0".repeat(64))),
+            ] {
+                let mut altered = result.clone();
+                altered[row]["stale_settlements"][settlement][field] = invalid;
+                assert!(
+                    !staged_record_index_cases(&altered),
+                    "row {row}, settlement {settlement}: {field}"
+                );
+            }
+
+            let mut altered = result.clone();
+            altered[row]["stale_settlements"]
+                .as_array_mut()
+                .unwrap()
+                .remove(settlement);
+            assert!(
+                !staged_record_index_cases(&altered),
+                "row {row}: missing settlement"
+            );
+        }
+
+        let mut altered = result.clone();
+        for field in ["inventory_before_sha256", "inventory_after_sha256"] {
+            altered[0]["stale_settlements"][1][field] = json!("0".repeat(64));
+        }
+        assert!(
+            !staged_record_index_cases(&altered),
+            "disconnected inventory images"
+        );
+
+        let mut altered = result.clone();
+        altered[0]["controls"]["stale_save_refused"] = json!(false);
+        assert!(!staged_record_index_cases(&altered), "accepted stale save");
     }
 
     #[test]

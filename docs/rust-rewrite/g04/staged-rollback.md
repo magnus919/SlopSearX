@@ -34,3 +34,49 @@ cargo xtask check G04 --output "$run_root/G04.json"
 ```
 
 `g04-executed-staged-rehearsal` requires two actual passing cases, exact checkpoint digests, recorded durations, absolute deadlines, retention controls and bound source identities. Its partial receipt is eligible for publication only after all G04 families complete and staged source, admission Lua and the W11 record fixture are revalidated. Overall G04 remains incomplete and exits nonzero. `g04-namespace-coverage` lists all 33 F01 state rows and identifies only the 10 with scoped fixture evidence.
+
+## Paired original and native record and admission rehearsal
+
+The [paired staged receipt](staged-record-index-handover-evidence.json) records
+two private Valkey runs. Each runtime admits and claims first in one run.
+After an RDB restart, the other runtime recovers the interrupted attempt,
+requests an explicit retry, and completes it. The fixture checks the exact
+original attempt identity and unknown observation, the distinct terminal
+attempt identity, and the unchanged canonical plan digest. While the successor
+holds the live lease, the fixture submits stale settlement through original
+Python in both directions. The native-first run also attempts settlement with
+the retained Rust ownership handle. Each call returns refusal. The fixture
+compares the entire staged key inventory before and after each attempt,
+including exact bytes, sorted-set scores, and absolute expiries, and records
+both matching digests. The successor then completes the retry, and both
+runtimes read the terminal record through its original admission mapping.
+
+After a second RDB restore, the fixture removes the tenant admission index
+and a queued ready hint. The original and native stores each demonstrate
+rebuilding in one run. Terminal records stay out of execution queues. Both
+stores reject a changed plan and a reused operation identity without writing.
+Both enforce the 32-record limit after reconstruction and replay the original
+mapping at capacity. A substituted plan digest fails native record decoding
+on a disposable copy. Exact record and idempotency bytes and their absolute
+expiries survive restart and reconstruction.
+
+The record disposition also binds the current mixed-checkpoint staged
+payload witness and the original reader's retained same-tenant saved-report
+and revision lineage observation. The mixed checkpoint fixture refuses a
+staged record naming a missing saved report. The admission disposition
+preserves record mappings and retention. Queue and membership hints can be
+recomputed from the retained authorities.
+
+Set `G04_ORIGINAL_PYTHON` to the verified original interpreter with the Valkey
+client, `G04_ORIGINAL_STAGED_PEER` to the retained peer, and
+`G04_ORIGINAL_STAGED_PEER_SHA256` to its digest in the receipt. Use the pinned
+Valkey executable, registered short socket root, and egress guard.
+
+```sh
+cargo test --locked --offline -p ssx-infra --test g04_staged_record_index \
+  -- --exact paired_staged_record_and_index_handover --ignored --show-output --test-threads=1
+```
+
+These dispositions cover private staged records and admission authority.
+Production handoff and the separate staged lease and budget disposition
+retain their existing acceptance requirements.
