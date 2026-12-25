@@ -12,3 +12,30 @@
 - Guards frozen before candidate work. Hand cases cover ten-slot padding, retained duplicate positions, tie behavior, empty ranks, known-zero pools, a first-page unknown, a tail unknown, and rejection of out-of-pool/ungraded IDs. Repeated output must be byte-identical. No network, new assessments, runtime change, or promotion decision. Requests and provider cost zero. Timing and serialized service bytes remain unknown.
 - Commands from repository root. Inspect the baseline with `jq keys docs/experiments/evidence/EXP-036/analysis.json`. Run `python3 docs/experiments/evidence/PREREQ-1438/score.py.txt` twice and compare outputs byte for byte. Candidate evidence is the script and report under the same evidence directory. Stop at the first invalid input or guardrail, or the daily 45-minute ceiling. This fixed deterministic qualification uses no confidence interval.
 - Decision. Supported as a scoring prerequisite only if 4/4 reports and all guards pass. Any uncertainty continues to prevent affected quality comparisons. Both tasks are historical broad-search development material. Date-constrained and package tasks, independent confirmation inputs, authoritative judgments, and real current-native service-path verification remain outside this qualification. There is no portal contract change.
+
+## Readout
+
+The prerequisite passed **4/4** checks for conforming reports, up from zero
+records in the new format at baseline. Registration commit
+`8184e6b751e5a69535b2240723f5311eb7563dfb`. The scorer matched both preserved
+reference vectors against their historical pool order. All hand controls passed,
+and separate executions returned byte-identical JSON.
+
+| Archived query | Reference | Cards | Precision@10 | Unknown grades in pool |
+| --- | --- | ---: | ---: | ---: |
+| q9 climate impacts, adaptation, mitigation | root | 38 | 1.0 | 5 |
+| q9 climate impacts, adaptation, mitigation | peer | 38 | 1.0 | 5 |
+| q10 cardiovascular disease prevention | root | 44 | 1.0 | 6 |
+| q10 cardiovascular disease prevention | peer | 44 | 0.9 | 7 |
+
+Precision is descriptive for the archived first page and differs by reviewer
+on q10. All four pooled recall and nDCG values remain unknown. The corpus is
+fixed, with partial historical engine coverage. These are development inputs.
+No performance, relevance gain, independent human judgment, or current native
+service claim follows. The result covers one of the three proposed task families.
+The remaining replay, package and bounded-date inputs, and reserved confirmation
+judgments are pending work in #1438.
+
+[Scorer](evidence/PREREQ-1438/score.py.txt) and
+[deterministic report](evidence/PREREQ-1438/report.json). Zero provider requests
+and zero provider charges. Local compute and subscription usage were unavailable.
