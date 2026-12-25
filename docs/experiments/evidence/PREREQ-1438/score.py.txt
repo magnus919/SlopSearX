@@ -1,0 +1,198 @@
+"""Offline score qualification for the retained EXP-036 card pools."""
+
+from hashlib import sha256
+import json
+from math import isclose, log2
+from pathlib import Path
+
+
+ARCHIVE = Path(__file__).resolve().parent.parent / "EXP-036"
+SLOTS = 10
+GRADE_MAP = {0: 0, 1: 0, 2: 1, 3: 2}
+PINS = {
+    "q9-frozen.json": "64eb988e55e0ba24c94e8e273129f46a894eaee66f021aeeb49e4743dd5a81e3",
+    "q10-frozen.json": "1d472ef33f4a251711090aee3744bc4f75d3c44b90e88a13ab3797a72947f10c",
+    "labels-peer-extension.json": "6ecc8bc4a290c8dd4243a76896b4dac4754dbbb585e7a3b313bcb41bc5be062b",
+}
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def decode_pinned(data, expected_digest):
+    require(sha256(data).hexdigest() == expected_digest, "input digest mismatch")
+    return json.loads(data)
+
+
+def load(name):
+    return decode_pinned((ARCHIVE / name).read_bytes(), PINS[name])
+
+
+def dcg(grades_by_slot):
+    return sum(
+        (2**grade - 1) / log2(rank + 1)
+        for rank, grade in enumerate(grades_by_slot, start=1)
+    )
+
+
+def score(ranked_ids, pool_ids, judgments):
+    require(set(judgments) == pool_ids, "judgment IDs differ from pool IDs")
+    require(set(ranked_ids) <= pool_ids, "rank contains an ID outside the pool")
+    require(all(g is None or (type(g) is int and g in (0, 1, 2))
+                for g in judgments.values()), "invalid grade")
+
+    page = ranked_ids[:SLOTS]
+    seen = set()
+    slot_grades = []
+    duplicate_slots = 0
+    for identity in page:
+        if identity in seen:
+            duplicate_slots += 1
+            slot_grades.append(0)
+        else:
+            seen.add(identity)
+            slot_grades.append(judgments[identity])
+    known_positives_on_page = sum(g is not None and g > 0 for g in slot_grades)
+    known_positives_in_pool = sum(g is not None and g > 0 for g in judgments.values())
+    unknown_on_page = slot_grades.count(None)
+    unknown_in_pool = sum(g is None for g in judgments.values())
+    recall = None
+    ndcg = None
+    if unknown_in_pool == 0 and known_positives_in_pool:
+        recall = known_positives_on_page / known_positives_in_pool
+        ideal = sorted(judgments.values(), reverse=True)[:SLOTS]
+        ndcg = dcg(slot_grades) / dcg(ideal)
+
+    return {
+        "observed_slots": len(page),
+        "precision_denominator": SLOTS,
+        "duplicate_slots": duplicate_slots,
+        "known_positives_on_page": known_positives_on_page,
+        "known_positives_in_pool": known_positives_in_pool,
+        "unknown_on_page": unknown_on_page,
+        "unknown_in_pool": unknown_in_pool,
+        "zero_positive_pool": unknown_in_pool == 0 and known_positives_in_pool == 0,
+        "precision_at_10": None if unknown_on_page else known_positives_on_page / SLOTS,
+        "pooled_recall_at_10": recall,
+        "ndcg_at_10": ndcg,
+    }
+
+
+def expect_rejection(function, *args):
+    try:
+        function(*args)
+    except ValueError:
+        return
+    raise AssertionError("malformed input accepted")
+
+
+def controls():
+    grades = {"a": 2, "b": 1, "c": 1}
+    pool = set(grades)
+    duplicate = score(["a", "a", "b"], pool, grades)
+    require(duplicate["precision_at_10"] == 0.2, "ten-slot denominator")
+    require(duplicate["duplicate_slots"] == 1, "unique identity counting")
+    require(duplicate["pooled_recall_at_10"] == 2 / 3, "unique pooled recall")
+    require(isclose(duplicate["ndcg_at_10"], 3.5 / (3.5 + 1 / log2(3))),
+            "duplicate occupies its original discounted slot")
+    require(score(["b", "c"], pool, grades) == score(["c", "b"], pool, grades),
+            "ties have equal deltas")
+    require(score([], pool, grades)["ndcg_at_10"] == 0, "empty ranking")
+    zero = score(["a"], {"a"}, {"a": 0})
+    require(zero["zero_positive_pool"] and zero["pooled_recall_at_10"] is None
+            and zero["ndcg_at_10"] is None, "undefined zero-positive metrics")
+    first_unknown = score(["a", "a", "b"], pool, {**grades, "a": None})
+    require(first_unknown["unknown_on_page"] == 1
+            and first_unknown["precision_at_10"] is None, "unknown page judgment")
+    tail_unknown = score(["a", "b"], pool, {**grades, "c": None})
+    require(tail_unknown["precision_at_10"] == 0.2
+            and tail_unknown["pooled_recall_at_10"] is None
+            and tail_unknown["ndcg_at_10"] is None, "unknown denominator")
+    expect_rejection(score, ["outside"], pool, grades)
+    expect_rejection(score, ["a"], pool, {"b": 1, "c": 1})
+    expect_rejection(score, ["a"], pool, {**grades, "a": True})
+    expect_rejection(decode_pinned, b"{}", PINS["q9-frozen.json"])
+    return {
+        "ten_slots_and_duplicate_discount": True,
+        "ties_empty_and_zero_positive": True,
+        "page_and_pool_uncertainty": True,
+        "out_of_pool_missing_malformed_and_digest_rejected": True,
+    }
+
+
+def peer_vector(peer_rows, ids):
+    by_id = {row["candidate_id"]: row for row in peer_rows}
+    require(len(peer_rows) == len(by_id) and set(by_id) == set(ids),
+            "peer row IDs do not exactly cover the pool")
+    require(all(row["label_status"] in ("labeled", "uncertain") for row in by_id.values()),
+            "unexpected peer label status")
+    return ([by_id[identity]["grade"] for identity in ids],
+            {identity for identity, row in by_id.items() if row["label_status"] == "uncertain"})
+
+
+def report(archive, query_id, expected_count, peer_rows):
+    require(archive["id"] == query_id, "unexpected archive query")
+    cards = archive["candidates"]
+    ids = [card["id"] for card in cards]
+    require(len(ids) == len(set(ids)) == len({card["url"] for card in cards}) == expected_count,
+            "archive card count or uniqueness mismatch")
+    peer_grades, peer_unknown = peer_vector(peer_rows, ids)
+    require(peer_grades == archive["grades_peer"]
+            and peer_unknown == set(archive["uncertain_peer"]),
+            "peer labels differ from the frozen vectors")
+    results = []
+    for reference, original, unknown in [
+        ("root", archive["grades"], archive["uncertain_root"]),
+        ("peer", peer_grades, archive["uncertain_peer"]),
+    ]:
+        require(len(original) == expected_count
+                and all(type(g) is int and g in GRADE_MAP for g in original), "invalid archive grades")
+        require(len(unknown) == len(set(unknown)) and set(unknown) <= set(ids),
+                "invalid uncertainty IDs")
+        unknown_ids = set(unknown)
+        judgments = {i: None if i in unknown_ids else GRADE_MAP[g]
+                     for i, g in zip(ids, original, strict=True)}
+        results.append({
+            "query_id": query_id,
+            "reference": reference,
+            "card_count": expected_count,
+            "query": archive["query"],
+            "uncertain_ids": unknown,
+            "partial_engine_coverage": archive["source_capture"]["partial"],
+            **score(ids, set(ids), judgments),
+        })
+    return results
+
+
+def main():
+    control_results = controls()
+    peer = load("labels-peer-extension.json")
+    require(peer["blinded_to_scores_and_pool_order"] is True
+            and peer["independent_gold"] is False, "unexpected reference provenance")
+    expected = {"q9": 38, "q10": 44}
+    require(peer["pool_counts"] == expected
+            and {row["query_id"] for row in peer["labels"]} == set(expected), "unexpected peer cohort")
+    expect_rejection(peer_vector, [{"candidate_id": "a"}, {"candidate_id": "a"}], ["a"])
+    reports = []
+    for query_id, card_count in expected.items():
+        rows = [row for row in peer["labels"] if row["query_id"] == query_id]
+        reports.extend(report(load(f"{query_id}-frozen.json"), query_id, card_count, rows))
+    require(len(reports) == 4, "incomplete registered report set")
+    print(json.dumps({
+        "evidence_class": "measurement prerequisite",
+        "source": "EXP-036 historical shared-service broad-query pools",
+        "sample_role": "development",
+        "conforming_reports": len(reports),
+        "input_sha256": PINS,
+        "controls": control_results,
+        "historical_pool_order": reports,
+        "native_service_attempts": None,
+        "native_service_serialized_bytes": None,
+        "new_provider_requests": 0,
+    }, indent=2))
+
+
+if __name__ == "__main__":
+    main()
