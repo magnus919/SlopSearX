@@ -1,0 +1,63 @@
+from hashlib import file_digest
+import json
+from pathlib import Path
+import sys
+import tarfile
+
+root = Path(sys.argv[1])
+revision = "42fe6fdfd1f3575d99e8361d9b02f8421ff95808"
+target = "aarch64-apple-darwin"
+
+def digest(path):
+    with path.open("rb") as f:
+        return file_digest(f, "sha256").hexdigest()
+
+def read(path):
+    return json.loads(path.read_text())
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+archives = list(root.glob("slopsearx-*.tar.gz"))
+require(len(archives) == 1, "unexpected archive inventory")
+archive = archives[0]
+checksum = digest(archive)
+published = (root / (archive.name + ".sha256")).read_text().split()
+require(published == [checksum, archive.name], "archive checksum did not match")
+info = (root / "RELEASE-INFO").read_bytes()
+with tarfile.open(archive, mode="r:gz") as bundle:
+    info_name = archive.name.removesuffix(".tar.gz") + "/RELEASE-INFO"
+    info_file = bundle.extractfile(info_name)
+    require(info_file is not None and info_file.read() == info, "manifest differs from archive")
+metadata = dict(line.split("=", 1) for line in info.decode().splitlines())
+require(metadata.get("source_revision") == revision and metadata.get("target") == target,
+        "manifest source or target differs")
+
+runtime = read(root / (archive.name + ".runtime-evidence.json"))
+install = read(root / (archive.name + ".install-evidence.json"))
+upgrade_dir = root / "upgrade-qualification"
+upgrade = read(upgrade_dir / "upgrade-evidence.json")
+require(all(r["source_revision"] == revision and r["target"] == target
+            for r in (runtime, install, upgrade)), "receipt source or target differs")
+require(runtime["archive"] == {"name": archive.name, "sha256": checksum}
+        and install["archive"] == archive.name and install["archive_sha256"] == checksum
+        and upgrade["candidate"]["archive"] == archive.name
+        and upgrade["candidate"]["sha256"] == checksum, "receipt archive identity differs")
+require(runtime["status"] == "passed" and runtime["isolation"]["policy"] == "macos-seatbelt"
+        and runtime["isolation"]["ipv4"] in {"EPERM", "EACCES"}
+        and runtime["isolation"]["ipv6"] in {"EPERM", "EACCES"}, "runtime guard did not pass")
+require(all(install[k] == "passed" for k in ("fresh_install", "same_version_reinstall", "uninstall")),
+        "install receipt guard did not pass")
+for phase, name in (("prior_install", "prior-install"), ("upgrade", "upgrade"), ("rollback", "rollback")):
+    require(upgrade[phase]["runtime_sha256"] == digest(upgrade_dir / f"{name}.runtime.json"),
+            f"{phase} receipt digest differs")
+require(upgrade["status"] == "passed" and upgrade["rejected_upgrade"]["exit"] == 2
+        and upgrade["rollback"]["active_version"] == upgrade["prior_fixture"]["version"]
+        and upgrade["upgrade"]["active_version"] == metadata["version"], "upgrade guards differ")
+print(json.dumps({
+    "source_revision": revision, "target": target, "version": metadata["version"],
+    "archive": archive.name, "archive_sha256": checksum,
+    "checks": {"runtime_and_egress_controls": "passed", "install_reinstall_uninstall": "passed",
+               "upgrade_rollback_and_rejected_upgrade": "passed"},
+}, indent=2))

@@ -1,0 +1,12 @@
+{
+  "source_revision": "42fe6fdfd1f3575d99e8361d9b02f8421ff95808",
+  "target": "aarch64-apple-darwin",
+  "version": "0.1.0",
+  "archive": "slopsearx-0.1.0-aarch64-apple-darwin.tar.gz",
+  "archive_sha256": "d3c1e6bf467014851d8645281f6de064273633a771fc8dd183a103a958836b72",
+  "checks": {
+    "runtime_and_egress_controls": "passed",
+    "install_reinstall_uninstall": "passed",
+    "upgrade_rollback_and_rejected_upgrade": "passed"
+  }
+}
