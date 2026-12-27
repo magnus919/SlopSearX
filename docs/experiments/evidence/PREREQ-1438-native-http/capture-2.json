@@ -1,0 +1,3167 @@
+{
+  "cases": [
+    {
+      "engine": "npm",
+      "conforming": true,
+      "first_ten": [
+        "https://www.npmjs.com/package/fixture-package-1",
+        "https://www.npmjs.com/package/fixture-package-2",
+        "https://www.npmjs.com/package/fixture-package-3",
+        "https://www.npmjs.com/package/fixture-package-4",
+        "https://www.npmjs.com/package/fixture-package-5",
+        "https://www.npmjs.com/package/fixture-package-6",
+        "https://www.npmjs.com/package/fixture-package-7",
+        "https://www.npmjs.com/package/fixture-package-8",
+        "https://www.npmjs.com/package/fixture-package-9",
+        "https://www.npmjs.com/package/fixture-package-10"
+      ],
+      "cold": {
+        "method": "GET",
+        "target": "/search?format=json&q=fixture+package&engines=npm",
+        "status": 200,
+        "body_bytes": 10784,
+        "elapsed_ns": 43054750,
+        "dispatches": [
+          {
+            "method": "GET",
+            "target": "/npm?text=fixture+package&size=12",
+            "status": 200,
+            "response": {
+              "objects": [
+                {
+                  "package": {
+                    "name": "fixture-package-1",
+                    "version": "1.0.0",
+                    "description": "Fixture package case 1"
+                  }
+                },
+                {
+                  "package": {
+                    "name": "fixture-package-2",
+                    "version": "1.0.0",
+                    "description": "Fixture package case 2"
+                  }
+                },
+                {
+                  "package": {
+                    "name": "fixture-package-3",
+                    "version": "1.0.0",
+                    "description": "Fixture package case 3"
+                  }
+                },
+                {
+                  "package": {
+                    "name": "fixture-package-4",
+                    "version": "1.0.0",
+                    "description": "Fixture package case 4"
+                  }
+                },
+                {
+                  "package": {
+                    "name": "fixture-package-5",
+                    "version": "1.0.0",
+                    "description": "Fixture package case 5"
+                  }
+                },
+                {
+                  "package": {
+                    "name": "fixture-package-6",
+                    "version": "1.0.0",
+                    "description": "Fixture package case 6"
+                  }
+                },
+                {
+                  "package": {
+                    "name": "fixture-package-7",
+                    "version": "1.0.0",
+                    "description": "Fixture package case 7"
+                  }
+                },
+                {
+                  "package": {
+                    "name": "fixture-package-8",
+                    "version": "1.0.0",
+                    "description": "Fixture package case 8"
+                  }
+                },
+                {
+                  "package": {
+                    "name": "fixture-package-9",
+                    "version": "1.0.0",
+                    "description": "Fixture package case 9"
+                  }
+                },
+                {
+                  "package": {
+                    "name": "fixture-package-10",
+                    "version": "1.0.0",
+                    "description": "Fixture package case 10"
+                  }
+                },
+                {
+                  "package": {
+                    "name": "fixture-package-11",
+                    "version": "1.0.0",
+                    "description": "Fixture package case 11"
+                  }
+                },
+                {
+                  "package": {
+                    "name": "fixture-package-12",
+                    "version": "1.0.0",
+                    "description": "Fixture package case 12"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "response": {
+          "query": "fixture package",
+          "results": [
+            {
+              "url": "https://www.npmjs.com/package/fixture-package-1",
+              "title": "fixture-package-1@1.0.0",
+              "content": "Fixture package case 1",
+              "engine": "npm",
+              "engines": [
+                "npm"
+              ],
+              "score": 1.0,
+              "positions": [
+                1
+              ],
+              "category": "general",
+              "publishedDate": null,
+              "pubdate": null,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "packages",
+                "type": "package",
+                "schema_version": 1,
+                "data": {
+                  "name": "fixture-package-1",
+                  "version": "1.0.0",
+                  "summary": "Fixture package case 1"
+                },
+                "provenance": {
+                  "engine": "npm",
+                  "adapter_fields": [
+                    "name",
+                    "version",
+                    "summary"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "www.npmjs.com",
+                "/package/fixture-package-1",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://www.npmjs.com/package/fixture-package-2",
+              "title": "fixture-package-2@1.0.0",
+              "content": "Fixture package case 2",
+              "engine": "npm",
+              "engines": [
+                "npm"
+              ],
+              "score": 1.0,
+              "positions": [
+                2
+              ],
+              "category": "general",
+              "publishedDate": null,
+              "pubdate": null,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "packages",
+                "type": "package",
+                "schema_version": 1,
+                "data": {
+                  "name": "fixture-package-2",
+                  "version": "1.0.0",
+                  "summary": "Fixture package case 2"
+                },
+                "provenance": {
+                  "engine": "npm",
+                  "adapter_fields": [
+                    "name",
+                    "version",
+                    "summary"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "www.npmjs.com",
+                "/package/fixture-package-2",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://www.npmjs.com/package/fixture-package-3",
+              "title": "fixture-package-3@1.0.0",
+              "content": "Fixture package case 3",
+              "engine": "npm",
+              "engines": [
+                "npm"
+              ],
+              "score": 1.0,
+              "positions": [
+                3
+              ],
+              "category": "general",
+              "publishedDate": null,
+              "pubdate": null,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "packages",
+                "type": "package",
+                "schema_version": 1,
+                "data": {
+                  "name": "fixture-package-3",
+                  "version": "1.0.0",
+                  "summary": "Fixture package case 3"
+                },
+                "provenance": {
+                  "engine": "npm",
+                  "adapter_fields": [
+                    "name",
+                    "version",
+                    "summary"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "www.npmjs.com",
+                "/package/fixture-package-3",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://www.npmjs.com/package/fixture-package-4",
+              "title": "fixture-package-4@1.0.0",
+              "content": "Fixture package case 4",
+              "engine": "npm",
+              "engines": [
+                "npm"
+              ],
+              "score": 1.0,
+              "positions": [
+                4
+              ],
+              "category": "general",
+              "publishedDate": null,
+              "pubdate": null,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "packages",
+                "type": "package",
+                "schema_version": 1,
+                "data": {
+                  "name": "fixture-package-4",
+                  "version": "1.0.0",
+                  "summary": "Fixture package case 4"
+                },
+                "provenance": {
+                  "engine": "npm",
+                  "adapter_fields": [
+                    "name",
+                    "version",
+                    "summary"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "www.npmjs.com",
+                "/package/fixture-package-4",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://www.npmjs.com/package/fixture-package-5",
+              "title": "fixture-package-5@1.0.0",
+              "content": "Fixture package case 5",
+              "engine": "npm",
+              "engines": [
+                "npm"
+              ],
+              "score": 1.0,
+              "positions": [
+                5
+              ],
+              "category": "general",
+              "publishedDate": null,
+              "pubdate": null,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "packages",
+                "type": "package",
+                "schema_version": 1,
+                "data": {
+                  "name": "fixture-package-5",
+                  "version": "1.0.0",
+                  "summary": "Fixture package case 5"
+                },
+                "provenance": {
+                  "engine": "npm",
+                  "adapter_fields": [
+                    "name",
+                    "version",
+                    "summary"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "www.npmjs.com",
+                "/package/fixture-package-5",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://www.npmjs.com/package/fixture-package-6",
+              "title": "fixture-package-6@1.0.0",
+              "content": "Fixture package case 6",
+              "engine": "npm",
+              "engines": [
+                "npm"
+              ],
+              "score": 1.0,
+              "positions": [
+                6
+              ],
+              "category": "general",
+              "publishedDate": null,
+              "pubdate": null,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "packages",
+                "type": "package",
+                "schema_version": 1,
+                "data": {
+                  "name": "fixture-package-6",
+                  "version": "1.0.0",
+                  "summary": "Fixture package case 6"
+                },
+                "provenance": {
+                  "engine": "npm",
+                  "adapter_fields": [
+                    "name",
+                    "version",
+                    "summary"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "www.npmjs.com",
+                "/package/fixture-package-6",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://www.npmjs.com/package/fixture-package-7",
+              "title": "fixture-package-7@1.0.0",
+              "content": "Fixture package case 7",
+              "engine": "npm",
+              "engines": [
+                "npm"
+              ],
+              "score": 1.0,
+              "positions": [
+                7
+              ],
+              "category": "general",
+              "publishedDate": null,
+              "pubdate": null,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "packages",
+                "type": "package",
+                "schema_version": 1,
+                "data": {
+                  "name": "fixture-package-7",
+                  "version": "1.0.0",
+                  "summary": "Fixture package case 7"
+                },
+                "provenance": {
+                  "engine": "npm",
+                  "adapter_fields": [
+                    "name",
+                    "version",
+                    "summary"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "www.npmjs.com",
+                "/package/fixture-package-7",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://www.npmjs.com/package/fixture-package-8",
+              "title": "fixture-package-8@1.0.0",
+              "content": "Fixture package case 8",
+              "engine": "npm",
+              "engines": [
+                "npm"
+              ],
+              "score": 1.0,
+              "positions": [
+                8
+              ],
+              "category": "general",
+              "publishedDate": null,
+              "pubdate": null,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "packages",
+                "type": "package",
+                "schema_version": 1,
+                "data": {
+                  "name": "fixture-package-8",
+                  "version": "1.0.0",
+                  "summary": "Fixture package case 8"
+                },
+                "provenance": {
+                  "engine": "npm",
+                  "adapter_fields": [
+                    "name",
+                    "version",
+                    "summary"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "www.npmjs.com",
+                "/package/fixture-package-8",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://www.npmjs.com/package/fixture-package-9",
+              "title": "fixture-package-9@1.0.0",
+              "content": "Fixture package case 9",
+              "engine": "npm",
+              "engines": [
+                "npm"
+              ],
+              "score": 1.0,
+              "positions": [
+                9
+              ],
+              "category": "general",
+              "publishedDate": null,
+              "pubdate": null,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "packages",
+                "type": "package",
+                "schema_version": 1,
+                "data": {
+                  "name": "fixture-package-9",
+                  "version": "1.0.0",
+                  "summary": "Fixture package case 9"
+                },
+                "provenance": {
+                  "engine": "npm",
+                  "adapter_fields": [
+                    "name",
+                    "version",
+                    "summary"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "www.npmjs.com",
+                "/package/fixture-package-9",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://www.npmjs.com/package/fixture-package-10",
+              "title": "fixture-package-10@1.0.0",
+              "content": "Fixture package case 10",
+              "engine": "npm",
+              "engines": [
+                "npm"
+              ],
+              "score": 1.0,
+              "positions": [
+                10
+              ],
+              "category": "general",
+              "publishedDate": null,
+              "pubdate": null,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "packages",
+                "type": "package",
+                "schema_version": 1,
+                "data": {
+                  "name": "fixture-package-10",
+                  "version": "1.0.0",
+                  "summary": "Fixture package case 10"
+                },
+                "provenance": {
+                  "engine": "npm",
+                  "adapter_fields": [
+                    "name",
+                    "version",
+                    "summary"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "www.npmjs.com",
+                "/package/fixture-package-10",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://www.npmjs.com/package/fixture-package-11",
+              "title": "fixture-package-11@1.0.0",
+              "content": "Fixture package case 11",
+              "engine": "npm",
+              "engines": [
+                "npm"
+              ],
+              "score": 1.0,
+              "positions": [
+                11
+              ],
+              "category": "general",
+              "publishedDate": null,
+              "pubdate": null,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "packages",
+                "type": "package",
+                "schema_version": 1,
+                "data": {
+                  "name": "fixture-package-11",
+                  "version": "1.0.0",
+                  "summary": "Fixture package case 11"
+                },
+                "provenance": {
+                  "engine": "npm",
+                  "adapter_fields": [
+                    "name",
+                    "version",
+                    "summary"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "www.npmjs.com",
+                "/package/fixture-package-11",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://www.npmjs.com/package/fixture-package-12",
+              "title": "fixture-package-12@1.0.0",
+              "content": "Fixture package case 12",
+              "engine": "npm",
+              "engines": [
+                "npm"
+              ],
+              "score": 1.0,
+              "positions": [
+                12
+              ],
+              "category": "general",
+              "publishedDate": null,
+              "pubdate": null,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "packages",
+                "type": "package",
+                "schema_version": 1,
+                "data": {
+                  "name": "fixture-package-12",
+                  "version": "1.0.0",
+                  "summary": "Fixture package case 12"
+                },
+                "provenance": {
+                  "engine": "npm",
+                  "adapter_fields": [
+                    "name",
+                    "version",
+                    "summary"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "www.npmjs.com",
+                "/package/fixture-package-12",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            }
+          ],
+          "number_of_results": 12,
+          "answers": [],
+          "corrections": [],
+          "infoboxes": [],
+          "suggestions": [],
+          "unresponsive_engines": [],
+          "meta": {
+            "response_time_ms": 3,
+            "cached": false,
+            "query_id": "ssx-e4b310bdaa23",
+            "engine_status": {
+              "npm": {
+                "results": 12,
+                "latency_ms": 1.0,
+                "status": "ok"
+              }
+            },
+            "partial": false,
+            "deadline_exceeded": false,
+            "advisories": [
+              {
+                "code": "optional_reranking_unavailable",
+                "capability": "jev_reranking",
+                "reason": "not_available",
+                "message": "Consider configuring Jev reranking for this result set of more than five results. The operator reports substantial production improvements in placing promising results first; benefit for this query has not been measured.",
+                "action": {
+                  "actor": "operator",
+                  "kind": "review_optional_reranking"
+                },
+                "quality_evidence": "operator_reported_production",
+                "expected_quality_gain": "unmeasured"
+              }
+            ]
+          },
+          "engines": [
+            {
+              "engine": "npm",
+              "results": 12
+            }
+          ]
+        }
+      },
+      "warm": {
+        "method": "GET",
+        "target": "/search?format=json&q=fixture+package&engines=npm",
+        "status": 200,
+        "body_bytes": 10783,
+        "elapsed_ns": 10489666,
+        "dispatches": [],
+        "response": {
+          "query": "fixture package",
+          "results": [
+            {
+              "url": "https://www.npmjs.com/package/fixture-package-1",
+              "title": "fixture-package-1@1.0.0",
+              "content": "Fixture package case 1",
+              "engine": "npm",
+              "engines": [
+                "npm"
+              ],
+              "score": 1.0,
+              "positions": [
+                1
+              ],
+              "category": "general",
+              "publishedDate": null,
+              "pubdate": null,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "packages",
+                "type": "package",
+                "schema_version": 1,
+                "data": {
+                  "name": "fixture-package-1",
+                  "version": "1.0.0",
+                  "summary": "Fixture package case 1"
+                },
+                "provenance": {
+                  "engine": "npm",
+                  "adapter_fields": [
+                    "name",
+                    "version",
+                    "summary"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "www.npmjs.com",
+                "/package/fixture-package-1",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://www.npmjs.com/package/fixture-package-2",
+              "title": "fixture-package-2@1.0.0",
+              "content": "Fixture package case 2",
+              "engine": "npm",
+              "engines": [
+                "npm"
+              ],
+              "score": 1.0,
+              "positions": [
+                2
+              ],
+              "category": "general",
+              "publishedDate": null,
+              "pubdate": null,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "packages",
+                "type": "package",
+                "schema_version": 1,
+                "data": {
+                  "name": "fixture-package-2",
+                  "version": "1.0.0",
+                  "summary": "Fixture package case 2"
+                },
+                "provenance": {
+                  "engine": "npm",
+                  "adapter_fields": [
+                    "name",
+                    "version",
+                    "summary"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "www.npmjs.com",
+                "/package/fixture-package-2",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://www.npmjs.com/package/fixture-package-3",
+              "title": "fixture-package-3@1.0.0",
+              "content": "Fixture package case 3",
+              "engine": "npm",
+              "engines": [
+                "npm"
+              ],
+              "score": 1.0,
+              "positions": [
+                3
+              ],
+              "category": "general",
+              "publishedDate": null,
+              "pubdate": null,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "packages",
+                "type": "package",
+                "schema_version": 1,
+                "data": {
+                  "name": "fixture-package-3",
+                  "version": "1.0.0",
+                  "summary": "Fixture package case 3"
+                },
+                "provenance": {
+                  "engine": "npm",
+                  "adapter_fields": [
+                    "name",
+                    "version",
+                    "summary"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "www.npmjs.com",
+                "/package/fixture-package-3",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://www.npmjs.com/package/fixture-package-4",
+              "title": "fixture-package-4@1.0.0",
+              "content": "Fixture package case 4",
+              "engine": "npm",
+              "engines": [
+                "npm"
+              ],
+              "score": 1.0,
+              "positions": [
+                4
+              ],
+              "category": "general",
+              "publishedDate": null,
+              "pubdate": null,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "packages",
+                "type": "package",
+                "schema_version": 1,
+                "data": {
+                  "name": "fixture-package-4",
+                  "version": "1.0.0",
+                  "summary": "Fixture package case 4"
+                },
+                "provenance": {
+                  "engine": "npm",
+                  "adapter_fields": [
+                    "name",
+                    "version",
+                    "summary"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "www.npmjs.com",
+                "/package/fixture-package-4",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://www.npmjs.com/package/fixture-package-5",
+              "title": "fixture-package-5@1.0.0",
+              "content": "Fixture package case 5",
+              "engine": "npm",
+              "engines": [
+                "npm"
+              ],
+              "score": 1.0,
+              "positions": [
+                5
+              ],
+              "category": "general",
+              "publishedDate": null,
+              "pubdate": null,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "packages",
+                "type": "package",
+                "schema_version": 1,
+                "data": {
+                  "name": "fixture-package-5",
+                  "version": "1.0.0",
+                  "summary": "Fixture package case 5"
+                },
+                "provenance": {
+                  "engine": "npm",
+                  "adapter_fields": [
+                    "name",
+                    "version",
+                    "summary"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "www.npmjs.com",
+                "/package/fixture-package-5",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://www.npmjs.com/package/fixture-package-6",
+              "title": "fixture-package-6@1.0.0",
+              "content": "Fixture package case 6",
+              "engine": "npm",
+              "engines": [
+                "npm"
+              ],
+              "score": 1.0,
+              "positions": [
+                6
+              ],
+              "category": "general",
+              "publishedDate": null,
+              "pubdate": null,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "packages",
+                "type": "package",
+                "schema_version": 1,
+                "data": {
+                  "name": "fixture-package-6",
+                  "version": "1.0.0",
+                  "summary": "Fixture package case 6"
+                },
+                "provenance": {
+                  "engine": "npm",
+                  "adapter_fields": [
+                    "name",
+                    "version",
+                    "summary"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "www.npmjs.com",
+                "/package/fixture-package-6",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://www.npmjs.com/package/fixture-package-7",
+              "title": "fixture-package-7@1.0.0",
+              "content": "Fixture package case 7",
+              "engine": "npm",
+              "engines": [
+                "npm"
+              ],
+              "score": 1.0,
+              "positions": [
+                7
+              ],
+              "category": "general",
+              "publishedDate": null,
+              "pubdate": null,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "packages",
+                "type": "package",
+                "schema_version": 1,
+                "data": {
+                  "name": "fixture-package-7",
+                  "version": "1.0.0",
+                  "summary": "Fixture package case 7"
+                },
+                "provenance": {
+                  "engine": "npm",
+                  "adapter_fields": [
+                    "name",
+                    "version",
+                    "summary"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "www.npmjs.com",
+                "/package/fixture-package-7",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://www.npmjs.com/package/fixture-package-8",
+              "title": "fixture-package-8@1.0.0",
+              "content": "Fixture package case 8",
+              "engine": "npm",
+              "engines": [
+                "npm"
+              ],
+              "score": 1.0,
+              "positions": [
+                8
+              ],
+              "category": "general",
+              "publishedDate": null,
+              "pubdate": null,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "packages",
+                "type": "package",
+                "schema_version": 1,
+                "data": {
+                  "name": "fixture-package-8",
+                  "version": "1.0.0",
+                  "summary": "Fixture package case 8"
+                },
+                "provenance": {
+                  "engine": "npm",
+                  "adapter_fields": [
+                    "name",
+                    "version",
+                    "summary"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "www.npmjs.com",
+                "/package/fixture-package-8",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://www.npmjs.com/package/fixture-package-9",
+              "title": "fixture-package-9@1.0.0",
+              "content": "Fixture package case 9",
+              "engine": "npm",
+              "engines": [
+                "npm"
+              ],
+              "score": 1.0,
+              "positions": [
+                9
+              ],
+              "category": "general",
+              "publishedDate": null,
+              "pubdate": null,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "packages",
+                "type": "package",
+                "schema_version": 1,
+                "data": {
+                  "name": "fixture-package-9",
+                  "version": "1.0.0",
+                  "summary": "Fixture package case 9"
+                },
+                "provenance": {
+                  "engine": "npm",
+                  "adapter_fields": [
+                    "name",
+                    "version",
+                    "summary"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "www.npmjs.com",
+                "/package/fixture-package-9",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://www.npmjs.com/package/fixture-package-10",
+              "title": "fixture-package-10@1.0.0",
+              "content": "Fixture package case 10",
+              "engine": "npm",
+              "engines": [
+                "npm"
+              ],
+              "score": 1.0,
+              "positions": [
+                10
+              ],
+              "category": "general",
+              "publishedDate": null,
+              "pubdate": null,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "packages",
+                "type": "package",
+                "schema_version": 1,
+                "data": {
+                  "name": "fixture-package-10",
+                  "version": "1.0.0",
+                  "summary": "Fixture package case 10"
+                },
+                "provenance": {
+                  "engine": "npm",
+                  "adapter_fields": [
+                    "name",
+                    "version",
+                    "summary"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "www.npmjs.com",
+                "/package/fixture-package-10",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://www.npmjs.com/package/fixture-package-11",
+              "title": "fixture-package-11@1.0.0",
+              "content": "Fixture package case 11",
+              "engine": "npm",
+              "engines": [
+                "npm"
+              ],
+              "score": 1.0,
+              "positions": [
+                11
+              ],
+              "category": "general",
+              "publishedDate": null,
+              "pubdate": null,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "packages",
+                "type": "package",
+                "schema_version": 1,
+                "data": {
+                  "name": "fixture-package-11",
+                  "version": "1.0.0",
+                  "summary": "Fixture package case 11"
+                },
+                "provenance": {
+                  "engine": "npm",
+                  "adapter_fields": [
+                    "name",
+                    "version",
+                    "summary"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "www.npmjs.com",
+                "/package/fixture-package-11",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://www.npmjs.com/package/fixture-package-12",
+              "title": "fixture-package-12@1.0.0",
+              "content": "Fixture package case 12",
+              "engine": "npm",
+              "engines": [
+                "npm"
+              ],
+              "score": 1.0,
+              "positions": [
+                12
+              ],
+              "category": "general",
+              "publishedDate": null,
+              "pubdate": null,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "packages",
+                "type": "package",
+                "schema_version": 1,
+                "data": {
+                  "name": "fixture-package-12",
+                  "version": "1.0.0",
+                  "summary": "Fixture package case 12"
+                },
+                "provenance": {
+                  "engine": "npm",
+                  "adapter_fields": [
+                    "name",
+                    "version",
+                    "summary"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "www.npmjs.com",
+                "/package/fixture-package-12",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            }
+          ],
+          "number_of_results": 12,
+          "answers": [],
+          "corrections": [],
+          "infoboxes": [],
+          "suggestions": [],
+          "unresponsive_engines": [],
+          "meta": {
+            "response_time_ms": 0,
+            "cached": true,
+            "query_id": "ssx-9e9272df7740",
+            "engine_status": {
+              "npm": {
+                "results": 12,
+                "latency_ms": 1.0,
+                "status": "ok"
+              }
+            },
+            "partial": false,
+            "deadline_exceeded": false,
+            "advisories": [
+              {
+                "code": "optional_reranking_unavailable",
+                "capability": "jev_reranking",
+                "reason": "not_available",
+                "message": "Consider configuring Jev reranking for this result set of more than five results. The operator reports substantial production improvements in placing promising results first; benefit for this query has not been measured.",
+                "action": {
+                  "actor": "operator",
+                  "kind": "review_optional_reranking"
+                },
+                "quality_evidence": "operator_reported_production",
+                "expected_quality_gain": "unmeasured"
+              }
+            ]
+          },
+          "engines": [
+            {
+              "engine": "npm",
+              "results": 12
+            }
+          ]
+        }
+      }
+    },
+    {
+      "engine": "openalex",
+      "conforming": true,
+      "first_ten": [
+        "https://publications.example.invalid/work-1",
+        "https://publications.example.invalid/work-2",
+        "https://publications.example.invalid/work-3",
+        "https://publications.example.invalid/work-4",
+        "https://publications.example.invalid/work-5",
+        "https://publications.example.invalid/work-6",
+        "https://publications.example.invalid/work-7",
+        "https://publications.example.invalid/work-8",
+        "https://publications.example.invalid/work-9",
+        "https://publications.example.invalid/work-10"
+      ],
+      "cold": {
+        "method": "GET",
+        "target": "/search?format=json&q=fixture+publication&engines=openalex&date_from=2025-01-01&date_to=2025-01-31",
+        "status": 200,
+        "body_bytes": 10718,
+        "elapsed_ns": 22994625,
+        "dispatches": [
+          {
+            "method": "GET",
+            "target": "/works?search=fixture%20publication&per_page=12&filter=from_publication_date%3A2025-01-01%2Cto_publication_date%3A2025-01-31",
+            "status": 200,
+            "response": {
+              "results": [
+                {
+                  "id": "https://publications.example.invalid/work-1",
+                  "title": "Fixture publication 1",
+                  "publication_date": "2025-01-01",
+                  "relevance_score": 19
+                },
+                {
+                  "id": "https://publications.example.invalid/work-2",
+                  "title": "Fixture publication 2",
+                  "publication_date": "2025-01-02",
+                  "relevance_score": 18
+                },
+                {
+                  "id": "https://publications.example.invalid/work-3",
+                  "title": "Fixture publication 3",
+                  "publication_date": "2025-01-03",
+                  "relevance_score": 17
+                },
+                {
+                  "id": "https://publications.example.invalid/work-4",
+                  "title": "Fixture publication 4",
+                  "publication_date": "2025-01-04",
+                  "relevance_score": 16
+                },
+                {
+                  "id": "https://publications.example.invalid/work-5",
+                  "title": "Fixture publication 5",
+                  "publication_date": "2025-01-05",
+                  "relevance_score": 15
+                },
+                {
+                  "id": "https://publications.example.invalid/work-6",
+                  "title": "Fixture publication 6",
+                  "publication_date": "2025-01-06",
+                  "relevance_score": 14
+                },
+                {
+                  "id": "https://publications.example.invalid/work-7",
+                  "title": "Fixture publication 7",
+                  "publication_date": "2025-01-07",
+                  "relevance_score": 13
+                },
+                {
+                  "id": "https://publications.example.invalid/work-8",
+                  "title": "Fixture publication 8",
+                  "publication_date": "2025-01-08",
+                  "relevance_score": 12
+                },
+                {
+                  "id": "https://publications.example.invalid/work-9",
+                  "title": "Fixture publication 9",
+                  "publication_date": "2025-01-09",
+                  "relevance_score": 11
+                },
+                {
+                  "id": "https://publications.example.invalid/work-10",
+                  "title": "Fixture publication 10",
+                  "publication_date": "2025-01-10",
+                  "relevance_score": 10
+                },
+                {
+                  "id": "https://publications.example.invalid/work-11",
+                  "title": "Fixture publication 11",
+                  "publication_date": "2025-01-11",
+                  "relevance_score": 9
+                },
+                {
+                  "id": "https://publications.example.invalid/work-12",
+                  "title": "Fixture publication 12",
+                  "publication_date": "2025-01-12",
+                  "relevance_score": 8
+                }
+              ]
+            }
+          }
+        ],
+        "response": {
+          "query": "fixture publication",
+          "results": [
+            {
+              "url": "https://publications.example.invalid/work-1",
+              "title": "Fixture publication 1",
+              "content": "",
+              "engine": "openalex",
+              "engines": [
+                "openalex"
+              ],
+              "score": 1.0,
+              "positions": [
+                1
+              ],
+              "category": "general",
+              "publishedDate": "2025-01-01",
+              "pubdate": 1735689600,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "science",
+                "type": "publication",
+                "schema_version": 1,
+                "data": {
+                  "openalex_id": "https://publications.example.invalid/work-1"
+                },
+                "provenance": {
+                  "engine": "openalex",
+                  "adapter_fields": [
+                    "openalex_id"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "publications.example.invalid",
+                "/work-1",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://publications.example.invalid/work-2",
+              "title": "Fixture publication 2",
+              "content": "",
+              "engine": "openalex",
+              "engines": [
+                "openalex"
+              ],
+              "score": 1.0,
+              "positions": [
+                2
+              ],
+              "category": "general",
+              "publishedDate": "2025-01-02",
+              "pubdate": 1735776000,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "science",
+                "type": "publication",
+                "schema_version": 1,
+                "data": {
+                  "openalex_id": "https://publications.example.invalid/work-2"
+                },
+                "provenance": {
+                  "engine": "openalex",
+                  "adapter_fields": [
+                    "openalex_id"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "publications.example.invalid",
+                "/work-2",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://publications.example.invalid/work-3",
+              "title": "Fixture publication 3",
+              "content": "",
+              "engine": "openalex",
+              "engines": [
+                "openalex"
+              ],
+              "score": 1.0,
+              "positions": [
+                3
+              ],
+              "category": "general",
+              "publishedDate": "2025-01-03",
+              "pubdate": 1735862400,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "science",
+                "type": "publication",
+                "schema_version": 1,
+                "data": {
+                  "openalex_id": "https://publications.example.invalid/work-3"
+                },
+                "provenance": {
+                  "engine": "openalex",
+                  "adapter_fields": [
+                    "openalex_id"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "publications.example.invalid",
+                "/work-3",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://publications.example.invalid/work-4",
+              "title": "Fixture publication 4",
+              "content": "",
+              "engine": "openalex",
+              "engines": [
+                "openalex"
+              ],
+              "score": 1.0,
+              "positions": [
+                4
+              ],
+              "category": "general",
+              "publishedDate": "2025-01-04",
+              "pubdate": 1735948800,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "science",
+                "type": "publication",
+                "schema_version": 1,
+                "data": {
+                  "openalex_id": "https://publications.example.invalid/work-4"
+                },
+                "provenance": {
+                  "engine": "openalex",
+                  "adapter_fields": [
+                    "openalex_id"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "publications.example.invalid",
+                "/work-4",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://publications.example.invalid/work-5",
+              "title": "Fixture publication 5",
+              "content": "",
+              "engine": "openalex",
+              "engines": [
+                "openalex"
+              ],
+              "score": 1.0,
+              "positions": [
+                5
+              ],
+              "category": "general",
+              "publishedDate": "2025-01-05",
+              "pubdate": 1736035200,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "science",
+                "type": "publication",
+                "schema_version": 1,
+                "data": {
+                  "openalex_id": "https://publications.example.invalid/work-5"
+                },
+                "provenance": {
+                  "engine": "openalex",
+                  "adapter_fields": [
+                    "openalex_id"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "publications.example.invalid",
+                "/work-5",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://publications.example.invalid/work-6",
+              "title": "Fixture publication 6",
+              "content": "",
+              "engine": "openalex",
+              "engines": [
+                "openalex"
+              ],
+              "score": 1.0,
+              "positions": [
+                6
+              ],
+              "category": "general",
+              "publishedDate": "2025-01-06",
+              "pubdate": 1736121600,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "science",
+                "type": "publication",
+                "schema_version": 1,
+                "data": {
+                  "openalex_id": "https://publications.example.invalid/work-6"
+                },
+                "provenance": {
+                  "engine": "openalex",
+                  "adapter_fields": [
+                    "openalex_id"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "publications.example.invalid",
+                "/work-6",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://publications.example.invalid/work-7",
+              "title": "Fixture publication 7",
+              "content": "",
+              "engine": "openalex",
+              "engines": [
+                "openalex"
+              ],
+              "score": 1.0,
+              "positions": [
+                7
+              ],
+              "category": "general",
+              "publishedDate": "2025-01-07",
+              "pubdate": 1736208000,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "science",
+                "type": "publication",
+                "schema_version": 1,
+                "data": {
+                  "openalex_id": "https://publications.example.invalid/work-7"
+                },
+                "provenance": {
+                  "engine": "openalex",
+                  "adapter_fields": [
+                    "openalex_id"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "publications.example.invalid",
+                "/work-7",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://publications.example.invalid/work-8",
+              "title": "Fixture publication 8",
+              "content": "",
+              "engine": "openalex",
+              "engines": [
+                "openalex"
+              ],
+              "score": 1.0,
+              "positions": [
+                8
+              ],
+              "category": "general",
+              "publishedDate": "2025-01-08",
+              "pubdate": 1736294400,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "science",
+                "type": "publication",
+                "schema_version": 1,
+                "data": {
+                  "openalex_id": "https://publications.example.invalid/work-8"
+                },
+                "provenance": {
+                  "engine": "openalex",
+                  "adapter_fields": [
+                    "openalex_id"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "publications.example.invalid",
+                "/work-8",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://publications.example.invalid/work-9",
+              "title": "Fixture publication 9",
+              "content": "",
+              "engine": "openalex",
+              "engines": [
+                "openalex"
+              ],
+              "score": 1.0,
+              "positions": [
+                9
+              ],
+              "category": "general",
+              "publishedDate": "2025-01-09",
+              "pubdate": 1736380800,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "science",
+                "type": "publication",
+                "schema_version": 1,
+                "data": {
+                  "openalex_id": "https://publications.example.invalid/work-9"
+                },
+                "provenance": {
+                  "engine": "openalex",
+                  "adapter_fields": [
+                    "openalex_id"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "publications.example.invalid",
+                "/work-9",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://publications.example.invalid/work-10",
+              "title": "Fixture publication 10",
+              "content": "",
+              "engine": "openalex",
+              "engines": [
+                "openalex"
+              ],
+              "score": 1.0,
+              "positions": [
+                10
+              ],
+              "category": "general",
+              "publishedDate": "2025-01-10",
+              "pubdate": 1736467200,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "science",
+                "type": "publication",
+                "schema_version": 1,
+                "data": {
+                  "openalex_id": "https://publications.example.invalid/work-10"
+                },
+                "provenance": {
+                  "engine": "openalex",
+                  "adapter_fields": [
+                    "openalex_id"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "publications.example.invalid",
+                "/work-10",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://publications.example.invalid/work-11",
+              "title": "Fixture publication 11",
+              "content": "",
+              "engine": "openalex",
+              "engines": [
+                "openalex"
+              ],
+              "score": 1.0,
+              "positions": [
+                11
+              ],
+              "category": "general",
+              "publishedDate": "2025-01-11",
+              "pubdate": 1736553600,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "science",
+                "type": "publication",
+                "schema_version": 1,
+                "data": {
+                  "openalex_id": "https://publications.example.invalid/work-11"
+                },
+                "provenance": {
+                  "engine": "openalex",
+                  "adapter_fields": [
+                    "openalex_id"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "publications.example.invalid",
+                "/work-11",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://publications.example.invalid/work-12",
+              "title": "Fixture publication 12",
+              "content": "",
+              "engine": "openalex",
+              "engines": [
+                "openalex"
+              ],
+              "score": 1.0,
+              "positions": [
+                12
+              ],
+              "category": "general",
+              "publishedDate": "2025-01-12",
+              "pubdate": 1736640000,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "science",
+                "type": "publication",
+                "schema_version": 1,
+                "data": {
+                  "openalex_id": "https://publications.example.invalid/work-12"
+                },
+                "provenance": {
+                  "engine": "openalex",
+                  "adapter_fields": [
+                    "openalex_id"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "publications.example.invalid",
+                "/work-12",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            }
+          ],
+          "number_of_results": 12,
+          "answers": [],
+          "corrections": [],
+          "infoboxes": [],
+          "suggestions": [],
+          "unresponsive_engines": [],
+          "meta": {
+            "response_time_ms": 13,
+            "cached": false,
+            "query_id": "ssx-fa1f421766f9",
+            "engine_status": {
+              "openalex": {
+                "results": 12,
+                "latency_ms": 12.1,
+                "status": "ok"
+              }
+            },
+            "partial": false,
+            "deadline_exceeded": false,
+            "date_filter": {
+              "requested": {
+                "date_from": "2025-01-01",
+                "date_to": "2025-01-31",
+                "time_range": null
+              },
+              "applied": {
+                "date_from": "2025-01-01",
+                "date_to": "2025-01-31"
+              },
+              "status": "enforced",
+              "reason": "Publication dates enforced by the audited OpenAlex adapter.",
+              "enforced_by": [
+                "upstream:openalex"
+              ],
+              "engines": [
+                "openalex"
+              ],
+              "warnings": []
+            },
+            "advisories": [
+              {
+                "code": "optional_reranking_unavailable",
+                "capability": "jev_reranking",
+                "reason": "not_available",
+                "message": "Consider configuring Jev reranking for this result set of more than five results. The operator reports substantial production improvements in placing promising results first; benefit for this query has not been measured.",
+                "action": {
+                  "actor": "operator",
+                  "kind": "review_optional_reranking"
+                },
+                "quality_evidence": "operator_reported_production",
+                "expected_quality_gain": "unmeasured"
+              }
+            ]
+          },
+          "engines": [
+            {
+              "engine": "openalex",
+              "results": 12
+            }
+          ]
+        }
+      },
+      "warm": {
+        "method": "GET",
+        "target": "/search?format=json&q=fixture+publication&engines=openalex&date_from=2025-01-01&date_to=2025-01-31",
+        "status": 200,
+        "body_bytes": 10716,
+        "elapsed_ns": 9453958,
+        "dispatches": [],
+        "response": {
+          "query": "fixture publication",
+          "results": [
+            {
+              "url": "https://publications.example.invalid/work-1",
+              "title": "Fixture publication 1",
+              "content": "",
+              "engine": "openalex",
+              "engines": [
+                "openalex"
+              ],
+              "score": 1.0,
+              "positions": [
+                1
+              ],
+              "category": "general",
+              "publishedDate": "2025-01-01",
+              "pubdate": 1735689600,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "science",
+                "type": "publication",
+                "schema_version": 1,
+                "data": {
+                  "openalex_id": "https://publications.example.invalid/work-1"
+                },
+                "provenance": {
+                  "engine": "openalex",
+                  "adapter_fields": [
+                    "openalex_id"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "publications.example.invalid",
+                "/work-1",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://publications.example.invalid/work-2",
+              "title": "Fixture publication 2",
+              "content": "",
+              "engine": "openalex",
+              "engines": [
+                "openalex"
+              ],
+              "score": 1.0,
+              "positions": [
+                2
+              ],
+              "category": "general",
+              "publishedDate": "2025-01-02",
+              "pubdate": 1735776000,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "science",
+                "type": "publication",
+                "schema_version": 1,
+                "data": {
+                  "openalex_id": "https://publications.example.invalid/work-2"
+                },
+                "provenance": {
+                  "engine": "openalex",
+                  "adapter_fields": [
+                    "openalex_id"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "publications.example.invalid",
+                "/work-2",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://publications.example.invalid/work-3",
+              "title": "Fixture publication 3",
+              "content": "",
+              "engine": "openalex",
+              "engines": [
+                "openalex"
+              ],
+              "score": 1.0,
+              "positions": [
+                3
+              ],
+              "category": "general",
+              "publishedDate": "2025-01-03",
+              "pubdate": 1735862400,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "science",
+                "type": "publication",
+                "schema_version": 1,
+                "data": {
+                  "openalex_id": "https://publications.example.invalid/work-3"
+                },
+                "provenance": {
+                  "engine": "openalex",
+                  "adapter_fields": [
+                    "openalex_id"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "publications.example.invalid",
+                "/work-3",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://publications.example.invalid/work-4",
+              "title": "Fixture publication 4",
+              "content": "",
+              "engine": "openalex",
+              "engines": [
+                "openalex"
+              ],
+              "score": 1.0,
+              "positions": [
+                4
+              ],
+              "category": "general",
+              "publishedDate": "2025-01-04",
+              "pubdate": 1735948800,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "science",
+                "type": "publication",
+                "schema_version": 1,
+                "data": {
+                  "openalex_id": "https://publications.example.invalid/work-4"
+                },
+                "provenance": {
+                  "engine": "openalex",
+                  "adapter_fields": [
+                    "openalex_id"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "publications.example.invalid",
+                "/work-4",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://publications.example.invalid/work-5",
+              "title": "Fixture publication 5",
+              "content": "",
+              "engine": "openalex",
+              "engines": [
+                "openalex"
+              ],
+              "score": 1.0,
+              "positions": [
+                5
+              ],
+              "category": "general",
+              "publishedDate": "2025-01-05",
+              "pubdate": 1736035200,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "science",
+                "type": "publication",
+                "schema_version": 1,
+                "data": {
+                  "openalex_id": "https://publications.example.invalid/work-5"
+                },
+                "provenance": {
+                  "engine": "openalex",
+                  "adapter_fields": [
+                    "openalex_id"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "publications.example.invalid",
+                "/work-5",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://publications.example.invalid/work-6",
+              "title": "Fixture publication 6",
+              "content": "",
+              "engine": "openalex",
+              "engines": [
+                "openalex"
+              ],
+              "score": 1.0,
+              "positions": [
+                6
+              ],
+              "category": "general",
+              "publishedDate": "2025-01-06",
+              "pubdate": 1736121600,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "science",
+                "type": "publication",
+                "schema_version": 1,
+                "data": {
+                  "openalex_id": "https://publications.example.invalid/work-6"
+                },
+                "provenance": {
+                  "engine": "openalex",
+                  "adapter_fields": [
+                    "openalex_id"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "publications.example.invalid",
+                "/work-6",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://publications.example.invalid/work-7",
+              "title": "Fixture publication 7",
+              "content": "",
+              "engine": "openalex",
+              "engines": [
+                "openalex"
+              ],
+              "score": 1.0,
+              "positions": [
+                7
+              ],
+              "category": "general",
+              "publishedDate": "2025-01-07",
+              "pubdate": 1736208000,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "science",
+                "type": "publication",
+                "schema_version": 1,
+                "data": {
+                  "openalex_id": "https://publications.example.invalid/work-7"
+                },
+                "provenance": {
+                  "engine": "openalex",
+                  "adapter_fields": [
+                    "openalex_id"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "publications.example.invalid",
+                "/work-7",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://publications.example.invalid/work-8",
+              "title": "Fixture publication 8",
+              "content": "",
+              "engine": "openalex",
+              "engines": [
+                "openalex"
+              ],
+              "score": 1.0,
+              "positions": [
+                8
+              ],
+              "category": "general",
+              "publishedDate": "2025-01-08",
+              "pubdate": 1736294400,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "science",
+                "type": "publication",
+                "schema_version": 1,
+                "data": {
+                  "openalex_id": "https://publications.example.invalid/work-8"
+                },
+                "provenance": {
+                  "engine": "openalex",
+                  "adapter_fields": [
+                    "openalex_id"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "publications.example.invalid",
+                "/work-8",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://publications.example.invalid/work-9",
+              "title": "Fixture publication 9",
+              "content": "",
+              "engine": "openalex",
+              "engines": [
+                "openalex"
+              ],
+              "score": 1.0,
+              "positions": [
+                9
+              ],
+              "category": "general",
+              "publishedDate": "2025-01-09",
+              "pubdate": 1736380800,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "science",
+                "type": "publication",
+                "schema_version": 1,
+                "data": {
+                  "openalex_id": "https://publications.example.invalid/work-9"
+                },
+                "provenance": {
+                  "engine": "openalex",
+                  "adapter_fields": [
+                    "openalex_id"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "publications.example.invalid",
+                "/work-9",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://publications.example.invalid/work-10",
+              "title": "Fixture publication 10",
+              "content": "",
+              "engine": "openalex",
+              "engines": [
+                "openalex"
+              ],
+              "score": 1.0,
+              "positions": [
+                10
+              ],
+              "category": "general",
+              "publishedDate": "2025-01-10",
+              "pubdate": 1736467200,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "science",
+                "type": "publication",
+                "schema_version": 1,
+                "data": {
+                  "openalex_id": "https://publications.example.invalid/work-10"
+                },
+                "provenance": {
+                  "engine": "openalex",
+                  "adapter_fields": [
+                    "openalex_id"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "publications.example.invalid",
+                "/work-10",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://publications.example.invalid/work-11",
+              "title": "Fixture publication 11",
+              "content": "",
+              "engine": "openalex",
+              "engines": [
+                "openalex"
+              ],
+              "score": 1.0,
+              "positions": [
+                11
+              ],
+              "category": "general",
+              "publishedDate": "2025-01-11",
+              "pubdate": 1736553600,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "science",
+                "type": "publication",
+                "schema_version": 1,
+                "data": {
+                  "openalex_id": "https://publications.example.invalid/work-11"
+                },
+                "provenance": {
+                  "engine": "openalex",
+                  "adapter_fields": [
+                    "openalex_id"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "publications.example.invalid",
+                "/work-11",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            },
+            {
+              "url": "https://publications.example.invalid/work-12",
+              "title": "Fixture publication 12",
+              "content": "",
+              "engine": "openalex",
+              "engines": [
+                "openalex"
+              ],
+              "score": 1.0,
+              "positions": [
+                12
+              ],
+              "category": "general",
+              "publishedDate": "2025-01-12",
+              "pubdate": 1736640000,
+              "tier": 2,
+              "length": null,
+              "thumbnail": null,
+              "img_src": null,
+              "media": null,
+              "payload": {
+                "domain": "science",
+                "type": "publication",
+                "schema_version": 1,
+                "data": {
+                  "openalex_id": "https://publications.example.invalid/work-12"
+                },
+                "provenance": {
+                  "engine": "openalex",
+                  "adapter_fields": [
+                    "openalex_id"
+                  ],
+                  "normalized_fields": [],
+                  "inferred_fields": []
+                }
+              },
+              "iframe_src": null,
+              "audio_src": null,
+              "views": null,
+              "author": null,
+              "metadata": null,
+              "template": "default.html",
+              "parsed_url": [
+                "https",
+                "publications.example.invalid",
+                "/work-12",
+                "",
+                "",
+                ""
+              ],
+              "open_group": false,
+              "close_group": false,
+              "priority": ""
+            }
+          ],
+          "number_of_results": 12,
+          "answers": [],
+          "corrections": [],
+          "infoboxes": [],
+          "suggestions": [],
+          "unresponsive_engines": [],
+          "meta": {
+            "response_time_ms": 0,
+            "cached": true,
+            "query_id": "ssx-486cf009b3b5",
+            "engine_status": {
+              "openalex": {
+                "results": 12,
+                "latency_ms": 12.1,
+                "status": "ok"
+              }
+            },
+            "partial": false,
+            "deadline_exceeded": false,
+            "date_filter": {
+              "requested": {
+                "date_from": "2025-01-01",
+                "date_to": "2025-01-31",
+                "time_range": null
+              },
+              "applied": {
+                "date_from": "2025-01-01",
+                "date_to": "2025-01-31"
+              },
+              "status": "enforced",
+              "reason": "Publication dates enforced by the audited OpenAlex adapter.",
+              "enforced_by": [
+                "upstream:openalex"
+              ],
+              "engines": [
+                "openalex"
+              ],
+              "warnings": []
+            },
+            "advisories": [
+              {
+                "code": "optional_reranking_unavailable",
+                "capability": "jev_reranking",
+                "reason": "not_available",
+                "message": "Consider configuring Jev reranking for this result set of more than five results. The operator reports substantial production improvements in placing promising results first; benefit for this query has not been measured.",
+                "action": {
+                  "actor": "operator",
+                  "kind": "review_optional_reranking"
+                },
+                "quality_evidence": "operator_reported_production",
+                "expected_quality_gain": "unmeasured"
+              }
+            ]
+          },
+          "engines": [
+            {
+              "engine": "openalex",
+              "results": 12
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "primary": 2,
+  "reversed_bounds": {
+    "method": "GET",
+    "target": "/search?format=json&q=fixture+publication&engines=openalex&date_from=2025-01-31&date_to=2025-01-01",
+    "status": 400,
+    "body_bytes": 84,
+    "elapsed_ns": 8491250,
+    "dispatches": [],
+    "response": {
+      "error": "invalid_filter",
+      "message": "Invalid search parameter.",
+      "field": "date_from"
+    }
+  },
+  "pass": true
+}

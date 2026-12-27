@@ -1,0 +1,159 @@
+"""Capture fixed native HTTP ranks and dispatches through owned fixture peers."""
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import runpy
+import socket
+import sys
+from threading import Thread
+from time import monotonic_ns
+from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.request import ProxyHandler, build_opener
+
+
+common = runpy.run_path(str(Path(__file__).resolve().parents[1] / "EXP-126" / "replay.py.txt"))
+managed, ready, require_no_egress = (
+    common["managed"], common["ready"], common["require_no_egress"]
+)
+NPM = "fixture package"
+SCIENCE = "fixture publication"
+BOUNDS = {"date_from": "2025-01-01", "date_to": "2025-01-31"}
+PAPERS = [{"id": f"https://publications.example.invalid/work-{i}",
+           "title": f"Fixture publication {i}",
+           "publication_date": f"2025-01-{i:02d}", "relevance_score": 20 - i}
+          for i in range(1, 13)]
+PACKAGES = [{"package": {"name": f"fixture-package-{i}", "version": "1.0.0",
+                         "description": f"Fixture package case {i}"}}
+            for i in range(1, 13)]
+ROUTES = {
+    "/npm": ({"text": [NPM], "size": ["12"]}, {"objects": PACKAGES}),
+    "/works": ({"search": [SCIENCE], "per_page": ["12"],
+                "filter": ["from_publication_date:2025-01-01,to_publication_date:2025-01-31"]},
+               {"results": PAPERS}),
+}
+
+
+class Provider(BaseHTTPRequestHandler):
+    def do_GET(self):
+        location = urlsplit(self.path)
+        route = ROUTES.get(location.path)
+        accepted = route is not None and parse_qs(location.query) == route[0]
+        reply = route[1] if accepted else {"error": "unregistered fixture request"}
+        code = 200 if accepted else 400
+        self.server.requests.append({"method": "GET", "target": self.path,
+                                     "status": code, "response": reply})
+        body = json.dumps(reply).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+
+def get(address, params, peer):
+    endpoint = "/search?" + urlencode({"format": "json", **params})
+    before = len(peer.requests)
+    start = monotonic_ns()
+    http = build_opener(ProxyHandler({}))
+    try:
+        response = http.open(f"http://{address}{endpoint}", timeout=5)
+    except HTTPError as error:
+        response = error
+    with response:
+        body = response.read()
+        elapsed = monotonic_ns() - start
+        payload = json.loads(body)
+        return {"method": "GET", "target": endpoint, "status": response.status,
+                "body_bytes": len(body), "elapsed_ns": elapsed,
+                "dispatches": peer.requests[before:], "response": payload}
+
+
+def captures_pair(address, query, engine, peer, **extra):
+    params = {"q": query, "engines": engine, **extra}
+    cold = get(address, params, peer)
+    warm = get(address, params, peer)
+    left, right = cold["response"], warm["response"]
+    results = left.get("results", [])
+    urls = [row["url"] for row in results]
+    expected_urls = ({f"https://www.npmjs.com/package/{row['package']['name']}" for row in PACKAGES}
+                     if engine == "npm" else {row["id"] for row in PAPERS})
+    dates = {row["id"]: row["publication_date"] for row in PAPERS}
+    metadata = left.get("meta", {})
+    valid = (
+        cold["status"] == warm["status"] == 200
+        and len(cold["dispatches"]) == 1 and cold["dispatches"][0]["status"] == 200
+        and not warm["dispatches"]
+        and metadata.get("cached") is False and right.get("meta", {}).get("cached") is True
+        and metadata.get("engine_status", {}).get(engine, {}).get("status") == "ok"
+        and results == right.get("results") and len(urls) >= 10
+        and len(urls) == len(set(urls)) and set(urls) == expected_urls
+        and (engine != "openalex" or all(row.get("publishedDate") == dates[row["url"]] for row in results))
+    )
+    return {"engine": engine, "conforming": valid, "first_ten": urls[:10],
+            "cold": cold, "warm": warm}
+
+
+def execute(binary, scratch, valkey, peer):
+    env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "TMPDIR": str(scratch)}
+    with socket.socket() as reserve:
+        reserve.bind(("127.0.0.1", 0))
+        port = reserve.getsockname()[1]
+    base = f"http://127.0.0.1:{peer.server_port}"
+    config = scratch / "engines.yml"
+    config.write_text(json.dumps({
+        "enable_suggestions": False,
+        "engines": {
+            "npm": {"base_url": base + "/npm", "max_results": 12, "timeout_ms": 2000},
+            "openalex": {"base_url": base, "max_results": 12, "timeout_ms": 2000},
+        },
+    }))
+    valkey_log = scratch / "valkey.log"
+    valkey_args = [valkey, "--bind", "127.0.0.1", "--port", str(port),
+                   "--save", "", "--appendonly", "no", "--dir", str(scratch)]
+    settings = {**env, "SLOPSEARX_CONFIG": str(config),
+                "VALKEY_URL": f"redis://127.0.0.1:{port}/0"}
+    with managed(valkey_args, env, valkey_log) as store:
+        ready(store, valkey_log, lambda line: "Ready to accept connections" in line)
+        log = scratch / "server.log"
+        argv = [binary, "--listen", "127.0.0.1:0", "--engine", "npm", "--engine", "openalex"]
+        with managed(argv, settings, log) as server:
+            address = ready(server, log, lambda line: json.loads(line)["address"]
+                            if line.startswith('{"address"') else None)
+            if not address.startswith("127.0.0.1:"):
+                raise ValueError("service address is not loopback")
+            cases = []
+            for query, engine, extra in ((NPM, "npm", {}), (SCIENCE, "openalex", BOUNDS)):
+                cases.append(captures_pair(address, query, engine, peer, **extra))
+                if not cases[-1]["conforming"]:
+                    return {"cases": cases, "primary": sum(row["conforming"] for row in cases),
+                            "reversed_bounds": None, "pass": False}
+            reversed_bounds = get(address, {"q": SCIENCE, "engines": "openalex",
+                                             "date_from": BOUNDS["date_to"],
+                                             "date_to": BOUNDS["date_from"]}, peer)
+            return {"cases": cases, "primary": len(cases), "reversed_bounds": reversed_bounds,
+                    "pass": reversed_bounds["status"] == 400
+                    and not reversed_bounds["dispatches"] and len(peer.requests) == 2}
+
+
+if __name__ == "__main__":
+    install, directory, valkey = sys.argv[1:4]
+    require_no_egress()
+    scratch = Path(directory)
+    scratch.mkdir()
+    peer = ThreadingHTTPServer(("127.0.0.1", 0), Provider)
+    peer.requests = []
+    thread = Thread(target=peer.serve_forever, daemon=True)
+    thread.start()
+    try:
+        result = execute(str(Path(install) / "bin" / "ssx-server"), scratch, valkey, peer)
+        print(json.dumps(result, indent=2))
+        sys.exit(0 if result["pass"] else 1)
+    finally:
+        peer.shutdown()
+        peer.server_close()
+        thread.join(timeout=5)
