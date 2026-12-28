@@ -519,8 +519,8 @@
     },
     {
       "path": "crates/xtask/src/w06.rs",
-      "bytes": 28622,
-      "sha256": "41d45ee489770be0180e9070c9f8c28eb5ba8d81b49cb273e17c92967b6499a9",
+      "bytes": 40335,
+      "sha256": "fe56e732bced324cc4125037b47682e14376e93270013e90e27bc97c5f0b5b3b",
       "mode": 420,
       "unix_modes": [
         420
@@ -773,6 +773,15 @@
       "path": "docs/rust-rewrite/snapshot-fixture-amendment/page-join-v1.json",
       "bytes": 38823,
       "sha256": "fc345b654e18cbc81f79802e70c363621a3050476b3936be85dfee20b0147704",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ]
+    },
+    {
+      "path": "docs/rust-rewrite/snapshot-fixture-amendment/validator.rs",
+      "bytes": 38706,
+      "sha256": "c3f45a85b80751fa74149c038c79d2ce729e4c9e3f1349dfa7e39602b3e6490a",
       "mode": 420,
       "unix_modes": [
         420
