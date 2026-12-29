@@ -36,3 +36,28 @@ relevance, or runtime qualification claim.
   Stop once each route has a bounded classification, or at 45 minutes.
   Documentation and inert evidence only. An unresolved route leaves the adapter
   unimplemented and names the missing evidence.
+
+## Readout
+
+Registration commit `8287bd140680b8df519b2d924a15e5802f2a7449`.
+**3/3 routes classified. 0/3 full native search proposals cleared the gate.**
+One narrower candidate has official machine-interface documentation and a
+cataloged distribution license. Its present availability and suitability for
+this project remain unverified.
+
+| Request | Verified scope | Decision and next gate |
+| --- | --- | --- |
+| [Digitalarkivet #1512](https://github.com/magnus919/SlopSearX/issues/1512) | The 1910 census manual documents property lookup by name or coordinates, person lookup by name or specified fields, and stable property and person identifiers. The national data catalog describes the distribution as JSON/XML and lists CC BY 3.0 Norway. Its distribution status is unspecified and it registers no API record. The archive also describes broader data-sharing APIs as work in progress. [Census API manual](https://xml.arkivverket.no/folketellinger/API_1910_koord.pdf) · [National data catalog](https://data.norge.no/nb/datasets/c05ebfb7-bef9-3a10-8318-6c8be87a7000/folketeljinga-1910) · [Archive update](https://www.nasjonalarkivet.no/digitalarkivet-oppsummert-til-na-i-2026-bedre-sammenheng-fra-bevaring-til-bruk/) | The 1910 census is the strongest separately bounded lead. Verify present availability, applicable access limits, attribution and intended reuse before a live qualification. A successful test would support only the documented census operations. Machine access for other censuses, church registers and the wider catalog remains unconfirmed. |
+| [FamilySearch #1513](https://github.com/magnus919/SlopSearX/issues/1513) | The compatibility guide excludes general historical-record search from the API and prohibits using supplied FSI content in AI systems. The site terms restrict automated collection without prior written permission. Approved Family Tree record hinting has a separate scope. [Compatibility guide](https://developers.familysearch.org/main/docs/compatibility-review-process) · [Matching and hinting guide](https://developers.familysearch.org/main/docs/family-tree-matching-and-hinting) · [Site terms](https://www.familysearch.org/en/legal/terms) | Direct historical-record search is restricted. Keep the issue's manual discovery route separate. Reopen native evaluation only with the necessary written permission and a documented interface for that use. |
+| [TsDIAL Archium #1514](https://github.com/magnus919/SlopSearX/issues/1514) | The archive describes browser search over finding-aid text and case titles, digitized file viewing, and reading-room requests for material that has not been digitized. The archive also posts new catalog additions. The reviewed pages establish the browser workflow and do not document a reusable machine interface or permission for this use. [Official Archium catalog](https://archium.tsdial.archives.gov.ua/) · [Archive announcements](https://tsdial.archives.gov.ua/) | Machine access and reuse are unconfirmed. Require an official catalog API or suitable published export with reuse terms and stable identifiers. Treat named index entries and case descriptions as finding aids. |
+
+The 1910 manual is an official source, distinct from the historical catalog's
+wider modernization plans. Catalog discoverability and the stated license
+apply to the identified distribution. They do not verify a currently working
+endpoint or access rules for other archive collections.
+
+The assessment covered the fixed published references. It cannot establish
+that no additional interface exists. No archive searches, data retrieval,
+credentials, provider dispatches, runtime edits, or integration PRs. No
+retrieval effect, hosted checks, or release verification. Provider charges
+were zero. Subscription usage was unavailable.
