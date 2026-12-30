@@ -39,6 +39,12 @@ relevance, or runtime qualification claim.
 
 ## Readout
 
+> **Maintainer decision, 2026-12-29.** FamilySearch is out of scope for
+> SlopSearX, including discovery-only and manual-handoff adapters.
+> [Issue #1513](https://github.com/magnus919/SlopSearX/issues/1513) was closed
+> as not planned. This decision supersedes the FamilySearch next steps in
+> the original assessment below.
+
 Registration commit `8287bd140680b8df519b2d924a15e5802f2a7449`.
 **3/3 routes classified. 0/3 full native search proposals cleared the gate.**
 One narrower candidate has official machine-interface documentation and a
