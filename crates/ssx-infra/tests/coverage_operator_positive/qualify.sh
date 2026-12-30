@@ -164,6 +164,13 @@ jq -se --arg source "$GITHUB_SHA" --arg path "$verifier" \
     end
 ' "$evidence/build.jsonl" > "$evidence/O08-verifier-image.json"
 mkdir -m 700 "$test_root/tmp" "$test_root/retained" "$test_root/empty-accounting"
+progress_harness_log="$evidence/frozen-grading-progress-harness.log"
+TMPDIR="$test_root/tmp" cargo test --config "$ssx_infra_profile" --locked --offline \
+  -p ssx-infra --test frozen_grading_progress_harness -- --test-threads=1 \
+  2>&1 | tee "$progress_harness_log"
+test "$(grep -Fxc 'test progress_journal_child_writer ... ok' "$progress_harness_log")" = 1
+test "$(grep -Fxc 'test synced_progress_survives_writer_process_exit ... ok' "$progress_harness_log")" = 1
+test "$(grep -Ec '^test result: ok[.] 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in [0-9]+([.][0-9]+)?s$' "$progress_harness_log")" = 1
 zero_case=linux::acquisition::accounting::tests::sealed_zero_dispatch_distinguishes_empty_from_missing_private_payload
 SSX_O08_EMPTY_ARCHIVE="$test_root/empty-accounting" SSX_O08_TEST_OPERATOR="$operator" \
   cargo test --config "$ssx_infra_profile" --locked --offline -p ssx-infra --bin ssx-coverage-evidence "$zero_case" -- --exact --ignored \
