@@ -2,7 +2,7 @@
 
 [Milestone: Rust Rewrite](https://github.com/magnus919/SlopSearX/milestone/11) · [Tracking epic #879](https://github.com/magnus919/SlopSearX/issues/879)
 
-[Case study](CASE_STUDY.md) · [Machine-readable plan](plan.json)
+[Case study](CASE_STUDY.md) · [Machine-readable plan](plan.json) · [Remaining work and dispatch](COMPLETION.md)
 
 The original publication contained 68 work packages plus the tracking epic. Later changes added T08A/#1062 and the #1080 advisory-coverage task; this current index lists 71 work packages and 186 hard plan edges. Later follow-up issues retain their separate live relationships where they are not plan work packages; see "Live follow-up blockers" below. S01/#1080 is complete: the reviewed local-fork advisory identity view and its real-checker fixtures landed through #1101. T08A implementation starts only after the split decision is reviewed, accepted and normally merged.
 

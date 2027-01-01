@@ -677,6 +677,24 @@ const REGISTRY_RETRY_CATALOG_SHA: &str =
 const REGISTRY_RETRY_COMMAND_OFFSET: usize = 32078;
 const REGISTRY_RETRY_COMMAND_BYTES: usize = 406;
 
+// Restore the placement before O01 before applying the registry retry inverse.
+const EARLY_RUNTIME_RETIREMENT_CATALOG_SHA: &str =
+    "290fc708ccbc8570af3570d784dbff47035148ac4d5e02d55e3e5a383a06e51e";
+const EARLY_RUNTIME_RETIREMENT_RANGE: std::ops::Range<usize> = 238437..241952;
+
+fn early_runtime_retirement_catalog_prior(mut raw: Vec<u8>) -> Result<Vec<u8>> {
+    if raw.len() != REGISTRY_RETRY_CATALOG_BYTES
+        || hash(&raw) != EARLY_RUNTIME_RETIREMENT_CATALOG_SHA
+    {
+        return Err("O02 CI successor: exact early runtime retirement catalog required".into());
+    }
+    raw[EARLY_RUNTIME_RETIREMENT_RANGE].rotate_left(STORAGE_STEP_BYTES);
+    if hash(&raw) != REGISTRY_RETRY_CATALOG_SHA {
+        return Err("O02 CI successor: exact pre-retirement-order catalog required".into());
+    }
+    Ok(raw)
+}
+
 fn registry_retry_catalog_prior(mut raw: Vec<u8>) -> Result<Vec<u8>> {
     if raw.len() != REGISTRY_RETRY_CATALOG_BYTES || hash(&raw) != REGISTRY_RETRY_CATALOG_SHA {
         return Err("O02 CI successor: exact retry catalog required".into());
@@ -1392,6 +1410,7 @@ pub(super) fn project(path: &str, expected: usize, raw: Vec<u8>) -> Result<Vec<u
     if path != PATH || expected != PRIOR_BYTES {
         return Ok(raw);
     }
+    let raw = early_runtime_retirement_catalog_prior(raw)?;
     let raw = pre_o01_storage_catalog_prior(registry_retry_catalog_prior(raw)?)?;
     let raw = pre_http_storage_catalog_prior(cli_macos_runner_catalog_prior(raw)?)?;
     let raw = g02_recovery_catalog_prior(early_storage_catalog_prior(raw)?)?;
@@ -1544,6 +1563,15 @@ pub(super) fn controls(root: &std::path::Path) {
     let prior = project(PATH, PRIOR_BYTES, raw.clone()).unwrap();
     assert_eq!(hash(&prior), PRIOR_SHA);
     let current_width = raw.len();
+    let before_early_retirement = early_runtime_retirement_catalog_prior(raw.clone()).unwrap();
+    assert_eq!(hash(&before_early_retirement), REGISTRY_RETRY_CATALOG_SHA);
+    assert!(project(PATH, PRIOR_BYTES, before_early_retirement.clone()).is_err());
+    for position in [0, EARLY_RUNTIME_RETIREMENT_RANGE.start] {
+        let mut drift = raw.clone();
+        drift[position] ^= 1;
+        assert!(early_runtime_retirement_catalog_prior(drift).is_err());
+    }
+    let raw = before_early_retirement;
     let before_registry_retry = registry_retry_catalog_prior(raw.clone()).unwrap();
     assert_eq!(hash(&before_registry_retry), PRE_O01_STORAGE_CATALOG_SHA);
     assert!(project(PATH, PRIOR_BYTES, before_registry_retry.clone()).is_err());

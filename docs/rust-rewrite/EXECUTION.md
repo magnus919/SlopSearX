@@ -8,14 +8,14 @@ substitute for milestone completion.
 
 ## Execution ownership
 
-- Orchestrator: parent agent, accountable for integration, review, acceptance,
-  issue evidence, dependency readiness and final completion audit.
-- General execution: GPT-6 Luna (`gpt-6-luna`).
-- Particularly complex architecture, identity and distributed-state work:
-  GPT-6.1 Sol (`gpt-6.1-sol`), per the maintainer update on 2026-10-15.
-  Earlier F01/F02 assignments used GPT-6 Sol; new complex assignments use 6.1.
-- Use isolated task worktrees. Within a task, parallel agents own disjoint files;
-  the orchestrator owns integration and shared contracts.
+Use the [completion plan](COMPLETION.md) for remaining work. This supersedes
+earlier model assignments. Resolve the latest available version of each family
+at dispatch. The latest Astra orchestrates, judges evidence and decides integration
+readiness. It must dispatch parallel workers explicitly pinned to the latest
+Luna, Terra and Sol for implementation and independent verification. Never
+silently inherit the orchestrator model for coding. Record actual assignments
+in the task handoff. Use separate worktrees for writers and one owner of each
+shared contract. The historical ledger below records earlier deliveries.
 
 An issue starts only after its hard prerequisites have accepted and merged
 handoffs. Open status alone does not mean ready. No issue closes merely because
