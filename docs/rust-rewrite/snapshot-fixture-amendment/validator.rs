@@ -7,7 +7,7 @@ use std::{
     fs,
     io::{Read, Write},
     path::Path,
-    process::{Command, Stdio},
+    process::{Command, Output, Stdio},
 };
 type Result<T> = std::result::Result<T, String>;
 const SOURCE: &str = "tests/test_coverage_pipeline_inputs.py";
@@ -549,17 +549,32 @@ fn scholarly_successor(path: &str) -> Option<&'static SourceSuccessor> {
         .find(|source| source.path == path)
 }
 
+pub(crate) enum ScholarlyPriorReadEvent<'a> {
+    Started,
+    Finished(&'a std::io::Result<Output>),
+}
+
 fn verified_prior(root: &Path, source: &SourceSuccessor) -> Result<Vec<u8>> {
+    verified_prior_with_observer(root, source, |_| {})
+}
+
+fn verified_prior_with_observer(
+    root: &Path,
+    source: &SourceSuccessor,
+    mut observer: impl FnMut(ScholarlyPriorReadEvent<'_>),
+) -> Result<Vec<u8>> {
     let current = regular_with_bound(root, source.path, source.new_size)?;
     need(
         current.len() == source.new_size && digest(&current) == source.new_sha,
         "current source differs from its reviewed successor",
     )?;
+    observer(ScholarlyPriorReadEvent::Started);
     let old = Command::new("git")
         .args(["cat-file", "blob", source.old_blob])
         .current_dir(root)
-        .output()
-        .map_err(|error| error.to_string())?;
+        .output();
+    observer(ScholarlyPriorReadEvent::Finished(&old));
+    let old = old.map_err(|error| error.to_string())?;
     need(
         old.status.success()
             && old.stdout.len() == source.old_size
@@ -581,6 +596,15 @@ pub(crate) fn scholarly_prior_sha(root: &Path, path: &str, sha: &str) -> Result<
 }
 
 pub(crate) fn scholarly_prior_blob(root: &Path, path: &str, blob: &str) -> Result<Option<Vec<u8>>> {
+    scholarly_prior_blob_with_observer(root, path, blob, |_| {})
+}
+
+pub(crate) fn scholarly_prior_blob_with_observer(
+    root: &Path,
+    path: &str,
+    blob: &str,
+    observer: impl FnMut(ScholarlyPriorReadEvent<'_>),
+) -> Result<Option<Vec<u8>>> {
     let Some(source) = scholarly_successor(path) else {
         return Ok(None);
     };
@@ -588,7 +612,7 @@ pub(crate) fn scholarly_prior_blob(root: &Path, path: &str, blob: &str) -> Resul
         blob == source.old_blob,
         "EXP-124 historical Git blob differs",
     )?;
-    verified_prior(root, source).map(Some)
+    verified_prior_with_observer(root, source, observer).map(Some)
 }
 
 pub(crate) fn o07_script_successor(root: &Path, path: &str, blob: &str) -> Result<bool> {

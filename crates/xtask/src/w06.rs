@@ -1,14 +1,19 @@
 //! Frozen source outcomes plus actual native semantic case completions. No Python.
-use crate::{Result, command};
+use crate::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    io::{self, Write},
     path::Path,
     process::Command,
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Instant,
 };
+
+static COMMAND_SEQUENCE: AtomicUsize = AtomicUsize::new(1);
 
 const BASELINE: &str = "9b7d888da1ee3f7e2ed045c2185ea16f419381e9";
 const CORPUS_SHA: &str = "98116bc1010da4390d2b4e48775d6b3c8e1df63a41568a344013f4746c2fcbd3";
@@ -117,6 +122,193 @@ struct SourceIdentityPacket {
 struct SourceCaseIdentity {
     id: String,
 }
+
+fn command_label(program: &str, args: &[&str]) -> &'static str {
+    let executable = Path::new(program)
+        .file_name()
+        .and_then(|name| name.to_str());
+    match (executable, args.first().copied()) {
+        (Some("git"), Some("rev-parse")) => "git-revision",
+        (Some("git"), Some("hash-object")) => "git-object-hash",
+        (Some("cargo"), Some("test")) if args.contains(&"--list") => "cargo-test-inventory",
+        (Some("cargo"), Some("test")) if args.contains(&"--exact") => "cargo-test-case",
+        (Some("cargo"), Some("fmt")) => "cargo-format",
+        (Some("cargo"), Some("check")) => "cargo-check",
+        (Some("cargo"), Some("clippy")) => "cargo-clippy",
+        (Some("valkey-server"), Some("--version")) => "valkey-version",
+        _ => "other",
+    }
+}
+
+fn start_marker(sequence: usize, label: &'static str) -> String {
+    format!("W06_COMMAND start sequence={sequence} label={label}")
+}
+
+fn finish_marker(
+    sequence: usize,
+    label: &'static str,
+    status: &'static str,
+    exit_code: Option<i64>,
+    elapsed_ms: u128,
+    stdout_bytes: usize,
+    stderr_bytes: usize,
+) -> String {
+    let exit_code = exit_code.map_or_else(|| "none".to_owned(), |code| code.to_string());
+    format!(
+        "W06_COMMAND finish sequence={sequence} label={label} status={status} exit_code={exit_code} elapsed_ms={elapsed_ms} stdout_bytes={stdout_bytes} stderr_bytes={stderr_bytes}"
+    )
+}
+
+fn write_marker(writer: &mut impl Write, marker: &str) -> io::Result<()> {
+    writeln!(writer, "{marker}")?;
+    writer.flush()
+}
+
+// Diagnostic output must not change a qualification result when stderr is unavailable.
+fn emit_marker(marker: &str) {
+    let stderr = io::stderr();
+    let mut writer = stderr.lock();
+    let _ = write_marker(&mut writer, marker);
+}
+
+fn command(root: &Path, program: &str, args: &[&str], records: &mut Vec<Value>) -> Result<String> {
+    let stderr = io::stderr();
+    let mut writer = stderr.lock();
+    command_with_marker_writer(root, program, args, records, &mut writer)
+}
+
+struct CapturedCommand {
+    stdout: String,
+    stdout_bytes: usize,
+    stderr_bytes: usize,
+    exit_code: Option<i32>,
+    success: bool,
+}
+
+fn capture_command(
+    root: &Path,
+    program: &str,
+    args: &[&str],
+    records: &mut Vec<Value>,
+) -> Result<CapturedCommand> {
+    let output = Command::new(program)
+        .args(args)
+        .current_dir(root)
+        .output()
+        .map_err(|e| format!("{program}: {e}"))?;
+    let stdout_bytes = output.stdout.len();
+    let stderr_bytes = output.stderr.len();
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    records.push(json!({"program": program, "args": args, "exit_code": output.status.code(), "stdout": stdout, "stderr": String::from_utf8_lossy(&output.stderr)}));
+    Ok(CapturedCommand {
+        stdout,
+        stdout_bytes,
+        stderr_bytes,
+        exit_code: output.status.code(),
+        success: output.status.success(),
+    })
+}
+
+fn command_with_marker_writer(
+    root: &Path,
+    program: &str,
+    args: &[&str],
+    records: &mut Vec<Value>,
+    writer: &mut impl Write,
+) -> Result<String> {
+    let sequence = COMMAND_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let label = command_label(program, args);
+    let _ = write_marker(writer, &start_marker(sequence, label));
+    let started = Instant::now();
+    let result = capture_command(root, program, args, records);
+    let (status, exit_code, stdout_bytes, stderr_bytes) = match result.as_ref() {
+        Ok(capture) => (
+            if capture.success { "ok" } else { "failed" },
+            capture.exit_code.map(i64::from),
+            capture.stdout_bytes,
+            capture.stderr_bytes,
+        ),
+        Err(_) => ("spawn-error", None, 0, 0),
+    };
+    let _ = write_marker(
+        writer,
+        &finish_marker(
+            sequence,
+            label,
+            status,
+            exit_code,
+            started.elapsed().as_millis(),
+            stdout_bytes,
+            stderr_bytes,
+        ),
+    );
+    result.and_then(|capture| {
+        if capture.success {
+            Ok(capture.stdout)
+        } else {
+            Err(format!("command failed: {program} {}", args.join(" ")))
+        }
+    })
+}
+
+fn prior_blob(root: &Path, path: &str, blob: &str) -> Result<Option<Vec<u8>>> {
+    let stderr = io::stderr();
+    let mut writer = stderr.lock();
+    prior_blob_with_marker_writer(root, path, blob, &mut writer)
+}
+
+fn prior_blob_with_marker_writer(
+    root: &Path,
+    path: &str,
+    blob: &str,
+    writer: &mut impl Write,
+) -> Result<Option<Vec<u8>>> {
+    const LABEL: &str = "git-historical-blob";
+    let mut running = None;
+    crate::snapshot_fixture_amendment::scholarly_prior_blob_with_observer(
+        root,
+        path,
+        blob,
+        |event| match event {
+            crate::snapshot_fixture_amendment::ScholarlyPriorReadEvent::Started => {
+                let sequence = COMMAND_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+                running = Some((sequence, Instant::now()));
+                let _ = write_marker(writer, &start_marker(sequence, LABEL));
+            }
+            crate::snapshot_fixture_amendment::ScholarlyPriorReadEvent::Finished(result) => {
+                let Some((sequence, started)) = running.take() else {
+                    return;
+                };
+                let (status, exit_code, stdout_bytes, stderr_bytes) = match result {
+                    Ok(output) => (
+                        if output.status.success() {
+                            "ok"
+                        } else {
+                            "failed"
+                        },
+                        output.status.code().map(i64::from),
+                        output.stdout.len(),
+                        output.stderr.len(),
+                    ),
+                    Err(_) => ("spawn-error", None, 0, 0),
+                };
+                let _ = write_marker(
+                    writer,
+                    &finish_marker(
+                        sequence,
+                        LABEL,
+                        status,
+                        exit_code,
+                        started.elapsed().as_millis(),
+                        stdout_bytes,
+                        stderr_bytes,
+                    ),
+                );
+            }
+        },
+    )
+}
+
 fn digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
@@ -131,6 +323,10 @@ fn frozen(root: &Path, path: &str, expected: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 fn verify_git_source(root: &Path, revision: &str, path: &str, expected: &str) -> Result<()> {
+    let sequence = COMMAND_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    const LABEL: &str = "git-source-read";
+    emit_marker(&start_marker(sequence, LABEL));
+    let started = Instant::now();
     let original = Command::new("git")
         .args([
             "--no-replace-objects",
@@ -138,8 +334,39 @@ fn verify_git_source(root: &Path, revision: &str, path: &str, expected: &str) ->
             &format!("{revision}:{path}"),
         ])
         .current_dir(root)
-        .output()
-        .map_err(|error| format!("W06 git source unavailable at {revision}:{path}: {error}"))?;
+        .output();
+    let original = match original {
+        Ok(original) => {
+            emit_marker(&finish_marker(
+                sequence,
+                LABEL,
+                if original.status.success() {
+                    "ok"
+                } else {
+                    "failed"
+                },
+                original.status.code().map(i64::from),
+                started.elapsed().as_millis(),
+                original.stdout.len(),
+                original.stderr.len(),
+            ));
+            original
+        }
+        Err(error) => {
+            emit_marker(&finish_marker(
+                sequence,
+                LABEL,
+                "spawn-error",
+                None,
+                started.elapsed().as_millis(),
+                0,
+                0,
+            ));
+            return Err(format!(
+                "W06 git source unavailable at {revision}:{path}: {error}"
+            ));
+        }
+    };
     if !original.status.success() || digest(&original.stdout) != expected {
         return Err(format!(
             "W06 git source identity changed: {revision}:{path}"
@@ -496,9 +723,7 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
             &["rev-parse", &format!("{BASELINE}:{path}")],
             records,
         )?;
-        if let Some(prior) =
-            crate::snapshot_fixture_amendment::scholarly_prior_blob(root, path, original.trim())?
-        {
+        if let Some(prior) = prior_blob(root, path, original.trim())? {
             if Some(digest(&prior).as_str()) != expected.as_str() {
                 return Err(format!("W06 historical source digest differs: {path}"));
             }
@@ -637,6 +862,22 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[derive(Default)]
+    struct FlushRecorder {
+        bytes: Vec<u8>,
+        flush_count: usize,
+    }
+    impl Write for FlushRecorder {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.bytes.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.flush_count += 1;
+            Ok(())
+        }
+    }
+
     fn contract() -> Test {
         Test {
             name: "semantic".into(),
@@ -648,6 +889,100 @@ mod tests {
             "test semantic ... ok\n{receipt}\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n"
         )
     }
+    #[test]
+    fn diagnostic_markers_flush_static_labels_and_numeric_metadata_only() {
+        let label = command_label("cargo", &["test", "--exact", "private-test-name"]);
+        assert_eq!(label, "cargo-test-case");
+        assert_eq!(
+            command_label("cargo", &["test", "--list"]),
+            "cargo-test-inventory"
+        );
+
+        let mut output = FlushRecorder::default();
+        write_marker(&mut output, &start_marker(7, label)).unwrap();
+        write_marker(
+            &mut output,
+            &finish_marker(7, label, "ok", Some(0), 17, 123, 456),
+        )
+        .unwrap();
+
+        assert_eq!(output.flush_count, 2);
+        let output = String::from_utf8(output.bytes).unwrap();
+        assert_eq!(
+            output,
+            "W06_COMMAND start sequence=7 label=cargo-test-case\n\
+             W06_COMMAND finish sequence=7 label=cargo-test-case status=ok exit_code=0 elapsed_ms=17 stdout_bytes=123 stderr_bytes=456\n"
+        );
+        assert_eq!(output.matches("W06_COMMAND").count(), 2);
+        assert!(!output.contains("private-test-name"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn command_markers_use_raw_bytes_for_failed_child_without_payload() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let script = "printf '\\377payload-out'; printf '\\376payload-err' >&2; exit 7";
+        let mut records = Vec::new();
+        let mut marker_output = FlushRecorder::default();
+
+        assert!(
+            command_with_marker_writer(
+                &root,
+                "sh",
+                &["-c", script],
+                &mut records,
+                &mut marker_output
+            )
+            .is_err()
+        );
+
+        assert_eq!(marker_output.flush_count, 2);
+        let markers = String::from_utf8(marker_output.bytes).unwrap();
+        assert!(markers.contains("status=failed exit_code=7"));
+        assert!(markers.contains("stdout_bytes=12 stderr_bytes=12"));
+        assert!(!markers.contains("payload-out"));
+        assert!(!markers.contains("payload-err"));
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0]["exit_code"], 7);
+        assert_eq!(records[0]["stdout"], "\u{fffd}payload-out");
+        assert_eq!(records[0]["stderr"], "\u{fffd}payload-err");
+    }
+
+    #[test]
+    fn historical_git_blob_markers_hide_frozen_source_payload() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let path = "tests/test_mcp_tools.py";
+        let revision_path = format!("{BASELINE}:{path}");
+        let blob = Command::new("git")
+            .args(["rev-parse", &revision_path])
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(blob.status.success());
+        let blob = String::from_utf8_lossy(&blob.stdout);
+
+        let mut marker_output = FlushRecorder::default();
+        let prior = prior_blob_with_marker_writer(&root, path, blob.trim(), &mut marker_output)
+            .unwrap()
+            .unwrap();
+        assert_eq!(marker_output.flush_count, 2);
+        let markers = String::from_utf8(marker_output.bytes).unwrap();
+        let lines = markers.lines().collect::<Vec<_>>();
+
+        assert_eq!(lines.len(), 2);
+        let sequence = lines[0]
+            .strip_prefix("W06_COMMAND start sequence=")
+            .and_then(|line| line.strip_suffix(" label=git-historical-blob"))
+            .unwrap();
+        assert!(sequence.parse::<usize>().is_ok());
+        assert!(lines[1].starts_with(&format!(
+            "W06_COMMAND finish sequence={sequence} label=git-historical-blob status=ok exit_code=0 elapsed_ms="
+        )));
+        assert!(lines[1].contains(&format!("stdout_bytes={} stderr_bytes=0", prior.len())));
+        assert!(!markers.contains(path));
+        assert!(!markers.contains(&String::from_utf8_lossy(&prior).into_owned()));
+    }
+
     #[test]
     fn receipts_require_actual_pass_and_exact_post_assertion_case_identity() {
         let good = output("W06_CASE_COMPLETE {\"case_id\":\"source.case\",\"test\":\"semantic\"}");

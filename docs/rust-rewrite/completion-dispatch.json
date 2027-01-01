@@ -1,0 +1,23 @@
+{
+  "completion_runbook": "docs/rust-rewrite/COMPLETION.md",
+  "dispatch": {
+    "selection": "Resolve latest available version in each family on every new assignment. Pin each sub-agent explicitly. No inherited coding model.",
+    "orchestrator": "Astra",
+    "coding_workers": [
+      "Luna",
+      "Terra",
+      "Sol"
+    ],
+    "parallel_subagents_required": true,
+    "max_active_implementation_prs": 2,
+    "max_simultaneous_integrations": 1
+  },
+  "completion_tracks": [
+    "O05",
+    "O08",
+    "O04",
+    "G02",
+    "G04"
+  ],
+  "delivery_repair": 1517
+}

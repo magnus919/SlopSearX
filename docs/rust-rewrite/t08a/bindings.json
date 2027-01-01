@@ -69,8 +69,8 @@
     },
     {
       "path": ".github/workflows/rust.yml",
-      "bytes": 82246,
-      "sha256": "879f091905b85d831a9f8d3d37577a71d550603375fae2830e513431f9edca99",
+      "bytes": 82252,
+      "sha256": "2f452e4c05382f9cf9c582390d4748f7c6dc62d356fded1d224095e6fc2f713b",
       "mode": 420,
       "unix_modes": [
         420
@@ -411,8 +411,8 @@
     },
     {
       "path": "crates/xtask/src/o02_image_gate_successor.rs",
-      "bytes": 98935,
-      "sha256": "21473dd1a45a35fc7f4aeded3fc5390a57983620ee6a10dde83c5646f3b17b6d",
+      "bytes": 100318,
+      "sha256": "06cbd4beb6e1aedaad9e6ed6925d2f57e79f1b11280a392e7f527826e2003135",
       "mode": 420,
       "unix_modes": [
         420
@@ -519,8 +519,8 @@
     },
     {
       "path": "crates/xtask/src/w06.rs",
-      "bytes": 28622,
-      "sha256": "41d45ee489770be0180e9070c9f8c28eb5ba8d81b49cb273e17c92967b6499a9",
+      "bytes": 40335,
+      "sha256": "fe56e732bced324cc4125037b47682e14376e93270013e90e27bc97c5f0b5b3b",
       "mode": 420,
       "unix_modes": [
         420
@@ -682,7 +682,7 @@
     {
       "path": "docs/rust-rewrite/ci/gates.json",
       "bytes": 306418,
-      "sha256": "a45835b4711461ca15e6e65336ca5c1fe2fd06c774b30d364665466759b70f92",
+      "sha256": "290fc708ccbc8570af3570d784dbff47035148ac4d5e02d55e3e5a383a06e51e",
       "mode": 420,
       "unix_modes": [
         420
@@ -773,6 +773,15 @@
       "path": "docs/rust-rewrite/snapshot-fixture-amendment/page-join-v1.json",
       "bytes": 38823,
       "sha256": "fc345b654e18cbc81f79802e70c363621a3050476b3936be85dfee20b0147704",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ]
+    },
+    {
+      "path": "docs/rust-rewrite/snapshot-fixture-amendment/validator.rs",
+      "bytes": 38706,
+      "sha256": "c3f45a85b80751fa74149c038c79d2ce729e4c9e3f1349dfa7e39602b3e6490a",
       "mode": 420,
       "unix_modes": [
         420
