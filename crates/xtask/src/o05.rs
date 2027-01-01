@@ -16,6 +16,10 @@ const F01_DISPOSITIONS: &str = "docs/rust-rewrite/inventory/python-disposition.j
 const F01_CONTRACTS: &str = "docs/rust-rewrite/inventory/core-contracts.json";
 const A06_HANDOFFS: &str = "docs/rust-rewrite/a06/source-regression-inventory.json";
 const W00_COVERAGE: &str = "docs/rust-rewrite/w00/coverage.json";
+const CONFIG_SOURCE: &str = "tests/test_config.py";
+const CONFIG_NATIVE_CASE: &str = "original_layered_configuration_predicates";
+const CONFIG_CHILD_CASE: &str = "SSX_O05_CONFIG_CHILD_CASE";
+const CONFIG_CASE_COUNT: usize = 13;
 const MERGER_SOURCE: &str = "tests/test_merger.py";
 const SAVED_SOURCE: &str = "tests/test_workflow_recent_indexes.py";
 const SAVED_SOURCE_CASE: &str = "tests/test_workflow_recent_indexes.py::test_console_real_store_fills_past_fifty_policy_revoked_definitions";
@@ -475,6 +479,50 @@ fn artifact(stdout: &str, target: &str, kind: &str) -> Result<PathBuf> {
     Ok(image.clone())
 }
 
+fn config_receipt(stdout: &str, image: &Path) -> Result<Value> {
+    let expected = format!("test {CONFIG_NATIVE_CASE} ... ok");
+    let mut named = stdout
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.starts_with("test ") && !line.starts_with("test result:"));
+    let mut terminals = stdout
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.starts_with("test result:"));
+    let passed = named.next().filter(|(_, line)| *line == expected);
+    let terminal = terminals.next().filter(|(_, line)| {
+            line.strip_prefix("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in ")
+                .and_then(|time| time.strip_suffix('s'))
+                .and_then(|time| time.split_once('.'))
+                .is_some_and(|(seconds, decimals)| !seconds.is_empty()
+                    && seconds.bytes().all(|byte| byte.is_ascii_digit())
+                    && decimals.len() == 2
+                    && decimals.bytes().all(|byte| byte.is_ascii_digit()))
+    });
+    if !matches!((passed, terminal), (Some((test, _)), Some((end, _))) if test < end)
+        || named.next().is_some()
+        || terminals.next().is_some()
+    {
+        return Err("O05 configuration requires the exact passing native test and terminal".into());
+    }
+    if stdout
+        .lines()
+        .filter(|line| line.starts_with("O05_CONFIG "))
+        .count()
+        != CONFIG_CASE_COUNT
+        || stdout
+            .lines()
+            .any(|line| line.starts_with("O05_CONFIG_CHILD "))
+    {
+        return Err("O05 configuration requires thirteen parent test observations".into());
+    }
+    Ok(json!({
+        "role":"o05-executed-native-config",
+        "test_executable_sha256":sha(image)?,
+        "stdout_sha256":sha256(stdout.as_bytes()),
+    }))
+}
+
 fn exact_case(stdout: &str) -> Result<()> {
     let expected = format!("test {REVOKED_SAVED_CASE} ... ok");
     let executed: Vec<_> = stdout
@@ -507,6 +555,11 @@ pub(super) const INCOMPLETE: &str =
     "O05 remains incomplete. The scoped native replacement passed and unresolved rows remain.";
 
 pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
+    if env::var_os(CONFIG_CHILD_CASE).is_some() {
+        return Err(format!(
+            "O05 cannot inherit the child-only selector {CONFIG_CHILD_CASE}"
+        ));
+    }
     let inventory = |records: &mut Vec<Value>| {
         test_inventory(
             root,
@@ -541,6 +594,7 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
             W00_COVERAGE,
             SAVED_SOURCE,
             MERGER_SOURCE,
+            CONFIG_SOURCE,
             "ssx",
             "tests/test_native_html_theme_browser.py",
         ]
@@ -584,6 +638,27 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     )?;
     let merger_image = artifact(&merger, "o05_merger", "test")?;
     t08a::runtime_audit(root, &merger_image, records)?;
+    let config = command(
+        root,
+        "cargo",
+        &[
+            "test",
+            "--locked",
+            "-p",
+            "ssx-config",
+            "--test",
+            "o05_config",
+            "--message-format=json-render-diagnostics",
+            "--",
+            "--include-ignored",
+            "--show-output",
+            "--color=never",
+        ],
+        records,
+    )?;
+    let config_image = artifact(&config, "o05_config", "test")?;
+    let config_receipt = config_receipt(&config, &config_image)?;
+    t08a::runtime_audit(root, &config_image, records)?;
     let stdout = command(
         root,
         "cargo",
@@ -627,6 +702,7 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     crate::partial_evidence::defer_all(
         [
             http_receipt,
+            config_receipt,
             json!({
                 "role":"o05-executed-native-merger",
                 "test_executable_sha256":sha(&merger_image)?,
@@ -647,6 +723,40 @@ pub(super) fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn configuration_receipt_requires_one_named_passing_test() {
+        let image = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let actual = "test original_layered_configuration_predicates ... ok";
+        let terminal = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s";
+        let observations: String = (0..CONFIG_CASE_COUNT)
+            .map(|i| format!("O05_CONFIG {{\"case\":{i}}}\n"))
+            .collect();
+        let good = format!("running 1 test\n{actual}\n{observations}{terminal}\n");
+        let receipt = config_receipt(&good, &image).unwrap();
+        assert_eq!(receipt["role"], "o05-executed-native-config");
+        for invalid in [
+            good.replace("... ok", "... ignored")
+                .replace("1 passed", "0 passed")
+                .replace("0 ignored", "1 ignored"),
+            format!(
+                "running 0 tests\n{}\n",
+                terminal.replace("1 passed", "0 passed")
+            ),
+            good.replace(CONFIG_NATIVE_CASE, "another_test"),
+            good.replace(terminal, ""),
+            good.replace("0.00s", "nans"),
+            format!("{terminal}\n{actual}\n"),
+            format!("{good}{terminal}\n"),
+            format!("{good}{actual}\n"),
+            good.replace(&observations, "O05_CONFIG_CHILD {}\n"),
+            good.replace(&observations, ""),
+            good.replace("O05_CONFIG {\"case\":0}\n", ""),
+            good.replace(terminal, &format!("O05_CONFIG_CHILD {{}}\n{terminal}")),
+        ] {
+            assert!(config_receipt(&invalid, &image).is_err(), "{invalid}");
+        }
+    }
 
     #[test]
     fn records_staged_and_unstaged_python_test_deletions_with_reappearance() {

@@ -4,7 +4,7 @@
 successors for the backend-coupled Python tests and the isolation of any
 remaining optional Python wire client. The Rust gate uses the accepted test
 inventory at `80a39718041c9a47b722ca626af3f10fbd53e8da`. It runs reviewed
-HTTP successors and one saved-search successor. The protected x64 Foundation
+HTTP, presence-ranking, configuration, and saved-search successors. The protected x64 Foundation
 aggregate also joins previously executed adapter and saved-store evidence. The
 protected T03 job produces separate browser evidence. Full O05 remains incomplete.
 
@@ -224,26 +224,52 @@ packet by exact digest.
 
 ## Running the scoped gate
 
-Use the pinned Rust toolchain, disposable Valkey, and
-[registered build and temp roots](../../RUST_BUILD_FOOTPRINT.md). Provide an explicit
-tool PATH without Python or PyPy, with the Rust build tools and Git needed
-by the host. The O05 transport fixtures require an inherited OS network
-boundary that denies IPv4 and IPv6 outside loopback. The selected W10
-protocol case uses TLS and Valkey without launching a browser. The full W10 gate still uses the lock-matched browser
-client described in the [W10 handoff](../w10/README.md).
+Run [`scripts/tests/run-o05-http.sh`](../../../scripts/tests/run-o05-http.sh)
+from a clean checkout at the exact revision to test. This is the wrapper
+used by the x64 Foundation runtime. It requires Linux x86-64 with
+`/usr/bin/bwrap` and unprivileged user namespaces, the pinned Rust toolchain
+and build tools, Git, `jq`, and the disposable Valkey executable and its
+build digest from the [Foundation runtime setup](../../../.github/workflows/rust.yml).
+Set `SLOPSEARX_TEST_VALKEY_SERVER` to the executable's absolute path outside
+`/tmp`, and `SLOPSEARX_TEST_VALKEY_SERVER_SHA256` to its recorded SHA-256.
+Use a dedicated Cargo cache without credentials and an absolute, canonical
+[registered build root](../../RUST_BUILD_FOOTPRINT.md) that you own, outside
+the checkout and `/tmp`. The wrapper accepts only its exact `target` child
+as an external Cargo target; symlinks and overlapping paths are rejected.
 
-```sh
+```bash
 : "${SLOPSEARX_BUILD_RUN:?Set the registered absolute build root}"
+: "${SLOPSEARX_TEST_VALKEY_SERVER:?Set the absolute path to the pinned test binary}"
+: "${SLOPSEARX_TEST_VALKEY_SERVER_SHA256:?Set the pinned test binary digest}"
+export SLOPSEARX_BUILD_RUN
 export CARGO_TARGET_DIR="$SLOPSEARX_BUILD_RUN/target"
-cargo test --locked -p xtask o05::tests::
-cargo xtask check O05 --output "$SLOPSEARX_BUILD_RUN/O05.json"
+export CARGO_HOME="$SLOPSEARX_BUILD_RUN/cargo"
+export XDG_CACHE_HOME="$SLOPSEARX_BUILD_RUN/xdg-cache"
+export RUNNER_TEMP="$SLOPSEARX_BUILD_RUN/tmp"
+export SLOPSEARX_TEST_VALKEY_SERVER SLOPSEARX_TEST_VALKEY_SERVER_SHA256
+mkdir -p "$CARGO_TARGET_DIR" "$CARGO_HOME" "$XDG_CACHE_HOME" "$RUNNER_TEMP"
+export TMPDIR="$RUNNER_TEMP" TMP="$RUNNER_TEMP" TEMP="$RUNNER_TEMP"
+export GITHUB_SHA="$(git rev-parse HEAD)"
+bash scripts/tests/run-o05-http.sh
 ```
 
-A successful scoped execution produces `o05-executed-native-http-replacements`
-and `o05-executed-native-replacement`. The receipts include the exact case
+The wrapper supplies the Python-free tool path and a network namespace.
+It sets `SLOPSEARX_TEST_TEMP_ROOT` and `SSX_O05_CONFIG_DEFAULT_DIR` inside the
+namespace and bind-mounts its disposable fixture directory at `/etc/slopsearx`.
+Do not create that mount or write a configuration file in the host's `/etc`.
+Do not run bare `cargo xtask check O05` on the host. The selected W10 protocol
+case uses TLS and Valkey without a browser; the full W10 gate still uses the
+lock-matched browser client described in the [W10 handoff](../w10/README.md).
+
+A successful scoped execution produces `o05-executed-native-http-replacements`,
+`o05-executed-native-merger`, `o05-executed-native-config`, and
+`o05-executed-native-replacement`. The receipts include the exact case
 identities and SHA-256 hashes of the native server and test executables. O05 revalidates the Python test inventory, source identities and
 the shared source snapshot after execution before publishing that receipt.
-The check returns a nonzero exit while the closure-blocking
+The wrapper verifies the expected incomplete terminal in
+`$CARGO_TARGET_DIR/rust-evidence/O05.json` and succeeds only if the scoped
+replacements passed. Use a fresh run directory so there is no receipt from
+an earlier run. The inner check returns nonzero while the closure-blocking
 items in `o05-coverage-reconciliation` remain. A missing Valkey prerequisite,
 changed source inventory, detected interpreter, build failure or missing test
 completion produces its own failure before the gate issues successful replacement evidence.
@@ -259,3 +285,28 @@ successor and records its executable and stdout digests. The aggregate checks
 the original source and assertion spans, the native test source, the exact
 passing test terminal, and each observed value. Metadata and standalone URL
 helper cases in the same Python module remain open.
+
+The [configuration review](config-review.json) maps all 13 original
+configuration cases to the native configuration types and loader. Four
+explicit-path cases use real YAML fixture files or an explicitly absent
+path, with an injected environment map. The five no-argument cases run the
+public loader in separate native child processes with a private working
+directory and only the case's environment settings. The gate requires
+`SLOPSEARX_TEST_TEMP_ROOT` and an empty private directory beneath it,
+named by `SSX_O05_CONFIG_DEFAULT_DIR` and bind-mounted at `/etc/slopsearx`
+in the isolated filesystem. The protected Linux wrapper sets these up;
+local runs must use the same private mount, never the host directory.
+Ordinary package and workspace test runs skip this sandbox-only test.
+O05 opts in with `--include-ignored` and requires its exact passing test
+terminal and all thirteen parent observations before granting evidence
+credit. It rejects an inherited child selector.
+The defaults case observes both an absent `/etc/slopsearx/config.yaml`
+and a block YAML file at that path with a distinctive TTL, which fails
+if the loader chooses the wrong path. The explicit missing-path case is
+separate. Credential observations record exact comparisons as booleans.
+The protected runtime records its executable and stdout digests inside the
+existing network namespace. The aggregate checks the exact original function
+spans, the committed native test, the complete observation inventory, and
+the passing test terminal. It retains the earlier A03 HuggingFace partial
+review in `superseded_partial`, without counting the same source method
+twice in the current disposition.
