@@ -1,0 +1,125 @@
+{
+  "evidence_class": "measurement prerequisite",
+  "source": "EXP-036 historical shared-service broad-query pools",
+  "sample_role": "development",
+  "conforming_reports": 4,
+  "input_sha256": {
+    "q9-frozen.json": "64eb988e55e0ba24c94e8e273129f46a894eaee66f021aeeb49e4743dd5a81e3",
+    "q10-frozen.json": "1d472ef33f4a251711090aee3744bc4f75d3c44b90e88a13ab3797a72947f10c",
+    "labels-peer-extension.json": "6ecc8bc4a290c8dd4243a76896b4dac4754dbbb585e7a3b313bcb41bc5be062b"
+  },
+  "controls": {
+    "ten_slots_and_duplicate_discount": true,
+    "ties_empty_and_zero_positive": true,
+    "page_and_pool_uncertainty": true,
+    "out_of_pool_missing_malformed_and_digest_rejected": true
+  },
+  "historical_pool_order": [
+    {
+      "query_id": "q9",
+      "reference": "root",
+      "card_count": 38,
+      "query": "climate change impacts mitigation adaptation research",
+      "uncertain_ids": [
+        "c18",
+        "c19",
+        "c21",
+        "c25",
+        "c26"
+      ],
+      "partial_engine_coverage": true,
+      "observed_slots": 10,
+      "precision_denominator": 10,
+      "duplicate_slots": 0,
+      "known_positives_on_page": 10,
+      "known_positives_in_pool": 20,
+      "unknown_on_page": 0,
+      "unknown_in_pool": 5,
+      "zero_positive_pool": false,
+      "precision_at_10": 1.0,
+      "pooled_recall_at_10": null,
+      "ndcg_at_10": null
+    },
+    {
+      "query_id": "q9",
+      "reference": "peer",
+      "card_count": 38,
+      "query": "climate change impacts mitigation adaptation research",
+      "uncertain_ids": [
+        "c18",
+        "c19",
+        "c21",
+        "c25",
+        "c26"
+      ],
+      "partial_engine_coverage": true,
+      "observed_slots": 10,
+      "precision_denominator": 10,
+      "duplicate_slots": 0,
+      "known_positives_on_page": 10,
+      "known_positives_in_pool": 21,
+      "unknown_on_page": 0,
+      "unknown_in_pool": 5,
+      "zero_positive_pool": false,
+      "precision_at_10": 1.0,
+      "pooled_recall_at_10": null,
+      "ndcg_at_10": null
+    },
+    {
+      "query_id": "q10",
+      "reference": "root",
+      "card_count": 44,
+      "query": "cardiac health cardiovascular disease prevention research",
+      "uncertain_ids": [
+        "c20",
+        "c21",
+        "c22",
+        "c25",
+        "c27",
+        "c29"
+      ],
+      "partial_engine_coverage": true,
+      "observed_slots": 10,
+      "precision_denominator": 10,
+      "duplicate_slots": 0,
+      "known_positives_on_page": 10,
+      "known_positives_in_pool": 26,
+      "unknown_on_page": 0,
+      "unknown_in_pool": 6,
+      "zero_positive_pool": false,
+      "precision_at_10": 1.0,
+      "pooled_recall_at_10": null,
+      "ndcg_at_10": null
+    },
+    {
+      "query_id": "q10",
+      "reference": "peer",
+      "card_count": 44,
+      "query": "cardiac health cardiovascular disease prevention research",
+      "uncertain_ids": [
+        "c11",
+        "c20",
+        "c21",
+        "c22",
+        "c25",
+        "c27",
+        "c29"
+      ],
+      "partial_engine_coverage": true,
+      "observed_slots": 10,
+      "precision_denominator": 10,
+      "duplicate_slots": 0,
+      "known_positives_on_page": 9,
+      "known_positives_in_pool": 25,
+      "unknown_on_page": 0,
+      "unknown_in_pool": 7,
+      "zero_positive_pool": false,
+      "precision_at_10": 0.9,
+      "pooled_recall_at_10": null,
+      "ndcg_at_10": null
+    }
+  ],
+  "native_service_attempts": null,
+  "native_service_serialized_bytes": null,
+  "new_provider_requests": 0
+}

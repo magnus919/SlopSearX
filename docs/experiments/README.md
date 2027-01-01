@@ -334,3 +334,5 @@ EXP-119 readout:not-supported at development. Metadata-conditioned selector nP@5
 - [EXP-124](EXP-124-scholarly-member-disclosure.md): supported for the registered disclosure defect. Fresh and cached merged reads exposed 2 of 2 retained contributors versus 1 of 2 on baseline. No added cache dispatch. [Implementation #1169](https://github.com/magnus919/SlopSearX/pull/1169) merged as `af0c64a7`. Post-merge offline replay reproduced the result. Release status unverified.
 
 - [EXP-126](EXP-126-native-brave-news.md): native Brave News replay passed 2/2 versus 0/2 on baseline. General, Images, Videos, and explicit opt-out controls passed. Fixed-case evidence, zero paid calls. [PR #1502](https://github.com/magnus919/SlopSearX/pull/1502) awaits protected CI after the December 23 replay reconciliation.
+
+- [PREREQ-1438](PREREQ-1438-first-page-scoring.md): four of four report and reference joins qualified across two historical broad queries. All fixed scorer controls passed. Pooled recall and nDCG remain unknown because judgments are incomplete. Scoring prerequisite only.
