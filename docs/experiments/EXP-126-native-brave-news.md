@@ -96,3 +96,20 @@ A fresh native server build on main `805c6444` reproduced the earlier
 candidate output byte for byte. The two News cases and all four controls
 passed again under Seatbelt. This follow-up used six local searches and six
 loopback provider requests. It made zero live provider calls.
+
+## Delivery verified December 24
+
+[PR #1502](https://github.com/magnus919/SlopSearX/pull/1502) merged on
+December 23 at 16:20:57 UTC as
+`42fe6fdfd1f3575d99e8361d9b02f8421ff95808`. The merged tree matches
+the reviewed candidate `e7952fbb4d0008a8987c2f1a217042e4416dcbb5`.
+All ten required checks passed on that head, including
+[Linux Foundation on both architectures](https://github.com/magnus919/SlopSearX/actions/runs/51353083710),
+[native CLI acceptance](https://github.com/magnus919/SlopSearX/actions/runs/51353083942),
+and [integration CI](https://github.com/magnus919/SlopSearX/actions/runs/51353083640).
+The [runner review](https://github.com/magnus919/SlopSearX/pull/1502#pullrequestreview-6480849576)
+is attached to that exact head.
+
+The fixed-case result remains 0/2 to 2/2 with four controls passing. No new
+replay or live provider requests were needed to verify the merge. Release
+status remains unverified.
