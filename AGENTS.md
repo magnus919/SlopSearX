@@ -37,15 +37,6 @@ After delivering and merging changes, safely fast-forward the primary local
 `main` again and verify it against a fresh fetch. Do not leave the primary
 checkout on an obsolete task branch for the next session.
 
-## Rust rewrite milestone dispatch
-
-When delegated a rewrite milestone, follow [the completion plan](docs/rust-rewrite/COMPLETION.md)
-and [execution rules](docs/rust-rewrite/EXECUTION.md). Use the latest Astra for
-orchestration and judgment. Dispatch parallel sub-agents pinned to the latest
-Luna, Terra and Sol for coding, testing and review. Do not inherit the parent
-model for implementation. Keep two active implementation PRs at most, one
-integrator and the host resource limits.
-
 ## Concurrent Agent Work
 
 Use one task branch and worktree per writer. Record the owner, issue or outcome,

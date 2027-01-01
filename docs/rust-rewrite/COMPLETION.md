@@ -9,6 +9,9 @@ then reassess affected evidence. No production activation is authorized here.
 
 ## When asked to begin a milestone
 
+Use the [machine-readable dispatch policy](completion-dispatch.json) alongside
+the pinned plan. Recheck all prerequisites including already accepted items.
+
 1. The latest **Astra** owns decomposition, risk decisions, conflict resolution,
    evidence judgment and integration. Resolve the latest available member of
    each family from the host model list at dispatch. Pin the exact resolved
@@ -130,16 +133,16 @@ preference. No new hard edges are introduced.
 - After G01 and G02, G03 #938 measures local and upstream time separately,
   CPU, memory, throughput and startup under preregistered workloads and budgets.
   Retain negative results. Small port experiments cannot qualify the release.
-- After O05 and O08, O09 #942 switches required checks only after proving
-  native replacements and failure propagation. G05 #943 follows O04, G04,
+- After O05, O02, O08 and O06, O09 #942 switches required checks only after proving
+  native replacements and failure propagation. G05 #943 follows O04, O06, G04,
   O08 and O09 with runnable installation, monitoring and rollback instructions.
 - G06 #944 requires G01, G02, G03 and G05. Rehearse exact artifacts on
   isolated state including rollback. G07 #945 requires successful rehearsal
   and explicit production go/no-go. Fence writers and schedules, canary in
   stages and roll back on policy or tenancy failure, state divergence,
   duplicate spend or breached preregistered limits. Keep reversal available.
-- G08 #946 follows G07, O05, O08 and O09. Remove Python backend, launchers
-  and mandatory tooling only after cutover acceptance. G09 #947 checks the
+- G08 #946 follows G07, O05, O06, O08 and O09. Remove Python backend, launchers
+  and mandatory tooling only after cutover acceptance. G09 #947 follows G08 and S01 and checks the
   final Rust-only release afresh including dependency and image inspection,
   isolated optional clients, complete functional gates and operator evidence.
   Close #879 only after all acceptance records are reconciled.

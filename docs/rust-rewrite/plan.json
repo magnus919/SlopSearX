@@ -4,27 +4,6 @@
   "approved_requirement": "Maintainer requested a complete Rust rewrite plan on 2026-10-15: no backend Python; optional client-only Python permitted; native gateway and ssx included. This publication authorizes planning, not production deployment.",
   "dependency_semantics": "Every depends_on edge is a hard finish-to-start gate: predecessor implementation/decision/evidence must be accepted and merged before dependent implementation starts. Analysis may happen early but cannot claim readiness. Epic hierarchy is not a dependency.",
   "delivery_cadence": {
-    "completion_runbook": "docs/rust-rewrite/COMPLETION.md",
-    "dispatch": {
-      "selection": "Resolve latest available version in each family on every new assignment. Pin each sub-agent explicitly. No inherited coding model.",
-      "orchestrator": "Astra",
-      "coding_workers": [
-        "Luna",
-        "Terra",
-        "Sol"
-      ],
-      "parallel_subagents_required": true,
-      "max_active_implementation_prs": 2,
-      "max_simultaneous_integrations": 1
-    },
-    "completion_tracks": [
-      "O05",
-      "O08",
-      "O04",
-      "G02",
-      "G04"
-    ],
-    "delivery_repair": 1517,
     "purpose": "Make steady, reviewable progress through the Rust Rewrite milestone without weakening its capability, quality, hosted-acceptance, or Python-removal requirements.",
     "work_in_progress_limit": "Keep at most two implementation PRs actively changing code. Other available capacity should unblock a named blocker, perform an independent review, or prepare a separately mergeable next slice. Do not start work whose hard prerequisites are incomplete.",
     "slice_definition": "Prefer small independently mergeable slices, each with one observable user or operator outcome, an exact plan item or issue, explicit acceptance commands/evidence, and cleanup obligations. Keep issue dependencies hard finish-to-start; parallelize only independent items or analysis that does not claim implementation readiness.",
