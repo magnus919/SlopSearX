@@ -971,6 +971,13 @@ jobs:
         shell: bash
         run: bash crates/ssx-infra/tests/support/g04_identity_qualify.sh research-operator
 
+      # Reclaim the explicit target before the research and staged runtime builds.
+      - name: Retire completed x64 workspace build outputs for W10
+        id: w10_storage
+        if: runner.arch == 'X64'
+        shell: bash
+        run: bash scripts/tests/retire-w10-workspace-build.sh retire
+
       - name: Saved definitions revisions and schedule claim evidence
         run: cargo xtask check W00 --output target/rust-evidence/W00.json
 
@@ -1017,12 +1024,6 @@ jobs:
       - name: Active experiment tooling inventory and native evidence contracts
         run: cargo xtask check O03 --output target/rust-evidence/O03.json
 
-      # Reclaim the explicit target before O01 builds its host test binaries.
-      - name: Retire completed x64 workspace build outputs for W10
-        id: w10_storage
-        if: runner.arch == 'X64'
-        shell: bash
-        run: bash scripts/tests/retire-w10-workspace-build.sh retire
       - name: Native bounded observability and supervision evidence
         run: cargo xtask check O01 --output target/rust-evidence/O01.json
         env:

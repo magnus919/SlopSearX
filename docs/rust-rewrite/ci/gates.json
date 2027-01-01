@@ -803,7 +803,7 @@
               },
               "if": "github.event_name == 'push'",
               "name": "Push tested architecture image",
-              "run": "docker push \"$IMAGE_REF\"\nmkdir -p digests\ndocker inspect --format '{{index .RepoDigests 0}}' \"$IMAGE_REF\" > \"digests/${{ matrix.arch }}\"\n"
+              "run": "log=$(mktemp)\ntrap 'rm -f \"$log\"' EXIT\nif docker push \"$IMAGE_REF\" >\"$log\" 2>&1; then\n  cat \"$log\"\nelse\n  status=$?\n  cat \"$log\"\n  if ! grep -Fxq 'unknown blob' \"$log\"; then\n    exit \"$status\"\n  fi\n  # Reuse the tested local image instead of rerunning the build.\n  echo 'Registry reported an unknown blob; retrying the same image once.'\n  sleep 2\n  docker push \"$IMAGE_REF\"\nfi\nmkdir -p digests\ndocker inspect --format '{{index .RepoDigests 0}}' \"$IMAGE_REF\" > \"digests/${{ matrix.arch }}\"\n"
             },
             {
               "if": "github.event_name == 'push'",
@@ -3843,6 +3843,13 @@
               "run": "bash crates/ssx-infra/tests/support/g04_identity_qualify.sh research-operator"
             },
             {
+              "name": "Retire completed x64 workspace build outputs for W10",
+              "id": "w10_storage",
+              "if": "runner.arch == 'X64'",
+              "shell": "bash",
+              "run": "bash scripts/tests/retire-w10-workspace-build.sh retire"
+            },
+            {
               "name": "Saved definitions revisions and schedule claim evidence",
               "run": "cargo xtask check W00 --output target/rust-evidence/W00.json"
             },
@@ -3905,13 +3912,6 @@
             {
               "name": "Active experiment tooling inventory and native evidence contracts",
               "run": "cargo xtask check O03 --output target/rust-evidence/O03.json"
-            },
-            {
-              "name": "Retire completed x64 workspace build outputs for W10",
-              "id": "w10_storage",
-              "if": "runner.arch == 'X64'",
-              "shell": "bash",
-              "run": "bash scripts/tests/retire-w10-workspace-build.sh retire"
             },
             {
               "name": "Native bounded observability and supervision evidence",

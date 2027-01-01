@@ -38,7 +38,10 @@ const O04_RELEASE_HTTP_SHA: &str =
 const O04_RELEASE_BASE: &str = "b5ec2226c9e6c1698ea6545f2c5dab2c2ba49cd9";
 
 const RMCP_SEARCH_PATH: &str = "crates/ssx-infra/src/search.rs";
-const O04_SEARCH_BYTES: usize = 92063;
+const BRAVE_NEWS_SEARCH_BYTES: usize = 92134;
+const BRAVE_NEWS_SEARCH_SOURCE: &str = include_str!("brave-news-settings-afterimage.json");
+const BRAVE_NEWS_SEARCH_SHA: &str =
+    "443dc1862bacf2d0cb7da0eecaf827df3cd0aac1c2f17197378e9902891b3b71";
 const O04_SEARCH_SOURCE: &str = include_str!("o04-credentialed-search-afterimage.json");
 const O04_SEARCH_SHA: &str = "e7fc54df8466db608f792695c266eddf44445a33047b47807b46bed18f0a679b";
 const O04_SEARCH_BASE: &str = "64e6cadb771f6c8f39ab4a89885fe2953aa486e6";
@@ -454,11 +457,18 @@ fn w10_prior(path: &str, physical: &[u8], mode: u32) -> Result<Vec<u8>> {
 }
 
 fn o04_search_prior(physical: &[u8], mode: u32) -> Result<Vec<u8>> {
+    let pre_brave_news = rmcp_source_afterimage::prior(
+        BRAVE_NEWS_SEARCH_SOURCE,
+        BRAVE_NEWS_SEARCH_SHA,
+        RMCP_SEARCH_PATH,
+        physical,
+        mode,
+    )?;
     rmcp_source_afterimage::prior(
         O04_SEARCH_SOURCE,
         O04_SEARCH_SHA,
         RMCP_SEARCH_PATH,
-        physical,
+        &pre_brave_news,
         mode,
     )
 }
@@ -499,7 +509,7 @@ fn logical_material<'a>(
 fn current_source_size(pin: &Pin<'_>) -> usize {
     match pin.path {
         O04_RELEASE_HTTP_PATH => O04_RELEASE_HTTP_BYTES,
-        RMCP_SEARCH_PATH => O04_SEARCH_BYTES,
+        RMCP_SEARCH_PATH => BRAVE_NEWS_SEARCH_BYTES,
         T09_RATE_PATH => W10_T09_BYTES,
         W10_HTTP_MANIFEST => W10_HTTP_MANIFEST_BYTES,
         _ => pin.current_bytes,

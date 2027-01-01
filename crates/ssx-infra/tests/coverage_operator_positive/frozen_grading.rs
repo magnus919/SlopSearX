@@ -2,6 +2,9 @@
 use super::{native_evaluation::pin, *};
 use std::{os::unix::fs::MetadataExt, process::Stdio};
 
+#[path = "frozen_grading_progress.rs"]
+mod progress;
+
 const EVIDENCE_BINARY: &str = env!("CARGO_BIN_EXE_ssx-coverage-evidence");
 
 fn put(path: &Path, doc: &Value) -> Value {
@@ -94,7 +97,9 @@ fn start_grade(
     phase: &'static str,
     subject: &Path,
     reference: Value,
+    mut progress: Option<&mut progress::ProgressJournal>,
 ) -> GradeBatch {
+    mark_progress(&mut progress, "answer_grader_handoff_start");
     let prepared = area.join("packets");
     let manifest_doc = if phase == "references" {
         prepared.join("preassessment-manifest.json")
@@ -153,7 +158,9 @@ fn start_grade(
         "calls":calls,"reference":reference,
     });
     let grant = controller.authorize_grader(area, "grant.json", payload.clone());
+    mark_progress(&mut progress, "answer_grader_handoff_complete");
     if phase == "answers" {
+        mark_progress(&mut progress, "answer_negative_controls_start");
         let mut different_reference = payload.clone();
         different_reference["reference"]["receipt"]["sha256"] = json!("0".repeat(64));
         let wrong = controller.authorize_grader(area, "wrong-reference.json", different_reference);
@@ -170,6 +177,7 @@ fn start_grade(
         for field in ["answer_sha256", "answer_input_sha256", "projection"] {
             reject_rebound_answer(controller, area, field, &binding, &payload);
         }
+        mark_progress(&mut progress, "answer_negative_controls_complete");
     }
     let first = area.join("first-attempt");
     let second = area.join("second-attempt");
@@ -181,6 +189,7 @@ fn start_grade(
             .spawn()
             .unwrap()
     };
+    mark_progress(&mut progress, "answer_grader_children_start");
     let one = spawn(&first);
     let two = spawn(&second);
     let first_intent = format!("intents/{}.json", calls[0]["packet_id"].as_str().unwrap());
@@ -198,10 +207,13 @@ fn start_grade(
         );
         std::thread::sleep(std::time::Duration::from_millis(5));
     };
+    mark_progress(&mut progress, "answer_first_intent_observed");
     let result_path = output.join("batch-results.json");
     write_private(&result_path, b"{}");
+    mark_progress(&mut progress, "answer_grader_child_wait_start");
     let one = one.wait_with_output().unwrap();
     let two = two.wait_with_output().unwrap();
+    mark_progress(&mut progress, "answer_grader_children_wait_complete");
     assert!(
         !one.status.success() && !two.status.success(),
         "{one:?}; {two:?}"
@@ -229,6 +241,12 @@ fn start_grade(
         calls,
         output: output.to_path_buf(),
         grant,
+    }
+}
+
+fn mark_progress(progress: &mut Option<&mut progress::ProgressJournal>, phase: &'static str) {
+    if let Some(journal) = progress.as_deref_mut() {
+        journal.mark(phase);
     }
 }
 
@@ -658,7 +676,7 @@ pub(super) fn reference(issuer: &custodian::FixtureCustodian) -> (Vec<u8>, Refer
         .join("authority-requests/reference-closure.request.json");
     let wire = issuer.wire.join("wire.jsonl");
     let initial_wire = fs::read(&wire).unwrap();
-    let batch = start_grade(issuer, &area, "references", &request, Value::Null);
+    let batch = start_grade(issuer, &area, "references", &request, Value::Null, None);
     let verified = batch.area.join("checkpoint/verified-results");
     assert!(!verified.join("verified-results-index.json").exists());
     assert!(!batch.output.join("completed.json").exists());
@@ -687,6 +705,8 @@ pub(super) fn check_reference_recovery(
 }
 
 pub(super) fn answers(issuer: &custodian::FixtureCustodian) {
+    let mut progress = progress::ProgressJournal::create(&proof_root().join("progress.jsonl"));
+    progress.mark("answer_material_start");
     let root = issuer.root.join("frozen-grading");
     let references = root.join("references/checkpoint");
     let results = references.join("verified-results");
@@ -746,9 +766,21 @@ pub(super) fn answers(issuer: &custodian::FixtureCustodian) {
             "answers":answers,
         }),
     );
+    progress.mark("answer_material_assembled");
+    progress.mark("prepare_answer_packets_start");
     invoke("prepare-answer-packets", &setup, &area.join("packets"));
-    let batch = start_grade(issuer, &area, "answers", &terminal, reference);
+    progress.mark("prepare_answer_packets_complete");
+    let batch = start_grade(
+        issuer,
+        &area,
+        "answers",
+        &terminal,
+        reference,
+        Some(&mut progress),
+    );
+    progress.mark("answer_recovery_start");
     let receipt = check_grade_recovery(issuer, batch, None);
+    progress.mark("answer_recovery_complete");
     assert_eq!(receipt["accounting"]["synthetic_settled"], 32);
     put(&proof_root().join("answer-batch.json"), &receipt);
 }

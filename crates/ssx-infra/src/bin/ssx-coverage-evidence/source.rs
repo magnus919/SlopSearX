@@ -318,15 +318,17 @@ async fn listed_tree(root: &Path, revision: &str) -> Result<Vec<Blob>> {
     Ok(blobs)
 }
 
-async fn blob_digest(
-    input: &mut (impl AsyncWrite + Unpin),
-    output: &mut (impl AsyncBufRead + Unpin),
-    blob: &Blob,
-) -> Result<(String, u64)> {
+async fn request_blob(input: &mut (impl AsyncWrite + Unpin), blob: &Blob) -> Result<()> {
     input
         .write_all(format!("{}\n", blob.git_oid).as_bytes())
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error.to_string())
+}
+
+async fn blob_digest(
+    output: &mut (impl AsyncBufRead + Unpin),
+    blob: &Blob,
+) -> Result<(String, u64)> {
     let mut line = String::new();
     (&mut *output)
         .take(512)
@@ -393,11 +395,19 @@ pub(super) async fn measure(root: &Path, revision: &str) -> Result<Value> {
         let mut total = 0;
         let mut tree = Sha256::new();
         tree.update(b"slopsearx-o08-tracked-tree/1\0");
-        for blob in blobs {
-            let (observed, size) = blob_digest(&mut input, &mut output, &blob).await?;
+        let mut blobs = blobs.into_iter().peekable();
+        if let Some(blob) = blobs.peek() {
+            request_blob(&mut input, blob).await?;
+        }
+        while let Some(blob) = blobs.next() {
+            let (observed, size) = blob_digest(&mut output, &blob).await?;
             total += size;
             if total > MAX_SOURCE_TOTAL {
                 return Err("source Git tree exceeds byte limit".into());
+            }
+            // Only prefetch one OID so the request pipe cannot fill while Git is blocked on output.
+            if let Some(next) = blobs.peek() {
+                request_blob(&mut input, next).await?;
             }
             let actual = hash_file(
                 &root.join(&blob.path),

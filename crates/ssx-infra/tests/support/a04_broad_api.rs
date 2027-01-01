@@ -761,6 +761,14 @@ async fn every_complete_source_record_replays_full_normalized_output_and_wire_co
             );
             expected["error_message"] = ssx_json::json!("Reddit returned an unsuccessful status");
         }
+        if id == "brave.news.route" {
+            // EXP-126 changes this field on the native News endpoint.
+            // Keep the frozen Python capture and compare all remaining fields.
+            let results = expected["results"].as_array_mut().unwrap();
+            assert_eq!(results.len(), 1);
+            assert_eq!(results[0]["category"], "general");
+            results[0]["category"] = ssx_json::json!("news");
+        }
         let actual = normalized(&response);
         assert_eq!(actual, expected, "complete normalized output for {id}");
         if let Some(server) = server {

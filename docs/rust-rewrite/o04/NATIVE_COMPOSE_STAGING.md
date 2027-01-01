@@ -53,9 +53,11 @@ selection and their adapters refuse outbound requests without keys.
 Brave, Reddit, Stack Exchange, Hacker News, and Hugging Face are also available
 through explicit selection on all three processes. HTTP keeps its existing
 default engine set and MCP and worker default to Wikipedia. Brave requires
-`ENGINE_BRAVE_API_KEY` and honors `FEATURE_BRAVE_CATEGORY_ROUTING`. Reddit
-uses an approved bearer token from `ENGINE_REDDIT_API_KEY`, or its existing
-anonymous search path when no token is configured. Stack Exchange accepts
+`ENGINE_BRAVE_API_KEY`. Native Brave routes explicit News, Images, and Videos
+to their dedicated endpoints by default. News results retain the `news` category.
+Set `FEATURE_BRAVE_CATEGORY_ROUTING=0` to route those requests through Web.
+Reddit uses an approved bearer token from `ENGINE_REDDIT_API_KEY`, or its
+existing anonymous search path when no token is configured. Stack Exchange accepts
 `ENGINE_STACKEXCHANGE_API_KEY`. Hugging Face accepts
 `ENGINE_HUGGINGFACE_API_KEY` or the existing `HF_TOKEN` alias. Hacker News
 does not use a credential. The packaged configuration does not support

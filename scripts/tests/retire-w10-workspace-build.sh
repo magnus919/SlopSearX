@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Retire the completed explicit-target build after O03 and before O01.
+# Retire the completed explicit-target build before the research runtime checks.
 # Keep the follow-up measurement after W10.
 set -euo pipefail
 umask 077

@@ -280,6 +280,17 @@ fn answer(listener: TcpListener) {
             reply(stream, "200 OK", body);
         }
     }
+    for path in ["/res/v1/news/search?", "/res/v1/web/search?"] {
+        let (request, headers, stream) = read_request(&listener);
+        assert!(request.starts_with(&format!("GET {path}")), "{request}");
+        assert_eq!(header(&headers, "x-subscription-token"), Some(BRAVE_KEY));
+        let body = if path.contains("/news/") {
+            r#"{"results":[{"title":"Private news fixture","url":"https://example.invalid/news"}]}"#
+        } else {
+            CASES[0].replies[0].1
+        };
+        reply(stream, "200 OK", body);
+    }
     assert!(matches!(listener.accept(), Err(error) if error.kind() == ErrorKind::WouldBlock));
 }
 
@@ -331,6 +342,16 @@ fn search(address: SocketAddr, engine: &str, expected_status: u16) -> Value {
     );
     assert_no_keys(&body);
     assert_eq!(status, expected_status, "{engine}: {body}");
+    serde_json::from_str(&body).unwrap()
+}
+
+fn brave_news(address: SocketAddr) -> Value {
+    let (status, body) = http_get(
+        address,
+        "/search?q=aspirin&engines=brave&categories=news&format=json",
+    );
+    assert_no_keys(&body);
+    assert_eq!(status, 200, "{body}");
     serde_json::from_str(&body).unwrap()
 }
 
@@ -439,6 +460,9 @@ pub(super) fn qualify(scratch: &Scratch, executable: &Path) {
             case.engine
         );
     }
+    let response = brave_news(address);
+    assert_eq!(response["results"][0]["title"], "Private news fixture");
+    assert_eq!(response["results"][0]["category"], "news");
     let (status, page) = http_get(address, "/search?q=aspirin&engines=openlibrary");
     assert_eq!(status, 200);
     assert!(page.contains("O04 Fixture Book"), "{page}");
@@ -464,6 +488,17 @@ pub(super) fn qualify(scratch: &Scratch, executable: &Path) {
             .map(|case| case.engine)
             .collect::<std::collections::BTreeSet<_>>(),
     );
+    stop_server(&mut server, address);
+    let mut opt_out = command(executable, &config, &socket, fixture);
+    opt_out
+        .args(["--engine", "brave"])
+        .env("ENGINE_BRAVE_API_KEY", BRAVE_KEY)
+        .env("FEATURE_BRAVE_CATEGORY_ROUTING", "0");
+    super::packaged_loopback::verify_config(&endpoints, &opt_out).unwrap();
+    let (mut server, address) = start_fixture_process(opt_out, "address");
+    let response = brave_news(address);
+    assert_eq!(response["results"][0]["title"], "Private Brave fixture");
+    assert_eq!(response["results"][0]["category"], "general");
     stop_server(&mut server, address);
     worker.join().unwrap();
     for (engine, subdir) in [("reddit", "r"), ("github", "g")] {

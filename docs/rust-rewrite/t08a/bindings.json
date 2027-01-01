@@ -69,8 +69,8 @@
     },
     {
       "path": ".github/workflows/rust.yml",
-      "bytes": 82246,
-      "sha256": "879f091905b85d831a9f8d3d37577a71d550603375fae2830e513431f9edca99",
+      "bytes": 82252,
+      "sha256": "2f452e4c05382f9cf9c582390d4748f7c6dc62d356fded1d224095e6fc2f713b",
       "mode": 420,
       "unix_modes": [
         420
@@ -411,8 +411,8 @@
     },
     {
       "path": "crates/xtask/src/o02_image_gate_successor.rs",
-      "bytes": 97519,
-      "sha256": "37f8b8e91e422f67a58afded18d6a43e4fd4d0abb37b4d6740c1ce140907c40a",
+      "bytes": 100318,
+      "sha256": "06cbd4beb6e1aedaad9e6ed6925d2f57e79f1b11280a392e7f527826e2003135",
       "mode": 420,
       "unix_modes": [
         420
@@ -519,8 +519,8 @@
     },
     {
       "path": "crates/xtask/src/w06.rs",
-      "bytes": 28622,
-      "sha256": "41d45ee489770be0180e9070c9f8c28eb5ba8d81b49cb273e17c92967b6499a9",
+      "bytes": 40335,
+      "sha256": "fe56e732bced324cc4125037b47682e14376e93270013e90e27bc97c5f0b5b3b",
       "mode": 420,
       "unix_modes": [
         420
@@ -600,8 +600,8 @@
     },
     {
       "path": "docs/rust-rewrite/a04/source-amendments/scoped-successor.rs",
-      "bytes": 81493,
-      "sha256": "d1a46df62475e3be1c4dce294176aed10e87fed13ccf6e96b02ef985a9bc8cd5",
+      "bytes": 82270,
+      "sha256": "48ecea7b283b3a2f800aab2715c81c24a4c8cef95509752b8122043e2eb68c98",
       "mode": 420,
       "unix_modes": [
         420
@@ -618,8 +618,8 @@
     },
     {
       "path": "docs/rust-rewrite/a06/source-amendments/shared-successor.rs",
-      "bytes": 95430,
-      "sha256": "2253598a7772b68d8657d4aaed313c8ca6c5405b013dc914f2956e81597a92c2",
+      "bytes": 96239,
+      "sha256": "999d18bde2fccd05a2d35543e6f66254d14e05866c919070134716d54332e7af",
       "mode": 420,
       "unix_modes": [
         420
@@ -654,8 +654,8 @@
     },
     {
       "path": "docs/rust-rewrite/a11/replay-scheduling-source.rs",
-      "bytes": 4665,
-      "sha256": "57d31ed6ecc06a655b1d49e2e8df712868bdaf361db96519ec068cb17ee87b53",
+      "bytes": 5137,
+      "sha256": "aa96db973e322defdbe9e997cfcadee1c14c60e21892ba78f032ab8d3934657d",
       "mode": 420,
       "unix_modes": [
         420
@@ -681,8 +681,8 @@
     },
     {
       "path": "docs/rust-rewrite/ci/gates.json",
-      "bytes": 306038,
-      "sha256": "e6be9d9f39d57462fa79e61c2ef5b38cde4ad9384f4a1a6cf9c64e945ab7bba8",
+      "bytes": 306418,
+      "sha256": "290fc708ccbc8570af3570d784dbff47035148ac4d5e02d55e3e5a383a06e51e",
       "mode": 420,
       "unix_modes": [
         420
@@ -779,6 +779,15 @@
       ]
     },
     {
+      "path": "docs/rust-rewrite/snapshot-fixture-amendment/validator.rs",
+      "bytes": 38706,
+      "sha256": "c3f45a85b80751fa74149c038c79d2ce729e4c9e3f1349dfa7e39602b3e6490a",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ]
+    },
+    {
       "path": "docs/rust-rewrite/snapshot-fixture-amendment/w07-helpers.rs",
       "bytes": 68926,
       "sha256": "e2f297cdfc3f7b9cc0c326596a2a411ee0ec2b5f240ede43aa3bee5d1af3b932",
@@ -816,8 +825,8 @@
     },
     {
       "path": "docs/rust-rewrite/t03/source-successor-v1.rs",
-      "bytes": 58167,
-      "sha256": "5074bfc013ead29d7a983cb6c10dd5435d8a46d75af1390755450e38cd02b327",
+      "bytes": 58575,
+      "sha256": "454d338cfa73cf1c6223faf78287ec65cee71501d3a0fa169e87d74e3e288d59",
       "mode": 420,
       "unix_modes": [
         420
@@ -1347,8 +1356,8 @@
     },
     {
       "path": "docs/rust-rewrite/t08a/issue903-config-edge-successor.rs",
-      "bytes": 32788,
-      "sha256": "719d3b909458d618d8bf1eece5db05645fc3993f8cde86f6c9934b0c932b2224",
+      "bytes": 33245,
+      "sha256": "3232bf6218c21e150f27eab4defc36ff62e60f62eea39a78ed6181a1678f9521",
       "mode": 420,
       "unix_modes": [
         420
@@ -3951,6 +3960,51 @@
       "path": "docs/rust-rewrite/t08a/o04-release-t03-reader-afterimage.json",
       "bytes": 2335,
       "sha256": "188cf265d204f4c8cee9288b7e933bc002bc4a810f6832b4a7e1a7e04c26bf65",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ]
+    },
+    {
+      "path": "docs/rust-rewrite/a04/source-amendments/brave-news-adapter-afterimage.json",
+      "bytes": 484,
+      "sha256": "c95fa3e874bcd40eb062a85e760fb6ce08fc229095381b8e1af70eba7bfabb1b",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ]
+    },
+    {
+      "path": "docs/rust-rewrite/t03/brave-news-settings-afterimage.json",
+      "bytes": 598,
+      "sha256": "443dc1862bacf2d0cb7da0eecaf827df3cd0aac1c2f17197378e9902891b3b71",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ]
+    },
+    {
+      "path": "docs/rust-rewrite/t08a/brave-news-t03-reader-afterimage.json",
+      "bytes": 1219,
+      "sha256": "1d1b35eb1128f128579e9763ceed72445b9830cff7dc660e504ccc259e1b25de",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ]
+    },
+    {
+      "path": "docs/rust-rewrite/a11/brave-news-shared-reader-afterimage.json",
+      "bytes": 1488,
+      "sha256": "20226940fdfa377cc5ea9fb83f03744c1e340ee40be5798d5714105b23d2b1bc",
+      "mode": 420,
+      "unix_modes": [
+        420
+      ]
+    },
+    {
+      "path": "docs/rust-rewrite/a04/source-amendments/brave-news-a04-replay-afterimage.json",
+      "bytes": 829,
+      "sha256": "27842b80c303e92144433e0cbeca648156581a531855ec207892dc5526d523bb",
       "mode": 420,
       "unix_modes": [
         420

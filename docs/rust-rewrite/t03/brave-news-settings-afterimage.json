@@ -1,0 +1,14 @@
+{
+  "path": "crates/ssx-infra/src/search.rs",
+  "current_bytes": 92134,
+  "current_sha256": "5afdb5d013a79cf722df3d525339db4d98bcbbd13d51bba6e4af7dac1aef42cb",
+  "prior_bytes": 92063,
+  "prior_sha256": "30fe9a5a32635cecbfe1bc8ec8b97c606f80acef0becd80c814a573d505e14b9",
+  "spans": [
+    {
+      "at": 9313,
+      "current": "            brave_category_routing: env.get(\"FEATURE_BRAVE_CATEGORY_ROUTING\").is_none()\n                || raw_flag(\"FEATURE_BRAVE_CATEGORY_ROUTING\"),\n",
+      "prior": "            brave_category_routing: raw_flag(\"FEATURE_BRAVE_CATEGORY_ROUTING\"),\n"
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "path": "crates/ssx-infra/src/adapters/brave.rs",
+  "current_bytes": 20131,
+  "current_sha256": "98bdb41bb1897128a1042306f26414b3106d12801fd2700c8090813e2db3f204",
+  "prior_bytes": 20020,
+  "prior_sha256": "b6101ed83467eb129cd90df1f3dce2d784134ee1bf47119a206803894e1573a2",
+  "spans": [
+    {
+      "at": 9308,
+      "current": "                if endpoint == \"news\" {\n                    result.category = \"news\".into();\n                }\n",
+      "prior": ""
+    }
+  ]
+}
