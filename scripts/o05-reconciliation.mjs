@@ -10,7 +10,7 @@ const X64 = 'x86_64-unknown-linux-gnu';
 const RUN_PLANS = { runtime: ['F11', 'O05', 'W00', 'W03'], adapters: ['A02', 'A03'] };
 const SOURCE_DIR = 'docs/rust-rewrite';
 const REVIEW_PATH = 'o05/native-behavior-review.json';
-const REVIEW_SHA256 = '2bafc7a31c1166525f714fac0c418d6067d0d7cfc619fab1813a40f06c71da77';
+const REVIEW_SHA256 = '10800990e38db92cde1400a456ceac818a5084dd16fea376cae865c40fb7cf0c';
 const F01_PATH = 'inventory/python-disposition.json';
 const A06_PATH = 'a06/source-regression-inventory.json';
 const HTTP_PATH = 'o05/http-successors.json';
@@ -265,15 +265,17 @@ const DIRECT_ADAPTER_ARGS = ['test', '--locked', '-p', 'ssx-infra', '--test', 'o
 
 export function completeDirectAdapterTest(report, row, nativeSource, nativeTests) {
   const test = row.direct_native_test;
-  requireValue(row.plan === 'A03' && ['equivalent', 'reviewed-split'].includes(row.scope)
-    && /^tests\/test_(adapters|github|stackexchange_adapter)\.py::/.test(row.source)
+  const sourceMatchesPlan = row.plan === 'A03'
+    ? /^tests\/test_(adapters|capabilities|github|stackexchange_adapter|tier1_adapters)\.py::/.test(row.source)
+    : row.plan === 'A02' && /^tests\/test_dockerhub\.py::/.test(row.source);
+  requireValue(sourceMatchesPlan && ['equivalent', 'reviewed-split'].includes(row.scope)
     && typeof test === 'string' && /^o05_[a-z0-9_]+$/.test(test)
     && !row.cases && !row.native_tests, 'invalid direct O05 adapter witness');
   requireValue(single(nativeTests, (entry) => entry.path === DIRECT_ADAPTER_SOURCE,
     'direct O05 adapter test source').git_blob === nativeSource.git_blob,
   'direct O05 adapter test source changed');
   return { test, stdout_sha256: completeTest(report, DIRECT_ADAPTER_ARGS, test),
-    source_git_blob: nativeSource.git_blob };
+    source_git_blob: nativeSource.git_blob, producer: 'A03' };
 }
 
 function fixtureObservation(plan, row) {
@@ -765,7 +767,10 @@ export function reviewedSources(checkout, receipts) {
         'unknown behavior review disposition');
       if (row.direct_native_test !== undefined) {
         const directSource = identity('A03', DIRECT_ADAPTER_SOURCE);
-        const execution = completeDirectAdapterTest(report, row, directSource, nativeTests);
+        const directReport = receipts.A03.data.commands;
+        const directTests = single(directReport, (entry) => entry.A03_native_sources,
+          'A03 direct native source proof').A03_native_sources;
+        const execution = completeDirectAdapterTest(directReport, row, directSource, directTests);
         completed.push({ ...result, status: row.scope, execution: [execution], cases: [],
           source_map_sha256: review.sha256 });
         continue;

@@ -1,10 +1,15 @@
 use ssx_domain::{AdapterResponse, EngineStatus, SearchRequest};
 use ssx_infra::{
-    adapters::{AllowAllAdmission, CommunityConfig, register_community},
-    http::AdapterHttp,
+    adapters::{
+        AllowAllAdmission, CommunityConfig, PackageConfig, register_community, register_packages,
+    },
+    http::{AdapterHttp, ExchangeFuture, Request, Response, Transport},
 };
 use ssx_registry::Registry;
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -112,6 +117,7 @@ fn fixture_registry(
     token: Option<&str>,
     http: Arc<AdapterHttp>,
 ) -> Registry {
+    let mut registry = Registry::builtins().unwrap();
     let mut config = CommunityConfig::default();
     let (cfg, path) = match engine {
         "github" => (&mut config.github.0, ""),
@@ -122,7 +128,6 @@ fn fixture_registry(
     };
     cfg.base_url = format!("http://{address}{path}");
     cfg.api_key = token.map(|token| ssx_domain::oauth::Secret::new(token.into()).unwrap());
-    let mut registry = Registry::builtins().unwrap();
     register_community(&mut registry, http, Arc::new(AllowAllAdmission), config).unwrap();
     registry
 }
@@ -481,43 +486,39 @@ async fn o05_stack_exchange_search_returns_results() {
     assert!(response.results[0].url.contains("stackoverflow.com"));
 }
 
-#[tokio::test]
-async fn o05_stack_exchange_search_defaults_to_stackoverflow() {
-    original_adapter_search(
+const STACK_EXCHANGE_SERVERFAULT_TARGET: &str =
+    "/2.3/search?order=desc&sort=relevance&intitle=test&site=serverfault&pagesize=10";
+
+async fn observe_stack_exchange_site(category: &str, target: &str) {
+    let response = original_adapter_search(
         "stackexchange",
-        request("test", Some("general")),
+        request("test", Some(category)),
         None,
         Some(200),
         EMPTY_ITEMS,
-        STACK_EXCHANGE_DEFAULT_TARGET,
+        target,
     )
     .await;
+    assert_eq!(response.status, EngineStatus::Ok);
+}
+
+#[tokio::test]
+async fn o05_stack_exchange_search_defaults_to_stackoverflow() {
+    observe_stack_exchange_site("general", STACK_EXCHANGE_DEFAULT_TARGET).await;
 }
 
 #[tokio::test]
 async fn o05_stack_exchange_search_serverfault_site() {
-    original_adapter_search(
-        "stackexchange",
-        request("test", Some("stackexchange:serverfault")),
-        None,
-        Some(200),
-        EMPTY_ITEMS,
-        "/2.3/search?order=desc&sort=relevance&intitle=test&site=serverfault&pagesize=10",
+    observe_stack_exchange_site(
+        "stackexchange:serverfault",
+        STACK_EXCHANGE_SERVERFAULT_TARGET,
     )
     .await;
 }
 
 #[tokio::test]
 async fn o05_stack_exchange_search_code_site() {
-    original_adapter_search(
-        "stackexchange",
-        request("test", Some("stackexchange:code")),
-        None,
-        Some(200),
-        EMPTY_ITEMS,
-        STACK_EXCHANGE_DEFAULT_TARGET,
-    )
-    .await;
+    observe_stack_exchange_site("stackexchange:code", STACK_EXCHANGE_DEFAULT_TARGET).await;
 }
 
 #[tokio::test]
@@ -554,4 +555,250 @@ async fn o05_stack_exchange_search_broad_exception_sanitized() {
     let message = response.error_message.expect("transport error diagnostic");
     assert!(!message.contains(key));
     assert_eq!(message, "Stack Exchange request failed");
+}
+
+// Capture the actual adapter request at its transport boundary. Retaining the
+// default base lets the adapter choose the namespace route on the same call.
+struct DockerHubReply {
+    body: &'static str,
+    requests: Mutex<Vec<Request>>,
+}
+
+impl Transport for DockerHubReply {
+    fn exchange(&self, request: Request) -> ExchangeFuture<'_> {
+        Box::pin(async move {
+            let url = request.url.clone();
+            self.requests.lock().unwrap().push(request);
+            Ok(Response {
+                url,
+                status: 200,
+                headers: Default::default(),
+                body: self.body.as_bytes().to_vec(),
+            })
+        })
+    }
+}
+
+async fn dockerhub_search(query: &str, body: &'static str) -> (AdapterResponse, url::Url) {
+    let fixture = Arc::new(DockerHubReply {
+        body,
+        requests: Mutex::new(Vec::new()),
+    });
+    let http = Arc::new(AdapterHttp::default());
+    http.set_transport(fixture.clone()).unwrap();
+    let mut registry = Registry::builtins().unwrap();
+    register_packages(
+        &mut registry,
+        http.clone(),
+        Arc::new(AllowAllAdmission),
+        PackageConfig::default(),
+    )
+    .unwrap();
+    let response = registry
+        .instantiate("dockerhub")
+        .unwrap()
+        .search(&request(query, None))
+        .await;
+    http.shutdown_and_wait().await;
+    let mut requests = fixture.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    let outbound = requests.pop().unwrap();
+    assert_eq!(outbound.method.as_str(), "GET");
+    assert_eq!(outbound.url.host_str(), Some("hub.docker.com"));
+    assert_eq!(outbound.url.scheme(), "https");
+    (response, outbound.url)
+}
+
+#[tokio::test]
+async fn o05_dockerhub_namespace_qualified_query_preserves_namespace_and_identity() {
+    for query in ["acme/python", "docker.io/acme/python:3.13"] {
+        let (response, url) = dockerhub_search(
+            query,
+            r#"{"results":[
+            {"name":"python-tools","namespace":"acme","description":"Python tooling"},
+            {"name":"python","namespace":"acme","description":"Acme Python image"}
+        ]}"#,
+        )
+        .await;
+        assert_eq!(response.status, EngineStatus::Ok);
+        assert_eq!(url.path(), "/v2/namespaces/acme/repositories");
+        assert_eq!(url.query(), Some("name=python&page_size=30"));
+        let rows: Vec<_> = response
+            .results
+            .iter()
+            .map(|row| (row.title.as_str(), row.url.as_str()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("acme/python", "https://hub.docker.com/r/acme/python"),
+                (
+                    "acme/python-tools",
+                    "https://hub.docker.com/r/acme/python-tools"
+                ),
+            ]
+        );
+    }
+}
+
+#[tokio::test]
+async fn o05_dockerhub_no_exact_match_preserves_upstream_order() {
+    let (response, _) = dockerhub_search(
+        "py",
+        r#"{"results":[
+        {"name":"python-tools","description":"Python tooling"},
+        {"name":"pyroscope","description":"Profiling"}
+    ]}"#,
+    )
+    .await;
+    assert_eq!(response.status, EngineStatus::Ok);
+    assert_eq!(
+        response
+            .results
+            .iter()
+            .map(|row| row.title.as_str())
+            .collect::<Vec<_>>(),
+        ["python-tools", "pyroscope"]
+    );
+}
+
+#[tokio::test]
+async fn o05_dockerhub_empty_or_malformed_query_remains_non_raising() {
+    for query in ["", "quay.io/acme/python/image"] {
+        let (response, url) = dockerhub_search(query, r#"{"results":[]}"#).await;
+        assert_eq!(response.status, EngineStatus::Ok);
+        assert!(response.results.is_empty());
+        assert_eq!(url.path(), "/v2/namespaces/library/repositories");
+    }
+}
+
+#[tokio::test]
+async fn o05_tier1_stack_exchange_defaults_to_stackoverflow() {
+    for categories in [vec![], vec!["general".to_owned()]] {
+        let response = original_adapter_search(
+            "stackexchange",
+            SearchRequest {
+                categories: Some(categories),
+                ..request("test", None)
+            },
+            None,
+            Some(200),
+            EMPTY_ITEMS,
+            STACK_EXCHANGE_DEFAULT_TARGET,
+        )
+        .await;
+        assert_eq!(response.status, EngineStatus::Ok);
+    }
+}
+
+#[tokio::test]
+async fn o05_tier1_stack_exchange_serverfault() {
+    observe_stack_exchange_site(
+        "stackexchange:serverfault",
+        STACK_EXCHANGE_SERVERFAULT_TARGET,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn o05_tier1_stack_exchange_code() {
+    observe_stack_exchange_site("stackexchange:code", STACK_EXCHANGE_DEFAULT_TARGET).await;
+}
+
+#[test]
+fn o05_capabilities_declared_failure_classes() {
+    use std::collections::BTreeSet;
+
+    let catalog = Registry::builtins().unwrap();
+    for (name, expected) in [
+        ("openalex", &["rate_limited", "error", "timeout"][..]),
+        (
+            "internetarchive",
+            &["rate_limited", "blocked", "error", "timeout"],
+        ),
+        ("hackernews", &["error", "timeout"]),
+        ("pypi", &["error", "timeout"]),
+        ("stackexchange", &["rate_limited", "error"]),
+    ] {
+        assert_eq!(
+            catalog
+                .descriptor(name)
+                .unwrap()
+                .failure_classes
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            expected,
+            "{name}"
+        );
+    }
+    for (name, expected) in [
+        (
+            "shodan",
+            &["rate_limited", "blocked", "error", "timeout"][..],
+        ),
+        (
+            "urlhaus",
+            &["rate_limited", "blocked", "error", "timeout", "unavailable"],
+        ),
+    ] {
+        let descriptor = catalog.descriptor(name).unwrap();
+        let actual = descriptor
+            .failure_classes
+            .iter()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            actual,
+            BTreeSet::from_iter(expected.iter().copied()),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn o05_capabilities_code_profile_known_engines() {
+    use ssx_application::{
+        policy::{PolicyService, SearchPolicy},
+        scope::{CatalogSnapshot, EngineCapability, ScopeResolver},
+    };
+
+    let registry = Registry::builtins().unwrap();
+    let catalog = CatalogSnapshot::new(
+        registry
+            .descriptors()
+            .map(|descriptor| EngineCapability {
+                name: descriptor.name.clone(),
+                enabled: descriptor.enabled_by_default,
+                active: false,
+                available: false,
+                categories: descriptor.categories.clone(),
+                media_types: descriptor.supported_media_types.clone(),
+                auth_ready: false,
+                circuit_open: false,
+                cost_class: descriptor.cost_class.clone().unwrap_or_default(),
+                health_status: "unknown".into(),
+                health_stale: true,
+                enforced_filters: descriptor.enforced_filters.clone(),
+            })
+            .collect(),
+    )
+    .unwrap();
+    let service = PolicyService {
+        policy: SearchPolicy {
+            grants: ["research".to_owned()].into(),
+            ..SearchPolicy::default()
+        },
+        catalog,
+        resolver: ScopeResolver::default(),
+    };
+    let (engines, warnings) = service.research_template_scope("code").unwrap();
+    assert!(warnings.is_empty());
+    assert!(engines.iter().any(|name| name == "github"));
+    assert!(engines.iter().any(|name| name == "pypi"));
+    assert!(
+        engines
+            .iter()
+            .all(|name| registry.descriptor(name).is_some())
+    );
 }

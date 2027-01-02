@@ -45,6 +45,15 @@ the native diagnostic omits the API key. Its review records the difference
 from Python's injected URL-bearing exception. The explicit GitHub health
 case stays partial because the native adapter has no corresponding probe.
 
+Eight further successors cover the three Docker Hub source cases, the three
+Stack Exchange category cases from the Tier 1 tests, the seven exact failure
+class declarations, and the code intent profile. The Docker Hub tests retain
+the default upstream base and capture the adapter's outbound request through
+the injected shared transport. The route and returned results are assertions
+on the same execution. The A03 partition runs these tests in the shared
+`o05_community` executor. O05 retains A02 as the original Docker Hub mapping
+owner and records A03 as the execution producer.
+
 The retained-pairs and saved-development differentials add tests to
 `tests/test_coverage_study_core.py`. The selector-map fixture keeps attempted
 and unattempted source counts distinct in
