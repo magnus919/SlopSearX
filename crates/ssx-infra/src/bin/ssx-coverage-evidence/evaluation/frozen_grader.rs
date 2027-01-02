@@ -519,7 +519,6 @@ impl<'a> Prepared<'a> {
                 custody::Mode::Private,
                 host::TRANSCRIPT_CAP,
             )?;
-            let transcript_pin = digest(&transcript);
             let response = call.response.read(host::RESPONSE_CAP)?;
             let verified = host::verify(
                 &transcript,
@@ -530,6 +529,7 @@ impl<'a> Prepared<'a> {
             if verified["host_reported_provider"] != "synthetic-host" {
                 return Err("synthetic child result differs from retained evidence".into());
             }
+            let transcript_pin = sha(&verified["transcript_sha256"])?;
             let result_bytes = canonical(&verified)?;
             let result_path = child.join("result.json");
             let exit_path = child.join("successful-exit.json");
@@ -540,8 +540,9 @@ impl<'a> Prepared<'a> {
                 Ok(_) => true,
             };
             if exit_exists || !result_exists {
-                let exit = synthetic_host::successful_exit(&intent_sha256, &transcript_pin)?;
-                custody::pinned(&exit_path, &digest(&exit), custody::Mode::Private, LIMIT)?;
+                let exit = synthetic_host::successful_exit(&intent_sha256, transcript_pin)?;
+                custody::pinned(&exit_path, &digest(&exit), custody::Mode::Private, LIMIT)
+                    .map_err(|error| format!("synthetic child successful-exit record: {error}"))?;
             }
             if !result_exists {
                 child_results.push((child, result_bytes));
@@ -549,7 +550,7 @@ impl<'a> Prepared<'a> {
             completed.push(json!({
                 "expected": expected_json,
                 "response": pin_json(&call.response.path, &call.response.sha256),
-                "transcript": pin_json(&transcript_path, &transcript_pin),
+                "transcript": pin_json(&transcript_path, transcript_pin),
             }));
         }
         let completed = canonical(&json!({

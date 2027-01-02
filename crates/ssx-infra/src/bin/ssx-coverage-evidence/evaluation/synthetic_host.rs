@@ -8,6 +8,7 @@ use std::{
     io::{BufRead, Read, Write},
     path::Path,
     process::Stdio,
+    sync::OnceLock,
     time::Duration,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -189,6 +190,24 @@ pub(super) fn successful_exit(intent_sha256: &str, transcript_sha256: &str) -> R
     }))
 }
 
+fn running_image_sha256() -> Result<&'static str> {
+    // Every child executes through this process's executable link. Linux pins
+    // the executable inode and prevents writes while the process runs.
+    static IMAGE_SHA256: OnceLock<Result<String>> = OnceLock::new();
+    IMAGE_SHA256
+        .get_or_init(|| {
+            let mut executable = std::fs::File::open("/proc/self/exe")
+                .map_err(|_| "synthetic host executable unavailable")?;
+            let image = executable
+                .metadata()
+                .map_err(|_| "synthetic host image metadata unavailable")?;
+            custody::hash_opened(&mut executable, &image, 256 * 1024 * 1024)
+                .map(|(sha256, _)| sha256)
+        })
+        .as_deref()
+        .map_err(Clone::clone)
+}
+
 pub(super) async fn run(fixture: Fixture, output: &Path) -> Result<Value> {
     if fixture.schema != "slopsearx-o08-synthetic-host-operation/1"
         || !(1..=30_000).contains(&fixture.timeout_ms)
@@ -213,12 +232,7 @@ pub(super) async fn run(fixture: Fixture, output: &Path) -> Result<Value> {
         return Err("synthetic host packet not eligible for dispatch".into());
     }
     let response = fixture.response.read(host::RESPONSE_CAP)?;
-    let mut executable = std::fs::File::open("/proc/self/exe")
-        .map_err(|_| "synthetic host executable unavailable")?;
-    let image = executable
-        .metadata()
-        .map_err(|_| "synthetic host image metadata unavailable")?;
-    let (image_sha, _) = custody::hash_opened(&mut executable, &image, 256 * 1024 * 1024)?;
+    let image_sha = running_image_sha256()?;
     if image_sha != fixture.expected.cli_executable_sha256 {
         return Err("synthetic host executable pin differs from the current fixture image".into());
     }
