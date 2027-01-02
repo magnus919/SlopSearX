@@ -32,9 +32,10 @@ use the original GitHub repository, Hacker News story, and Hugging Face model
 fixtures. They assert the original result fields, the public unauthenticated
 GitHub response, and the exact HTTP 422 diagnostic. Each test exercises the
 registered adapter over loopback HTTP and checks the outbound method, target,
-and authorization header. O05 binds each exact Python source span to a named
-passing terminal in the protected A03 receipt and the committed Rust test
-source. The historical 232-case corpus and its coverage map stay frozen.
+and authorization header. The protected A03 gate lists and runs the separate
+`o05_community` executable. O05 binds each exact Python source span to a named
+passing terminal and that executable's committed Rust source. The historical
+232-case corpus, its executable source, and its coverage map stay frozen.
 
 The retained-pairs and saved-development differentials add tests to
 `tests/test_coverage_study_core.py`. The selector-map fixture keeps attempted

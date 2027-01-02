@@ -260,13 +260,19 @@ function argsFor(plan, name) {
     : ['test', '--locked', '-p', 'ssx-infra', '--test', PLAN_REVIEW[plan].target];
 }
 
-export function completeDirectAdapterTest(report, row, nativeSource) {
+const DIRECT_ADAPTER_SOURCE = 'crates/ssx-infra/tests/o05_community.rs';
+const DIRECT_ADAPTER_ARGS = ['test', '--locked', '-p', 'ssx-infra', '--test', 'o05_community'];
+
+export function completeDirectAdapterTest(report, row, nativeSource, nativeTests) {
   const test = row.direct_native_test;
   requireValue(row.plan === 'A03' && row.scope === 'equivalent'
     && row.source.startsWith('tests/test_adapters.py::')
     && typeof test === 'string' && /^o05_[a-z0-9_]+$/.test(test)
     && !row.cases && !row.native_tests, 'invalid direct O05 adapter witness');
-  return { test, stdout_sha256: completeTest(report, argsFor('A03', test), test),
+  requireValue(single(nativeTests, (entry) => entry.path === DIRECT_ADAPTER_SOURCE,
+    'direct O05 adapter test source').git_blob === nativeSource.git_blob,
+  'direct O05 adapter test source changed');
+  return { test, stdout_sha256: completeTest(report, DIRECT_ADAPTER_ARGS, test),
     source_git_blob: nativeSource.git_blob };
 }
 
@@ -758,7 +764,8 @@ export function reviewedSources(checkout, receipts) {
       requireValue(row.status === 'reviewed' && ['equivalent', 'reviewed-split'].includes(row.scope),
         'unknown behavior review disposition');
       if (row.direct_native_test !== undefined) {
-        const execution = completeDirectAdapterTest(report, row, nativeSource);
+        const directSource = identity('A03', DIRECT_ADAPTER_SOURCE);
+        const execution = completeDirectAdapterTest(report, row, directSource, nativeTests);
         completed.push({ ...result, status: row.scope, execution: [execution], cases: [],
           source_map_sha256: review.sha256 });
         continue;
