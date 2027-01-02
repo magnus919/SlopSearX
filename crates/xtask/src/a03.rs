@@ -107,6 +107,16 @@ const TESTS: &[&str] = &[
     "unavailable_admission_is_fail_closed_before_http_and_auth_is_separate",
 ];
 
+const O05_TEST_SOURCE: &str = "crates/ssx-infra/tests/o05_community.rs";
+const O05_TESTS: &[&str] = &[
+    "o05_github_search_422_graceful",
+    "o05_github_search_missing_token",
+    "o05_github_search_repos",
+    "o05_hacker_news_search_returns_results",
+    "o05_hacker_news_story_without_url_uses_hn_link",
+    "o05_hugging_face_search_returns_models",
+];
+
 fn digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
@@ -199,7 +209,7 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
         }
     }
     let mut identities = Vec::new();
-    for path in NATIVE {
+    for path in NATIVE.iter().copied().chain([O05_TEST_SOURCE]) {
         identities.push(json!({"path":path,"git_blob":command(root,"git", &["hash-object","--",path],records)?.trim()}));
     }
     records.push(json!({"A03_native_sources":identities,"scope":"four engine-local adapters through caller-owned F08/F10, actual private Valkey and loopback fixtures; no live providers or deployment"}));
@@ -210,36 +220,14 @@ pub fn check(root: &Path, records: &mut Vec<Value>) -> Result<()> {
         records,
     )?;
     summary(&gate, 3)?;
-    let listed = command(
-        root,
-        "cargo",
-        &[
-            "test",
-            "--locked",
-            "-p",
-            "ssx-infra",
-            "--test",
-            "a03_community",
-            "--",
-            "--list",
-        ],
-        records,
-    )?;
-    inventory(&listed, TESTS)?;
-    let tests = command(
-        root,
-        "cargo",
-        &[
-            "test",
-            "--locked",
-            "-p",
-            "ssx-infra",
-            "--test",
-            "a03_community",
-        ],
-        records,
-    )?;
-    summary(&tests, TESTS.len())?;
+    for (target, expected) in [("a03_community", TESTS), ("o05_community", O05_TESTS)] {
+        let args = ["test", "--locked", "-p", "ssx-infra", "--test", target];
+        let list_args = [&args[..], &["--", "--list"]].concat();
+        let listed = command(root, "cargo", &list_args, records)?;
+        inventory(&listed, expected)?;
+        let tests = command(root, "cargo", &args, records)?;
+        summary(&tests, expected.len())?;
+    }
     for (package, name) in [
         (
             "ssx-infra",

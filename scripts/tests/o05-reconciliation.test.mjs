@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  compareCase, completeTest, coverageExecution, coverageObservations, coverageProducer, expectedIdentity,
+  compareCase, completeDirectAdapterTest, completeTest, coverageExecution, coverageObservations, coverageProducer, expectedIdentity,
   joinPartitionReports, mergerExecution, originalHandoffDigest, reconcileConfig, reconcileConfigAliases, researchExecution,
 } from '../o05-reconciliation.mjs';
 
@@ -91,6 +91,39 @@ test('all committed corpus predicates independently replay the reviewed capture 
   }
 });
 
+test('each direct adapter witness requires its own passing A03 test', () => {
+  const read = (path) => readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
+  const review = JSON.parse(read('docs/rust-rewrite/o05/native-behavior-review.json'));
+  const rows = review.reviews.filter((row) => row.direct_native_test !== undefined);
+  const names = rows.map((row) => row.direct_native_test);
+  assert.equal(rows.length, 6);
+  assert.equal(new Set(names).size, rows.length);
+  const path = 'crates/ssx-infra/tests/o05_community.rs';
+  const rust = read(path);
+  const gate = read('crates/xtask/src/a03.rs');
+  const args = ['test', '--locked', '-p', 'ssx-infra', '--test', 'o05_community'];
+  const terminal = 'test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured;';
+  for (const [index, row] of rows.entries()) {
+    const name = names[index];
+    assert.ok(rust.includes('#[tokio::test]\nasync fn ' + name + '()'));
+    assert.ok(gate.includes('"' + name + '"'));
+    const command = { program: 'cargo', args, exit_code: 0, stdout: 'test ' + name + ' ... ok\n' + terminal };
+    const source = { git_blob: 'a'.repeat(40) };
+    const sources = [{ path, ...source }];
+    assert.equal(completeDirectAdapterTest([command], row, source, sources).test, name);
+    assert.throws(() => completeDirectAdapterTest([{
+      ...command, stdout: command.stdout.replace(name, names[(index + 1) % names.length]),
+    }], row, source, sources), /native completion missing/);
+    assert.throws(() => completeDirectAdapterTest([command], {
+      ...row, cases: [{ id: 'unrelated-capture' }],
+    }, source, sources), /invalid direct O05 adapter witness/);
+    assert.throws(() => completeDirectAdapterTest([command], row, { git_blob: 'b'.repeat(40) },
+      sources), /adapter test source changed/);
+    assert.throws(() => completeDirectAdapterTest([{
+      ...command, args: [...args.slice(0, -1), 'a03_community'],
+    }], row, source, sources), /expected exactly one native run/);
+  }
+});
 
 test('all reviewed coverage rows preserve the exact A06 assertion spans', () => {
   const read = (path) => readFileSync(new URL('../../' + path, import.meta.url));
