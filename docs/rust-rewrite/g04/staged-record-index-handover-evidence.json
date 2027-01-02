@@ -1,0 +1,120 @@
+{
+  "network": {
+    "external_ip_connect_denied": {
+      "192.0.2.1/tcp": "EPERM",
+      "192.0.2.1/udp": "EPERM",
+      "2001:db8::1/tcp": "EPERM",
+      "2001:db8::1/udp": "EPERM"
+    },
+    "loopback_tcp": true,
+    "unix_socket": true
+  },
+  "original_baseline": "b3b03de7408e678489ff7f9535d1b9bf38160099",
+  "original_peer_sha256": "3c0aa404306ae4d5c112f0ae9965a22fbc6e8500bc4d4e00db54b4e4d913e59e",
+  "production_promotion": false,
+  "result": [
+    {
+      "checkpoint_sha256": "56afe5c73c589a217d1fac6dee1d5559276cd9725301cfe7ac29d0c2c13645cd",
+      "controls": {
+        "authoritative_images_unchanged": true,
+        "exact_interrupted_history": true,
+        "identity_collisions_refused": true,
+        "live_image_restored": true,
+        "quota_preserved": true,
+        "ready_hint_rebuilt": true,
+        "stale_save_refused": true,
+        "tampered_plan_refused": true,
+        "tenant_index_rebuilt": true,
+        "terminal_cross_read": true,
+        "terminal_image_restored": true
+      },
+      "idempotency_expiry_ms": 1797987597568,
+      "index_members": 32,
+      "interrupted_attempt_id": "native-first-attempt",
+      "original_first": false,
+      "plan_digest": "229ca129dde8e75c842ddc5b2c014fa47f4fa04a9dd41b31dff9cfbf12ad7d71",
+      "provider_calls": 0,
+      "record_expiry_ms": 1797987597570,
+      "record_sha256": "47118831125c675ee5401bb8c4a6b2173eb67fffcf3aff25d026c349153135dd",
+      "stale_settlements": [
+        {
+          "inventory_after_sha256": "cb3958eb43b5162bce3230656696297d43ed98cfcbb4e19e958465ac588083a8",
+          "inventory_before_sha256": "cb3958eb43b5162bce3230656696297d43ed98cfcbb4e19e958465ac588083a8",
+          "runtime": "original_python",
+          "successor_lease_present": true
+        },
+        {
+          "inventory_after_sha256": "cb3958eb43b5162bce3230656696297d43ed98cfcbb4e19e958465ac588083a8",
+          "inventory_before_sha256": "cb3958eb43b5162bce3230656696297d43ed98cfcbb4e19e958465ac588083a8",
+          "runtime": "native_rust",
+          "successor_lease_present": true
+        }
+      ],
+      "terminal_attempt_id": "dfa663d8fac54f37b3b755f47c89fcfd",
+      "terminal_checkpoint_sha256": "e8a5d2f8d65612b01242b0f88edbbd47a53efc7c047fe2803293028c186bee4b"
+    },
+    {
+      "checkpoint_sha256": "3e14c388ed260aa42d05c5b22361732348dd97e88ac6e67b9bc5e667c0f61953",
+      "controls": {
+        "authoritative_images_unchanged": true,
+        "exact_interrupted_history": true,
+        "identity_collisions_refused": true,
+        "live_image_restored": true,
+        "quota_preserved": true,
+        "ready_hint_rebuilt": true,
+        "stale_save_refused": true,
+        "tampered_plan_refused": true,
+        "tenant_index_rebuilt": true,
+        "terminal_cross_read": true,
+        "terminal_image_restored": true
+      },
+      "idempotency_expiry_ms": 1797987600476,
+      "index_members": 32,
+      "interrupted_attempt_id": "ae07548573f2457cb4403d265cea370b",
+      "original_first": true,
+      "plan_digest": "229ca129dde8e75c842ddc5b2c014fa47f4fa04a9dd41b31dff9cfbf12ad7d71",
+      "provider_calls": 0,
+      "record_expiry_ms": 1797987600885,
+      "record_sha256": "e8322a7119a745af9e2fb00b5d0af0c4034d80d5dcc5cf96aa05c313e261a2f7",
+      "stale_settlements": [
+        {
+          "inventory_after_sha256": "12f0774a16f93936cdf1b4a506577b29166f1efa6a2dfbf3ef90322bc463c7a8",
+          "inventory_before_sha256": "12f0774a16f93936cdf1b4a506577b29166f1efa6a2dfbf3ef90322bc463c7a8",
+          "runtime": "original_python",
+          "successor_lease_present": true
+        }
+      ],
+      "terminal_attempt_id": "native-retry-attempt",
+      "terminal_checkpoint_sha256": "55e302017733f909d0f632c8daf53df154a9d8976f572b9c0decd27cd1575d49"
+    }
+  ],
+  "schema": "g04-retained-staged-record-index-handover/2",
+  "source": "289699250898252eb76056cb8ded34b787bd7bc8",
+  "source_files_sha256": {
+    "Cargo.lock": "aed62f7ae54f874e6b272ccd15bc7032bf36f97916a4794d9af799fd6079c292",
+    "crates/ssx-domain/src/staged.rs": "6196394a10067c97a7ae658e9a8cecc4aa909805c990ef4731d8092bc984ed08",
+    "crates/ssx-infra/src/bin/ssx-state-migrate/workflows.rs": "5f5905c731ed97064413143292710b635c39cee61dd5ed3744ad784f5945efc0",
+    "crates/ssx-infra/src/valkey/keys.rs": "1c3bb323df4bd2c6c6816f0e0df237710d050b0544869d1a8182149017e110d4",
+    "crates/ssx-infra/src/valkey/mod.rs": "6841243fa31f17d929e2daeec67a1720f001bac32fdac5c18dcac60cefdb3fb6",
+    "crates/ssx-infra/src/valkey/scripts.rs": "8d9ab94a6c7bb8d834bb411b8f348a10391d80854e455a85fb3889a53577572e",
+    "crates/ssx-infra/src/valkey/scripts/staged_admit_script.lua": "5d88ab582c09f97cd55099bd1d292f5310e12485bd7dc35d994ce00844df50ad",
+    "crates/ssx-infra/src/valkey/scripts/staged_claim_script.lua": "761ac136c8babd1280d086a0f2c116c6f847c352ba805acfea201a8feff91c46",
+    "crates/ssx-infra/src/valkey/scripts/staged_interrupt_acknowledged.lua": "112e2f9aba13f8a188f1922de7681f81cad12e257f727f021ed95c93e58d45b9",
+    "crates/ssx-infra/src/valkey/scripts/staged_interrupt_script.lua": "6e1ea506da441d78713ba0fdb282bc4fd6f5aafe70767a5ed8cdfcf18b62b735",
+    "crates/ssx-infra/src/valkey/scripts/staged_owned_save_script.lua": "d24d96229f86d8405ee69ba01a9d8f21e17421016cd2fddc588c197c090e4468",
+    "crates/ssx-infra/src/valkey/scripts/staged_renew_script.lua": "d0ac3460f33b39001b01267aff4f0461cf3145902d2fc804568e1cd7c54fe5dc",
+    "crates/ssx-infra/src/valkey/scripts/staged_retry_script.lua": "ec929bf61c5bae521cd0da71711aa0dd500bd74034c3bd26d262df048aaaf06d",
+    "crates/ssx-infra/src/valkey/staged.rs": "f8d385062a4c2188bc569295583631ec54c36810d1a59efe949d951813d461ef",
+    "crates/ssx-infra/tests/g04_staged_record_index.rs": "4ba41436821dea0bc23ec874360c416287aee612bdd8d309d7ecd2c98480b57f",
+    "crates/ssx-infra/tests/support/g04_mixed_operator.rs": "33a280aaca292039398cd5982fe6b7f8a1c98fd1b2aa25eea7f11c122634c772",
+    "crates/ssx-infra/tests/support/g04_persistent_valkey.rs": "5fa731b1dae3d903f202c0d484f0ec919725c43f294924a23549ab84b2c532cd",
+    "crates/ssx-infra/tests/support/g04_staged_fixture.rs": "c79565752d182d0337d0ea76e8e353eba07ea4cc01e4fdd30e207441501e9b48",
+    "crates/xtask/fixtures/w11/corpus.json": "a72814e0071a806421b188e73451c91034164438b7942a3055496be4f6562726",
+    "docs/rust-rewrite/g04/original-reader-evidence.json": "3bf178383263ad1873dda72e5e6574797d5c575c89be65d7a4ce01bb0d828069",
+    "slopsearx/staged.py": "6a916005fb404369294f8f3d2e0c96ade191beae2be85087640e085bb9d4d256"
+  },
+  "source_tree": "0660b44b533521959dbc2b45fa51c218e6ad3949",
+  "test_executable_sha256": "98d1481614860bfd58fd3eb02468dd590f53a882047695163a9d807888ffe839",
+  "test_stdout_sha256": "cb9d0d3999266a42f9ea6374f96482a68eb9a0f4f52586086407df140b299258",
+  "valkey_sha256": "810015ba337b8efbd63f1f566715bd509a529d07e154519c17922b41cce2c496"
+}
