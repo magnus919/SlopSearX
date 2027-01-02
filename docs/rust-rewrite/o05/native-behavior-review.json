@@ -828,8 +828,10 @@
         "end": 636,
         "sha256": "211e5b4ab1a780e7b0c9b2f2b25e378a16193291c0830454225d5e6d192abf82"
       },
-      "status": "partial",
-      "reason": "The capture checks score, star text and repository payload for a different canonical repository URL."
+      "status": "reviewed",
+      "reason": "Two repository results preserve the original first URL, star text, score and repository payload.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_github_search_repos"
     },
     {
       "plan": "A03",
@@ -839,8 +841,10 @@
         "end": 644,
         "sha256": "587023bb9048370222bf51bfe4572f3ae9fac92687fd5c50bd90d1616593bc24"
       },
-      "status": "partial",
-      "reason": "The legacy generic no-token case expects OK with no results. The cited code-only cases return unavailable."
+      "status": "reviewed",
+      "reason": "Generic GitHub search dispatches to the repository endpoint without authorization and returns an empty successful result.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_github_search_missing_token"
     },
     {
       "plan": "A03",
@@ -874,8 +878,10 @@
         "end": 657,
         "sha256": "1fdb7300aeedd91f531c1ce1d6c646c3d805a719bba84f28a8b934350aab054e"
       },
-      "status": "partial",
-      "reason": "The 422 case proves error with empty results, but does not compare the exact original diagnostic."
+      "status": "reviewed",
+      "reason": "GitHub returns an error with no results and the exact validation-failed diagnostic for the original 422 fixture.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_github_search_422_graceful"
     },
     {
       "plan": "A03",
@@ -885,8 +891,10 @@
         "end": 704,
         "sha256": "0ad6ef33d8913019bc4cd00a5460b1e624b09e576800a727caad6012302af602"
       },
-      "status": "partial",
-      "reason": "The captured Hacker News case checks an equivalent score/comments projection but a different literal first title."
+      "status": "reviewed",
+      "reason": "Two Hacker News results preserve the original first title, points text, comments text and score.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_hacker_news_search_returns_results"
     },
     {
       "plan": "A03",
@@ -896,8 +904,10 @@
         "end": 711,
         "sha256": "3e49ac99c133da87f96ad2609b781d3f2601a347cc9f193f54f8ffd6a51a98af"
       },
-      "status": "partial",
-      "reason": "The actual fallback URL is checked, but the cited capture uses story ID 456; the original literal is 67890."
+      "status": "reviewed",
+      "reason": "The second Hacker News result has no upstream URL and resolves to the exact original story ID 67890.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_hacker_news_story_without_url_uses_hn_link"
     },
     {
       "plan": "A03",
@@ -955,8 +965,10 @@
         "end": 856,
         "sha256": "380b087fff8be1caa29f3ed8f07b8fc33988c24bfd01db71b947c09f19715946"
       },
-      "status": "partial",
-      "reason": "The two-result model capture checks URL, score and likes for org/model rather than the original model literal."
+      "status": "reviewed",
+      "reason": "Two model results preserve the original first model title and URL, likes text and score.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_hugging_face_search_returns_models"
     },
     {
       "plan": "A03",
