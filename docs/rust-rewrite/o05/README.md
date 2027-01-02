@@ -54,6 +54,17 @@ on the same execution. The A03 partition runs these tests in the shared
 `o05_community` executor. O05 retains A02 as the original Docker Hub mapping
 owner and records A03 as the execution producer.
 
+Seven direct W00 successors run against private Valkey. They verify the
+literal tenant quota scan, malformed-authority refusal, repair and expiry,
+retained claim identity, tenant scan continuation and restored hint size,
+and both recent-index horizon cases. The expiry test records the original
+physical TTL and checks the precise physical deadline across repair. It then
+moves the logical timestamp to the server's present while preserving that
+deadline to exercise the read boundary. O05 requires the exact Python source
+span, W00 test source identity and protected named completion for each case.
+The source's unrelated-key scan limit, conflict payload and three saved MCP
+tool cases remain partial.
+
 The retained-pairs and saved-development differentials add tests to
 `tests/test_coverage_study_core.py`. The selector-map fixture keeps attempted
 and unattempted source counts distinct in

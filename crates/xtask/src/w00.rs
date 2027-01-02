@@ -132,6 +132,13 @@ const INFRA_TESTS: &[&str] = &[
     "authoritative_repair_key_budget_refuses_partial_publication",
     "due_cleanup_is_bounded_and_logical_expiry_preserves_retention_record",
     "deletion_with_missing_index_forces_authoritative_quota_repair",
+    "o05_saved_create_rejects_malformed_authoritative_record",
+    "o05_saved_quota_treats_all_tenant_globs_literally",
+    "o05_saved_recent_fallback_preserves_long_horizon",
+    "o05_saved_recent_pages_and_retains_long_horizon",
+    "o05_saved_reclaim_keeps_revision_and_next_due",
+    "o05_saved_repair_preserves_physical_and_logical_expiry",
+    "o05_saved_tenant_scan_repairs_exact_hint_cardinality",
 ];
 const DOMAIN_TESTS: &[&str] = &[
     "saved::boundary_review_tests::finite_input_arithmetic_overflow_does_not_manufacture_slot_zero",

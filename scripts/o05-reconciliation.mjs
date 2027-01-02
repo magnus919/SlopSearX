@@ -10,7 +10,7 @@ const X64 = 'x86_64-unknown-linux-gnu';
 const RUN_PLANS = { runtime: ['F11', 'O05', 'W00', 'W03'], adapters: ['A02', 'A03'] };
 const SOURCE_DIR = 'docs/rust-rewrite';
 const REVIEW_PATH = 'o05/native-behavior-review.json';
-const REVIEW_SHA256 = '10800990e38db92cde1400a456ceac818a5084dd16fea376cae865c40fb7cf0c';
+const REVIEW_SHA256 = 'b6699a1f91cbf3eb7043179ceab7f21c57511fffc289888062154b57149f1a65';
 const F01_PATH = 'inventory/python-disposition.json';
 const A06_PATH = 'a06/source-regression-inventory.json';
 const HTTP_PATH = 'o05/http-successors.json';
@@ -276,6 +276,18 @@ export function completeDirectAdapterTest(report, row, nativeSource, nativeTests
   'direct O05 adapter test source changed');
   return { test, stdout_sha256: completeTest(report, DIRECT_ADAPTER_ARGS, test),
     source_git_blob: nativeSource.git_blob, producer: 'A03' };
+}
+
+export function completeDirectSavedTest(report, row, nativeSource, nativeTests) {
+  const test = row.direct_native_test;
+  requireValue(row.plan === 'W00' && ['equivalent', 'reviewed-split'].includes(row.scope)
+    && /^tests\/test_(saved_valkey|workflow_recent_indexes)\.py::/.test(row.source)
+    && typeof test === 'string' && /^o05_saved_[a-z0-9_]+$/.test(test)
+    && !row.cases && !row.native_tests, 'invalid direct O05 saved witness');
+  requireValue(single(nativeTests, (entry) => entry.path === PLAN_REVIEW.W00.testSource,
+    'direct O05 saved test source').git_blob === nativeSource.git_blob, 'direct O05 saved test source changed');
+  return { test, stdout_sha256: completeTest(report, argsFor('W00', test), test),
+    source_git_blob: nativeSource.git_blob, producer: 'W00' };
 }
 
 function fixtureObservation(plan, row) {
@@ -766,11 +778,16 @@ export function reviewedSources(checkout, receipts) {
       requireValue(row.status === 'reviewed' && ['equivalent', 'reviewed-split'].includes(row.scope),
         'unknown behavior review disposition');
       if (row.direct_native_test !== undefined) {
-        const directSource = identity('A03', DIRECT_ADAPTER_SOURCE);
-        const directReport = receipts.A03.data.commands;
-        const directTests = single(directReport, (entry) => entry.A03_native_sources,
-          'A03 direct native source proof').A03_native_sources;
-        const execution = completeDirectAdapterTest(directReport, row, directSource, directTests);
+        let execution;
+        if (plan === 'W00') {
+          execution = completeDirectSavedTest(report, row, nativeSource, nativeTests);
+        } else {
+          const directSource = identity('A03', DIRECT_ADAPTER_SOURCE);
+          const directReport = receipts.A03.data.commands;
+          const directTests = single(directReport, (entry) => entry.A03_native_sources,
+            'A03 direct native source proof').A03_native_sources;
+          execution = completeDirectAdapterTest(directReport, row, directSource, directTests);
+        }
         completed.push({ ...result, status: row.scope, execution: [execution], cases: [],
           source_map_sha256: review.sha256 });
         continue;

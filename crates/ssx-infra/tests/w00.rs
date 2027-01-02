@@ -2358,3 +2358,392 @@ fn final_review_rows() -> Vec<ssx_json::Value> {
         .unwrap()
         .clone()
 }
+
+struct OriginalSavedFixture {
+    server: Server,
+    store: SavedStore,
+    service: PolicyService,
+    auth: BTreeMap<String, bool>,
+    limits: SavedLimits,
+}
+impl OriginalSavedFixture {
+    fn new(tenant: &str, definitions: u64) -> Self {
+        let server = Server::start();
+        let store = SavedStore::new(Arc::new(server.store()), TenantId::new(tenant).unwrap());
+        let mut service = policy();
+        let mut capabilities = service.catalog.engines().to_vec();
+        capabilities[0].name = "wikipedia".into();
+        service.catalog = CatalogSnapshot::new(capabilities).unwrap();
+        Self {
+            server,
+            store,
+            service,
+            auth: BTreeMap::from([("wikipedia".into(), false)]),
+            limits: SavedLimits {
+                definitions,
+                ..SavedLimits::default()
+            },
+        }
+    }
+
+    fn prepare(
+        &self,
+        store: &SavedStore,
+        name: &str,
+        now: f64,
+        lifetime: u64,
+        immediate: bool,
+    ) -> PreparedDefinition {
+        let policy = SavedPolicy {
+            search: &self.service,
+            saved_granted: true,
+            auth_configured: &self.auth,
+            limits: &self.limits,
+        };
+        prepare_create(
+            &policy,
+            store.tenant().as_str(),
+            name,
+            &json!({
+                "query":"query","engines":["wikipedia"],"interval_seconds":60,
+                "retention_seconds":600,"start_immediately":immediate,"expires_in_seconds":lifetime
+            }),
+            now,
+        )
+        .unwrap()
+    }
+
+    async fn create(&self, name: &str, lifetime: u64) -> PreparedDefinition {
+        let now = self.store.now().await.unwrap();
+        let definition = self.prepare(&self.store, name, now, lifetime, true);
+        assert!(self.store.create(&definition).await.unwrap());
+        definition
+    }
+
+    fn key(&self, kind: &str, name: Option<&str>) -> String {
+        keys::saved(kind, self.store.tenant(), name).unwrap()
+    }
+}
+
+#[tokio::test]
+async fn o05_saved_quota_treats_all_tenant_globs_literally() {
+    let fixture = OriginalSavedFixture::new("tenant*[]?", 1);
+    fixture.create("saved-first", 600).await;
+    let index = fixture.key("definitions", None);
+    assert_eq!(
+        redis::cmd("DEL")
+            .arg(&index)
+            .query::<u64>(&mut fixture.server.connection())
+            .unwrap(),
+        1
+    );
+    let next = fixture.prepare(
+        &fixture.store,
+        "saved-second",
+        fixture.store.now().await.unwrap(),
+        600,
+        true,
+    );
+    assert_eq!(fixture.store.create(&next).await, Err(Error::QuotaExceeded));
+    assert!(
+        fixture
+            .store
+            .load(&id("saved-first"))
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        fixture
+            .store
+            .load(&id("saved-second"))
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn o05_saved_create_rejects_malformed_authoritative_record() {
+    let fixture = OriginalSavedFixture::new("tenant", 2);
+    let corrupt = fixture.key("definition", Some("saved-corrupt"));
+    let mut conn = fixture.server.connection();
+    redis::cmd("SET")
+        .arg(&corrupt)
+        .arg("not-json")
+        .arg("EX")
+        .arg(900)
+        .query::<()>(&mut conn)
+        .unwrap();
+    let next = fixture.prepare(
+        &fixture.store,
+        "saved-new",
+        fixture.store.now().await.unwrap(),
+        600,
+        true,
+    );
+    assert_eq!(fixture.store.create(&next).await, Err(Error::Malformed));
+    assert_eq!(
+        redis::cmd("GET")
+            .arg(corrupt)
+            .query::<String>(&mut conn)
+            .unwrap(),
+        "not-json"
+    );
+    assert_eq!(
+        redis::cmd("EXISTS")
+            .arg(&[
+                fixture.key("definition", Some("saved-new")),
+                fixture.key("definitions", None),
+                fixture.key("definition-count", None),
+                fixture.key("due", None),
+                keys::SAVED_TENANTS.into()
+            ])
+            .query::<u64>(&mut conn)
+            .unwrap(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn o05_saved_repair_preserves_physical_and_logical_expiry() {
+    let fixture = OriginalSavedFixture::new("tenant", 20);
+    let prepared = fixture.create("saved-repair", 600).await;
+    let key = fixture.key("definition", Some("saved-repair"));
+    let mut conn = fixture.server.connection();
+    let ttl: i64 = redis::cmd("TTL").arg(&key).query(&mut conn).unwrap();
+    assert!((899..=900).contains(&ttl));
+    let expiry_ms: i64 = redis::cmd("PEXPIRETIME")
+        .arg(&key)
+        .query(&mut conn)
+        .unwrap();
+    assert_eq!(
+        redis::cmd("DEL")
+            .arg(fixture.key("due", None))
+            .query::<u64>(&mut conn)
+            .unwrap(),
+        1
+    );
+    assert!(fixture.store.due_ids(128).await.unwrap().is_empty());
+    assert_eq!(fixture.store.repair_indexes().await.unwrap(), 1);
+    assert_eq!(
+        fixture.store.due_ids(128).await.unwrap(),
+        [id("saved-repair")]
+    );
+    let page = fixture.store.scan_tenants(0, 16).await.unwrap();
+    assert_eq!(page.cursor, 0);
+    assert_eq!(page.values, [TenantId::new("tenant").unwrap()]);
+    assert_eq!(
+        redis::cmd("PEXPIRETIME")
+            .arg(&key)
+            .query::<i64>(&mut conn)
+            .unwrap(),
+        expiry_ms
+    );
+    let mut record = fixture
+        .store
+        .load(&id("saved-repair"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.expires_at, prepared.definition().expires_at);
+
+    // Move just the logical timestamp to the server's present. Keep the actual
+    // retention deadline so the boundary read still sees a physically live key.
+    record.expires_at = ssx_domain::FiniteF64::new(fixture.store.now().await.unwrap()).unwrap();
+    redis::cmd("SET")
+        .arg(&key)
+        .arg(ssx_json::to_vec(&record.stored_payload().unwrap()).unwrap())
+        .arg("KEEPTTL")
+        .query::<()>(&mut conn)
+        .unwrap();
+    assert!(
+        fixture
+            .store
+            .load(&id("saved-repair"))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        redis::cmd("PEXPIRETIME")
+            .arg(&key)
+            .query::<i64>(&mut conn)
+            .unwrap(),
+        expiry_ms
+    );
+}
+
+#[tokio::test]
+async fn o05_saved_reclaim_keeps_revision_and_next_due() {
+    let fixture = OriginalSavedFixture::new("tenant", 20);
+    let scheduled = fixture.store.now().await.unwrap().floor() - 120.0;
+    let prepared = fixture.prepare(&fixture.store, "saved-retry", scheduled - 60.0, 600, false);
+    assert!(fixture.store.create(&prepared).await.unwrap());
+    let item = id("saved-retry");
+    let initial = fixture
+        .store
+        .claim(&item, &mut Tokens("original-owner"))
+        .await
+        .unwrap()
+        .unwrap();
+    let identity = (
+        initial.definition().revision,
+        initial.definition().next_due.get(),
+    );
+    assert_eq!(identity, (1, scheduled));
+    assert_eq!(
+        redis::cmd("DEL")
+            .arg(fixture.key("lease", Some("saved-retry")))
+            .query::<u64>(&mut fixture.server.connection())
+            .unwrap(),
+        1
+    );
+    let retry = fixture
+        .store
+        .claim(&item, &mut Tokens("retry-owner"))
+        .await
+        .unwrap()
+        .unwrap();
+    let retry = retry.definition();
+    assert_eq!((retry.revision, retry.next_due.get()), identity);
+}
+
+#[tokio::test]
+async fn o05_saved_tenant_scan_repairs_exact_hint_cardinality() {
+    let fixture = OriginalSavedFixture::new("tenant", 20);
+    let now = fixture.store.now().await.unwrap();
+    let mut expected = std::collections::BTreeSet::new();
+    for index in 0..140 {
+        let tenant = TenantId::new(format!("tenant-{index:03}")).unwrap();
+        let child = fixture.store.for_tenant(tenant.clone());
+        let definition = fixture.prepare(&child, &format!("saved-{index:03}"), now, 600, false);
+        assert!(child.create(&definition).await.unwrap());
+        expected.insert(tenant.as_str().to_owned());
+    }
+    let mut conn = fixture.server.connection();
+    assert_eq!(
+        redis::cmd("DEL")
+            .arg(keys::SAVED_TENANTS)
+            .query::<u64>(&mut conn)
+            .unwrap(),
+        1
+    );
+    let mut discovered = std::collections::BTreeSet::new();
+    let mut cursor = 0;
+    let mut continued = false;
+    for _ in 0..200 {
+        let page = fixture.store.scan_tenants(cursor, 16).await.unwrap();
+        discovered.extend(
+            page.values
+                .into_iter()
+                .map(|tenant| tenant.as_str().to_owned()),
+        );
+        cursor = page.cursor;
+        if cursor == 0 {
+            break;
+        }
+        continued = true;
+    }
+    assert!(continued);
+    assert_eq!(cursor, 0);
+    assert_eq!(discovered, expected);
+    assert_eq!(
+        redis::cmd("ZCARD")
+            .arg(keys::SAVED_TENANTS)
+            .query::<u64>(&mut conn)
+            .unwrap(),
+        140
+    );
+}
+
+#[tokio::test]
+async fn o05_saved_recent_pages_and_retains_long_horizon() {
+    let fixture = OriginalSavedFixture::new("tenant", 90);
+    for index in 0..90 {
+        fixture.create(&format!("saved-{index:03}"), 100_000).await;
+    }
+    let mut conn = fixture.server.connection();
+    let recent = fixture.key("recent", None);
+    assert_eq!(
+        redis::cmd("ZCARD")
+            .arg(&recent)
+            .query::<u64>(&mut conn)
+            .unwrap(),
+        90
+    );
+    assert!(
+        redis::cmd("TTL")
+            .arg(&recent)
+            .query::<i64>(&mut conn)
+            .unwrap()
+            > 90_000
+    );
+    let first = fixture.store.list_recent(None, 50).await.unwrap();
+    let marker = first.last().unwrap();
+    let second = fixture
+        .store
+        .list_recent(Some((marker.created_at.get(), &marker.search_id)), 50)
+        .await
+        .unwrap();
+    assert_eq!((first.len(), second.len()), (50, 40));
+    assert!(
+        first
+            .iter()
+            .all(|a| second.iter().all(|b| a.search_id != b.search_id))
+    );
+
+    for row in &first[..10] {
+        assert_eq!(
+            redis::cmd("DEL")
+                .arg(fixture.key("definition", Some(&row.search_id)))
+                .query::<u64>(&mut conn)
+                .unwrap(),
+            1
+        );
+    }
+    let filled = fixture.store.list_recent(None, 50).await.unwrap();
+    assert_eq!(filled.len(), 50);
+    assert!(
+        filled
+            .iter()
+            .all(|a| first[..10].iter().all(|b| a.search_id != b.search_id))
+    );
+}
+
+#[tokio::test]
+async fn o05_saved_recent_fallback_preserves_long_horizon() {
+    let fixture = OriginalSavedFixture::new("tenant", 20);
+    fixture.create("long-lived", 100_000).await;
+    let mut conn = fixture.server.connection();
+    let recent = fixture.key("recent", None);
+    assert!(
+        redis::cmd("TTL")
+            .arg(&recent)
+            .query::<i64>(&mut conn)
+            .unwrap()
+            > 90_000
+    );
+    assert_eq!(
+        redis::cmd("DEL")
+            .arg(fixture.key("definitions", None))
+            .query::<u64>(&mut conn)
+            .unwrap(),
+        1
+    );
+    fixture.create("short-lived", 1_000).await;
+    assert_eq!(
+        redis::cmd("ZCARD")
+            .arg(&recent)
+            .query::<u64>(&mut conn)
+            .unwrap(),
+        2
+    );
+    assert!(
+        redis::cmd("TTL")
+            .arg(&recent)
+            .query::<i64>(&mut conn)
+            .unwrap()
+            > 90_000
+    );
+}

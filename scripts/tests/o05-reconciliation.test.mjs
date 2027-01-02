@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  compareCase, completeDirectAdapterTest, completeTest, coverageExecution, coverageObservations, coverageProducer, expectedIdentity,
+  compareCase, completeDirectAdapterTest, completeDirectSavedTest, completeTest, coverageExecution, coverageObservations, coverageProducer, expectedIdentity,
   joinPartitionReports, mergerExecution, originalHandoffDigest, reconcileConfig, reconcileConfigAliases, researchExecution,
 } from '../o05-reconciliation.mjs';
 
@@ -94,7 +94,7 @@ test('all committed corpus predicates independently replay the reviewed capture 
 test('each direct adapter witness requires its own passing A03 test', () => {
   const read = (path) => readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
   const review = JSON.parse(read('docs/rust-rewrite/o05/native-behavior-review.json'));
-  const rows = review.reviews.filter((row) => row.direct_native_test !== undefined);
+  const rows = review.reviews.filter((row) => row.plan !== 'W00' && row.direct_native_test !== undefined);
   const names = rows.map((row) => row.direct_native_test);
   assert.equal(rows.length, 25);
   assert.equal(new Set(names).size, rows.length);
@@ -133,6 +133,45 @@ test('each direct adapter witness requires its own passing A03 test', () => {
     assert.throws(() => completeDirectAdapterTest([{
       ...command, args: [...args.slice(0, -1), 'a03_community'],
     }], row, source, sources), /expected exactly one native run/);
+  }
+});
+
+test('direct saved witnesses require the exact private-Valkey test source and completion', () => {
+  const read = (path) => readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
+  const review = JSON.parse(read('docs/rust-rewrite/o05/native-behavior-review.json'));
+  const rows = review.reviews.filter((row) => row.plan === 'W00' && row.direct_native_test !== undefined);
+  assert.equal(rows.length, 7);
+  const names = rows.map((row) => row.direct_native_test).sort();
+  assert.equal(new Set(names).size, rows.length);
+  const path = 'crates/ssx-infra/tests/w00.rs';
+  const rust = read(path);
+  assert.deepEqual([...rust.matchAll(/#\[tokio::test\]\nasync fn (o05_saved_[a-z0-9_]+)\(\)/g)]
+    .map((match) => match[1]).sort(), names);
+  const gate = read('crates/xtask/src/w00.rs');
+  const inventory = gate.match(/const INFRA_TESTS: &\[&str\] = &\[([\s\S]*?)\];/)[1];
+  assert.deepEqual([...inventory.matchAll(/"(o05_saved_[a-z0-9_]+)"/g)].map((match) => match[1]).sort(), names);
+  const source = { git_blob: 'b'.repeat(40) };
+  const sources = [{ path, ...source }];
+  const args = ['test', '--locked', '-p', 'ssx-infra', '--test', 'w00'];
+  for (const row of rows) {
+    const span = row.source_span;
+    const original = read(row.source.split('::')[0]).split('\n');
+    assert.equal(createHash('sha256').update(original.slice(span.start - 1, span.end).join('\n') + '\n')
+      .digest('hex'), span.sha256, row.source);
+    const name = row.direct_native_test;
+    const terminal = 'test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured;';
+    const command = { program: 'cargo', args, exit_code: 0, stdout: 'test ' + name + ' ... ok\n' + terminal };
+    assert.equal(completeDirectSavedTest([command], row, source, sources).producer, 'W00');
+    assert.throws(() => completeDirectSavedTest([command], row, source, [{ ...sources[0], git_blob: 'c'.repeat(40) }]),
+      /saved test source changed/);
+    assert.throws(() => completeDirectSavedTest([{
+      ...command, args: [...args.slice(0, -1), 'o05_community'],
+    }], row, source, sources), /expected exactly one native run/);
+    assert.throws(() => completeDirectSavedTest([{ ...command, stdout: terminal }], row, source, sources),
+      /native completion missing/);
+    assert.throws(() => completeDirectSavedTest([command], {
+      ...row, source: 'tests/test_saved_searches.py::test_tenant_isolation_and_grant',
+    }, source, sources), /invalid direct O05 saved witness/);
   }
 });
 
