@@ -96,19 +96,19 @@ test('each direct adapter witness requires its own passing A03 test', () => {
   const review = JSON.parse(read('docs/rust-rewrite/o05/native-behavior-review.json'));
   const rows = review.reviews.filter((row) => row.direct_native_test !== undefined);
   const names = rows.map((row) => row.direct_native_test);
-  assert.equal(rows.length, 17);
+  assert.equal(rows.length, 25);
   assert.equal(new Set(names).size, rows.length);
   const path = 'crates/ssx-infra/tests/o05_community.rs';
   const rust = read(path);
   const gate = read('crates/xtask/src/a03.rs');
-  const actual = [...rust.matchAll(/#\[tokio::test\]\nasync fn (o05_[a-z0-9_]+)\(\)/g)]
+  const actual = [...rust.matchAll(/#\[(?:tokio::)?test\]\n(?:async )?fn (o05_[a-z0-9_]+)\(\)/g)]
     .map((match) => match[1]);
   const inventory = gate.match(/const O05_TESTS: &\[&str\] = &\[([\s\S]*?)\];/)[1];
   const registered = [...inventory.matchAll(/"(o05_[a-z0-9_]+)"/g)].map((match) => match[1]);
   assert.deepEqual(actual.sort(), names.slice().sort());
   assert.deepEqual(registered.sort(), names.slice().sort());
   const args = ['test', '--locked', '-p', 'ssx-infra', '--test', 'o05_community'];
-  const terminal = 'test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured;';
+  const terminal = 'test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured;';
   for (const [index, row] of rows.entries()) {
     const name = names[index];
     const span = row.source_span;
@@ -126,7 +126,7 @@ test('each direct adapter witness requires its own passing A03 test', () => {
       ...row, cases: [{ id: 'unrelated-capture' }],
     }, source, sources), /invalid direct O05 adapter witness/);
     assert.throws(() => completeDirectAdapterTest([command], {
-      ...row, source: 'tests/test_tier1_adapters.py::TestStackExchangeAdapter.some_other_case',
+      ...row, plan: row.plan === 'A02' ? 'A03' : 'A02',
     }, source, sources), /invalid direct O05 adapter witness/);
     assert.throws(() => completeDirectAdapterTest([command], row, { git_blob: 'b'.repeat(40) },
       sources), /adapter test source changed/);

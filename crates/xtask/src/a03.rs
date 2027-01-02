@@ -109,6 +109,11 @@ const TESTS: &[&str] = &[
 
 const O05_TEST_SOURCE: &str = "crates/ssx-infra/tests/o05_community.rs";
 const O05_TESTS: &[&str] = &[
+    "o05_capabilities_code_profile_known_engines",
+    "o05_capabilities_declared_failure_classes",
+    "o05_dockerhub_empty_or_malformed_query_remains_non_raising",
+    "o05_dockerhub_namespace_qualified_query_preserves_namespace_and_identity",
+    "o05_dockerhub_no_exact_match_preserves_upstream_order",
     "o05_github_authenticated_search_uses_expected_endpoint",
     "o05_github_code_search_requires_token",
     "o05_github_invalid_search_query_is_error",
@@ -126,6 +131,9 @@ const O05_TESTS: &[&str] = &[
     "o05_stack_exchange_search_http_status_error_sanitized",
     "o05_stack_exchange_search_returns_results",
     "o05_stack_exchange_search_serverfault_site",
+    "o05_tier1_stack_exchange_code",
+    "o05_tier1_stack_exchange_defaults_to_stackoverflow",
+    "o05_tier1_stack_exchange_serverfault",
 ];
 
 fn digest(bytes: &[u8]) -> String {
