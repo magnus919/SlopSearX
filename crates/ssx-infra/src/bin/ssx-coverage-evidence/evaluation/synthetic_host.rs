@@ -45,6 +45,8 @@ pub(super) struct Fixture {
     response: Pin,
     mode: Mode,
     timeout_ms: u64,
+    #[serde(skip)]
+    intent_sha256: Option<String>,
 }
 
 impl Fixture {
@@ -54,6 +56,7 @@ impl Fixture {
         packet: Pin,
         response: Pin,
         timeout_ms: u64,
+        intent_sha256: String,
     ) -> Self {
         Self {
             schema: "slopsearx-o08-synthetic-host-operation/1".into(),
@@ -63,6 +66,7 @@ impl Fixture {
             response,
             mode: Mode::Complete,
             timeout_ms,
+            intent_sha256: Some(intent_sha256),
         }
     }
 }
@@ -177,6 +181,14 @@ pub(super) fn claim(expected: &host::Expected, packet: &Pin) -> Result<Vec<u8>> 
     }))
 }
 
+pub(super) fn successful_exit(intent_sha256: &str, transcript_sha256: &str) -> Result<Vec<u8>> {
+    canonical(&json!({
+        "schema": "slopsearx-o08-synthetic-host-successful-exit/1",
+        "intent_sha256": intent_sha256,
+        "transcript_sha256": transcript_sha256,
+    }))
+}
+
 pub(super) async fn run(fixture: Fixture, output: &Path) -> Result<Value> {
     if fixture.schema != "slopsearx-o08-synthetic-host-operation/1"
         || !(1..=30_000).contains(&fixture.timeout_ms)
@@ -271,6 +283,12 @@ pub(super) async fn run(fixture: Fixture, output: &Path) -> Result<Value> {
     let verified = host::verify(&transcript, &packet, &response, expected)?;
     if verified["host_reported_provider"] != "synthetic-host" {
         return Err("fixture host did not identify as synthetic".into());
+    }
+    if let Some(intent_sha256) = &fixture.intent_sha256 {
+        // This private record proves the child exited successfully and its evidence
+        // passed host verification before the public-facing child result was written.
+        let exit = successful_exit(intent_sha256, &super::digest(&transcript))?;
+        custody::publish_exact(output, "successful-exit.json", &exit, EVENT_LIMIT)?;
     }
     custody::publish_exact(output, "result.json", &canonical(&verified)?, EVENT_LIMIT)?;
     Ok(verified)
