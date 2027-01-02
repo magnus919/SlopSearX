@@ -1277,8 +1277,10 @@
         "end": 82,
         "sha256": "1f6e30278df7405b7f138970f63c842f3ecdd3d8656939ef81f51475319c00bb"
       },
-      "status": "partial",
-      "reason": "Real Valkey missing-index quota covers brackets and star, but the original tenant also contains a question mark."
+      "status": "reviewed",
+      "reason": "The exact tenant tenant*[]? loses its definition index and the live authoritative record still exhausts quota.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_saved_quota_treats_all_tenant_globs_literally"
     },
     {
       "plan": "W00",
@@ -1315,8 +1317,10 @@
         "end": 108,
         "sha256": "47e060fbc4546be50015446ca06e98dfce93e09420efd2f377935ddb0e981fa1"
       },
-      "status": "partial",
-      "reason": "The cited tests reject tenant mismatch or invalid index type, distinct from the original malformed JSON definition on create."
+      "status": "reviewed",
+      "reason": "A create against the original not-json authority is refused with a typed malformed failure and no new record or hints.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_saved_create_rejects_malformed_authoritative_record"
     },
     {
       "plan": "W00",
@@ -1326,8 +1330,10 @@
         "end": 206,
         "sha256": "67cb28a4e46364acbc04c05ac6a080123764c8a4939dea519e29bd2e3bb01de4"
       },
-      "status": "partial",
-      "reason": "Native verifies certain index/expiry boundaries, but the full source 899–900 second physical definition TTL and subsequent repairs are not joined."
+      "status": "reviewed",
+      "reason": "Real Valkey verifies the original 899–900 second physical TTL, missing due index, exact repair count, due ID and tenant. The logical boundary sets the record expiry to server time with KEEPTTL and observes a hidden record while the physical deadline is retained.",
+      "scope": "reviewed-split",
+      "direct_native_test": "o05_saved_repair_preserves_physical_and_logical_expiry"
     },
     {
       "plan": "W00",
@@ -1337,8 +1343,10 @@
         "end": 246,
         "sha256": "d09ea380bce6e468feb5740580578eef9350f71644e2eb2b1cd6ee35672f49b0"
       },
-      "status": "partial",
-      "reason": "Real Valkey lease expiry preserves derived scheduled run identity; the exact original revision/next_due tuple is not asserted across both leases."
+      "status": "reviewed",
+      "reason": "The first claim and replacement claim after direct lease removal preserve the exact revision and next_due tuple, using a fixture scheduled against the Valkey server clock.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_saved_reclaim_keeps_revision_and_next_due"
     },
     {
       "plan": "W00",
@@ -1348,8 +1356,10 @@
         "end": 275,
         "sha256": "e061ffb154ba462044b0f1f759f7199d865c3bbf7e644fd85e7f44f1edccd09a"
       },
-      "status": "partial",
-      "reason": "Native enumerates authoritative keys across bounded pages, but the same test does not verify recovery of the tenant hint cardinality to 140."
+      "status": "reviewed",
+      "reason": "The missing tenant hint is restored to 140 entries after scan cursor continuation with count 16, and all original tenant identities are observed.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_saved_tenant_scan_repairs_exact_hint_cardinality"
     },
     {
       "plan": "W00",
@@ -1392,8 +1402,10 @@
         "end": 77,
         "sha256": "4c11d33f0a20f1d52fdfbc4b5bdda19db658da87e0c85d7cec09acdf7ed7d503"
       },
-      "status": "partial",
-      "reason": "Native paginates 50+50 across 210 definitions; original uses 50+40 and directly inspects storage TTL >90000 in the same scenario."
+      "status": "reviewed",
+      "reason": "One real recent index with 90 definitions verifies the greater-than-90000-second TTL, disjoint page sizes of 50 and 40, and a full page after ten stale definitions.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_saved_recent_pages_and_retains_long_horizon"
     },
     {
       "plan": "W00",
@@ -1403,8 +1415,10 @@
         "end": 89,
         "sha256": "2966781d1e5102335ada9fd0ba98c3ee22cca6d1914559b1aef104c0824eaffe"
       },
-      "status": "partial",
-      "reason": "Native checks preserved TTL of repaired definition/due/count indexes, which does not prove the original recent-index fallback TTL >90000."
+      "status": "reviewed",
+      "reason": "Long and short definitions share the recent index, and an authoritative fallback after removing the definitions hint preserves the recent TTL above 90000 seconds.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_saved_recent_fallback_preserves_long_horizon"
     }
   ]
 }
