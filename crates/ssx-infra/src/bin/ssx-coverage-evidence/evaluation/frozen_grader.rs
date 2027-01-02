@@ -452,7 +452,8 @@ impl<'a> Prepared<'a> {
             let packet = self.packet(row, call)?;
             let expected = self.expected(&packet, call)?;
             let child_dir = output.join(id);
-            custody::write_new(&intents, &format!("{id}.json"), &self.intent(row, call)?)?;
+            let intent = self.intent(row, call)?;
+            custody::write_new(&intents, &format!("{id}.json"), &intent)?;
             synthetic_host::run(
                 synthetic_host::Fixture::complete(
                     serde_json::from_value(expected.clone())
@@ -464,6 +465,7 @@ impl<'a> Prepared<'a> {
                         sha256: call.response.sha256.clone(),
                     },
                     remaining.min(30_000),
+                    digest(&intent),
                 ),
                 &child_dir,
             )
@@ -490,12 +492,14 @@ impl<'a> Prepared<'a> {
             custody::pinned(&path, &digest(bytes), custody::Mode::Private, LIMIT)?;
         }
         let mut completed = Vec::with_capacity(self.calls.len());
+        let mut child_results = Vec::with_capacity(self.calls.len());
         for (row, call) in self.calls.iter().zip(&self.grant.calls) {
             let id = &call.packet_id;
             let child = output.join(id);
+            let intent_sha256 = digest(&self.intent(row, call)?);
             custody::pinned(
                 &output.join("intents").join(format!("{id}.json")),
-                &digest(&self.intent(row, call)?),
+                &intent_sha256,
                 custody::Mode::Private,
                 LIMIT,
             )?;
@@ -509,13 +513,9 @@ impl<'a> Prepared<'a> {
                 custody::Mode::Private,
                 LIMIT,
             )?;
-            let result = custody::read(&child.join("result.json"), custody::Mode::Private, LIMIT)?;
-            let marker = canonical_document(&result)?;
-            let transcript_pin = sha(&marker["transcript_sha256"])?;
             let transcript_path = child.join("transcript.json");
-            let transcript = custody::pinned(
+            let transcript = custody::read(
                 &transcript_path,
-                transcript_pin,
                 custody::Mode::Private,
                 host::TRANSCRIPT_CAP,
             )?;
@@ -526,10 +526,26 @@ impl<'a> Prepared<'a> {
                 &response,
                 &expected,
             )?;
-            if verified["host_reported_provider"] != "synthetic-host"
-                || canonical(&verified)? != result
-            {
+            if verified["host_reported_provider"] != "synthetic-host" {
                 return Err("synthetic child result differs from retained evidence".into());
+            }
+            let transcript_pin = sha(&verified["transcript_sha256"])?;
+            let result_bytes = canonical(&verified)?;
+            let result_path = child.join("result.json");
+            let exit_path = child.join("successful-exit.json");
+            let result_exists = existing_receipt(&result_path, &result_bytes)?;
+            let exit_exists = match fs::symlink_metadata(&exit_path) {
+                Err(error) if error.kind() == ErrorKind::NotFound => false,
+                Err(error) => return Err(error.to_string()),
+                Ok(_) => true,
+            };
+            if exit_exists || !result_exists {
+                let exit = synthetic_host::successful_exit(&intent_sha256, transcript_pin)?;
+                custody::pinned(&exit_path, &digest(&exit), custody::Mode::Private, LIMIT)
+                    .map_err(|error| format!("synthetic child successful-exit record: {error}"))?;
+            }
+            if !result_exists {
+                child_results.push((child, result_bytes));
             }
             completed.push(json!({
                 "expected": expected_json,
@@ -565,6 +581,9 @@ impl<'a> Prepared<'a> {
         }
         for (root, name) in receipts {
             custody::check_publication(&root.join(name), &receipt_bytes, LIMIT)?;
+        }
+        for (child, bytes) in child_results {
+            custody::publish_exact(&child, "result.json", &bytes, LIMIT)?;
         }
         custody::ensure_private_output(&verified)?;
         custody::publish_exact(output, "completed.json", &completed, LIMIT)?;

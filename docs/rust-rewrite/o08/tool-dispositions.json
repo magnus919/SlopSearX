@@ -82,7 +82,7 @@
     },
     {
       "legacy_path": "scripts/coverage_native_grader_handoff.py",
-      "native_evidence": "Frozen synthetic grader grants consume a durable claim, close ordered reference and answer queues, and verify the retained call artifacts and closure independently. Completed synthetic checkpoints can republish missing receipts with recover-frozen-grader. The resume-frozen-grader path also reconstructs preterminal checkpoints when all original synthetic child evidence is durable.",
+      "native_evidence": "Frozen synthetic grader grants consume a durable claim, close ordered reference and answer queues, and verify the retained call artifacts and closure independently. Completed synthetic checkpoints can republish missing receipts with recover-frozen-grader. The resume-frozen-grader path also reconstructs preterminal checkpoints when all original synthetic child evidence is durable. A verified exit record bound to the batch intent and transcript permits repair of a missing child result after a successful wait.",
       "original_blob": "6e78cc628364b92768fd1b2242c9fe96b65b5c23",
       "remaining": "Production grader authority and provider handoff remain open. Incomplete or conflicting child evidence remains unresolved and cannot authorize reissue.",
       "status": "partial"
