@@ -370,8 +370,10 @@
         "end": 87,
         "sha256": "bea939a7cbb76a47e4b8340f3b7e8d373586079a645859055020326db1cf0956"
       },
-      "status": "partial",
-      "reason": "The HTTP replay preserves qualified titles and URLs but uses a custom upstream base, so it does not show the requested acme route on that same call."
+      "status": "reviewed",
+      "reason": "Both original namespace-qualified queries select the default acme route with the exact query parameters and preserve the qualified result titles and URLs on that same request.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_dockerhub_namespace_qualified_query_preserves_namespace_and_identity"
     },
     {
       "plan": "A02",
@@ -381,8 +383,10 @@
         "end": 102,
         "sha256": "ca69533cca95bde466a1accf8c790adf3761e615e49e991fdc6f1ea7de8da451"
       },
-      "status": "partial",
-      "reason": "The frozen candidate corpus observes python-tools/python/python-dev; the original asserts python-tools/pyroscope."
+      "status": "reviewed",
+      "reason": "The registered adapter returns the exact original python-tools and pyroscope titles in original upstream order for the query py.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_dockerhub_no_exact_match_preserves_upstream_order"
     },
     {
       "plan": "A02",
@@ -454,8 +458,10 @@
         "end": 144,
         "sha256": "6cab0b1bea68b4e999832580af3af28ec4943d3dff0b1f611524cc7f5a279e92"
       },
-      "status": "partial",
-      "reason": "Existing cases provide non-raising results but do not return the source's empty array and default route against the same empty fixture."
+      "status": "reviewed",
+      "reason": "Both original inputs use the default Docker Hub library route and succeed with an empty result list when the exact empty upstream fixture is supplied.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_dockerhub_empty_or_malformed_query_remains_non_raising"
     },
     {
       "plan": "A03",
@@ -1077,8 +1083,10 @@
         "end": 18,
         "sha256": "9d85da0b4fc64492e8f9710efb6cc881881f7e3ff4ab60e2dc3d0daec8ba49e4"
       },
-      "status": "partial",
-      "reason": "The empty-category request is covered; the original also specifically checks a nonempty general category."
+      "status": "reviewed",
+      "reason": "Both the explicit empty category list and the single general category select Stack Overflow in real outbound requests.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_tier1_stack_exchange_defaults_to_stackoverflow"
     },
     {
       "plan": "A03",
@@ -1088,8 +1096,10 @@
         "end": 24,
         "sha256": "cec4dec8757a55a316be9d290087fbb0ad3239f51cdc86c2176abe9b8d1c19ce"
       },
-      "status": "partial",
-      "reason": "The original single category is not the cited native two-category selection."
+      "status": "reviewed",
+      "reason": "A request with only the original Server Fault category selects Server Fault in the actual outbound target.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_tier1_stack_exchange_serverfault"
     },
     {
       "plan": "A03",
@@ -1099,8 +1109,10 @@
         "end": 30,
         "sha256": "54bbc17f4a2fb48739ec5c0b749bac1f1ea726909c9e23973f459fe35c25bb8a"
       },
-      "status": "partial",
-      "reason": "The cited native two-category selection does not separately assert code-only input."
+      "status": "reviewed",
+      "reason": "A request with only the original Stack Exchange code category selects Stack Overflow in the actual outbound target.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_tier1_stack_exchange_code"
     },
     {
       "plan": "A03",
@@ -1212,8 +1224,10 @@
         "end": 221,
         "sha256": "36e9656c094b2929689ba83347a53796b709a78512aa52ebef00b30136708af3"
       },
-      "status": "partial",
-      "reason": "The original checks seven failure-class sets across multiple adapter families; A03 only checks its four descriptors."
+      "status": "reviewed",
+      "reason": "The full native registry exposes all seven original failure-class declarations. Five are ordered comparisons and two are set comparisons.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_capabilities_declared_failure_classes"
     },
     {
       "plan": "A03",
@@ -1223,8 +1237,10 @@
         "end": 303,
         "sha256": "a4c303b9580e8423c3f1c1dd8cd661a45d34ae3b123175f0385ee35bc8eb08ab"
       },
-      "status": "partial",
-      "reason": "The original intent policy checks the code profile and membership of GitHub and PyPI across families, outside A03's catalog assertions."
+      "status": "reviewed",
+      "reason": "Native policy resolves the code profile against the built-in registry with no warnings, includes GitHub and PyPI, and returns only known engines.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_capabilities_code_profile_known_engines"
     },
     {
       "plan": "W00",
