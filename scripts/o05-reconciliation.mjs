@@ -10,7 +10,7 @@ const X64 = 'x86_64-unknown-linux-gnu';
 const RUN_PLANS = { runtime: ['F11', 'O05', 'W00', 'W03'], adapters: ['A02', 'A03'] };
 const SOURCE_DIR = 'docs/rust-rewrite';
 const REVIEW_PATH = 'o05/native-behavior-review.json';
-const REVIEW_SHA256 = '5d85002a675ba4f40c167b4d66cd6b157479bab009ca4a8c63ba05245693b222';
+const REVIEW_SHA256 = 'ffcca110d3ed1c16b280703d77324ea4202da38dfef618292470d0751906d535';
 const F01_PATH = 'inventory/python-disposition.json';
 const A06_PATH = 'a06/source-regression-inventory.json';
 const HTTP_PATH = 'o05/http-successors.json';
@@ -258,6 +258,16 @@ function argsFor(plan, name) {
   return name.startsWith('adapters::dockerhub::')
     ? ['test', '--locked', '-p', 'ssx-infra', '--lib', 'adapters::dockerhub::']
     : ['test', '--locked', '-p', 'ssx-infra', '--test', PLAN_REVIEW[plan].target];
+}
+
+export function completeDirectAdapterTest(report, row, nativeSource) {
+  const test = row.direct_native_test;
+  requireValue(row.plan === 'A03' && row.scope === 'equivalent'
+    && row.source.startsWith('tests/test_adapters.py::')
+    && typeof test === 'string' && /^o05_[a-z0-9_]+$/.test(test)
+    && !row.cases && !row.native_tests, 'invalid direct O05 adapter witness');
+  return { test, stdout_sha256: completeTest(report, argsFor('A03', test), test),
+    source_git_blob: nativeSource.git_blob };
 }
 
 function fixtureObservation(plan, row) {
@@ -741,12 +751,18 @@ export function reviewedSources(checkout, receipts) {
       'reviewed original assertion span changed: ' + name);
       const result = { source: name, source_blob: old.git_blob, source_span: row.source_span, plan, reason: row.reason };
       if (row.status === 'partial') {
-        requireValue(!row.native_tests && !row.cases, 'partial review must not claim executable credit');
+        requireValue(!row.native_tests && !row.cases && row.direct_native_test === undefined, 'partial review must not claim executable credit');
         deferred.push({ ...result, status: 'partial' });
         continue;
       }
       requireValue(row.status === 'reviewed' && ['equivalent', 'reviewed-split'].includes(row.scope),
         'unknown behavior review disposition');
+      if (row.direct_native_test !== undefined) {
+        const execution = completeDirectAdapterTest(report, row, nativeSource);
+        completed.push({ ...result, status: row.scope, execution: [execution], cases: [],
+          source_map_sha256: review.sha256 });
+        continue;
+      }
       if (plan === 'W00') {
         requireValue(row.native_tests.length > 0 && row.native_tests.every((test) => mapping.native_tests.includes(test)),
           'Valkey proof substituted for ' + name);
