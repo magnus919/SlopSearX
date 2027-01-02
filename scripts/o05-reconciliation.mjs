@@ -10,7 +10,7 @@ const X64 = 'x86_64-unknown-linux-gnu';
 const RUN_PLANS = { runtime: ['F11', 'O05', 'W00', 'W03'], adapters: ['A02', 'A03'] };
 const SOURCE_DIR = 'docs/rust-rewrite';
 const REVIEW_PATH = 'o05/native-behavior-review.json';
-const REVIEW_SHA256 = 'ffcca110d3ed1c16b280703d77324ea4202da38dfef618292470d0751906d535';
+const REVIEW_SHA256 = '2bafc7a31c1166525f714fac0c418d6067d0d7cfc619fab1813a40f06c71da77';
 const F01_PATH = 'inventory/python-disposition.json';
 const A06_PATH = 'a06/source-regression-inventory.json';
 const HTTP_PATH = 'o05/http-successors.json';
@@ -265,8 +265,8 @@ const DIRECT_ADAPTER_ARGS = ['test', '--locked', '-p', 'ssx-infra', '--test', 'o
 
 export function completeDirectAdapterTest(report, row, nativeSource, nativeTests) {
   const test = row.direct_native_test;
-  requireValue(row.plan === 'A03' && row.scope === 'equivalent'
-    && row.source.startsWith('tests/test_adapters.py::')
+  requireValue(row.plan === 'A03' && ['equivalent', 'reviewed-split'].includes(row.scope)
+    && /^tests\/test_(adapters|github|stackexchange_adapter)\.py::/.test(row.source)
     && typeof test === 'string' && /^o05_[a-z0-9_]+$/.test(test)
     && !row.cases && !row.native_tests, 'invalid direct O05 adapter witness');
   requireValue(single(nativeTests, (entry) => entry.path === DIRECT_ADAPTER_SOURCE,

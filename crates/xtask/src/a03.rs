@@ -109,12 +109,23 @@ const TESTS: &[&str] = &[
 
 const O05_TEST_SOURCE: &str = "crates/ssx-infra/tests/o05_community.rs";
 const O05_TESTS: &[&str] = &[
+    "o05_github_authenticated_search_uses_expected_endpoint",
+    "o05_github_code_search_requires_token",
+    "o05_github_invalid_search_query_is_error",
+    "o05_github_public_search_does_not_require_token",
     "o05_github_search_422_graceful",
     "o05_github_search_missing_token",
     "o05_github_search_repos",
+    "o05_github_unauthorized_upstream_response_is_unavailable",
     "o05_hacker_news_search_returns_results",
     "o05_hacker_news_story_without_url_uses_hn_link",
     "o05_hugging_face_search_returns_models",
+    "o05_stack_exchange_search_broad_exception_sanitized",
+    "o05_stack_exchange_search_code_site",
+    "o05_stack_exchange_search_defaults_to_stackoverflow",
+    "o05_stack_exchange_search_http_status_error_sanitized",
+    "o05_stack_exchange_search_returns_results",
+    "o05_stack_exchange_search_serverfault_site",
 ];
 
 fn digest(bytes: &[u8]) -> String {

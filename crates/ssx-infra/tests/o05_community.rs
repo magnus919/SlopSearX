@@ -1,4 +1,4 @@
-use ssx_domain::{EngineStatus, SearchRequest};
+use ssx_domain::{AdapterResponse, EngineStatus, SearchRequest};
 use ssx_infra::{
     adapters::{AllowAllAdmission, CommunityConfig, register_community},
     http::AdapterHttp,
@@ -98,14 +98,43 @@ const O05_MODELS: &str = r#"[
     }
 ]"#;
 
+fn request(query: &str, category: Option<&str>) -> SearchRequest {
+    SearchRequest {
+        query: query.into(),
+        categories: category.map(|value| vec![value.to_owned()]),
+        ..SearchRequest::default()
+    }
+}
+
+fn fixture_registry(
+    engine: &str,
+    address: std::net::SocketAddr,
+    token: Option<&str>,
+    http: Arc<AdapterHttp>,
+) -> Registry {
+    let mut config = CommunityConfig::default();
+    let (cfg, path) = match engine {
+        "github" => (&mut config.github.0, ""),
+        "hackernews" => (&mut config.hackernews.0, "/api/v1/search"),
+        "huggingface" => (&mut config.huggingface.0, "/api"),
+        "stackexchange" => (&mut config.stackexchange.0, "/2.3"),
+        _ => panic!("unexpected fixture engine: {engine}"),
+    };
+    cfg.base_url = format!("http://{address}{path}");
+    cfg.api_key = token.map(|token| ssx_domain::oauth::Secret::new(token.into()).unwrap());
+    let mut registry = Registry::builtins().unwrap();
+    register_community(&mut registry, http, Arc::new(AllowAllAdmission), config).unwrap();
+    registry
+}
+
 async fn original_adapter_search(
     engine: &str,
-    query: &str,
+    request: SearchRequest,
     token: Option<&str>,
-    status: u16,
+    status: Option<u16>,
     body: &'static str,
     target: &str,
-) -> ssx_domain::AdapterResponse {
+) -> AdapterResponse {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let fixture = tokio::spawn(async move {
@@ -115,43 +144,23 @@ async fn original_adapter_search(
             if head.is_empty() {
                 continue;
             }
-            let response = format!(
-                "HTTP/1.1 {status} Fixture\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(response.as_bytes()).await.unwrap();
+            if let Some(status) = status {
+                let response = format!(
+                    "HTTP/1.1 {status} Fixture\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
             return String::from_utf8(head).unwrap();
         }
     });
 
-    let mut config = CommunityConfig::default();
-    let (cfg, path) = match engine {
-        "github" => (&mut config.github.0, ""),
-        "hackernews" => (&mut config.hackernews.0, "/api/v1/search"),
-        "huggingface" => (&mut config.huggingface.0, "/api"),
-        _ => panic!("unexpected fixture engine: {engine}"),
-    };
-    cfg.base_url = format!("http://{address}{path}");
-    cfg.api_key = token.map(|token| ssx_domain::oauth::Secret::new(token.into()).unwrap());
     let http = Arc::new(AdapterHttp::default());
-    let mut registry = Registry::builtins().unwrap();
-    register_community(
-        &mut registry,
-        http.clone(),
-        Arc::new(AllowAllAdmission),
-        config,
-    )
-    .unwrap();
+    let registry = fixture_registry(engine, address, token, http.clone());
     let adapter = registry.instantiate(engine).unwrap();
-    let response = tokio::time::timeout(
-        Duration::from_secs(6),
-        adapter.search(&SearchRequest {
-            query: query.into(),
-            ..SearchRequest::default()
-        }),
-    )
-    .await
-    .expect("original adapter search timed out");
+    let response = tokio::time::timeout(Duration::from_secs(6), adapter.search(&request))
+        .await
+        .expect("original adapter search timed out");
     let head = tokio::time::timeout(Duration::from_secs(2), fixture)
         .await
         .expect("original adapter search never dispatched HTTP")
@@ -162,13 +171,21 @@ async fn original_adapter_search(
     let mut request = lines.next().unwrap().split_whitespace();
     assert_eq!(request.next(), Some("GET"));
     assert_eq!(request.next(), Some(target));
-    let authorization: Vec<_> = lines
-        .filter_map(|line| line.split_once(':'))
-        .filter(|(name, _)| name.eq_ignore_ascii_case("authorization"))
-        .map(|(_, value)| value.trim())
-        .collect();
-    let expected_authorization = token.map(|token| format!("Bearer {token}"));
-    assert_eq!(authorization, expected_authorization.as_deref().as_slice());
+    let headers: Vec<_> = lines.filter_map(|line| line.split_once(':')).collect();
+    let values = |header: &str| {
+        headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case(header))
+            .map(|(_, value)| value.trim())
+            .collect::<Vec<_>>()
+    };
+    let (authorization, api_key) = if engine == "stackexchange" {
+        (None, token)
+    } else {
+        (token.map(|token| format!("Bearer {token}")), None)
+    };
+    assert_eq!(values("authorization"), authorization.as_deref().as_slice());
+    assert_eq!(values("x-api-key"), api_key.as_slice());
     response
 }
 
@@ -176,9 +193,9 @@ async fn original_adapter_search(
 async fn o05_github_search_repos() {
     let response = original_adapter_search(
         "github",
-        "test repo",
+        request("test repo", None),
         Some("test-token"),
-        200,
+        Some(200),
         O05_REPOSITORIES,
         "/search/repositories?q=test+repo&per_page=5&page=1",
     )
@@ -206,9 +223,9 @@ async fn o05_github_search_repos() {
 async fn o05_github_search_missing_token() {
     let response = original_adapter_search(
         "github",
-        "test",
+        request("test", None),
         None,
-        200,
+        Some(200),
         r#"{"items":[]}"#,
         "/search/repositories?q=test&per_page=5&page=1",
     )
@@ -221,9 +238,9 @@ async fn o05_github_search_missing_token() {
 async fn o05_github_search_422_graceful() {
     let response = original_adapter_search(
         "github",
-        "test",
+        request("test", None),
         Some("test-token"),
-        422,
+        Some(422),
         r#"{"message":"code search limited"}"#,
         "/search/repositories?q=test&per_page=5&page=1",
     )
@@ -240,9 +257,9 @@ async fn o05_github_search_422_graceful() {
 async fn o05_hacker_news_search_returns_results() {
     let response = original_adapter_search(
         "hackernews",
-        "search engine",
+        request("search engine", None),
         None,
-        200,
+        Some(200),
         O05_STORIES,
         "/api/v1/search?query=search+engine&hitsPerPage=5&tags=story",
     )
@@ -260,9 +277,9 @@ async fn o05_hacker_news_search_returns_results() {
 async fn o05_hacker_news_story_without_url_uses_hn_link() {
     let response = original_adapter_search(
         "hackernews",
-        "ask",
+        request("ask", None),
         None,
-        200,
+        Some(200),
         O05_STORIES,
         "/api/v1/search?query=ask&hitsPerPage=5&tags=story",
     )
@@ -278,9 +295,9 @@ async fn o05_hacker_news_story_without_url_uses_hn_link() {
 async fn o05_hugging_face_search_returns_models() {
     let response = original_adapter_search(
         "huggingface",
-        "llm",
+        request("llm", None),
         None,
-        200,
+        Some(200),
         O05_MODELS,
         "/api/models?search=llm&limit=5",
     )
@@ -296,4 +313,245 @@ async fn o05_hugging_face_search_returns_models() {
     );
     assert!(first.content.contains("♥1200"));
     assert_eq!(first.score.get(), 1200.0);
+}
+
+const EMPTY_ITEMS: &str = r#"{"items":[]}"#;
+const GITHUB_PUBLIC_RESULTS: &str = r#"{
+    "items": [{
+        "full_name": "octocat/Hello-World",
+        "html_url": "https://github.com/octocat/Hello-World",
+        "description": "Example repository",
+        "stargazers_count": 42,
+        "title": "Example issue",
+        "state": "open"
+    }]
+}"#;
+
+#[tokio::test]
+async fn o05_github_public_search_does_not_require_token() {
+    for (category, target, title) in [
+        (
+            "reference",
+            "/search/repositories?q=hello+world&per_page=5&page=1",
+            "octocat/Hello-World",
+        ),
+        (
+            "github:issues",
+            "/search/issues?q=hello+world&per_page=5&page=1",
+            "Example issue",
+        ),
+    ] {
+        let response = original_adapter_search(
+            "github",
+            request("hello world", Some(category)),
+            None,
+            Some(200),
+            GITHUB_PUBLIC_RESULTS,
+            target,
+        )
+        .await;
+        assert_eq!(response.status, EngineStatus::Ok, "{category}");
+        assert_eq!(response.results[0].title, title, "{category}");
+    }
+}
+
+#[tokio::test]
+async fn o05_github_code_search_requires_token() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let http = Arc::new(AdapterHttp::default());
+    let registry = fixture_registry("github", listener.local_addr().unwrap(), None, http.clone());
+    let adapter = registry.instantiate("github").unwrap();
+    let response = tokio::time::timeout(
+        Duration::from_secs(2),
+        adapter.search(&request("language:python", Some("github:code"))),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status, EngineStatus::Unavailable);
+    assert!(response.results.is_empty());
+    assert_eq!(
+        response.error_message.as_deref(),
+        Some("GitHub token required for code search (set ENGINE_GITHUB_API_KEY)")
+    );
+    assert!(
+        registry
+            .descriptor("github")
+            .unwrap()
+            .failure_classes
+            .iter()
+            .any(|class| class == "unavailable")
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(25), listener.accept())
+            .await
+            .is_err()
+    );
+    http.shutdown_and_wait().await;
+}
+
+#[tokio::test]
+async fn o05_github_authenticated_search_uses_expected_endpoint() {
+    for (category, target) in [
+        ("github:code", "/search/code?q=python&per_page=5&page=1"),
+        ("github:issues", "/search/issues?q=python&per_page=5&page=1"),
+        ("github:prs", "/search/issues?q=python&per_page=5&page=1"),
+        (
+            "reference",
+            "/search/repositories?q=python&per_page=5&page=1",
+        ),
+    ] {
+        let response = original_adapter_search(
+            "github",
+            request("python", Some(category)),
+            Some("fixture-token"),
+            Some(200),
+            EMPTY_ITEMS,
+            target,
+        )
+        .await;
+        assert_eq!(response.status, EngineStatus::Ok, "{category}");
+    }
+}
+
+#[tokio::test]
+async fn o05_github_unauthorized_upstream_response_is_unavailable() {
+    let response = original_adapter_search(
+        "github",
+        request("private repository", None),
+        None,
+        Some(401),
+        "",
+        "/search/repositories?q=private+repository&per_page=5&page=1",
+    )
+    .await;
+    assert_eq!(response.status, EngineStatus::Unavailable);
+    assert_eq!(
+        response.error_message.as_deref(),
+        Some("GitHub authentication required for this request")
+    );
+}
+
+#[tokio::test]
+async fn o05_github_invalid_search_query_is_error() {
+    let response = original_adapter_search(
+        "github",
+        request("invalid query", None),
+        Some("fixture-token"),
+        Some(422),
+        r#"{"message":"Validation Failed"}"#,
+        "/search/repositories?q=invalid+query&per_page=5&page=1",
+    )
+    .await;
+    assert_eq!(response.status, EngineStatus::Error);
+    assert_eq!(
+        response.error_message.as_deref(),
+        Some("GitHub rejected the search query (validation failed)")
+    );
+}
+
+const STACK_EXCHANGE_RESULTS: &str = r#"{
+    "items": [
+        {
+            "title": "How to sort a list in Python?",
+            "link": "https://stackoverflow.com/questions/123/sort-list",
+            "score": 42,
+            "creation_date": 1700000000,
+            "body_markdown": "You can use the sorted() function or list.sort() method."
+        },
+        {
+            "title": "Async/await best practices",
+            "link": "https://stackoverflow.com/questions/456/async-await",
+            "score": 15,
+            "creation_date": 1700001000
+        }
+    ]
+}"#;
+const STACK_EXCHANGE_DEFAULT_TARGET: &str =
+    "/2.3/search?order=desc&sort=relevance&intitle=test&site=stackoverflow&pagesize=10";
+
+#[tokio::test]
+async fn o05_stack_exchange_search_returns_results() {
+    let response = original_adapter_search(
+        "stackexchange", request("python sort", None), None, Some(200), STACK_EXCHANGE_RESULTS,
+        "/2.3/search?order=desc&sort=relevance&intitle=python%20sort&site=stackoverflow&pagesize=10",
+    ).await;
+    assert_eq!(response.status, EngineStatus::Ok);
+    assert_eq!(response.results.len(), 2);
+    assert_eq!(response.results[0].title, "How to sort a list in Python?");
+    assert!(response.results[0].url.contains("stackoverflow.com"));
+}
+
+#[tokio::test]
+async fn o05_stack_exchange_search_defaults_to_stackoverflow() {
+    original_adapter_search(
+        "stackexchange",
+        request("test", Some("general")),
+        None,
+        Some(200),
+        EMPTY_ITEMS,
+        STACK_EXCHANGE_DEFAULT_TARGET,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn o05_stack_exchange_search_serverfault_site() {
+    original_adapter_search(
+        "stackexchange",
+        request("test", Some("stackexchange:serverfault")),
+        None,
+        Some(200),
+        EMPTY_ITEMS,
+        "/2.3/search?order=desc&sort=relevance&intitle=test&site=serverfault&pagesize=10",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn o05_stack_exchange_search_code_site() {
+    original_adapter_search(
+        "stackexchange",
+        request("test", Some("stackexchange:code")),
+        None,
+        Some(200),
+        EMPTY_ITEMS,
+        STACK_EXCHANGE_DEFAULT_TARGET,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn o05_stack_exchange_search_http_status_error_sanitized() {
+    let key = "test-se-key-secret";
+    let response = original_adapter_search(
+        "stackexchange",
+        request("test", None),
+        Some(key),
+        Some(500),
+        "",
+        STACK_EXCHANGE_DEFAULT_TARGET,
+    )
+    .await;
+    assert_eq!(response.status, EngineStatus::Error);
+    let message = response.error_message.expect("HTTP error diagnostic");
+    assert!(!message.contains(key));
+    assert_eq!(message, "Stack Exchange returned an unsuccessful status");
+}
+
+#[tokio::test]
+async fn o05_stack_exchange_search_broad_exception_sanitized() {
+    let key = "test-se-key-secret";
+    let response = original_adapter_search(
+        "stackexchange",
+        request("test", None),
+        Some(key),
+        None,
+        "",
+        STACK_EXCHANGE_DEFAULT_TARGET,
+    )
+    .await;
+    assert_eq!(response.status, EngineStatus::Error);
+    let message = response.error_message.expect("transport error diagnostic");
+    assert!(!message.contains(key));
+    assert_eq!(message, "Stack Exchange request failed");
 }

@@ -27,7 +27,7 @@ next O05 run. The Linux x86-64 Foundation runtime job runs O05 after
 the T02 gate using the existing Rust toolchain, workspace target, and
 disposable Valkey. The original T02 source, captures, and fixture stay frozen.
 
-The six direct A03 successors in the [behavior review](native-behavior-review.json)
+The first six direct A03 successors in the [behavior review](native-behavior-review.json)
 use the original GitHub repository, Hacker News story, and Hugging Face model
 fixtures. They assert the original result fields, the public unauthenticated
 GitHub response, and the exact HTTP 422 diagnostic. Each test exercises the
@@ -36,6 +36,14 @@ and authorization header. The protected A03 gate lists and runs the separate
 `o05_community` executable. O05 binds each exact Python source span to a named
 passing terminal and that executable's committed Rust source. The historical
 232-case corpus, its executable source, and its coverage map stay frozen.
+
+Eleven further direct successors cover the GitHub authentication, routing,
+and diagnostic predicates and the Stack Exchange result, site selection,
+and diagnostic predicates. The Stack Exchange transport-failure test closes
+the connection after recording the credentialed request and checks that
+the native diagnostic omits the API key. Its review records the difference
+from Python's injected URL-bearing exception. The explicit GitHub health
+case stays partial because the native adapter has no corresponding probe.
 
 The retained-pairs and saved-development differentials add tests to
 `tests/test_coverage_study_core.py`. The selector-map fixture keeps attempted
