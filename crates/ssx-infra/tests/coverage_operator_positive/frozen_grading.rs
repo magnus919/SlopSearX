@@ -91,6 +91,64 @@ pub(super) struct ReferenceGrade {
     receipt: Value,
 }
 
+fn closed(properties: Value) -> Value {
+    let required = properties.as_object().unwrap().keys().collect::<Vec<_>>();
+    json!({"type":"object","properties":properties,"required":required,"additionalProperties":false})
+}
+
+fn write_projection_controls(root: &Path) {
+    let map = json!({"type":"object","propertyNames":{"enum":["z","a"]},
+        "additionalProperties":{"items":{"const":"x"},"type":"array","uniqueItems":true}});
+    let mut reachable = closed(json!({"map":map,"reference":{"$ref":"#/$defs/in~1use"}}));
+    reachable["$defs"] = json!({"in/use":{"enum":["c","d"]},
+        "unused":{"type":"object","patternProperties":{"^.*$":{"type":"string"}}}});
+    put(
+        &root.join("bounded-and-pruned.json"),
+        &json!({"output_schema":reachable}),
+    );
+
+    let string = || closed(json!({"a":{"type":"string"}}));
+    let mut optional = string();
+    optional["required"] = json!([]);
+    let mut open = string();
+    open["additionalProperties"] = json!(true);
+    let mut nested = string();
+    for _ in 0..10 {
+        nested = closed(json!({"nested":nested}));
+    }
+    let mut oversized_map = map;
+    oversized_map["propertyNames"] = json!({"enum":["a","b","c","d","e","f","g"]});
+    let negatives = root.join("refused");
+    private_tree(&negatives);
+    for (name, schema) in [
+        ("optional", optional),
+        ("open", open),
+        (
+            "external",
+            closed(json!({"a":{"$ref":"https://example.invalid/schema"}})),
+        ),
+        (
+            "missing-ref",
+            closed(json!({"a":{"$ref":"#/$defs/missing"}})),
+        ),
+        (
+            "oversized-enum",
+            closed(json!({"a":{"enum":(0..1001).collect::<Vec<_>>()}})),
+        ),
+        ("oversized-map", closed(json!({"a":oversized_map}))),
+        ("nested", nested),
+        (
+            "invalid-keyword-type",
+            closed(json!({"a":{"type":"string","maxLength":"100"}})),
+        ),
+    ] {
+        put(
+            &negatives.join(format!("{name}.json")),
+            &json!({"output_schema":schema}),
+        );
+    }
+}
+
 fn start_grade(
     issuer: &custodian::FixtureCustodian,
     area: &Path,
@@ -118,6 +176,28 @@ fn start_grade(
                 .join(format!("{}.json", row["packet_id"].as_str().unwrap())))
         })
         .collect::<Vec<_>>();
+    // Retain actual synthetic packets for the independent projection oracle.
+    let projection_root = proof_root().join("projection-input");
+    private_tree(&projection_root);
+    if phase == "references" {
+        write_projection_controls(&projection_root);
+    }
+    for packet in &packets {
+        let raw = fs::read(packet["path"].as_str().unwrap()).unwrap();
+        let document: Value = serde_json::from_slice(&raw).unwrap();
+        if phase == "references" && document["model_input"]["model_call_required"] != true {
+            continue;
+        }
+        let label = if phase == "answers" {
+            "answer"
+        } else {
+            document["role"].as_str().unwrap()
+        };
+        let output = projection_root.join(format!("{label}.json"));
+        if !output.exists() {
+            write_private(&output, &raw);
+        }
+    }
     let checkpoint = area.join("checkpoint");
     invoke(
         "prepare-grader-handoff",

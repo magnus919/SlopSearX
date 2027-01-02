@@ -26,6 +26,8 @@ mod materials;
 #[cfg(target_os = "linux")]
 mod native;
 #[cfg(target_os = "linux")]
+mod provider_schema;
+#[cfg(target_os = "linux")]
 mod reference_closure;
 #[cfg(target_os = "linux")]
 mod reference_packets;

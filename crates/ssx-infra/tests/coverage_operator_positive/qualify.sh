@@ -427,9 +427,83 @@ timeout --kill-after=10s 2m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
   --setenv PYTHONDONTWRITEBYTECODE 1 \
   --setenv SLOPSEARX_TEST_TEMP_ROOT "$test_root/tmp" \
   --setenv SSX_SAVED_DEVELOPMENT_BINARY "$(realpath "$operator")" -- \
-  "$test_root/oracle/bin/python" -m unittest -v "$saved_case" 2>&1 |
+  /bin/bash -ceu '
+    python=$1
+    "$python" -m unittest -v "$2"
+    verifier=$3
+    packets=$4
+    root=$5
+    python_oracle() {
+      "$python" -c "
+import hashlib
+import sys
+from pathlib import Path
+from scripts import coverage_native_host_dispatch as oracle
+
+def sha(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+raw = Path(sys.argv[1]).read_bytes()
+try:
+    source = oracle._packet_output_schema(raw)
+    projected = oracle._provider_output_schema(source)
+except oracle.NativeHostError:
+    raise SystemExit(22) from None
+print(oracle._canonical({
+    \"schema\": \"slopsearx-o08-provider-schema-preview/1\",
+    \"profile\": \"structured-outputs-frozen-grader/1\",
+    \"packet_sha256\": sha(raw),
+    \"output_schema_sha256\": sha(oracle._canonical(source)),
+    \"projected_schema_sha256\": sha(oracle._canonical(projected)),
+    \"projected_schema\": projected,
+}).decode())
+" "$1"
+    }
+    preview() {
+      /usr/bin/env -i "$verifier" preview-provider-schema --packet "$1" --packet-sha256 "$2"
+    }
+    for name in answer card source bounded-and-pruned; do
+      packet="$packets/$name.json"
+      test -s "$packet"
+      digest=$(/usr/bin/sha256sum "$packet")
+      python_oracle "$packet" > "$root/oracle-preview.json"
+      preview "$packet" "${digest%% *}" > "$root/native-preview.json"
+      /usr/bin/jq -S . "$root/oracle-preview.json" > "$root/oracle-preview.sorted.json"
+      /usr/bin/jq -S . "$root/native-preview.json" > "$root/native-preview.sorted.json"
+      /usr/bin/cmp "$root/oracle-preview.sorted.json" "$root/native-preview.sorted.json"
+      /usr/bin/jq -c --arg name "$name" "{name:\$name,packet_sha256,projected_schema_sha256}" \
+        "$root/native-preview.json" >> "$root/provider-schema-parity.jsonl"
+    done
+    for name in optional open external missing-ref oversized-enum oversized-map nested invalid-keyword-type; do
+      packet="$packets/refused/$name.json"
+      test -s "$packet"
+      digest=$(/usr/bin/sha256sum "$packet")
+      status=0
+      python_oracle "$packet" > "$root/oracle-preview.json" || status=$?
+      test "$status" -eq 22
+      test ! -s "$root/oracle-preview.json"
+      status=0
+      preview "$packet" "${digest%% *}" > "$root/native-preview.json" 2> "$root/native-preview.err" || status=$?
+      test "$status" -eq 1
+      test ! -s "$root/native-preview.json"
+      test -s "$root/native-preview.err"
+      /usr/bin/jq -cn --arg name "$name" "{name:\$name,refused:true}" >> "$root/provider-schema-parity.jsonl"
+    done
+    bad_pin=$(printf "%064d" 0)
+    status=0
+    preview "$packets/answer.json" "$bad_pin" > "$root/native-preview.json" 2> "$root/native-preview.err" || status=$?
+    test "$status" -eq 1
+    test ! -s "$root/native-preview.json"
+    /usr/bin/grep -Fq "digest mismatch" "$root/native-preview.err"
+    echo "{\"invalid_pin\":true}" >> "$root/provider-schema-parity.jsonl"
+    /usr/bin/jq -s . "$root/provider-schema-parity.jsonl" > "$root/provider-schema-parity.json"
+    echo O08_PROVIDER_SCHEMA_PARITY_COMPLETE
+  ' bash "$test_root/oracle/bin/python" "$saved_case" "$(realpath "$verifier")" \
+  "$test_root/retained/O08-frozen-grading/projection-input" "$test_root" 2>&1 |
   tee "$evidence/saved-development-import.log"
 test "$(grep -Fxc "${saved_case##*.} ($saved_case) ... ok" "$evidence/saved-development-import.log")" = 1
+grep -Fx 'O08_PROVIDER_SCHEMA_PARITY_COMPLETE' "$evidence/saved-development-import.log"
+cp "$test_root/provider-schema-parity.json" "$evidence/"
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
 # Use the same absolute Cargo target and toolchain as the operator build. The

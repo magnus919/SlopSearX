@@ -577,6 +577,13 @@ pub(crate) fn dispatch(verb: &str, flags: &BTreeMap<&OsStr, &OsStr>) -> Result<V
                     .map_err(|_| "grader verification manifest is invalid")?;
             checkpoint::verify(inputs)
         }
+        ("preview-provider-schema", 2) => super::provider_schema::preview(crate::linux::Pin {
+            path: std::path::PathBuf::from(arg("--packet")?),
+            sha256: arg("--packet-sha256")?
+                .to_str()
+                .ok_or("invalid packet SHA-256")?
+                .into(),
+        }),
         ("verify-host-transcript", 2) => {
             let manifest = pin("--manifest", "--manifest-sha256")?;
             let pins: HostTranscriptPins =
