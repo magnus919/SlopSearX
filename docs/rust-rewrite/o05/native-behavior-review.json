@@ -481,8 +481,10 @@
         "end": 57,
         "sha256": "de2a4fd1af1e8b6fc664041d70e333621abd94c2364fe30843333be754d6090b"
       },
-      "status": "partial",
-      "reason": "Anonymous repository and issue dispatch is exercised with different titles from the original; the exact public result predicates remain unjoined."
+      "status": "reviewed",
+      "reason": "Both anonymous repository and issue searches return the original literal titles and omit Authorization.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_github_public_search_does_not_require_token"
     },
     {
       "plan": "A03",
@@ -492,8 +494,10 @@
         "end": 64,
         "sha256": "9f532be3d38bf9bc122b409b830d4be54c9045be1bf3824e6eba98351e9d4119"
       },
-      "status": "partial",
-      "reason": "Both missing-token paths refuse without outbound requests, but the original exact diagnostic and declared failure class are not jointly asserted by this replay."
+      "status": "reviewed",
+      "reason": "Missing code-search credentials return the exact unavailable diagnostic and declared failure class without an outbound connection.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_github_code_search_requires_token"
     },
     {
       "plan": "A03",
@@ -503,8 +507,10 @@
         "end": 88,
         "sha256": "1dae20f9f97b6b470c831071622d9ab4ce2a560a89cf9c23dd9140c1b58c8f71"
       },
-      "status": "partial",
-      "reason": "The exact authenticated header is captured for code search; the mapped public issue, pull request and repository scenarios do not carry that header."
+      "status": "reviewed",
+      "reason": "The code, issues, pull requests and repository categories each select the original endpoint with the exact Bearer credential.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_github_authenticated_search_uses_expected_endpoint"
     },
     {
       "plan": "A03",
@@ -514,8 +520,10 @@
         "end": 95,
         "sha256": "fd8920c288068f3471b1ee715a725eba9e759c315ff5d03d1fb95df26218975c"
       },
-      "status": "partial",
-      "reason": "HTTP 401 returns unavailable, but the replay does not compare the original exact GitHub diagnostic."
+      "status": "reviewed",
+      "reason": "The original anonymous HTTP 401 response returns unavailable and the exact diagnostic.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_github_unauthorized_upstream_response_is_unavailable"
     },
     {
       "plan": "A03",
@@ -525,8 +533,10 @@
         "end": 102,
         "sha256": "3dbb8e1ae9e0eec81aab3115d0729f54c6a28cb5919b43b49da9dafd8eca1f7f"
       },
-      "status": "partial",
-      "reason": "HTTP 422 returns error, but the replay does not compare the original exact GitHub diagnostic."
+      "status": "reviewed",
+      "reason": "The original authenticated HTTP 422 response returns error and the exact validation diagnostic.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_github_invalid_search_query_is_error"
     },
     {
       "plan": "A03",
@@ -579,8 +589,10 @@
         "end": 56,
         "sha256": "251abbcd8ea572a3dac630f184c3fa4dea2214836d69c76f1b2e6bdd07171f35"
       },
-      "status": "partial",
-      "reason": "The original expects two results and a literal first title; the cited sliced fixture expects one result and a different title."
+      "status": "reviewed",
+      "reason": "The original Stack Exchange fixture returns two results and preserves the first title and Stack Overflow URL.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_stack_exchange_search_returns_results"
     },
     {
       "plan": "A03",
@@ -590,8 +602,10 @@
         "end": 68,
         "sha256": "dcdd9a28126b231f974b4bf27f8ef3c97097922de7a8596a34ff922f228453e7"
       },
-      "status": "partial",
-      "reason": "The native request has no category while the original specifically sends a nonempty general category."
+      "status": "reviewed",
+      "reason": "A request scoped only to general sends the original site=stackoverflow parameter.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_stack_exchange_search_defaults_to_stackoverflow"
     },
     {
       "plan": "A03",
@@ -601,8 +615,10 @@
         "end": 80,
         "sha256": "bae8d91aa7f6396c78d963d48eabc06898be7de8b1c47b8f986d9664aad54d18"
       },
-      "status": "partial",
-      "reason": "The native case orders Server Fault before a second code category; it does not isolate the original single category."
+      "status": "reviewed",
+      "reason": "A request scoped only to stackexchange:serverfault sends the original site=serverfault parameter.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_stack_exchange_search_serverfault_site"
     },
     {
       "plan": "A03",
@@ -612,8 +628,10 @@
         "end": 92,
         "sha256": "357e873ca5ec37d21660856e162caf4c4a100663d5093b0a93fed7ba98d11d81"
       },
-      "status": "partial",
-      "reason": "The native case orders code before a second Server Fault category; it does not isolate the original single category."
+      "status": "reviewed",
+      "reason": "A request scoped only to stackexchange:code sends the original site=stackoverflow parameter.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_stack_exchange_search_code_site"
     },
     {
       "plan": "A03",
@@ -719,8 +737,10 @@
         "end": 145,
         "sha256": "37ed0cd412fa28db3e279da148be339c5313ca2af8ccad64e286a04f2cb16599"
       },
-      "status": "partial",
-      "reason": "The HTTP 500 replay checks error and redacts any present diagnostic, but does not require a present diagnostic."
+      "status": "reviewed",
+      "reason": "The credentialed HTTP 500 returns an error with a present diagnostic and no API key.",
+      "scope": "equivalent",
+      "direct_native_test": "o05_stack_exchange_search_http_status_error_sanitized"
     },
     {
       "plan": "A03",
@@ -730,8 +750,10 @@
         "end": 162,
         "sha256": "8710aa82cc28077adfacb6fafb1a3c45b182b801414dcdbe712eef3ccdd149c5"
       },
-      "status": "partial",
-      "reason": "The disconnect replay checks error and redacts any present diagnostic, but does not require a present diagnostic."
+      "status": "reviewed",
+      "reason": "The native transport closes an actual credentialed request without responding. It returns a present diagnostic without the API key, replacing the Python URL-bearing exception injection with the native transport failure path.",
+      "scope": "reviewed-split",
+      "direct_native_test": "o05_stack_exchange_search_broad_exception_sanitized"
     },
     {
       "plan": "A03",
