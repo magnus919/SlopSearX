@@ -254,6 +254,7 @@ fn check_grade_recovery(
     issuer: &custodian::FixtureCustodian,
     batch: GradeBatch,
     published: Option<Value>,
+    progress: &mut progress::ProgressJournal,
 ) -> Value {
     let GradeBatch {
         phase,
@@ -295,19 +296,68 @@ fn check_grade_recovery(
     assert!(!completed_path.exists() && !terminal_path.exists());
     assert!(!resume().output().unwrap().status.success());
     fs::remove_file(&result_path).unwrap();
+    let first_call = calls[0]["packet_id"].as_str().unwrap();
+    let first_child = output.join(first_call);
     let last_call = calls.last().unwrap()["packet_id"].as_str().unwrap();
-    let marker = output.join(last_call).join("result.json");
+    let last_child = output.join(last_call);
+
+    // Both phases exercise recovery below. The refusal predicates use the same
+    // implementation in each phase, so exercise them once on the first call.
+    if phase == "references" {
+        let marker = first_child.join("result.json");
+        let transcript = first_child.join("transcript.json");
+        let exit = first_child.join("successful-exit.json");
+        let saved_marker = marker.with_extension("withheld");
+        let saved_exit = exit.with_extension("withheld");
+        fs::rename(&marker, &saved_marker).unwrap();
+        fs::rename(&exit, &saved_exit).unwrap();
+        let assert_refused = |reason: &str| {
+            let result = resume().output().unwrap();
+            assert!(!result.status.success(), "{result:?}");
+            assert!(
+                String::from_utf8_lossy(&result.stderr).contains(reason),
+                "{result:?}"
+            );
+            assert!(!completed_path.exists() && !terminal_path.exists() && !result_path.exists());
+            assert!(!sealed_path.exists());
+        };
+
+        assert_refused("synthetic child successful-exit record:");
+        assert!(!marker.exists());
+        let foreign_exit = fs::read(last_child.join("successful-exit.json")).unwrap();
+        write_private(&exit, &foreign_exit);
+        assert_refused("synthetic child successful-exit record: evidence digest mismatch");
+        assert!(!marker.exists());
+        fs::remove_file(&exit).unwrap();
+        fs::rename(saved_exit, &exit).unwrap();
+
+        let saved_transcript = transcript.with_extension("withheld");
+        fs::rename(&transcript, &saved_transcript).unwrap();
+        let mut altered = fs::read(&saved_transcript).unwrap();
+        altered.push(b'\n');
+        write_private(&transcript, &altered);
+        assert_refused("synthetic child successful-exit record: evidence digest mismatch");
+        assert!(!marker.exists());
+        fs::remove_file(&transcript).unwrap();
+        fs::rename(saved_transcript, &transcript).unwrap();
+
+        write_private(&marker, b"{}");
+        assert_refused("conflicting retained frozen grader receipt");
+        assert_eq!(fs::read(&marker).unwrap(), b"{}");
+        fs::remove_file(&marker).unwrap();
+        fs::rename(saved_marker, &marker).unwrap();
+    }
+    progress.mark("child_result_refusal_controls_complete");
+
+    let marker = last_child.join("result.json");
+    let transcript = last_child.join("transcript.json");
     let saved_marker = marker.with_extension("withheld");
     fs::rename(&marker, &saved_marker).unwrap();
-    assert!(!resume().output().unwrap().status.success());
-    assert!(!completed_path.exists() && !terminal_path.exists() && !result_path.exists());
-    write_private(&marker, b"{}");
-    assert!(!resume().output().unwrap().status.success());
-    assert!(!completed_path.exists() && !terminal_path.exists() && !result_path.exists());
-    fs::remove_file(&marker).unwrap();
-    fs::rename(saved_marker, &marker).unwrap();
-
-    let marker_identity = fs::metadata(&marker).unwrap();
+    // A result retained by an older producer remains usable without an exit record.
+    fs::remove_file(first_child.join("successful-exit.json")).unwrap();
+    let first_marker = first_child.join("result.json");
+    let first_marker_inode = fs::metadata(&first_marker).unwrap().ino();
+    let transcript_inode = fs::metadata(&transcript).unwrap().ino();
     let spawn_resume = || {
         resume()
             .stdout(Stdio::piped())
@@ -315,6 +365,7 @@ fn check_grade_recovery(
             .spawn()
             .unwrap()
     };
+    progress.mark("concurrent_child_result_repair_start");
     let first_resume = spawn_resume();
     let second_resume = spawn_resume();
     let first_resume = first_resume.wait_with_output().unwrap();
@@ -324,11 +375,15 @@ fn check_grade_recovery(
         "{first_resume:?}; {second_resume:?}"
     );
     assert_eq!(first_resume.stdout, second_resume.stdout);
+    assert_eq!(fs::read(&marker).unwrap(), fs::read(saved_marker).unwrap());
     assert_eq!(
-        fs::metadata(&marker).unwrap().modified().unwrap(),
-        marker_identity.modified().unwrap()
+        fs::metadata(&first_marker).unwrap().ino(),
+        first_marker_inode
     );
+    assert_eq!(fs::metadata(&transcript).unwrap().ino(), transcript_inode);
     assert_eq!(fs::read(&wire).unwrap(), initial_wire);
+
+    progress.mark("concurrent_child_result_repair_complete");
 
     // Simulate a restart after the descriptor and a prefix of the archive survived.
     // The final response copy and every later publication are missing.
@@ -351,6 +406,7 @@ fn check_grade_recovery(
     fs::remove_file(&result_path).unwrap();
     fs::remove_file(&sealed_path).unwrap();
 
+    progress.mark("partial_checkpoint_repair_start");
     let resumed = resume().output().unwrap();
     assert!(resumed.status.success(), "{resumed:?}");
     assert_eq!(resumed.stdout, first_resume.stdout);
@@ -358,6 +414,8 @@ fn check_grade_recovery(
     assert_eq!(fs::read(&missing_path).unwrap(), missing_bytes);
     assert_eq!(fs::read(&terminal_path).unwrap(), terminal_bytes);
     assert_eq!(fs::read(&wire).unwrap(), initial_wire);
+
+    progress.mark("partial_checkpoint_repair_complete");
 
     fs::remove_file(&result_path).unwrap();
     fs::remove_file(&sealed_path).unwrap();
@@ -423,6 +481,7 @@ fn check_grade_recovery(
             .spawn()
             .unwrap()
     };
+    progress.mark("concurrent_receipt_repair_start");
     let left = start_recovery();
     let right = start_recovery();
     let left = left.wait_with_output().unwrap();
@@ -440,6 +499,7 @@ fn check_grade_recovery(
     }
     assert_eq!(fs::read(&sealed_path).unwrap(), result_bytes);
     assert_eq!(fs::read(abandoned).unwrap(), b"{");
+    progress.mark("concurrent_receipt_repair_complete");
     let receipt = json_at(&result_path);
     if let Some(published) = published {
         assert_eq!(receipt, published);
@@ -699,8 +759,10 @@ pub(super) fn check_reference_recovery(
     issuer: &custodian::FixtureCustodian,
     grade: ReferenceGrade,
 ) {
-    let receipt = check_grade_recovery(issuer, grade.batch, Some(grade.receipt));
     private_tree(&proof_root());
+    let mut progress =
+        progress::ProgressJournal::create(&proof_root().join("reference-recovery-progress.jsonl"));
+    let receipt = check_grade_recovery(issuer, grade.batch, Some(grade.receipt), &mut progress);
     put(&proof_root().join("reference-batch.json"), &receipt);
 }
 
@@ -779,7 +841,7 @@ pub(super) fn answers(issuer: &custodian::FixtureCustodian) {
         Some(&mut progress),
     );
     progress.mark("answer_recovery_start");
-    let receipt = check_grade_recovery(issuer, batch, None);
+    let receipt = check_grade_recovery(issuer, batch, None, &mut progress);
     progress.mark("answer_recovery_complete");
     assert_eq!(receipt["accounting"]["synthetic_settled"], 32);
     put(&proof_root().join("answer-batch.json"), &receipt);

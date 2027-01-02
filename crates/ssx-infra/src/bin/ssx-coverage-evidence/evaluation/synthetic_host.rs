@@ -8,6 +8,7 @@ use std::{
     io::{BufRead, Read, Write},
     path::Path,
     process::Stdio,
+    sync::OnceLock,
     time::Duration,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -45,6 +46,8 @@ pub(super) struct Fixture {
     response: Pin,
     mode: Mode,
     timeout_ms: u64,
+    #[serde(skip)]
+    intent_sha256: Option<String>,
 }
 
 impl Fixture {
@@ -54,6 +57,7 @@ impl Fixture {
         packet: Pin,
         response: Pin,
         timeout_ms: u64,
+        intent_sha256: String,
     ) -> Self {
         Self {
             schema: "slopsearx-o08-synthetic-host-operation/1".into(),
@@ -63,6 +67,7 @@ impl Fixture {
             response,
             mode: Mode::Complete,
             timeout_ms,
+            intent_sha256: Some(intent_sha256),
         }
     }
 }
@@ -177,6 +182,32 @@ pub(super) fn claim(expected: &host::Expected, packet: &Pin) -> Result<Vec<u8>> 
     }))
 }
 
+pub(super) fn successful_exit(intent_sha256: &str, transcript_sha256: &str) -> Result<Vec<u8>> {
+    canonical(&json!({
+        "schema": "slopsearx-o08-synthetic-host-successful-exit/1",
+        "intent_sha256": intent_sha256,
+        "transcript_sha256": transcript_sha256,
+    }))
+}
+
+fn running_image_sha256() -> Result<&'static str> {
+    // Every child executes through this process's executable link. Linux pins
+    // the executable inode and prevents writes while the process runs.
+    static IMAGE_SHA256: OnceLock<Result<String>> = OnceLock::new();
+    IMAGE_SHA256
+        .get_or_init(|| {
+            let mut executable = std::fs::File::open("/proc/self/exe")
+                .map_err(|_| "synthetic host executable unavailable")?;
+            let image = executable
+                .metadata()
+                .map_err(|_| "synthetic host image metadata unavailable")?;
+            custody::hash_opened(&mut executable, &image, 256 * 1024 * 1024)
+                .map(|(sha256, _)| sha256)
+        })
+        .as_deref()
+        .map_err(Clone::clone)
+}
+
 pub(super) async fn run(fixture: Fixture, output: &Path) -> Result<Value> {
     if fixture.schema != "slopsearx-o08-synthetic-host-operation/1"
         || !(1..=30_000).contains(&fixture.timeout_ms)
@@ -201,12 +232,7 @@ pub(super) async fn run(fixture: Fixture, output: &Path) -> Result<Value> {
         return Err("synthetic host packet not eligible for dispatch".into());
     }
     let response = fixture.response.read(host::RESPONSE_CAP)?;
-    let mut executable = std::fs::File::open("/proc/self/exe")
-        .map_err(|_| "synthetic host executable unavailable")?;
-    let image = executable
-        .metadata()
-        .map_err(|_| "synthetic host image metadata unavailable")?;
-    let (image_sha, _) = custody::hash_opened(&mut executable, &image, 256 * 1024 * 1024)?;
+    let image_sha = running_image_sha256()?;
     if image_sha != fixture.expected.cli_executable_sha256 {
         return Err("synthetic host executable pin differs from the current fixture image".into());
     }
@@ -271,6 +297,12 @@ pub(super) async fn run(fixture: Fixture, output: &Path) -> Result<Value> {
     let verified = host::verify(&transcript, &packet, &response, expected)?;
     if verified["host_reported_provider"] != "synthetic-host" {
         return Err("fixture host did not identify as synthetic".into());
+    }
+    if let Some(intent_sha256) = &fixture.intent_sha256 {
+        // This private record proves the child exited successfully and its evidence
+        // passed host verification before the public-facing child result was written.
+        let exit = successful_exit(intent_sha256, &super::digest(&transcript))?;
+        custody::publish_exact(output, "successful-exit.json", &exit, EVENT_LIMIT)?;
     }
     custody::publish_exact(output, "result.json", &canonical(&verified)?, EVENT_LIMIT)?;
     Ok(verified)
