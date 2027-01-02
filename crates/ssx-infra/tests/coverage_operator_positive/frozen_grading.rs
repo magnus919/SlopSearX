@@ -118,6 +118,25 @@ fn start_grade(
                 .join(format!("{}.json", row["packet_id"].as_str().unwrap())))
         })
         .collect::<Vec<_>>();
+    // Retain actual synthetic packets for the independent projection oracle.
+    let projection_root = proof_root().join("projection-input");
+    private_tree(&projection_root);
+    for packet in &packets {
+        let raw = fs::read(packet["path"].as_str().unwrap()).unwrap();
+        let document: Value = serde_json::from_slice(&raw).unwrap();
+        if phase == "references" && document["model_input"]["model_call_required"] != true {
+            continue;
+        }
+        let label = if phase == "answers" {
+            "answer"
+        } else {
+            document["role"].as_str().unwrap()
+        };
+        let output = projection_root.join(format!("{label}.json"));
+        if !output.exists() {
+            write_private(&output, &raw);
+        }
+    }
     let checkpoint = area.join("checkpoint");
     invoke(
         "prepare-grader-handoff",

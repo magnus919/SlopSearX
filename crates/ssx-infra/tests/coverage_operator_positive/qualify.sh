@@ -427,9 +427,16 @@ timeout --kill-after=10s 2m sudo -n /usr/bin/unshare --net -- /bin/bash -ceu '
   --setenv PYTHONDONTWRITEBYTECODE 1 \
   --setenv SLOPSEARX_TEST_TEMP_ROOT "$test_root/tmp" \
   --setenv SSX_SAVED_DEVELOPMENT_BINARY "$(realpath "$operator")" -- \
-  "$test_root/oracle/bin/python" -m unittest -v "$saved_case" 2>&1 |
+  /bin/bash -ceu '
+    python=$1
+    "$python" -m unittest -v "$2"
+    "$python" -m tests.o08_provider_schema_parity "$3" "$4" "$5"
+  ' bash "$test_root/oracle/bin/python" "$saved_case" "$(realpath "$verifier")" \
+  "$test_root/retained/O08-frozen-grading/projection-input" "$test_root" 2>&1 |
   tee "$evidence/saved-development-import.log"
 test "$(grep -Fxc "${saved_case##*.} ($saved_case) ... ok" "$evidence/saved-development-import.log")" = 1
+grep -Fx 'O08_PROVIDER_SCHEMA_PARITY_COMPLETE' "$evidence/saved-development-import.log"
+cp "$test_root/provider-schema-parity.json" "$evidence/"
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
 # Use the same absolute Cargo target and toolchain as the operator build. The

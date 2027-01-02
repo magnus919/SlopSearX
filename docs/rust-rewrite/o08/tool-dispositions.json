@@ -89,9 +89,9 @@
     },
     {
       "legacy_path": "scripts/coverage_native_host_dispatch.py",
-      "native_evidence": "run-frozen-grader consumes one stage-phase claim before starting the exact ordered synthetic invocations. verify-host-transcript checks native retained app-server event and response bindings.",
+      "native_evidence": "run-frozen-grader consumes one stage-phase claim before starting the exact ordered synthetic invocations. verify-host-transcript checks native retained app-server event and response bindings. preview-provider-schema emits an offline versioned receipt for the bounded grader schema projection.",
       "original_blob": "e479bddda4b50e3af074be953b35ba7e383109da",
-      "remaining": "Only the synthetic local app-server peer is executable through the native path. Installed Codex provider dispatch and schema projection remain uncovered.",
+      "remaining": "Only the synthetic local app-server peer is executable through the native path. Installed Codex executable and environment validation, provider dispatch, and production authority remain uncovered.",
       "status": "partial"
     },
     {
