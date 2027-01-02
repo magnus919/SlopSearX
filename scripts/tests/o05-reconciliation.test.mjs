@@ -96,17 +96,25 @@ test('each direct adapter witness requires its own passing A03 test', () => {
   const review = JSON.parse(read('docs/rust-rewrite/o05/native-behavior-review.json'));
   const rows = review.reviews.filter((row) => row.direct_native_test !== undefined);
   const names = rows.map((row) => row.direct_native_test);
-  assert.equal(rows.length, 6);
+  assert.equal(rows.length, 17);
   assert.equal(new Set(names).size, rows.length);
   const path = 'crates/ssx-infra/tests/o05_community.rs';
   const rust = read(path);
   const gate = read('crates/xtask/src/a03.rs');
+  const actual = [...rust.matchAll(/#\[tokio::test\]\nasync fn (o05_[a-z0-9_]+)\(\)/g)]
+    .map((match) => match[1]);
+  const inventory = gate.match(/const O05_TESTS: &\[&str\] = &\[([\s\S]*?)\];/)[1];
+  const registered = [...inventory.matchAll(/"(o05_[a-z0-9_]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(actual.sort(), names.slice().sort());
+  assert.deepEqual(registered.sort(), names.slice().sort());
   const args = ['test', '--locked', '-p', 'ssx-infra', '--test', 'o05_community'];
-  const terminal = 'test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured;';
+  const terminal = 'test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured;';
   for (const [index, row] of rows.entries()) {
     const name = names[index];
-    assert.ok(rust.includes('#[tokio::test]\nasync fn ' + name + '()'));
-    assert.ok(gate.includes('"' + name + '"'));
+    const span = row.source_span;
+    const original = read(row.source.split('::')[0]).split('\n');
+    assert.equal(createHash('sha256').update(original.slice(span.start - 1, span.end).join('\n') + '\n')
+      .digest('hex'), span.sha256, row.source);
     const command = { program: 'cargo', args, exit_code: 0, stdout: 'test ' + name + ' ... ok\n' + terminal };
     const source = { git_blob: 'a'.repeat(40) };
     const sources = [{ path, ...source }];
@@ -116,6 +124,9 @@ test('each direct adapter witness requires its own passing A03 test', () => {
     }], row, source, sources), /native completion missing/);
     assert.throws(() => completeDirectAdapterTest([command], {
       ...row, cases: [{ id: 'unrelated-capture' }],
+    }, source, sources), /invalid direct O05 adapter witness/);
+    assert.throws(() => completeDirectAdapterTest([command], {
+      ...row, source: 'tests/test_tier1_adapters.py::TestStackExchangeAdapter.some_other_case',
     }, source, sources), /invalid direct O05 adapter witness/);
     assert.throws(() => completeDirectAdapterTest([command], row, { git_blob: 'b'.repeat(40) },
       sources), /adapter test source changed/);
